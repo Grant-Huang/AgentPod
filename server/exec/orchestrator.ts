@@ -1,7 +1,7 @@
 import { isTavilyConfigured } from '../gateway.ts';
 import { videoSource, youtubeId } from './youtube.ts';
 import type { QueryRecord } from './queryReuse.ts';
-import { readingBudget, wantsFullReview } from './readingPlan.ts';
+import { readingBudget, readingStatus, resumeReading, wantsFullReview } from './readingPlan.ts';
 import { chapterBudget, documentOutputs, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
@@ -466,7 +466,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     if (reading && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens);
     if (exporting && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = exporting.maxTokens;
     if(degradeNote||conflict)ack=undefined;
-    if (reading && !needApproval) ack = `我会分批审阅 ${docs.length} 份附件，核对原文引句并报告阅读覆盖率。（后台执行中，你可以继续提问）`;
+    if (reading && !needApproval && readingStatus.test(prompt.trim())) ack = '我会查询这些附件的阅读记录。';
+    else if (reading && !needApproval && resumeReading.test(prompt.trim())) ack = '我会核对附件版本和上次的阅读记录，从未完成的批次继续。';
+    else if (reading && !needApproval) ack = `我会分批审阅 ${docs.length} 份附件，核对原文引句并报告阅读覆盖率。（后台执行中，你可以继续提问）`;
     else if (onFinal.editing && !needApproval) ack = '我会' + (onFinal.final!.checkpoint.docs.length ? '先对照原资料核实，再' : '') + '直接修改《' + onFinal.final!.title + '》并重新导出，其余内容不动。（后台执行中，你可以继续提问）';
     else if (exporting && !needApproval) ack = '我会用刚才《' + onFinal.final!.title + '》的定稿生成 ' + onFinal.exportAs!.map((f) => FORMAT_NAME[f]).join('、') + ' 版，正文不改。（后台执行中，你可以继续提问）';
     else

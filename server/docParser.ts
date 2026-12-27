@@ -1,3 +1,4 @@
+import { extractTables } from './pdfFinance.ts';
 import crypto from 'crypto';
 import path from 'path';
 import JSZip from 'jszip';
@@ -167,7 +168,8 @@ async function parsePptxBuffer(buffer: Buffer): Promise<{ text: string; sectionC
  */
 const PDF_MIN_CHARS_PER_PAGE = 5; // 平均每页少于此字数，视为"几乎没有文本层"（疑似扫描件）
 
-async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text: string; sectionCount: number }> {
+async function parsePdfBuffer(buffer: Buffer, fileName: string) {
+  const financialTables: NonNullable<UploadedDocumentContext['financialTables']> = [];
   let pages: string[];
   try {
     // pdf.js 会接管并"分离"传入的 ArrayBuffer，所以必须拷贝一份，避免影响调用方持有的 buffer。
@@ -177,6 +179,10 @@ async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text:
     try {
       const res = await extractText(pdf, { mergePages: false });
       pages = res.text;
+      for (let i = 0; i < pages.length; i++) {
+        if (!/\d/.test(pages[i])) continue;
+        financialTables.push(...await extractTables(pdf, i + 1));
+      }
     } finally {
       // 释放 pdf.js 的 worker/内存：销毁加载任务（PDFDocumentProxy 本身没有 destroy 方法）
       await pdf.loadingTask.destroy().catch(() => undefined);
@@ -207,7 +213,7 @@ async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text:
   }
 
   const blocks = cleaned.map((t, i) => `### 第 ${i + 1} 页\n${t || '（本页无文字）'}`);
-  return { text: blocks.join('\n\n'), sectionCount: cleaned.length };
+  return { text: blocks.join('\n\n'), sectionCount: cleaned.length, financialTables };
 }
 
 function stripHtmlToText(html: string): string {
@@ -240,6 +246,7 @@ export async function ingestDocumentBuffer(
   const ext = path.extname(safeFileName).toLowerCase().replace(/^\./, '');
 
   let fileType: UploadedDocumentContext['fileType'] = 'txt';
+  let financialTables: UploadedDocumentContext['financialTables'];
   let extractedText = '';
   let sectionCount: number | undefined;
 
@@ -251,6 +258,7 @@ export async function ingestDocumentBuffer(
   } else if (ext === 'pdf') {
     fileType = 'pdf';
     const parsed = await parsePdfBuffer(buffer, safeFileName);
+    financialTables = parsed.financialTables;
     extractedText = parsed.text;
     sectionCount = parsed.sectionCount;
   } else if (ext === 'pptx') {
@@ -301,6 +309,7 @@ export async function ingestDocumentBuffer(
     charCount: trimmed.length,
     sectionCount,
     excerpt: trimmed.slice(0, 240).replace(/\s+/g, ' '),
+    financialTables,
     fullText: trimmed,
     uploadedAt: new Date().toISOString(),
   };
@@ -372,6 +381,8 @@ export function updateDocumentContent(
   // 正文改过后，PDF 原件与内容不再一致
   forgetPdf(docId);
   removeAttachment(docId, 'pdf');
+  removeAttachment(docId, 'reading.json');
+  delete doc.financialTables;
   const trimmed = nextText.trim();
 
   doc.fullText = trimmed;

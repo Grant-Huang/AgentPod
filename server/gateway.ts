@@ -589,6 +589,8 @@ const REASONING_PASSBACK_PROVIDERS: Readonly<Record<string, { required: boolean 
 };
 
 export interface GatewayTurnMessage {
+  /** 仅由服务端渲染的 PDF 原页，base64 PNG。 */
+  pagePng?: string;
   role: 'user' | 'assistant' | 'tool';
   text?: string;
   toolCallId?: string;
@@ -1194,7 +1196,7 @@ function buildGeminiContents(messages: GatewayTurnMessage[]): Content[] {
     if (msg.role === 'user') {
       contents.push({
         role: 'user',
-        parts: [{ text: msg.text || '' }],
+        parts: [{ text: msg.text || '' }, ...(msg.pagePng ? [{ inlineData: { mimeType: 'image/png', data: msg.pagePng } }] : [])],
       });
     } else if (msg.role === 'assistant') {
       if (msg.geminiRawContent) {
@@ -1275,7 +1277,10 @@ function buildOpenAiMessages(
 
   for (const msg of messages) {
     if (msg.role === 'user') {
-      out.push({ role: 'user', content: msg.text || '' });
+      out.push({ role: 'user', content: msg.pagePng ? [
+        { type: 'text', text: msg.text || '' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,' + msg.pagePng } },
+      ] : msg.text || '' });
     } else if (msg.role === 'assistant') {
       const entry: Record<string, unknown> = {
         role: 'assistant',
