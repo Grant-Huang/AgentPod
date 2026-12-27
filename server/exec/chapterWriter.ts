@@ -1601,13 +1601,16 @@ export async function writeChapters(p: {
     const window = await resolveContextWindow(reviewer.endpoint, reviewer.tier);
     if (window ? tokensOf(size) + 8000 > window : size > GIST_CHARS) return alertUser('回答提问', '资料过长，没有在开头写明直接回答');
     const request = '以下是资料全文。\n' + source + '\n\n' + answerRequest(prompt, current.outline, plain, [...(p.sourceNotes ?? []), ...state.gaps.map((x) => x.topic + '：' + x.missing)]);
-    const attempt = (label: string) => optional(ask(reviewer, label, request, 3000, (o) => parseAnswer(o, plain, docs), () => null as Answer | null), null);
+    const attempt = (label: string) => optional(ask(reviewer, label, request, 4000, (o) => parseAnswer(o, plain, docs), () => null as Answer | null), null);
     const found = await attempt('写出直接回答') ?? await attempt('写出直接回答（重试）');
     audited(found !== null);
     if (!found) return alertUser('回答提问', '没能在开头写明直接回答');
-    const checked = found.sentences.length ? await optional(ask(reviewer, '核对直接回答',
+    // 整批落空多半是核对本身没做好，再核对一次；仍不通过才放弃
+    const check = (label: string) => optional(ask(reviewer, label,
       '以下是资料全文。\n' + source + '\n\n' + answerCheckRequest(prompt, found.sentences, found.conflicts),
-      800 + found.sentences.length * 200, (o) => parseAnswerCheck(o, found, docs), () => null), null) : null;
+      800 + found.sentences.length * 200, (o) => parseAnswerCheck(o, found, docs), () => null), null);
+    let checked = found.sentences.length ? await check('核对直接回答') : null;
+    if (found.sentences.length && !checked?.sentences.length) checked = await check('核对直接回答（重试）');
     const ready = checked?.sentences ?? [];
     if (ready.length) {
       const first = current.sections[0];
@@ -1626,7 +1629,7 @@ export async function writeChapters(p: {
       state.reviewed.push('在第 1 章开头写明直接回答 ' + ready.length + ' 句：' + ready.join(''));
     }
     // 排在交付说明最前面：答不了比其他疑点更要紧
-    const lacking = found.cannot || (ready.length ? '' : '补写的答案没有通过核对');
+    const lacking = found.cannot || (ready.length ? '' : '写出的答案没有通过核对：' + found.sentences.join('').slice(0, 200));
     if (lacking) {
       const note = (ready.length ? '提问只回答了一部分：' : '这份报告没有直接回答提问：') + lacking;
       state.reviewed.push(note);
