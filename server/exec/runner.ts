@@ -30,6 +30,7 @@ export interface ChatInput {
   workbookId?: string;
   docIds: string[];
   videoDocId?: string;
+  siteDocIds?: string[];
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;

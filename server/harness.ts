@@ -160,7 +160,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
 export async function runHarnessSession(params: HarnessParams): Promise<void> {
   const { prompt, settings, contextConfig, emit, signal } = params;
   const workbookId = params.enterpriseAssets === 'none' ? undefined : params.workbookId;
-  const docIds = params.enterpriseAssets === 'none' ? (params.videoDocId ? [params.videoDocId] : []) : params.docIds ?? [];
+  const docIds = params.enterpriseAssets === 'none' ? params.publicDocIds ?? [] : params.docIds ?? [];
   const enterpriseAssets = params.enterpriseAssets === 'none' ? 'none' : 'auto';
   const history = historyForEnterpriseScope(params.history, enterpriseAssets);
 
