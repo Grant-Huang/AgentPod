@@ -42,6 +42,8 @@ export interface WorldToolContext {
   timeSlices?: TimeSliceLedger;
   /** 本轮已对某世界的班次快照做过一次读取。班历缺口不再重复查询 */
   calendarStops?: Set<string>;
+  /** world_query 的结果体积上限；缺省 MAX_RESULT_CHARS。只给不把结果直接交给模型的调用方放宽，例如先由代码精简的写作取材 */
+  maxResultChars?: number;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -519,7 +521,7 @@ export async function runWorldTool(
         }
         return snapshotResult;
       }
-      const { data, truncated, omitted } = capQueryData(r.data);
+      const { data, truncated, omitted } = capQueryData(r.data, ctx.maxResultChars);
       const sessionTime = await sessionTimeFields(worldId, {
         source: sourceLabel ?? undefined,
         truncated: Boolean(truncated || r.truncated),
