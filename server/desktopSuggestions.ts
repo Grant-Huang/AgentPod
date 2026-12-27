@@ -69,7 +69,7 @@ function buildSpec(m: TopicMatch, extra: Given[], added: TopicBlock[], worlds: D
     blocks: blocks.map((b) => ({
       id: b.id, label: b.label, worldId: world.worldId, operationId: operations[b.read], type: b.type, path: b.path,
       ...(b.expand ? { expand: b.expand } : {}),
-      ...(b.columns ? { columns: Object.entries(b.columns).map(([key, label]) => ({ key, label })) } : {}),
+      ...(b.columns ? { columns: Object.entries(b.columns).map(([key, label]) => ({ key, label, ...(b.values?.[key] ? { values: b.values[key] } : {}) })) } : {}),
       ...(b.derived ? { derived: b.derived } : {}), ...(b.chart ? { chart: b.chart } : {}),
     })),
     assumptions: used.length ? [`按用户提供的信息计算：${used.join('，')}`] : [],

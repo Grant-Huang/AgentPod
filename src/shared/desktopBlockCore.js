@@ -6,13 +6,14 @@
  *
  * 区块声明（由用户确认的规格给出，页面和模型改不了）：
  *   { id, label, worldId, operationId, type: 'list'|'number'|'string'|'boolean', path,
- *     columns?: [{ key, label? }],          // list：每行里要展示的字段子路径
+ *     columns?: [{ key, label?, values? }], // list：每行里要展示的字段子路径；values 把来源代码换成说明文字，没列出的代码照原样显示
  *     derived?: { agg, field?, denominator?, unit?, window?, grain?, zeroDenominator? },  // 可与 columns 并存：统计值和明细表都显示
  *     chart?: { kind: 'timeline'|'andon'|'pareto'|'trend'|'vsm', label, ... },   // list：由宿主绘制的图，字段见 checkChart；可与统计、明细并存
  *     expand?: 'maintenance.preventive_backlog',  // list：每行里的嵌套数组，逐项展开成一行，仍可用原路径取父行字段
  *     allowEmpty?: { confirmed: true, reason } }  // 用户明确确认的可选空状态
- * 例外：derived.agg 为 sd_ratio 时 type 是 number，path 指向含各方差分量的对象，
- *   结果 = √(Σparts ÷ Σwhole) × scale，floor 为 true 时向下取整（量具能力的 %GRR 与可区分类别数）。
+ * 例外：derived.agg 为 sd_ratio 或 sum_ratio 时 type 是 number，path 指向含各分量的对象。
+ *   sd_ratio = √(Σparts ÷ Σwhole) × scale，floor 为 true 时向下取整（量具能力的 %GRR 与可区分类别数）；
+ *   sum_ratio = Σparts ÷ Σwhole × scale（如返工成功率 = 通过 ÷ (通过 + 未通过)）。
  *
  * 路径以回包根为起点：命名查询是 `data.xxx`；Observe 是 `objects.xxx`（objects 为各对象的 state 数组）。
  * 路径点号分隔；list 的 path 指向数组本身（如 `data.items`），columns/field 是相对每一行的子路径。
@@ -53,6 +54,15 @@ export function createDesktopBlockEngine() {
       cur = cur[k];
     }
     return { found: true, value: cur };
+  }
+
+  /** 由一个对象里的几个分量直接算比值的两种算法 */
+  function isPartRatio(d) { return !!d && (d.agg === 'sd_ratio' || d.agg === 'sum_ratio'); }
+
+  /** 来源代码 → 说明文字。没有登记的代码照原样显示，不猜 */
+  function codeText(columns, key, v) {
+    var col = (columns || []).filter(function (c) { return c && c.key === key; })[0];
+    return col && col.values && Object.prototype.hasOwnProperty.call(col.values, String(v)) ? col.values[String(v)] : v;
   }
 
   function lastKey(path) {
@@ -105,8 +115,8 @@ export function createDesktopBlockEngine() {
         problems.push('明细区块需要至少一个展示列');
       }
       if (block.chart) problems = problems.concat(checkChart(block.chart));
-    } else if (block.type === 'number' && !block.chart && block.derived && block.derived.agg === 'sd_ratio') {
-      if (!(block.derived.parts || []).length || !(block.derived.whole || []).length) problems.push('标准差之比需要声明 parts 和 whole');
+    } else if (block.type === 'number' && !block.chart && isPartRatio(block.derived)) {
+      if (!(block.derived.parts || []).length || !(block.derived.whole || []).length) problems.push('分量之比需要声明 parts 和 whole');
     } else if (block.derived || block.chart) {
       problems.push((block.derived ? '派生指标' : '图表') + '的区块类型必须是 list（对明细行' + (block.derived ? '聚合' : '绘制') + '）');
     }
@@ -185,7 +195,7 @@ export function createDesktopBlockEngine() {
       var o = {};
       cols.forEach(function (c) {
         var x = pick(r, c.key);
-        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? cellValue(x.value) : null;
+        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? cellValue(codeText(cols, c.key, x.value)) : null;
       });
       return o;
     });
@@ -216,7 +226,7 @@ export function createDesktopBlockEngine() {
     var v = hit.value;
     var allowEmpty = block.allowEmpty && block.allowEmpty.confirmed === true;
 
-    if (block.derived && block.derived.agg === 'sd_ratio') return evaluateSdRatio(block, v);
+    if (isPartRatio(block.derived)) return evaluatePartRatio(block, v);
     if (block.type !== 'list') {
       if (v == null || (typeof v === 'string' && !v.trim())) return fail('all_null', '路径「' + path + '」的值为空');
       var okType = block.type === 'number' ? isNum(v) : block.type === 'string' ? typeof v === 'string' : typeof v === 'boolean';
@@ -284,19 +294,20 @@ export function createDesktopBlockEngine() {
     }, []);
   }
 
-  /** 方差分量 → 标准差之比。任何一个分量缺失都不算，不能把缺的当成 0 */
-  function evaluateSdRatio(block, v) {
+  /** 分量之比；sd_ratio 的分量是方差，要再开方。任何一个分量缺失都不算，不能把缺的当成 0 */
+  function evaluatePartRatio(block, v) {
     var d = block.derived;
     if (v == null) return fail('all_null', '路径「' + block.path + '」的值为空');
     var absent = d.parts.concat(d.whole).filter(function (k) { var x = pick(v, k); return !x.found || !isNum(x.value) || x.value < 0; });
-    if (absent.length) return fail('missing_path', '方差分量「' + absent.join('、') + '」缺失或不是有效数值');
+    if (absent.length) return fail('missing_path', '分量「' + absent.join('、') + '」缺失或不是有效数值');
     var total = function (list) { return list.reduce(function (s, k) { return s + pick(v, k).value; }, 0); };
     var den = total(d.whole);
     if (den === 0) return fail('zero_denominator', '分母「' + d.whole.join(' + ') + '」合计为 0，无法计算');
     var scale = isNum(d.scale) ? d.scale : 1;
-    var out = Math.sqrt(total(d.parts) / den) * scale;
+    var ratio = total(d.parts) / den;
+    var out = (d.agg === 'sd_ratio' ? Math.sqrt(ratio) : ratio) * scale;
     if (d.floor) out = Math.floor(out);
-    return { ok: true, state: 'ok', value: out, visible: [fmtScalar(out)], caption: derivedCaption(block), signature: 'ok|derived|sd_ratio' };
+    return { ok: true, state: 'ok', value: out, visible: [fmtScalar(out)], caption: derivedCaption(block), signature: 'ok|derived|' + d.agg };
   }
 
   /** 时间位置：数值或带日期的时间文本。只用来定位，显示一律用来源给出的钟点，不换算时区 */
@@ -323,13 +334,13 @@ export function createDesktopBlockEngine() {
     var titleOf = function (key) { var hit = (columns || []).filter(function (x) { return x.key === key; })[0]; return (hit && hit.label) || key; };
     var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
     if (c.kind === 'andon' && c.order) keys.push(c.order);
-    if (c.kind === 'pareto' && c.value) keys.push(c.value);
+    if (c.kind === 'pareto') ['value', 'detail'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'vsm') ['move', 'wip', 'count', 'order'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'trend') keys = keys.concat(c.series.map(function (s) { return s.key; }));
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
     if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在' + availableColumns(rows));
     var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend, vsm: vsm }[c.kind];
-    var out = draw(c, rows, root, titleOf);
+    var out = draw(c, rows, root, titleOf, columns);
     if (!out.ok) return out;
     var notes = out.notes;
     if (c.alert && c.alert.length) notes.push('异常状态：' + c.alert.join('、'));
@@ -469,7 +480,7 @@ export function createDesktopBlockEngine() {
       visible: [summary].concat(sorted.slice(0, 2).reduce(function (a, t) { return a.concat([t.label, t.text]); }, [])) };
   }
 
-  function pareto(c, rows, root, titleOf) {
+  function pareto(c, rows, root, titleOf, columns) {
     var sums = {};
     var order = [];
     var skipped = 0;
@@ -478,6 +489,10 @@ export function createDesktopBlockEngine() {
       if (!isNum(v)) { skipped++; continue; }
       if (v < 0) return fail('type_error', '帕累托图的数值不能为负');
       var label = textAt(rows[i], c.label);
+      if (label !== null) label = codeText(columns, c.label, label);
+      // detail 有值才细分（如“待机 · 没有可派工单”），没有值就只写大类
+      var detail = c.detail && label !== null ? textAt(rows[i], c.detail) : null;
+      if (detail !== null) label += ' · ' + codeText(columns, c.detail, detail);
       var key = label === null ? '' : 'l:' + label;
       if (!Object.prototype.hasOwnProperty.call(sums, key)) { sums[key] = 0; order.push(key); }
       sums[key] += v;
@@ -657,7 +672,7 @@ export function createDesktopBlockEngine() {
 
   function derivedCaption(block) {
     var d = block.derived;
-    var f = d.agg === 'sd_ratio' ? '√((' + d.parts.join(' + ') + ') ÷ (' + d.whole.join(' + ') + '))' + (isNum(d.scale) ? ' × ' + d.scale : '') + (d.floor ? '，向下取整' : '')
+    var f = isPartRatio(d) ? (d.agg === 'sd_ratio' ? '√(' : '') + '(' + d.parts.join(' + ') + ') ÷ (' + d.whole.join(' + ') + ')' + (d.agg === 'sd_ratio' ? ')' : '') + (isNum(d.scale) ? ' × ' + d.scale : '') + (d.floor ? '，向下取整' : '')
       : d.agg === 'count' ? '行数' : d.agg === 'ratio' ? 'Σ' + d.field + ' ÷ Σ' + d.denominator : d.agg + '(' + d.field + ')';
     return '算法：' + f + (d.unit ? '；单位：' + d.unit : '') + (d.window ? '；时间范围：' + d.window : '') + (d.grain ? '；粒度：' + d.grain : '');
   }
