@@ -379,7 +379,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       }
       assert.match(raw, /第2次独立正文/);
       assert.match(raw, /&lt;script&gt;/);
-      assert.match(raw, /<ol class="flow">/);
+      assert.match(raw, /<text[^>]*>提出<\/text>/);
       assert.ok(!JSON.stringify(requests.at(-1).messages).includes('第2次独立正文'));
       const last = events.filter((e) => e.type === 'task_update').at(-1);
       // 通读请求同样计入任务用量

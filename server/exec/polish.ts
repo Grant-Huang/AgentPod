@@ -260,11 +260,10 @@ const POINTER = /见(?:各|每|下|后|前|上|第|本)[^。！？\n]{0,8}(?:末
 /** “五篇逐一说明”“见各章末尾”这类许诺：后文删改过之后，实际讲到的可能不够数，指向的地方可能没有 */
 export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x) || POINTER.test(x)).map((x) => x.trim());
 
-/** 去掉紧挨着重复的整句，以及同一章里隔开重复的长句，返回去掉几句；代码块、表格和小标题不动 */
-export function dropRepeats(section: Section): number {
+/** 去掉紧挨着重复的整句，以及隔开重复的长句，返回去掉几句。各章共用 seen 时跨章的也算；代码块、表格和小标题不动 */
+export function dropRepeats(section: Section, seen = new Set<string>()): number {
   let last = '';
   let removed = 0;
-  const seen = new Set<string>();
   section.paragraphs = section.paragraphs.map((p) => {
     if (/^\s*(?:`{3,}|~{3,})/.test(p)) { last = ''; return p; }
     return p.split('\n').flatMap((line) => {

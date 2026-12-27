@@ -164,6 +164,35 @@ export function figureHtml(spec: FigureSpec, id: string): string {
   return '<figure class="diagram">' + figureSvg(spec, 'fig' + id + '-') + '</figure>';
 }
 
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** 按显示宽度折行：汉字算 1，西文约 0.55 */
+function wrapText(s: string, limit: number): string[] {
+  const lines = [''];
+  let used = 0;
+  for (const part of s.match(/[A-Za-z0-9.%/_-]+|[^]/g) ?? []) {
+    const width = [...part].reduce((n, c) => n + (c.charCodeAt(0) < 256 ? 0.55 : 1), 0);
+    if (used && used + width > limit) { lines.push(''); used = 0; }
+    lines[lines.length - 1] += part;
+    used += width;
+  }
+  return lines.map((x) => x.trim()).filter(Boolean);
+}
+/** 关系图没画成时由代码画的简单图：竖排方框；parallel 为真表示各项并列，不连箭头 */
+export function stepsHtml(items: string[], id: string, parallel = false): string {
+  const out: string[] = [];
+  let y = 16;
+  items.forEach((item, i) => {
+    const lines = wrapText(item, 32);
+    const height = lines.length * 26 + 22;
+    if (i && !parallel) out.push('<path d="M340 ' + (y - 24) + 'V' + (y - 8) + '" stroke="#096962" stroke-width="2"/><polygon points="334,' + (y - 9) + ' 346,' + (y - 9) + ' 340,' + (y - 1) + '" fill="#096962"/>');
+    out.push('<rect x="50" y="' + y + '" width="580" height="' + height + '" rx="8" fill="#dcf2ec" stroke="#096962"/>');
+    lines.forEach((l, k) => out.push('<text x="340" y="' + (y + 29 + k * 26) + '" text-anchor="middle" font-size="17" fill="#163348">' + esc(l) + '</text>'));
+    y += height + (parallel ? 12 : 26);
+  });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 ' + y + '" width="100%" style="max-width:680px" aria-label="' + esc(items.join(parallel ? '、' : ' → ')) + '" font-family="system-ui,sans-serif">' + out.join('') + '</svg>';
+  return '<figure class="diagram">' + sanitizeSvg(svg, { idPrefix: 'steps' + id + '-' }).svg + '</figure>';
+}
+
 /** Markdown 成品里的图：本平台预览会自动排版显示 */
 export function figureMarkdown(spec: FigureSpec): string {
   return '```diagram\n' + JSON.stringify(spec) + '\n```';

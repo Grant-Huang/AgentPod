@@ -120,7 +120,10 @@ export function applySupport<T extends Outline>(d: T, support: Support[], unsour
   for (const x of [...items]) {
     if (!x.drop) continue;
     const rest = items.filter((y) => y !== x);
-    if (rest.length && (!pieces || !pieceGroups(pieces, d.outline) || pieceGroups(pieces, rest.map((y) => y.c)))) items = rest;
+    // 撤掉后某一篇的章数会不够的不撤，只收窄
+    const now = pieceGroups(pieces, items.map((y) => y.c));
+    const left = pieceGroups(pieces, rest.map((y) => y.c));
+    if (rest.length && (!pieces || left!.every((g, k) => g.length >= Math.min(pieces.chapters, now![k].length)))) items = rest;
   }
   // 撤掉章节后，前后呼应里的章号要跟着变
   const at = new Map(items.map((x, i) => [x.from + 1, i + 1]));
@@ -189,7 +192,7 @@ export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
  * 交代写作过程的话：模型只看到部分原文，读者看不懂“给出的段落”，“没有列出”也常常不对。
  * 改句时在这里就拦下；写作时和定稿前的清理见 polish.ts
  */
-export const PROCESS = /(?:给出|提供|给定)的?(?:段落|片段|引文)|所给(?:的)?(?:段落|片段|引文|依据|原文|材料|资料)|此处列全|不做补全|(?:段落|片段|引文|原文|依据[中里]|材料[中里])(?:中|里)?并?(?:未|没有?)(?:完整|逐一|全部)?(?:提及|提到|说明|写明|列出|列全|给出)/;
+export const PROCESS = /(?:给出|提供|给定)的?(?:段落|片段|引文)|资料(?:未|没有)提供[^。！？\n]{0,24}(?:的情况下|编造)|为其编造内容|所给(?:的)?(?:段落|片段|引文|依据|原文|材料|资料)|此处列全|不做补全|(?:段落|片段|引文|原文|依据[中里]|材料[中里])(?:中|里)?并?(?:未|没有?)(?:完整|逐一|全部)?(?:提及|提到|说明|写明|列出|列全|给出)/;
 
 /** 改写后的句子漏了来源标注时，沿用原句的 */
 const keepCitations = (old: string, next: string) => {

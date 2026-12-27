@@ -4,9 +4,8 @@
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import type { FigureSpec } from '../../src/shared/figureLayout.ts';
-import { normalizeQuote } from './sourceFidelity.ts';
+import { normalizeQuote, toNumber } from './sourceFidelity.ts';
 import { bodyText } from './polish.ts';
-import { replaceSentence } from './grounding.ts';
 
 type Section = { paragraphs: string[]; takeaway: string };
 type Item = { heading: string; must?: string[] };
@@ -25,13 +24,39 @@ export const gapNote = (g: Shortfall) => (g.text ? '「' + g.text.slice(0, 60) +
 export const keepKnown = (must: string[] | undefined, docs: UploadedDocumentContext[]) =>
   (must ?? []).filter((x) => normalizeQuote(x).length >= 2 && docs.some((d) => normalizeQuote(d.fullText).includes(normalizeQuote(x))));
 
-/** 必讲清单里连名字都没出现的，不用模型就能判定 */
-export const absentItems = (outline: Item[], sections: Section[]): Shortfall[] =>
-  outline.flatMap((c, chapter) => {
-    const body = normalizeQuote(bodyText(sections[chapter]));
-    const names = (c.must ?? []).filter((x) => !body.includes(normalizeQuote(x)));
+/** 必讲清单里全文连名字都没出现的，不用模型就能判定；记在负责的那一章 */
+export const absentItems = (outline: Item[], sections: Section[]): Shortfall[] => {
+  const whole = normalizeQuote(sections.map(bodyText).join('\n'));
+  return outline.flatMap((c, chapter) => {
+    const names = (c.must ?? []).filter((x) => !whole.includes(normalizeQuote(x)));
     return names.length ? [{ chapter, kind: 'missing' as const, text: '', need: '没有讲到：' + names.join('、'), names }] : [];
   });
+};
+
+const ORDINAL = /^[\s*#>-]*第([一二三四五六七八九十]|\d{1,2})(?:个|种|类|项|点|篇|步|层|条|[，、：:])/;
+const LEAD_IN = /(?:以下|下面)[^。！？\n]{0,12}(?:展开|说明|介绍|讲|列出)/;
+/** 序号倒着来、跳号、没有“第一”就从“第二”讲起，或连着两句引出语：删改之后最常见的断裂 */
+export function orderProblems(section: Section, chapter: number): Shortfall[] {
+  const out: Shortfall[] = [];
+  const broken = (text: string, need: string) => out.push({ chapter, kind: 'broken', text: text.trim().slice(0, 200), need, names: [] });
+  let last = 0;
+  let before = '';
+  for (const line of section.paragraphs.flatMap((p) => p.split('\n'))) {
+    if (/^\s*#{1,6}\s/.test(line) && !ORDINAL.test(line)) last = 0;
+    const mark = ORDINAL.exec(line)?.[1];
+    if (mark) {
+      const n = toNumber(mark);
+      if (last && n !== 1 && n !== last + 1 && n !== last) broken(line, '序号接不上：前面是第 ' + last + '，这里是第 ' + n);
+      else if (!last && n > 1 && !/第一|首先|其一|第1/.test(before)) broken(line, '没有第一就从第 ' + n + ' 讲起');
+      last = n;
+    }
+    const parts = line.split(/(?<=[。！？：:])/);
+    const twice = parts.findIndex((x, i) => i > 0 && LEAD_IN.test(x) && LEAD_IN.test(parts[i - 1]));
+    if (twice > 0 || (LEAD_IN.test(parts[0] ?? '') && LEAD_IN.test(before.trimEnd().split(/(?<=[。！？：:])\s*/).filter(Boolean).at(-1) ?? ''))) broken(parts[Math.max(0, twice)], '连着两句引出语，只留一句');
+    before += line + '\n';
+  }
+  return out;
+}
 
 export function acceptRequest(outline: Item[], sections: Section[]) {
   return '交付前验收：从头到尾看下面整篇成稿，只查内容是否讲全、读不读得通，不评价观点和文风，也不查事实真假。查三类问题：\n' +
@@ -71,45 +96,41 @@ export function linesAbout(docs: UploadedDocumentContext[], names: string[], eac
   return [...out.values()];
 }
 
-export function repairRequest(n: number, heading: string, section: Section, gaps: Shortfall[], source: string) {
-  const mark = '每句事实在句末标出依据所在行，写成 {L5}';
-  return '补写第 ' + n + ' 章「' + heading + '」没讲全的地方。返回单个 JSON 对象 {"adds":[{"n":1,"after":"插在稿件哪一句后面，逐字复制那一句","text":"补写的正文"}],"replaces":[{"n":1,"old":"要改的原句，逐字复制","new":"改写后的整句"}]}。\n' +
-    '只处理下面编号的问题，其余内容不动。缺项用 adds 逐项补：说清它是什么、怎么做、说明了什么，与已讲各项的详略相当，放在同类内容旁边；字数不够的，用 adds 展开依据里还没讲到的论据、机制、例子和限定，分成几段放到相关内容后面，写够所差的字数，不重复稿件已有的话。' +
-    '读不通的用 replaces 改。依据里确实没有的，不要编，用 replaces 把那句话改成与实际讲到的一致。\n' +
-    '只写依据里有的事实，保留限定词，' + mark + '；不写“原文提到”“依据中未说明”这类交代写作过程的话，不写小标题以外的格式说明。引用文字用「」，不要用英文双引号。\n要处理的问题\n' +
+export function repairRequest(n: number, heading: string, section: Section, gaps: Shortfall[], source: string, rejected: string[] = []) {
+  return '改写第 ' + n + ' 章「' + heading + '」没讲全或断开的地方。返回单个 JSON 对象 {"blocks":[{"from":3,"to":5,"text":"改写后的完整小节"}],"takeaway":""}。\n' +
+    'from、to 是稿件里方括号中的段落编号（含两端），text 整体替换这几段，所以要写成读得通的完整小节：原有的事实、数字、限定和小标题照样保留，把缺的内容补在合适的位置，引出语、序号和承接重新理顺。范围取能解决问题的最小一节，几处问题挨着的合成一节，各节不重叠。\n' +
+    '缺项逐项补：说清它是什么、怎么做、说明了什么，与已讲各项的详略相当。字数不够的，展开依据里还没讲到的论据、机制、例子和限定，写够所差的字数，不重复稿件已有的话。依据里确实没有的，不要编，把“有几项”那句话改成与实际讲到的一致。章末结论有问题时把改好的写进 takeaway，没有问题就留空。\n' +
+    '只写依据里有的事实，保留限定词，每句事实在句末标出依据所在行，写成 {L5}；不写“资料没有提供”“原文提到”这类交代写作过程的话。引用文字用「」，不要用英文双引号。\n要处理的问题\n' +
     gaps.map((g, k) => '[' + (k + 1) + '] ' + gapNote(g) + (g.names.length ? '（名称：' + g.names.join('、') + '）' : '')).join('\n') +
-    '\n\n现在的稿件\n' + section.paragraphs.join('\n\n') + '\n结论：' + section.takeaway + '\n\n依据\n' + source;
+    (rejected.length ? '\n上次写的这些句子在依据里找不到，去掉或改成依据里的说法，并理顺上下文：\n' + rejected.map((x) => '- ' + x).join('\n') : '') +
+    '\n\n现在的稿件\n' + section.paragraphs.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n\n') + '\n结论：' + section.takeaway + '\n\n依据\n' + source;
 }
 
-export type Repair = { add: true; after: string; text: string } | { add: false; old: string; text: string };
-export function parseRepairs(data: any, count: number): Repair[] {
-  if (!Array.isArray(data?.adds) && !Array.isArray(data?.replaces)) throw Error('缺少 adds 和 replaces');
-  const known = (x: any) => Number(x?.n) >= 1 && Number(x?.n) <= count;
-  return [
-    ...(data.adds ?? []).filter(known).slice(0, 12).map((x: any): Repair => ({ add: true, after: str(x.after, 400), text: str(x.text, 4000) })),
-    ...(data.replaces ?? []).filter(known).slice(0, 8).map((x: any): Repair => ({ add: false, old: str(x.old, 400), text: str(x.new, 600) })),
-  ].filter((x) => x.text && (x.add || x.old));
+/** 改写后的一节；from、to 从 0 数，含两端 */
+export type Block = { from: number; to: number; text: string };
+export function parseRepairs(data: any, section: Section): { blocks: Block[]; takeaway: string } {
+  if (!Array.isArray(data?.blocks)) throw Error('缺少 blocks');
+  const blocks: Block[] = [];
+  for (const x of data.blocks.slice(0, 8)) {
+    const from = Number(x?.from) - 1;
+    const to = Number(x?.to) - 1;
+    const text = str(x?.text, 9000);
+    if (!text || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to >= section.paragraphs.length) continue;
+    // 明显变短的多半是把原有内容丢了
+    if (normalizeQuote(text).length < normalizeQuote(section.paragraphs.slice(from, to + 1).join('')).length * 0.7) continue;
+    if (!blocks.some((b) => from <= b.to && to >= b.from)) blocks.push({ from, to, text });
+  }
+  return { blocks, takeaway: str(data?.takeaway, 300) };
 }
-
-/** 把核对过的补写放进正文；找不到位置的放在章末 */
-export function applyRepair(section: Section, r: Repair, paragraphs: string[]): boolean {
-  if (!paragraphs.length) return false;
-  if (!r.add) return replaceSentence(section, r.old, paragraphs.join(''));
-  // 换个说法重写一遍的不算补写
-  const body = normalizeQuote(section.paragraphs.join('\n'));
-  const fresh = paragraphs.filter((x) => !body.includes(normalizeQuote(x)));
-  if (!fresh.length) return false;
-  const key = normalizeQuote(r.after);
-  let at = key.length >= 6 ? section.paragraphs.findIndex((x) => normalizeQuote(x).includes(key)) : -1;
-  if (at < 0) at = section.paragraphs.length - 1;
-  // 引出语（以冒号结尾）和它引出的内容不拆开
-  while (at + 1 < section.paragraphs.length && /[：:]\**$/.test(section.paragraphs[at].trim())) at++;
-  section.paragraphs.splice(at + 1, 0, ...fresh);
-  return true;
-}
+/** 从后往前替换，前面的编号不受影响 */
+export const replaceBlocks = (paragraphs: string[], blocks: { from: number; to: number; paragraphs: string[] }[]) =>
+  [...blocks].sort((a, b) => b.from - a.from).reduce((out, b) => [...out.slice(0, b.from), ...b.paragraphs, ...out.slice(b.to + 1)], paragraphs);
+/** 一章还差多少，用来比较改写前后；差的字数折算成分 */
+export const shortfallScore = (gaps: Shortfall[], chapter: number) =>
+  gaps.filter((g) => g.chapter === chapter).reduce((n, g) => n + (g.kind === 'short' ? (g.words ?? 0) / 1000 : 1), 0);
 
 /** 图里的名称和归属是否与正文一致；画图的模型常把相邻两项的内容标混 */
-export const figureCheckRequest = (specs: FigureSpec[], paragraphs: string[], takeaway: string) =>
+export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], paragraphs: string[], takeaway: string) =>
   '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"item":"图里的一项","source":"正文里对应的原句","ok":true}],"problems":["问题"]}。逐项对照：每一项的名称、说明、所属的列或分区、先后和箭头方向，是否与正文说的一致；把甲的内容标在乙名下的、少了改变意思的限定词的、方向或先后反了的，写进 problems，说明图里写的是什么、正文是什么。只是缩写或省略次要内容不算问题。没有问题 problems 返回空数组。引用文字用「」，不要用英文双引号。\n图示\n' +
   specs.map((x, i) => '图 ' + (i + 1) + ' ' + JSON.stringify(x)).join('\n') + '\n正文\n' + paragraphs.join('\n') + '\n结论：' + takeaway;
 export function parseFigureCheck(data: any): string {

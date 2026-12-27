@@ -123,7 +123,7 @@ it('通读、关系、大纲审核、依据核对、分章、逐句核对依次�
     record: (_u, e) => used.push(e.modelId), remaining: () => 1_000_000,
   });
   const steps = events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : []));
-  const order = ['全文通读', '通读资料 1/', '补提要点', '查找最终说法', '建立逻辑关系', '检查原文存疑处', '确定讲述主线', '规划创作大纲', '审核大纲', '核对大纲依据', '撰写第 1 章', '撰写第 2 章', '核对第 1 章依据', '核对第 2 章依据', '全文核对', '缝合章间过渡'];
+  const order = ['全文通读', '通读资料 1/', '补提要点', '查找最终说法', '提取必讲清单', '建立逻辑关系', '检查原文存疑处', '确定讲述主线', '规划创作大纲', '审核大纲', '核对大纲依据', '撰写第 1 章', '撰写第 2 章', '核对第 1 章依据', '核对第 2 章依据', '全文核对', '缝合章间过渡'];
   let at = -1;
   for (const name of order) {
     const next = steps.findIndex((s, i) => i > at && s.startsWith(name));
@@ -131,7 +131,7 @@ it('通读、关系、大纲审核、依据核对、分章、逐句核对依次�
     at = next;
   }
   // 审核走强模型，其余走轻量模型
-  for (const c of calls) assert.equal(c.model, /已经提取的要点：|从头到尾找出下面三类事项|还没有安排到任何一章|"problems"|核对大纲依据：|逐句核对下面稿件|\{"cuts"|定稿核对|检查资料本身|交付前验收：/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
+  for (const c of calls) assert.equal(c.model, /已经提取的要点：|从头到尾找出下面三类事项|必讲清单：从头到尾找出|还没有安排到任何一章|"problems"|核对大纲依据：|逐句核对下面稿件|\{"cuts"|定稿核对|检查资料本身|交付前验收：/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
   assert.equal(used.length, calls.length);
   // 大纲请求带上主线和有出处的关系，无出处的关系丢弃
   const outlineCall = calls.find((c) => c.text.includes('只列大纲'))!.text;

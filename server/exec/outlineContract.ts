@@ -21,6 +21,10 @@ export type ChapterContract = {
   answers?: number[];
   /** 本章说有几项就要讲全的各项名称（几篇论文、几个方向） */
   must?: string[];
+  /** 负责讲全的必讲清单编号 */
+  lists?: number[];
+  /** 属于第几篇（讲座几）；0 表示开场或结语 */
+  piece?: number;
   /** 规划字数，按重要性分配 */
   words?: number;
 };
@@ -47,15 +51,19 @@ const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 export function parseChapterContract(c: any): ChapterContract {
   const words = Number(c?.words);
   const answers = list(c?.answers).map(Number).filter(Number.isInteger);
-  const must = [...new Set(list(c?.must).map((x) => text(x, 40)).filter(Boolean))].slice(0, 10);
+  const must = [...new Set(list(c?.must).map((x) => text(x, 60)).filter(Boolean))].slice(0, 24);
+  const lists = list(c?.lists).map(Number).filter(Number.isInteger);
+  const piece = c?.piece === undefined || c?.piece === null || c?.piece === '' ? NaN : Number(c.piece);
   const out: ChapterContract = {
     answers: answers.length ? answers : undefined,
     must: must.length ? must : undefined,
+    lists: lists.length ? lists : undefined,
     claim: text(c?.claim, 160), because: text(c?.because, 160), avoid: text(c?.avoid, 160),
     handoff: text(c?.handoff, 120), thread: text(c?.thread, 120),
     words: Number.isFinite(words) && words > 0 ? Math.round(words) : undefined,
   };
-  return Object.fromEntries(Object.entries(out).filter(([, v]) => v)) as ChapterContract;
+  // 0 有含义（开场或结语），不能当成没写
+  return { ...Object.fromEntries(Object.entries(out).filter(([, v]) => v)), ...(Number.isInteger(piece) ? { piece } : {}) } as ChapterContract;
 }
 
 export function parseContract(data: any): OutlineContract {
@@ -69,26 +77,50 @@ export function parseContract(data: any): OutlineContract {
   };
 }
 
-/** 按章名前缀（“讲座一：”）把章节归到各篇，返回每篇的章节下标；有章节认不出或有篇缺章时返回 undefined */
-export function pieceGroups(pieces: Pieces | undefined, outline: { heading: string }[]): number[][] | undefined {
-  if (!pieces) return;
+const NUMERALS = '零一二三四五六七八九十';
+const numeral = (n: number) => (n <= 10 ? NUMERALS[n] : n < 20 ? '十' + NUMERALS[n - 10] : String(n));
+/** 章名前缀里的篇号；没有前缀或超出篇数时为 undefined */
+function prefixOf(heading: string, pieces: Pieces) {
   const name = pieces.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const no = '\\s*(\\d+|[一二两三四五六七八九十]+)\\s*';
-  const prefix = new RegExp('^(?:' + name + no + '|第' + no + '[个场篇]?' + name + ')');
+  const m = new RegExp('^(?:' + name + no + '|第' + no + '[个场篇]?' + name + ')\\s*[：:、.·\\-—]*\\s*').exec(heading);
+  const n = m ? toNumber(m[1] ?? m[2]) : 0;
+  return m && n >= 1 && n <= pieces.count ? { n, rest: heading.slice(m[0].length) } : undefined;
+}
+const FRAME = /^(?:开场|开篇|导言|引言|前言|序|总论|结语|总结|小结|结束语|尾声|后记|附录)/;
+/** 每章属于第几篇，0 表示不属于任何一篇的开场或结语。模型漏写时按前后章推断，不能因为一章没写就放弃分组 */
+function pieceNumbers(outline: { heading: string; piece?: number }[], pieces: Pieces): number[] {
+  const known = outline.map((c) => prefixOf(c.heading, pieces)?.n ?? (Number.isInteger(c.piece) && c.piece! >= 0 && c.piece! <= pieces.count ? c.piece : undefined));
+  return known.map((n, i) => {
+    if (n !== undefined) return n;
+    const before = known.slice(0, i).reverse().find((x) => x);
+    const after = known.slice(i + 1).find((x) => x);
+    if ((!before || !after) && FRAME.test(outline[i].heading)) return 0;
+    return before ?? after ?? 0;
+  });
+}
+/** 归属定下来，前缀由代码统一加，后面改章名也不会丢 */
+export function labelPieces<T extends { heading: string; piece?: number }>(outline: T[], pieces?: Pieces): T[] {
+  if (!pieces) return outline;
+  const numbers = pieceNumbers(outline, pieces);
+  return outline.map((c, i) => {
+    const rest = prefixOf(c.heading, pieces)?.rest ?? c.heading;
+    const label = pieces.name + numeral(numbers[i]);
+    return { ...c, piece: numbers[i], heading: numbers[i] ? label + (rest ? '：' + rest : '') : c.heading };
+  });
+}
+/** 各篇的章节下标；某一篇没有章节时是空数组，由调用方当作不合格，不能跳过检查 */
+export function pieceGroups(pieces: Pieces | undefined, outline: { heading: string; piece?: number }[]): number[][] | undefined {
+  if (!pieces) return;
   const groups: number[][] = Array.from({ length: pieces.count }, () => []);
-  for (const [i, { heading }] of outline.entries()) {
-    const m = prefix.exec(heading);
-    const group = m && groups[toNumber(m[1] ?? m[2]) - 1];
-    if (!group) return;
-    group.push(i);
-  }
-  return groups.every((g) => g.length) ? groups : undefined;
+  pieceNumbers(outline, pieces).forEach((n, i) => { if (n) groups[n - 1].push(i); });
+  return groups;
 }
 /** 每篇至少要写到的字数：“不少于”时等于约定字数，“约”时允许向下浮动 */
 export const pieceFloor = (plan: Length) => Math.round((plan.pieces?.words ?? 0) * (plan.wordRange?.[0] ?? 0.75));
 
 /** 各篇正文的实际字数；没有按篇要求或章节归不到篇时为空 */
-export function pieceCounts(plan: Length, outline: { heading: string }[], sections: { paragraphs: string[] }[]) {
+export function pieceCounts(plan: Length, outline: { heading: string; piece?: number }[], sections: { paragraphs: string[] }[]) {
   return (pieceGroups(plan.pieces, outline) ?? []).map((chapters, i) => ({
     label: plan.pieces!.name + (i + 1),
     chapters,
@@ -105,6 +137,8 @@ export function fitWords<T extends Item>(items: T[], plan: Length): T[] {
     // 按篇给字数时逐篇折算：只看全文总量，会一篇写很多、另一篇不够。下限留 10% 余量，给精简和返工用
     const { words } = plan.pieces!;
     const out = [...items];
+    // 开场和结语不算进任何一篇，写短
+    items.forEach((c, i) => { if (!groups.some((g) => g.includes(i))) out[i] = { ...c, words: Math.min(800, c.words!) }; });
     for (const chapters of groups) {
       const sum = chapters.reduce((n, i) => n + items[i].words!, 0);
       const total = Math.max(words * low * 1.1, Math.min(words * high, sum));
@@ -120,7 +154,7 @@ export function fitWords<T extends Item>(items: T[], plan: Length): T[] {
 }
 
 /** 哪几篇的章数不到要求：单章字数有上限，章数不够就写不满 */
-export function thinPieces(outline: { heading: string }[], pieces?: Pieces): string {
+export function thinPieces(outline: { heading: string; piece?: number }[], pieces?: Pieces): string {
   const thin = (pieceGroups(pieces, outline) ?? []).flatMap((g, i) => (g.length < pieces!.chapters ? [pieces!.name + (i + 1) + '只有 ' + g.length + ' 章'] : []));
   return thin.length ? thin.join('、') + '，每个' + pieces!.name + '至少要 ' + pieces!.chapters + ' 章。把内容多的章拆开，章数已满时合并章数多的那几个' + pieces!.name + '里的章节' : '';
 }
@@ -137,8 +171,6 @@ export function contractProblems(d: Outline, pieces?: Pieces): string[] {
   const repeated = [...owners].filter(([id, chapters]) => chapters.length > 1 && !d.shared?.includes(id));
   const loose = (d.hooks ?? []).filter((h) => h.close > d.outline.length);
   return [
-    pieces && !pieceGroups(pieces, d.outline)
-      ? '全文要分成 ' + pieces.count + ' 个' + pieces.name + '，每章章名都要以“' + pieces.name + '一：”这样的前缀开头，且每个' + pieces.name + '都有章节' : '',
     thinPieces(d.outline, pieces),
     loose.length ? '前后呼应指向了不存在的章节：' + loose.map((h) => h.text).join('、') : '',
     missingTopics(d).length ? '提问点名的这些事没有一章直接回答：' + missingTopics(d).join('、') + '。补上对应章节，并在该章的 answers 里写上编号' : '',
