@@ -59,7 +59,7 @@ export function selectToolsForWorkflow(
       // 归为 news_search 的混问（新闻、热搜、行业动态……），除非没有新闻词又点名要看板；
       // 要的是文件，且没有直接点名外部系统（只提到工序、班次等现场词）
       const asksWeb = workflow === 'news_search' &&
-        (/(新闻|资讯|头条|热点|热搜|时事|联网|搜索|news)/i.test(prompt) || !/(看板|图表|可视化|趋势图)/.test(prompt));
+        (/(新闻|资讯|头条|热点|热搜|时事|news)/i.test(prompt) || !/(看板|图表|可视化|趋势图|仪表盘|大屏|dashboard)/i.test(prompt));
       const asksFile = workflow === 'artifact_creation' && !WORLD_PROMPT_RE.test(prompt);
       if (!asksWeb && !asksFile) toolSet.add('emit_report_ui');
     }

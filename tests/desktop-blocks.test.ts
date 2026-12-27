@@ -460,6 +460,25 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     assert.match(notes[0] ?? '', /list_lines/, '参数已由用户填好，上游结果没被用上，不能豁免');
   });
 
+  it('规划没有给出可用结果时，规格和修订号都不变', async () => {
+    const reg = registry([{ id: 'mes.planning.read_yield', label: '良率', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);
+    const worlds = await listDesktopWorldOptions(reg);
+    const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+    const prev = normalizeSpec({ ...raw, bindings: [...raw.bindings, { worldId: 'mes', operationId: 'mes.planning.read_yield', reason: 'r' }] }, worlds);
+    const turn = await runDesignTurn({
+      reg, spec: prev, specRevision: 3, endpoint: { provider: 'local', modelId: 'qwen3.8-9b', thinking: 'off' },
+      messages: [{ role: 'user', text: '换个颜色' }], invokeModel: async () => ({ text: '不是 JSON', toolCalls: [] }),
+    });
+    assert.equal(turn.specRevision, 3);
+    assert.equal(turn.spec.scopeNotes, undefined);
+  });
+
+  it('错写的 operation 路径报“没有路径”并给出最近一层的字段', () => {
+    const r = desktopBlockEngine.evaluateBlock(list('data.layer.operation', ['key']), root({ layers: { operation: [{ key: 'A' }] } }));
+    assert.equal(r.state, 'missing_path');
+    assert.match(r.reason ?? '', /「data」下有：layers/);
+  });
+
   it('范围提示随接口更新：旧提示不残留，截断处有空格也不影响确认', async () => {
     const label = 'Yield Summary '.repeat(20);
     const reg = registry([{ id: 'mes.planning.read_yield', label, capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);

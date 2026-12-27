@@ -1386,6 +1386,11 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   });
   // Do not recycle optional concerns as next-turn hard requirements.
   if (result && readiness.state === 'blocked') delete spec.scopeNotes;
+  // 本轮没有可用结果时保留原规格，核对时补的提示不算改动
+  if (!result) {
+    if (prevSpec.scopeNotes) spec.scopeNotes = prevSpec.scopeNotes;
+    else delete spec.scopeNotes;
+  }
   // 上一轮的选择题已处理，也算规格有变化
   const changed = pending.length > 0 || JSON.stringify({ ...spec, scopeNotes: undefined }) !== JSON.stringify({ ...prevSpec, scopeNotes: undefined }) ||
     JSON.stringify(spec.scopeNotes) !== JSON.stringify(prevSpec.scopeNotes);

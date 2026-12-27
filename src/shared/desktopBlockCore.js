@@ -66,7 +66,8 @@ export function createDesktopBlockEngine() {
    */
   function isMetadataPath(path, hit) {
     if (!METADATA.test(lastKey(path))) return false;
-    return !(lastKey(path) === 'operation' && hit.found && Array.isArray(hit.value) && String(path).split('.').length > 2);
+    // 更深处的 operation 没读到时按“没有路径”报，否则规划会以为工序不是业务数据
+    return !(lastKey(path) === 'operation' && (!hit.found || Array.isArray(hit.value)) && String(path).split('.').length > 2);
   }
 
   function fmtScalar(v) {
@@ -162,6 +163,17 @@ export function createDesktopBlockEngine() {
     return hint('可用明细', lists.map(function (k) { return path + '.' + k; }));
   }
 
+  /** 路径写错时，列出最近一层真实存在的字段名 */
+  function nearestKeys(root, path) {
+    var parts = String(path).split('.');
+    while (parts.length > 1) {
+      parts.pop();
+      var at = pick(root, parts.join('.'));
+      if (at.found && at.value && typeof at.value === 'object' && !Array.isArray(at.value)) return hint('「' + parts.join('.') + '」下有', Object.keys(at.value));
+    }
+    return '';
+  }
+
   /** 明细表：校验声明的列，并给出要展示的行。纯明细区块与「统计 + 明细」区块共用 */
   function evaluateTable(block, rows) {
     var cols = block.columns.map(function (c) { return typeof c === 'string' ? { key: c } : c; });
@@ -200,7 +212,7 @@ export function createDesktopBlockEngine() {
     var path = String(block.path);
     var hit = pick(root, path);
     if (isMetadataPath(path, hit)) return fail('metadata_only', '路径「' + path + '」是信封或分页元数据，不是业务数据');
-    if (!hit.found) return fail('missing_path', '真实回包里没有路径「' + path + '」');
+    if (!hit.found) return fail('missing_path', '真实回包里没有路径「' + path + '」' + nearestKeys(root, path));
     var v = hit.value;
     var allowEmpty = block.allowEmpty && block.allowEmpty.confirmed === true;
 

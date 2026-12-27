@@ -30,18 +30,25 @@ const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|
 /** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
 const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
 
+/** 只处理文字本身的请求 */
+const TEXT_ONLY_LEAD = /^(请|帮我)*(把.{0,40})?(翻译|润色|改写|概括)/;
+/** 银行业也说“不良率” */
+const FINANCE = /银行|贷款|信贷|资产质量|不良资产/;
+
 /** hasFiles：本轮已有上传的表格或文档，指标词多半在问附件 */
 export function asksAboutPlantEntities(text: string, hasFiles = false): boolean {
-  // “为什么上一班产量没达成”问的是具体班次，不是概念解释
-  if (PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text)) return true;
-  if (!PLANT_TERMS.test(text) && !(!hasFiles && PLANT_METRICS.test(text))) return false;
+  // “为什么上一班产量没达成”问的是具体班次，不是概念解释；翻译、润色只处理给出的文字
+  if (PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text) && !TEXT_ONLY_LEAD.test(text)) return true;
+  if (!PLANT_TERMS.test(text) && !(!hasFiles && PLANT_METRICS.test(text) && !FINANCE.test(text))) return false;
   const concrete = CONCRETE_ENTITY.test(text);
   return concrete || !EXPLAIN_LEAD.test(text);
 }
 
 /** 提问是否需要外部系统的数据：外部系统词或工厂现场词，任一命中即算。工具暴露、预算与“该查没查”识别共用 */
 export function asksAboutWorld(text: string, hasFiles = false): boolean {
-  return WORLD_PROMPT_RE.test(text) || asksAboutPlantEntities(text, hasFiles);
+  if (WORLD_PROMPT_RE.test(text)) return true;
+  // 班次、工序等也是表格里常见的列名：有附件时，还要提到具体编号、日期、数量，或“上一班”“我们工厂”
+  return asksAboutPlantEntities(text, hasFiles) && (!hasFiles || CONCRETE_ENTITY.test(text) || PLANT_SPOKEN.test(text));
 }
 
 /** 回答里出现世界工具名：模型在"讲"工具而不是"用"工具 */
