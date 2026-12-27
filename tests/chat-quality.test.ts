@@ -22,6 +22,7 @@ test('合格的成品不报问题；每篇单独数字数和章数，不看总�
   // 漏标的章节归前一篇，只报漏标；结语不算进最后一篇
   assert.deepEqual(checks(page(...good.slice(0, 3), chapter('4 · 收束', words(20, '收束'))), { pieces }), ['piece-label']);
   assert.deepEqual(checks(page(...good, chapter('5 · 结语', words(20, '回顾'))), { pieces }), []);
+  assert.deepEqual(checks(page(...good, chapter('5 · 系列的演变收尾', words(20, '回顾'))), { pieces }), []);
   // 图和结论里的字不计入正文
   assert.equal(countWords('AI 有 3 种'), 4);
 });

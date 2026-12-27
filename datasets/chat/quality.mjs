@@ -66,7 +66,7 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
     const owner = list.map((c, i) => {
       const k = Array.from({ length: pieces.count }, (_, n) => n + 1).find((n) => new RegExp(pieces.name + '\\s*(?:' + DIGITS[n - 1] + '|' + n + ')(?!\\d)').test(c.heading));
       if (k) return (current = k);
-      if (!current || (i === list.length - 1 && /结语|总结|尾声|小结/.test(c.heading))) return 0;
+      if (!current || (i === list.length - 1 && /结语|总结|尾声|小结|收尾|收束/.test(c.heading))) return 0;
       add('piece-label', '第 ' + (i + 1) + ' 章', '章名没有标明属于哪个' + pieces.name);
       return current;
     });
