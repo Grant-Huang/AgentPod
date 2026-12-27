@@ -260,10 +260,11 @@ const POINTER = /见(?:各|每|下|后|前|上|第|本)[^。！？\n]{0,8}(?:末
 /** “五篇逐一说明”“见各章末尾”这类许诺：后文删改过之后，实际讲到的可能不够数，指向的地方可能没有 */
 export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x) || POINTER.test(x)).map((x) => x.trim());
 
-/** 去掉紧挨着重复的整句，返回去掉几句；代码块、表格和小标题不动 */
+/** 去掉紧挨着重复的整句，以及同一章里隔开重复的长句，返回去掉几句；代码块、表格和小标题不动 */
 export function dropRepeats(section: Section): number {
   let last = '';
   let removed = 0;
+  const seen = new Set<string>();
   section.paragraphs = section.paragraphs.map((p) => {
     if (/^\s*(?:`{3,}|~{3,})/.test(p)) { last = ''; return p; }
     return p.split('\n').flatMap((line) => {
@@ -272,7 +273,8 @@ export function dropRepeats(section: Section): number {
       const kept = (line.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\[(?:资料|数据)\d+\])*|$)/g) ?? [line]).filter((x) => {
         const key = normalizeQuote(x);
         // 短句可能是有意的反复
-        const same = key.length >= 8 && key === last;
+        const same = (key.length >= 8 && key === last) || (key.length >= 16 && seen.has(key));
+        seen.add(key);
         last = key;
         if (same) removed++;
         return !same;

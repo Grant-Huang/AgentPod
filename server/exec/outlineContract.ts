@@ -19,6 +19,8 @@ export type ChapterContract = {
   thread?: string;
   /** 直接回答提问点名的第几件事（从 1 起） */
   answers?: number[];
+  /** 本章说有几项就要讲全的各项名称（几篇论文、几个方向） */
+  must?: string[];
   /** 规划字数，按重要性分配 */
   words?: number;
 };
@@ -45,8 +47,10 @@ const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 export function parseChapterContract(c: any): ChapterContract {
   const words = Number(c?.words);
   const answers = list(c?.answers).map(Number).filter(Number.isInteger);
+  const must = [...new Set(list(c?.must).map((x) => text(x, 40)).filter(Boolean))].slice(0, 10);
   const out: ChapterContract = {
     answers: answers.length ? answers : undefined,
+    must: must.length ? must : undefined,
     claim: text(c?.claim, 160), because: text(c?.because, 160), avoid: text(c?.avoid, 160),
     handoff: text(c?.handoff, 120), thread: text(c?.thread, 120),
     words: Number.isFinite(words) && words > 0 ? Math.round(words) : undefined,
@@ -104,7 +108,9 @@ export function fitWords<T extends Item>(items: T[], plan: Length): T[] {
     for (const chapters of groups) {
       const sum = chapters.reduce((n, i) => n + items[i].words!, 0);
       const total = Math.max(words * low * 1.1, Math.min(words * high, sum));
-      for (const i of chapters) out[i] = { ...items[i], words: Math.min(plan.chapterWords, Math.max(120, Math.round((items[i].words! * total) / sum))) };
+      // 章数不够分时放宽单章上限，否则这一篇怎么写都到不了要求的字数
+      const cap = Math.max(plan.chapterWords, Math.ceil((words * low * 1.1) / chapters.length));
+      for (const i of chapters) out[i] = { ...items[i], words: Math.min(cap, Math.max(120, Math.round((items[i].words! * total) / sum))) };
     }
     return out;
   }
@@ -113,6 +119,11 @@ export function fitWords<T extends Item>(items: T[], plan: Length): T[] {
   return items.map((c) => ({ ...c, words: Math.min(plan.chapterWords, Math.max(120, Math.round((c.words! * total) / sum))) }));
 }
 
+/** 哪几篇的章数不到要求：单章字数有上限，章数不够就写不满 */
+export function thinPieces(outline: { heading: string }[], pieces?: Pieces): string {
+  const thin = (pieceGroups(pieces, outline) ?? []).flatMap((g, i) => (g.length < pieces!.chapters ? [pieces!.name + (i + 1) + '只有 ' + g.length + ' 章'] : []));
+  return thin.length ? thin.join('、') + '，每个' + pieces!.name + '至少要 ' + pieces!.chapters + ' 章。把内容多的章拆开，章数已满时合并章数多的那几个' + pieces!.name + '里的章节' : '';
+}
 /** 不用模型就能看出的结构问题 */
 export function contractProblems(d: Outline, pieces?: Pieces): string[] {
   const at = (test: (c: Item, i: number) => boolean) => d.outline.flatMap((c, i) => (c.keep === undefined && test(c, i) ? [i + 1] : []));
@@ -128,6 +139,7 @@ export function contractProblems(d: Outline, pieces?: Pieces): string[] {
   return [
     pieces && !pieceGroups(pieces, d.outline)
       ? '全文要分成 ' + pieces.count + ' 个' + pieces.name + '，每章章名都要以“' + pieces.name + '一：”这样的前缀开头，且每个' + pieces.name + '都有章节' : '',
+    thinPieces(d.outline, pieces),
     loose.length ? '前后呼应指向了不存在的章节：' + loose.map((h) => h.text).join('、') : '',
     missingTopics(d).length ? '提问点名的这些事没有一章直接回答：' + missingTopics(d).join('、') + '。补上对应章节，并在该章的 answers 里写上编号' : '',
     noClaim.length ? '第 ' + noClaim.join('、') + ' 章缺少结论句 claim' : '',
@@ -172,7 +184,8 @@ export function assignOnce<T extends Outline>(d: T): T {
 /** 大纲要填的内容。报告与讲稿的论证方式不同，要求分开写 */
 export const contractRequest = (structure?: string) => EVIDENCE_FIRST + (structure === 'report' ? REPORT_CONTRACT : PROGRESSIVE_CONTRACT);
 const EVIDENCE_FIRST =
-  '先看资料能支撑什么，再定写什么：每章的 claim 必须能由本章 cards 列出的要点直接推出，不夸大、不预测；资料没谈到的事不要立章，哪怕读者可能关心。';
+  '先看资料能支撑什么，再定写什么：每章的 claim 必须能由本章 cards 列出的要点直接推出，不夸大、不预测；资料没谈到的事不要立章，哪怕读者可能关心。' +
+  '章名、claim 或 focus 说有几项的（几篇论文、几个方向），用 must 逐个列出这几项的名称，照资料里的叫法写；一项都不能少，没有就空。';
 const REPORT_CONTRACT =
   '这是给读者查用的报告，按“结论先行、分项展开、行动收尾”组织。每章还要写：claim（本章得出的结论，一句可以被反驳的判断）、avoid（明确不讲、留给哪一章）、words（按重要性分配的字数）。' +
   '第一章是一页结论：总判断、最重要的依据、最大的风险、需要读者决定的事，读完这一章就知道答案，篇幅短。中间各章并列，每章回答一件事，按重要性排，互不重叠，不需要承接和悬念。' +
@@ -220,6 +233,7 @@ export function chapterContractText(d: Outline, i: number) {
     d.structure === 'report' && i > 0 && i === d.outline.length - 1 && '这是最后一章：前面各章的结论不再复述；写到行动时，资料里定了的照写，没有定的只写“待定”，不自拟预算、时间表和指标',
     d.structure === 'report' && i > 0 && '第一段直接给出本章结论，再写依据；不写承上启下的话',
     c.answers?.length && d.topics?.length && '本章直接回答提问点名的：' + c.answers.flatMap((n) => d.topics![n - 1] ?? []).join('、'),
+    c.must?.length && '必须逐项讲到，每项都说清是什么、有什么作用，不能只提名字：' + c.must.join('、'),
     c.because && '开头承接：' + c.because,
     c.thread && '贯穿案例推进到：' + c.thread,
     c.avoid && '本章不讲：' + c.avoid,

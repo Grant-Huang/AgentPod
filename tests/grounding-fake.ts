@@ -4,6 +4,8 @@ export function groundingReply(text: string): string | undefined {
   if (text.includes('已经提取的要点：')) return '{"cards":[]}';
   if (text.includes('从头到尾找出下面三类事项')) return '{"settled":[]}';
   if (text.includes('还没有安排到任何一章')) return '{"place":[]}';
+  if (text.includes('交付前验收：')) return '{"counts":[],"gaps":[]}';
+  if (text.includes('核对图示与正文是否一致')) return '{"problems":[]}';
   if (text.includes('检查重拟的结论：')) return '{"ok":true,"problem":""}';
   if (text.includes('下面每句稿件里有一处与资料不符')) return '{"fixes":[]}';
   if (text.includes('核对大纲依据：'))

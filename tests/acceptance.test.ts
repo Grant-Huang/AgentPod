@@ -1,0 +1,134 @@
+/** 交付前验收：查出缺口后补写再验。模型用本地假服务代替，不验证写作质量 */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { it } from 'node:test';
+import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
+import { absentItems, applyRepair, keepKnown, linesAbout, parseFigureCheck, parseGaps, parseRepairs } from '../server/exec/acceptance.ts';
+import { writeChapters } from '../server/exec/chapterWriter.ts';
+import { chapterContractText, contractProblems, fitWords, parseChapterContract, thinPieces } from '../server/exec/outlineContract.ts';
+import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
+import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
+import { draftSentences, groundingReply } from './grounding-fake.ts';
+
+const doc = (text: string) => getDocumentContexts([createManualDocumentContext('论文讨论', text).docId])[0];
+const source = doc('甲方案先听完再回答，延迟较高。\n乙方案边听边想，把思考藏在后台进行。\n两种方案都要用独立数据来检验效果。');
+
+it('每篇章数不够由代码报出；仍不够时放宽单章上限', () => {
+  const pieces = { count: 2, name: '讲座', words: 5000, chapters: 2 };
+  const item = (heading: string, words = 3000) => ({ heading, focus: '', cards: [1], claim: 'x', because: 'x', words });
+  const outline = [item('讲座一：甲'), item('讲座一：乙'), item('讲座二：丙')];
+  assert.match(thinPieces(outline, pieces), /^讲座2只有 1 章/);
+  assert.match(contractProblems({ outline }, pieces).join(), /讲座2只有 1 章/);
+  assert.equal(thinPieces([...outline, item('讲座二：丁')], pieces), '');
+  const plan = { words: 10_000, chapterWords: 3000, wordRange: [1, 1.25] as const, pieces };
+  assert.deepEqual(fitWords(outline, plan).map((c) => c.words), [3000, 3000, 5500]);
+});
+
+it('必讲清单只留资料里有的名称，写进本章要求；没出现的由代码查出', () => {
+  assert.deepEqual(parseChapterContract({ must: ['甲方案', '甲方案', ' 乙方案 ', 3] }).must, ['甲方案', '乙方案']);
+  assert.deepEqual(keepKnown(['甲方案', '丙方案'], [source]), ['甲方案']);
+  const outline = [{ heading: '两种方案', focus: '', cards: [], must: ['甲方案', '乙方案'] }];
+  assert.match(chapterContractText({ outline }, 0), /必须逐项讲到.*甲方案、乙方案/);
+  const gaps = absentItems(outline, [{ paragraphs: ['甲方案先听完再回答。'], takeaway: '' }]);
+  assert.deepEqual(gaps.map((g) => [g.chapter, g.names]), [[0, ['乙方案']]]);
+});
+
+it('验收意见先核实：原句对不上的病句、说不出名称的缺项不采用', () => {
+  const sections = [{ paragraphs: ['共有两种方案，先看甲方案。'], takeaway: '' }, { paragraphs: ['前面讲过的乙方案更快。'], takeaway: '' }];
+  const gap = (x: object) => parseGaps({ gaps: [{ chapter: 1, kind: 'missing', text: '共有两种方案', need: '缺乙方案', names: ['乙方案'], ...x }] }, sections).length;
+  assert.equal(gap({}), 1);
+  assert.equal(gap({ names: [] }), 0);
+  assert.equal(gap({ chapter: 9 }), 0);
+  assert.equal(gap({ kind: 'broken', text: '稿件里没有这句话' }), 0);
+  assert.equal(gap({ kind: 'undefined', text: '前面讲过的乙方案更快' }), 1, '原句可以在别章');
+  assert.throws(() => parseGaps({}, sections));
+  assert.deepEqual(linesAbout([source], ['乙方案', '没有的']), [{ doc: 1, line: 2 }]);
+  assert.equal(parseFigureCheck({ problems: [] }), '');
+  assert.throws(() => parseFigureCheck({}));
+});
+
+it('补写插在指定的句子后面；已有的内容不重复插入', () => {
+  const s = { paragraphs: ['先看甲方案的做法。', '再说检验办法。'], takeaway: '' };
+  const [add] = parseRepairs({ adds: [{ n: 1, after: '先看甲方案的做法', text: '乙方案边听边想。' }, { n: 7, after: '', text: '越界' }] }, 1);
+  assert.ok(applyRepair(s, add, ['乙方案边听边想。']));
+  assert.deepEqual(s.paragraphs, ['先看甲方案的做法。', '乙方案边听边想。', '再说检验办法。']);
+  assert.equal(applyRepair(s, add, ['乙方案边听边想。']), false);
+});
+
+/** 跑一遍完整流程；fill 为补写的正文，supported 为补写内容是否有依据 */
+async function run(t: { after: (fn: () => void) => void }, fill: string, supported: boolean, prompt = '根据附件整理一篇团队分享讲稿，html格式，约2000字', own: (text: string) => string | undefined = () => undefined) {
+  const calls: string[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const text = JSON.parse(raw).messages.at(-1).content as string;
+    calls.push(text);
+    const reply = own(text) ?? (text.includes('交付前验收：') ? (/边听边想/.test(text) ? '{"gaps":[]}'
+        : '{"gaps":[{"chapter":1,"kind":"missing","text":"一共有两种方案。","need":"缺乙方案","names":["乙方案"]}]}')
+      : text.includes('没讲全的地方。返回') ? JSON.stringify({ adds: [{ n: 1, after: '一共有两种方案。', text: fill }], replaces: [] })
+      : text.includes('逐句核对下面稿件') ? JSON.stringify({ sentences: draftSentences(text).map((x) => ({ n: x.n, kind: supported || !fill.startsWith(x.text) ? 'fact' : 'none', quote: '乙方案边听边想，把思考藏在后台进行' })) })
+      : groundingReply(text) ?? (text.includes('"alternatives"') ? '{"audience":"团队","purpose":"","thesis":"要检验","thread":"","alternatives":[]}'
+      : text.includes('检查资料本身') ? '{"doubts":[]}'
+      : text.includes('通读下面这一段原文') ? JSON.stringify({ cards: [{ claim: '甲方案延迟高', quote: '甲方案先听完再回答', caveat: '' }, { claim: '要用独立数据检验', quote: '两种方案都要用独立数据来检验效果', caveat: '' }] })
+      : text.includes('找出要点之间的关系') ? '{"relations":[]}'
+      : text.includes('对照原文检查大纲') ? '{"problems":[]}'
+      : text.includes('定稿核对') ? '{"issues":[],"cleared":[]}'
+      : text.includes('{"seams"') ? '{"seams":[]}' : text.includes('{"edits"') ? '{"edits":[]}' : text.includes('{"cuts"') ? '{"cuts":[]}'
+      : text.includes('只列大纲') ? '{"title":"两种方案","outline":[{"heading":"方案","focus":"有哪些","claim":"有两种方案","must":["乙方案"],"doc":1,"line":1,"cards":[1]},{"heading":"检验","focus":"怎么检验","claim":"要用独立数据","because":"有两种方案","doc":1,"line":3,"cards":[2]}]}'
+      : text.includes('只写第 1 章') ? '一共有两种方案。甲方案先听完再回答。\n\n> 结论：方案有两种。'
+      : '两种方案都要用独立数据检验。\n\n> 结论：要用独立数据。'));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const endpoint = (modelId: string): ModelEndpointConfig => ({ provider: 'local', modelId, baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' });
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong') };
+  const match = matchSourceWriting({ prompt, docs: [source], tables: 0 })!;
+  const events: StreamEvent[] = [];
+  let checkpoint = '';
+  await writeChapters({
+    plan: match.plan, prompt, docs: [source], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')),
+    context: '', emit: (e) => events.push(e), save: (s) => (checkpoint = s), record: () => {}, remaining: () => 1_000_000,
+  });
+  return { calls, text: events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), saved: JSON.parse(checkpoint.slice('chapters-v1\n'.length)) };
+}
+const accepts = (calls: string[]) => calls.filter((c) => c.includes('交付前验收：')).length;
+
+it('缺项补写并核对后放进正文，复验合格才算通过', async (t) => {
+  const { calls, text, saved } = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true);
+  assert.deepEqual(saved.sections[0].paragraphs.slice(0, 2), ['一共有两种方案。甲方案先听完再回答。', '乙方案边听边想，把思考藏在后台进行。']);
+  assert.equal(accepts(calls), 2, '补完再验一次');
+  assert.match(calls.find((c) => c.includes('没讲全的地方。返回'))!, /L2 乙方案边听边想/);
+  assert.doesNotMatch(text, /未达标/);
+  assert.equal(saved.accepted, true);
+});
+
+it('补写没有依据的不放进正文，交付说明最前面标明未达标', async (t) => {
+  const { text, saved } = await run(t, '乙方案市场反响热烈。', false);
+  assert.ok(!JSON.stringify(saved.sections).includes('反响热烈'));
+  assert.match(text, /^\*\*未达标\*\*：补写后仍有 1 处不合格[^]*第 1 章「一共有两种方案。」缺乙方案/);
+});
+
+it('图示与正文不一致时带着原因重画，画对了才用', async (t) => {
+  const figure = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, subtitle: '', columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听完', '边听边想'] }, { title: '延迟', cells: ['较高', '较低'] }], highlight: '' } }] });
+  const { calls, saved } = await run(t, '乙方案边听边想，把思考藏在后台进行。', true, '根据附件整理一篇团队分享讲稿，html格式，约2000字，要有svg配图', (text) =>
+    text.includes('配图，只返回') ? figure(text.includes('图与正文不一致：') ? '改对的图' : '标混的图')
+    : text.includes('核对图示与正文是否一致') ? JSON.stringify({ problems: text.includes('标混的图') ? ['图里把乙方案的做法写在甲方案下'] : [] }) : undefined);
+  assert.equal(saved.sections[0].figures[0].spec.title, '改对的图');
+  assert.ok(calls.some((c) => c.includes('配图，只返回') && c.includes('图与正文不一致：图里把乙方案的做法写在甲方案下')));
+});
+
+it('某一篇字数不够时补写到达标，仍不够标为未达标', async (t) => {
+  const plan = JSON.stringify({ title: '两讲', outline: ['讲座一：方案', '讲座一：延迟', '讲座二：检验', '讲座二：数据'].map((heading, i) => ({ heading, focus: heading + '怎么看', claim: heading + '的结论', because: '承接上一章', doc: 1, line: i < 2 ? 1 : 3, cards: [i < 2 ? 1 : 2] })) });
+  const lecture = (enough: boolean) => run(t, '', true, '根据附件整理2个讲座，每个讲座不少于2000字，html格式', (text) =>
+    text.includes('只列大纲') ? plan
+    : text.includes('交付前验收：') ? '{"gaps":[]}'
+    : text.includes('没讲全的地方。返回') ? JSON.stringify({ adds: enough ? [{ n: 1, after: '', text: '两种方案都要检验效果，' .repeat(190) + '用独立数据。' }] : [] })
+    : text.includes('只写第') ? '两种方案都要用独立数据来检验，这是第' + /只写第 (\d)/.exec(text)![1] + '章。\n\n> 结论：要检验。' : undefined);
+  const good = await lecture(true);
+  assert.ok(good.calls.some((c) => /讲座1正文还差约 \d+ 字/.test(c)));
+  assert.doesNotMatch(good.text, /未达标/);
+  assert.match((await lecture(false)).text, /^\*\*未达标\*\*[^]*讲座1约 \d+ 字，要求不少于 2000 字/);
+});

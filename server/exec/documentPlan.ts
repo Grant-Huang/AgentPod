@@ -352,7 +352,8 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
   // audit 为附件字符数：原文写作 DAG 另有全文通读、原文存疑检查、全文核对（各带一遍全文，核对可能重试一次）、关系、大纲审核与依据核对；每章逐句核对至多两次
   // 长资料另带两遍全文补提要点、查找最终说法，再安排一次没用到的要点
   const rescan = (plan.audit ?? 0) > SHORT_SOURCE_CHARS;
-  const audit = plan.audit ? { tokens: Math.round(plan.audit * (rescan ? 4.3 : 2.8)) + (rescan ? 245_000 : 185_000) + plan.maxChapters * 45_000, ms: (rescan ? 1_500_000 : 1_200_000) + plan.maxChapters * 180_000 } : { tokens: 0, ms: 0 };
+  const audit = plan.audit ? { tokens: Math.round(plan.audit * (rescan ? 4.3 : 2.8)) + (rescan ? 245_000 : 185_000) + 90_000 + plan.maxChapters * 65_000, ms: (rescan ? 1_800_000 : 1_500_000) + plan.maxChapters * 210_000 } : { tokens: 0, ms: 0 };
+  // 交付前验收：通读成稿至多三次，补写并核对的章节算进每章的份额
   // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
