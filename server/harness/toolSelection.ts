@@ -4,7 +4,7 @@ import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from '../cognitionIntent.ts';
 import { wantsWebSources } from '../exec/documentPlan.ts';
 import { getEnabledToolIds } from '../skills.ts';
 import { WORLD_TOOL_NAMES, hasConfiguredWorlds } from '../world/index.ts';
-import { WORLD_PROMPT_RE } from '../world/planAnswer.ts';
+import { asksAboutWorld, WORLD_PROMPT_RE } from '../world/planAnswer.ts';
 
 export function selectToolsForWorkflow(
   workflow: IntentKind,
@@ -12,6 +12,7 @@ export function selectToolsForWorkflow(
   hasWorkbook: boolean,
   prompt: string,
   enterpriseAssets: 'auto' | 'none' = 'auto',
+  hasFiles = hasWorkbook,
 ): SkillToolId[] {
   const toolSet = new Set<SkillToolId>();
 
@@ -49,11 +50,21 @@ export function selectToolsForWorkflow(
 
   // 外部系统（世界）：只有配置了世界清单才暴露；通用问答与自定义技能工作流默认带上，其余工作流按关键词触发
   if (enterpriseAssets !== 'none' && hasConfiguredWorlds()) {
-    const mentionsWorld = WORLD_PROMPT_RE.test(prompt);
+    // 与路由同一条现场词规则：一句话里既问新闻又问工厂时，联网与世界工具都要给，否则工厂那半句会被答成“没有接入”
+    const mentionsWorld = asksAboutWorld(prompt, hasFiles);
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');
-      toolSet.add('emit_report_ui');
+      // 看板成功后主循环立即结束，提问里的另一半就没有结果，所以两种情况不给看板：
+      // 提问里真有新闻、联网或行业动态的部分（news_search 的分类词很宽，只问工厂也可能归进来，照常给看板）；
+      // 要的是文件，且没有直接点名外部系统（只提到工序、班次等现场词）
+      const asksNews = /(新闻|资讯|头条|热点|热搜|时事|news)/i.test(prompt);
+      // “联网”“动态”等词较弱：点名要看板或图时仍以看板为准
+      const asksOutside = /(联网|网上|行业|动态|消息|发布)/.test(prompt) &&
+        !/(看板|图表|可视化|仪表盘|大屏|dashboard|[柱条折饼线势点托特]\S{0,2}图|画.{0,6}图|帕累托|甘特)/i.test(prompt);
+      const asksWeb = workflow === 'news_search' && (asksNews || asksOutside);
+      const asksFile = (workflow === 'artifact_creation' || workflow === 'session_summary') && !WORLD_PROMPT_RE.test(prompt);
+      if (!asksWeb && !asksFile) toolSet.add('emit_report_ui');
     }
   }
 

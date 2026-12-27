@@ -7,7 +7,7 @@ import { hasConfiguredWorlds } from '../world/index.ts';
 import { CITATION_RULES, citationIndex, DATA_RULES, docLabel, normalizeCitations, referencesMarkdown, stripCitations } from './citations.ts';
 import { wantedSources, type MaterialKind } from './documentPlan.ts';
 import { recheckEvidence } from './evidencePack.ts';
-import { asksAboutPlantEntities } from './router.ts';
+import { asksAboutPlantEntities } from '../world/planAnswer.ts';
 
 /** 由取数代码处理、不交给研究员循环调用的工具 */
 export const DATA_TOOLS: readonly SkillToolId[] = ['run_sql', 'world_query'];
@@ -16,7 +16,7 @@ export const DATA_TOOLS: readonly SkillToolId[] = ['run_sql', 'world_query'];
 export function nodeSources(p: { tools: readonly SkillToolId[]; prompt: string; tables: number; desktop: boolean }): MaterialKind[] {
   const sql = p.tools.includes('run_sql') && p.tables > 0;
   const world = p.tools.includes('world_query') && hasConfiguredWorlds() &&
-    (!sql || p.desktop || wantedSources(p.prompt).includes('world') || asksAboutPlantEntities(p.prompt));
+    (!sql || p.desktop || wantedSources(p.prompt).includes('world') || asksAboutPlantEntities(p.prompt, true));
   return [...(sql ? ['sql' as const] : []), ...(world ? ['world' as const] : [])];
 }
 

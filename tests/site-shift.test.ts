@@ -49,6 +49,9 @@ describe('站点班次', () => {
     assert.equal(shift.endLocal, '2026-01-16T06:00:00-08:00');
     const previous = previousShiftWindow(shift, plantA);
     assert.equal(previous.kind === 'resolved' ? previous.label : '', '中班');
+    // 03:00 同样归前一日夜班（#271 第 4 项的验收样本）
+    const three = resolveShiftWindow('2026-01-16T03:00:00-08:00', plantA, 'configured_offset');
+    assert.deepEqual(three.kind === 'resolved' ? [three.label, three.shiftDate, three.productionDate] : three.kind, ['夜班', '2026-01-15', '2026-01-15']);
   });
 
   it('05:59 仍是夜班，06:01 切到白班；已保存的报告窗口保持原样', () => {

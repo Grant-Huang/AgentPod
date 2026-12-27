@@ -128,6 +128,17 @@ describe('record_gap 在主循环里的接线', () => {
     assert.ok(events.some((e) => e.type === 'tool_call' && e.tool === 'record_gap'));
   });
 
+  it('world_id 带首尾空格：读取成功后按去空格的编号登记，能照常记缺口', async () => {
+    const ep = await scriptedModel([{ name: 'world_describe', args: { world_id: ' mes ' } }, { name: 'record_gap', args: GAP }]);
+    const events: StreamEvent[] = [];
+    try {
+      await run(ep.url, events);
+    } finally {
+      ep.close();
+    }
+    assert.equal(gapResults(events)[0]?.ok, true, String(gapResults(events)[0]?.error));
+  });
+
   it('没查过就记：被拒绝，事件里没有 gap，账本为空；模型收到原因', async () => {
     const ep = await scriptedModel([{ name: 'record_gap', args: GAP }]);
     const events: StreamEvent[] = [];

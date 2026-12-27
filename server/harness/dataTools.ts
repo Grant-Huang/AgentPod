@@ -89,6 +89,8 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
     return;
   }
   const toolName = call.name as WorldToolName;
+  // 先去掉首尾空格再执行和登记，否则取证记录、续问复用按另一个编号存，后面对不上
+  if (typeof call.args.world_id === 'string') call.args = { ...call.args, world_id: call.args.world_id.trim() };
   const t0 = Date.now();
   const toolTraceId = `trace_world_${run.stepCount}_${Date.now()}_${Math.random()}`;
   const worldId = String(call.args.world_id || '');
