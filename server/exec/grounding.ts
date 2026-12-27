@@ -254,15 +254,20 @@ export const settleCorrections = (verdicts: Verdict[], checked: Verdict[], whole
   });
 
 export type Edited = { removed: string[]; /** 每个被删句的前一句，修补断点时用来定位 */ after: string[]; replaced: number; labelled: number; doubts: string[]; section: Section };
+const NO_CLAIM = /[？?][”’」』）)]*$|^(?:下面|接下来|接着|首先|先|最后|这一(?:章|讲|节)|本(?:章|讲|节))[^，。]{0,24}(?:看|说|讲|谈|讨论|介绍|展开|回答)[^，。]{0,16}[。：:]?$/;
 /** 只剩“结论：”这类字样或标点时算空 */
 const solidText = (s: string) => (/[\p{L}\p{N}]/u.test(s.replace(/结论/g, '')) ? s : '');
 
 /** 章末结论被删空后，从留下的、已核对过的句子里重拟；章名若还写着被删的论断也一并改 */
-export function concludeRequest(heading: string, focus: string, units: Unit[], removed: string[]) {
-  return '返回单个 JSON 对象 {"from":[句子编号],"takeaway":"","heading":""}。重拟本章结论：原来的结论' + (removed.length ? '没有依据，已删掉' : '缺失') + '。只根据下面留下的句子写一句具体的结论，不超过 120 字，from 写它出自哪几句；不添加句子里没有的内容，留下的句子回答不了本章的问题就如实说到哪一步，得不出结论时 takeaway 留空。' +
+export function concludeRequest(heading: string, focus: string, units: Unit[], removed: string[], problem = '') {
+  return '返回单个 JSON 对象 {"from":[句子编号],"takeaway":"","heading":""}。重拟本章结论：原来的结论' + (removed.length ? '没有依据，已删掉' : '缺失') + '。只根据下面留下的句子写一句具体的结论，不超过 120 字，from 写它出自哪几句；不添加句子里没有的内容，留下的句子回答不了本章的问题就如实说到哪一步，得不出结论时 takeaway 留空。写完通读一遍：主谓完整、读得通，与留下的每一句都不矛盾，原句有“可能、未必”等限定的照样保留。' +
     '章名里还写着已删掉的说法、留下的句子撑不住的，在 heading 里写改后的章名，不带序号；没有问题就留空。引用文字用「」，不要用英文双引号。\n章名：' + heading + '\n本章要回答：' + focus +
-    '\n已删掉的说法：' + (removed.map((x) => '「' + x + '」').join('') || '无') + '\n留下的句子\n' + units.map((u) => '[' + u.n + '] ' + u.text).join('\n');
+    '\n已删掉的说法：' + (removed.map((x) => '「' + x + '」').join('') || '无') + '\n留下的句子\n' + units.map((u) => '[' + u.n + '] ' + u.text).join('\n') + (problem ? '\n上次写的结论有问题，请重写：' + problem : '');
 }
+/** 重拟的结论没有经过逐句核对，单独看一遍通不通、和正文矛不矛盾 */
+export const conclusionCheck = (takeaway: string, units: Unit[]) =>
+  '返回单个 JSON 对象 {"ok":true,"problem":""}。检查重拟的结论：读不通、前后分句说不圆，或与正文任何一句矛盾、说得比正文更满的，ok 填 false，problem 用一句话说明。引用文字用「」，不要用英文双引号。\n结论：' + takeaway +
+  '\n正文\n' + units.map((u) => u.text).join('\n');
 export function parseConclusion(data: any, units: Unit[], unsourced: (s: string) => boolean): { takeaway: string; heading: string } {
   const from = (Array.isArray(data?.from) ? data.from : []).map(Number).filter((n: number) => units.some((u) => u.n === n));
   const takeaway = solidText(str(data?.takeaway, 200));
@@ -294,7 +299,8 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
     if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
     else if (v.kind === 'none') {
       if (whole) drop();
-      else result.doubts.push('没有找到依据：「' + u.text + '」');
+      // 提问和过渡句没有事实可核对，列出来只会淹没真正的疑点
+      else if (!NO_CLAIM.test(u.text)) result.doubts.push('没有找到依据：「' + u.text + '」');
     } else if (v.kind === 'wrong') {
       // 改写只许收窄：明显变长多半是又添了新内容；原句整句还在、只在后面补话的，问题并没有改掉
       const next = keepCitations(u.text, v.next);
@@ -405,6 +411,18 @@ export function replaceSentence(section: Section, old: string, given: string): b
     // 模型抄来的可能少几个字；只抄了半句的不能拿整句去换
     return own && key && (key.includes(own) || own.includes(key)) && Math.min(own.length, key.length) >= Math.max(own.length, key.length) * 0.8;
   });
+  if (!hits.length) {
+    // 只抄了半句的：只换那半句，同句里其余内容照旧
+    const part = old.trim().replace(/[。；;，,]$/, '');
+    const next = given.trim().replace(/[。；;，,]$/, '');
+    const inside = sentenceUnits(section).filter((u) => !u.row && u.text.split(part).length === 2);
+    if (part.length < 6 || next.length > part.length * 1.5 + 10 || inside.length !== 1) return false;
+    const [u] = inside;
+    const swap = (s: string) => s.split('\n').map((l, k) => (k === u.line ? l.slice(0, u.start) + u.text.split(part).join(next) + l.slice(u.end) : l)).join('\n');
+    if (u.p < 0) section.takeaway = swap(section.takeaway);
+    else section.paragraphs[u.p] = swap(section.paragraphs[u.p]);
+    return true;
+  }
   if (hits.length !== 1) return false;
   const [u] = hits;
   const next = keepCitations(u.text, given);

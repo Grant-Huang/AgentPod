@@ -12,11 +12,11 @@ import {
   assignOnce, chainText, chapterContractText, contractRequest, contractProblems, fitWords, lengthNote, missingTopics, pieceCounts, pieceFloor, pieceGroups, lengthRequest,
   parseChapterContract, parseContract, structureRules, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
-import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, processTalk, promises } from './polish.ts';
+import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises } from './polish.ts';
 import {
-  applySentences, applySupport, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
+  applySentences, applySupport, conclusionCheck, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
 } from './grounding.ts';
-import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
+import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, type SourceDoubt } from './sourceDoubts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
@@ -68,6 +68,8 @@ export type Stage = {
 export type Stages = { gist?: Stage; cards: Stage; relations?: Stage; storyline?: Stage; outline: Stage; sections: Stage };
 /** 整体通读一次能放下的最大字符数；超出或调用失败时改用要点清单归纳主线 */
 const GIST_CHARS = 100_000;
+/** 按篇要求字数时最多扩写几轮 */
+const MAX_TOP_UPS = 3;
 /** 审核连续失败这么多次，就认为不是偶然，停掉后面的同类步骤 */
 const MAX_AUDIT_FAILURES = 2;
 /** 分章写作在后台连续调用几十次，遇到限流多等一会儿，比丢掉后面的审核划算。没写等待时间时依次等 2、4、8、16 秒 */
@@ -115,8 +117,8 @@ export function dropDrawings(text: string, fenced = false) {
   }
   return rest.length === lines.length ? text : rest.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
-/** 写作时每句事实都标出依据所在行（{L5}、{资料2 L5-7}）：逼着模型只转述资料。读者不需要，解析时去掉 */
-const TRACE = /[ \t]*[{｛]\s*(?:资料\s*\d+\s*)?L\d+(?:[\s,，、;；~～\-–L\d]|资料)*[}｝]/g;
+/** 写作时每句事实都标出依据所在行（{L5}、{资料2 L5-7}）：逼着模型只转述资料。读者不需要，解析时去掉，连着写的（{L12}-{L15}）连同中间的短横一起去掉 */
+const TRACE = /[ \t]*[{｛]\s*(?:资料\s*\d+\s*)?L\d+(?:[\s,，、;；~～\-–L\d]|资料)*[}｝](?:\s*[-–~～、，,]\s*(?=[{｛]\s*(?:资料\s*\d+\s*)?L\d))?/g;
 export function markdownChapter(given: string, noDrawings = false) {
   // 标记写在句末时，模型有时顺手漏了句号，两句会连在一起
   const raw = given.replace(TRACE, (mark, at: number) =>
@@ -131,7 +133,8 @@ export function markdownChapter(given: string, noDrawings = false) {
   const paragraphs: string[] = [];
   let takeaway = '';
   for (const part of splitParts(rest)) {
-    const line = part.trim();
+    // “##小标题”漏了空格不会显示成标题；章内小标题用三级
+    const line = part.trim().replace(/^#{2,3}(?=[^#\s])/, '### ');
     // 模型常在正文开头把章名再写一遍，成稿已有标题
     if (!paragraphs.length && /^(?:#{1,6}\s*|\*\*)第\s*[\d一二三四五六七八九十]+\s*章[^\n]*$/.test(line)) continue;
     if (/^>\s*(?:关键)?结论[：:]/.test(line))
@@ -1031,7 +1034,7 @@ export async function writeChapters(p: {
     const before = d.outline.map((c) => c.words ?? Math.min(plan.chapterWords, Math.ceil(plan.words / d.outline.length)));
     const outline = d.outline.map((c, i) => (c.keep !== undefined ? c : { ...c, words: Math.min(before[i], Math.max(1, c.cards.length) * each) }));
     const cut = outline.reduce((n, c, i) => n + before[i] - (c.words ?? before[i]), 0);
-    return { ...d, outline, ...(cut > plan.words * 0.05 || state.gaps.length ? { lengthReason: '资料里的依据只够写这么多，没有为凑字数而展开' } : {}) };
+    return { ...d, outline, ...((cut > plan.words * 0.05 || state.gaps.length) && outline.reduce((sum, c) => sum + (c.words ?? 0), 0) < plan.words * 0.95 ? { lengthReason: '资料里的依据只够写这么多，没有为凑字数而展开' } : {}) };
   };
   /** 前段：通读、要点、关系、主线、大纲、大纲审核与依据核对 */
   const prepare = async (): Promise<Draft> => {
@@ -1472,21 +1475,25 @@ export async function writeChapters(p: {
   const wordsOf = (i: number) => countEffectiveWords(stripCitations(current.sections[i].paragraphs.join('\n\n')));
   /**
    * 按篇要求字数时逐篇核对，不足的扩写其中最短的章节；沿用的旧章不动。
-   * 每篇的每章最多扩写一次，仍不够就在交付说明里写明
+   * 模型一次往往写不到要求的字数，最多扩写三轮；一轮下来没变长就停，仍不够在交付说明里写明
    */
   const topUp = async (expand: (i: number, reason: string, to: number) => Promise<void>) => {
     const floor = pieceFloor(plan);
-    for (const { label, chapters } of pieceCounts(plan, current.outline, current.sections)) {
-      const open = chapters.filter((i) => current.outline[i].keep === undefined).sort((a, b) => wordsOf(a) - wordsOf(b));
-      for (const i of open) {
-        const have = chapters.reduce((sum, c) => sum + wordsOf(c), 0);
-        if (have >= floor) break;
-        // 多写 5%，抵消模型常见的少写；单章一次最多扩到两倍，避免注水
-        const to = Math.min(wordsOf(i) * 2, wordsOf(i) + Math.ceil(floor * 1.05 - have), docs.length && state.cards.length ? Math.max(1, current.outline[i].cards.length) * perCard(current.outline) : Infinity);
-        // 依据已经写完，再扩只能靠编
-        if (to < wordsOf(i) * 1.1) continue;
-        await expand(i, label + '正文目前约 ' + have + ' 字，要求不少于 ' + floor + ' 字；本章现有约 ' + wordsOf(i) + ' 字，需要扩写', to);
-        save();
+    const total = () => current.sections.reduce((sum, _, i) => sum + wordsOf(i), 0);
+    for (let round = 0, before = -1; round < MAX_TOP_UPS && total() > before; round++) {
+      before = total();
+      for (const { label, chapters } of pieceCounts(plan, current.outline, current.sections)) {
+        const open = chapters.filter((i) => current.outline[i].keep === undefined).sort((a, b) => wordsOf(a) - wordsOf(b));
+        for (const i of open) {
+          const have = chapters.reduce((sum, c) => sum + wordsOf(c), 0);
+          if (have >= floor) break;
+          // 多写 10%，抵消模型常见的少写和核对时的删句；单章一次最多扩到两倍，避免注水
+          const to = Math.min(wordsOf(i) * 2, wordsOf(i) + Math.ceil(floor * 1.1 - have), docs.length && state.cards.length ? Math.max(1, current.outline[i].cards.length) * perCard(current.outline) : Infinity);
+          // 依据已经写完，再扩只能靠编
+          if (to < wordsOf(i) * 1.1) continue;
+          await expand(i, label + '正文目前约 ' + have + ' 字，要求不少于 ' + floor + ' 字；本章现有约 ' + wordsOf(i) + ' 字，需要扩写', to);
+          save();
+        }
       }
     }
   };
@@ -1505,11 +1512,23 @@ export async function writeChapters(p: {
   const reconclude = async (i: number, section: Body, removed: string[], reviewer: NonNullable<Stage['review']>, had = true) => {
     const own = current.outline[i];
     const left = sentenceUnits(section);
-    const made = auditStopped || !left.length ? null : await optional(ask(
-      reviewer, '重拟第 ' + (i + 1) + ' 章结论', concludeRequest(own.heading, own.focus, left, removed), 800,
-      (o) => parseConclusion(o, left, (x) => unsourcedNumbers(x, docs, prompt).length > 0), () => null as { takeaway: string; heading: string } | null,
-    ), null);
-    section.takeaway = made?.takeaway ?? '';
+    let made: ReturnType<typeof parseConclusion> | null = null;
+    let problem = '';
+    for (let attempt = 0; attempt < 2 && !auditStopped && left.length && (attempt === 0 || problem); attempt++) {
+      made = await optional(ask(
+        reviewer, '重拟第 ' + (i + 1) + ' 章结论' + (attempt ? '（重写）' : ''), concludeRequest(own.heading, own.focus, left, removed, problem), 800,
+        (o) => parseConclusion(o, left, (x) => unsourcedNumbers(x, docs, prompt).length > 0), () => null as ReturnType<typeof parseConclusion> | null,
+      ), null);
+      problem = '';
+      if (!made?.takeaway) break;
+      // 没查成时照用：结论只由核对过的句子拟出
+      problem = await optional(ask(
+        reviewer, '检查第 ' + (i + 1) + ' 章结论', conclusionCheck(made.takeaway, left), 400,
+        (o) => (o.ok === false ? '「' + made!.takeaway + '」' + (text(o.problem, 200) || '读不通或与正文矛盾') : ''), () => '',
+      ), '');
+    }
+    // 重写后仍有问题，宁可不写结论
+    section.takeaway = problem ? '' : made?.takeaway ?? '';
     // 分篇交付的章名带着篇名前缀，不能改
     if (made?.heading && !plan.pieces) own.heading = plainHeading(made.heading);
     own.claim = section.takeaway || undefined;
@@ -1600,7 +1619,7 @@ export async function writeChapters(p: {
         const hints = [...termHints(draft.terms, plain), ...numberHints(plain),
           ...(state.settled ?? []).map((x) => settledBrief([x]).split('\n')[1].replace(/^- /, '最终说法 ')),
           // 逐句删改后，“五篇逐一说明”后面可能只剩两篇
-          ...plain.flatMap((s, i) => s.paragraphs.flatMap(promises).map((x) => '第 ' + (i + 1) + ' 章「' + x + '」：说了几项的，数一数正文实际讲到几项；说见别处的，看那里有没有写。对不上的按实际情况改写这一句，evidence 抄正文里相关的一句')),
+          ...plain.flatMap((s, i) => s.paragraphs.flatMap(promises).slice(0, 3).map((x) => '第 ' + (i + 1) + ' 章「' + x + '」：说了几项的，数一数正文实际讲到几项；说见别处的，看那里有没有写。对不上的按实际情况改写这一句，evidence 抄正文里相关的一句')),
           ...plain.flatMap((s, i) => headingCountProblems(current.outline[i].heading, bodyText(s)).map((x) => '第 ' + (i + 1) + ' 章' + x + '（以资料为准；text 抄正文里数量不对的那一句）'))];
         const attempt = (name: string) => optional(ask(
           sectionReviewer, name, factRequest(source + '\n' + doubtCautions(state.sourceDoubts ?? []), current, current.sections, draft!.outline.map((_, i) => i), doubts, hints), 6000,
@@ -1618,14 +1637,27 @@ export async function writeChapters(p: {
           const done: Record<'fixed' | 'removed' | 'marked' | 'stuck', FactResult['issues']> = { fixed: [], removed: [], marked: [], stuck: [] };
           // 标明的个人看法本来就不出自资料
           found.issues = found.issues.filter((x) => x.type !== 'unsupported' || !isOwnView(current.sections[x.chapter], x.text));
+          const usableFix = (x: FactResult['issues'][number]) => Boolean(x.next) && x.next.length <= x.text.length * 1.5 + 40 && !(strict && unsourcedNumbers(x.next, docs, prompt).length);
+          // 与原文冲突、却没给出可用改法的，删句前再要一次改法
+          const unfixed = found.issues.filter((x) => x.type === 'conflict' && !x.coined && !x.listed && !locked(x.chapter) && !usableFix(x));
+          if (unfixed.length) {
+            const fixes = await optional(ask(sectionReviewer, '改正与原文不符的句子', rewriteRequest(unfixed), 600 + unfixed.length * 200,
+              (o) => parseRewrites(o, unfixed.length), () => new Map<number, string>()), new Map<number, string>());
+            unfixed.forEach((x, k) => { x.next = fixes.get(k) ?? x.next; });
+          }
           for (const x of found.issues) {
             const section = current.sections[x.chapter];
-            const usable = x.next && x.next.length <= x.text.length * 1.5 + 40 && !(strict && unsourcedNumbers(x.next, docs, prompt).length);
+            const usable = usableFix(x);
             if (locked(x.chapter)) done.stuck.push(x);
             // 原文没有的名单由代码注明是本文归纳，不删整句
             else if (x.coined) done[markCoined(section, x.coined) ? 'marked' : 'stuck'].push(x);
             else if (usable && replaceSentence(section, x.text, x.next)) done.fixed.push(x);
-            else if (mustRemove(x) && dropClaims(section, [x.text]) > 0) done.removed.push(x);
+            else if (mustRemove(x) && dropClaims(section, [x.text]) > 0) {
+              done.removed.push(x);
+              // 记下为什么没能改正，便于排查误删
+              if (x.type === 'conflict') state.reviewed.push('第 ' + (x.chapter + 1) + ' 章删掉「' + x.text.slice(0, 60) + '」，没有改正的原因：' +
+                (!x.next ? '审核没有给出改法' : usable ? '在正文里对不上要换的那一句' : '改法过长或带有资料里没有的数字'));
+            }
             else done.stuck.push(x);
           }
           // 同一个错误数量别处也可能写着，只改被点名的那句会自相矛盾
@@ -1779,6 +1811,8 @@ export async function writeChapters(p: {
   if (!p.exportOnly && docs.length) draft.sections.forEach((s, i) => {
     if (current.outline[i].keep !== undefined) return;
     const talk = dropProcessTalk(s, docs.map((d) => d.fullText));
+    const again = dropRepeats(s);
+    if (again) state.reviewed.push('第 ' + (i + 1) + ' 章去掉 ' + again + ' 句紧挨着的重复');
     if (talk.length) state.reviewed.push('第 ' + (i + 1) + ' 章去掉交代写作过程的话：' + talk.map((x) => '「' + x.slice(0, 80) + '」').join('、'));
   });
   if (notes.length) {

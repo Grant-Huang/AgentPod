@@ -47,7 +47,7 @@ export function factRequest(source: string, d: Parameters<typeof chainText>[0], 
     (doubts.length ? '另外逐条裁定下面的疑点：全文里有依据，或稿件里已经没有这个问题的，把编号写进 cleared；确有问题的写进 issues。\n' +
       doubts.map((x, k) => '[' + (k + 1) + '] 第' + (x.chapter + 1) + '章：' + x.text).join('\n') + '\n' : '') +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
-    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"一句话说明错在哪","new":"改正后的整句，直接替换原句，只用资料里的内容；该删掉的留空"}],"cleared":[1]}，' +
+    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"一句话说明错在哪","new":"改正后的整句，直接替换原句，只用资料里的内容；只错几个字或一处说法的，只改错的地方，其余照抄；整句都站不住才留空"}],"cleared":[1]}，' +
     '没有问题时 issues 为空数组。引用文字用「」，不要用英文双引号。';
 }
 
@@ -174,6 +174,19 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
   }
   const cleared = (Array.isArray(data.cleared) ? data.cleared : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= doubts);
   return { issues, cleared: [...new Set<number>(cleared)], unproven };
+}
+
+/** 与原文冲突、却没给出可用改法的：删句前再要一次改法。只错几个字就删整句，会把同句里正确的内容一起删掉 */
+export const rewriteRequest = (issues: FactIssue[]) =>
+  '返回单个 JSON 对象 {"fixes":[{"n":1,"new":"改正后的整句"}]}。下面每句稿件里有一处与资料不符。只改错的那几个字，其余照抄，不加新内容；资料原句已经能说明该怎么改。整句都站不住的不写。引用文字用「」，不要用英文双引号。\n' +
+  issues.map((x, k) => '[' + (k + 1) + '] 稿件：' + x.text + '\n资料原句：' + x.evidence + (x.fix ? '\n问题：' + x.fix : '')).join('\n');
+export function parseRewrites(data: any, count: number): Map<number, string> {
+  if (!Array.isArray(data?.fixes)) throw Error('缺少 fixes');
+  return new Map(data.fixes.flatMap((x: any) => {
+    const n = Number(x?.n);
+    const next = str(x?.new, 600);
+    return Number.isInteger(n) && n >= 1 && n <= count && next ? [[n - 1, next] as const] : [];
+  }));
 }
 
 /** 写给用户看：带上整句和应改成什么。只截开头会停在没有问题的那半句，让人误以为那半句是错的 */

@@ -13,8 +13,8 @@ import { markdownChapter, passages, renderBlock, writeChapters } from '../server
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { dropLineMarks, headingCountProblems, unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
-import { applyCuts, applyMends, applySeams, dropClaims, dropProcessTalk, processTalk, promises, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
-import { markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
+import { dropRepeats, applyCuts, applyMends, applySeams, dropClaims, dropProcessTalk, processTalk, promises, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
+import { parseRewrites, markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
 import { concernLines } from '../server/exec/deliveryNotes.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts } from '../server/exec/sourceDoubts.ts';
 import { applySentences, applySupport, correctedUnits, findEchoes, isOwnView, narrowedThesis, parseEchoes, parseSentences, parseSupport, replaceSentence, sentenceUnits, settleCorrections, wordsPerCard } from '../server/exec/grounding.ts';
@@ -1149,6 +1149,36 @@ it('章末结论被删空：按留下的句子重拟并改章名；重拟不成�
   assert.deepEqual(applySentences(s, units, units.map((u) => ({ n: u.n, kind: u.text.includes('爆发') ? 'none' as const : 'fact' as const, next: '' })), [short], '', { whole: true, strict: true }).section.paragraphs, ['前文照旧。']);
 });
 
+it('重拟的结论先核对：有问题重写一次，仍有问题就不写', async (t) => {
+  const run = async (good: boolean) => {
+    const fake = await fakeModel(t, '', [], (text) => text.includes('重拟本章结论') ? JSON.stringify({ from: [1], takeaway: text.includes('上次写的结论有问题') && good ? '两者偏好相同。' : '偏好可能只是未必相同。', heading: '' })
+      : text.includes('检查重拟的结论：') ? JSON.stringify(text.includes('只是未必') ? { ok: false, problem: '读不通' } : { ok: true, problem: '' })
+      : text.includes('只写第 1 章') ? '评审和生成偏好相同。' : undefined);
+    let checkpoint = '';
+    await runOnce(fake, { docs: [doc('d_mid', '评审和生成共享同一套偏好\n所以要用独立证据来校验结论')], save: (x) => (checkpoint = x) });
+    return JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[0].takeaway;
+  };
+  assert.equal(await run(true), '两者偏好相同。');
+  assert.equal(await run(false), '');
+});
+
+it('只错几个字的只换那几个字，不删整句；紧挨着的重复句只留一句', () => {
+  const s = { paragraphs: ['模型先看首 token 的耗时，再看整体吞吐。'], takeaway: '' };
+  assert.ok(replaceSentence(s, '先看首 token 的耗时', '先看首个非思考 token 的耗时'));
+  assert.deepEqual(s.paragraphs, ['模型先看首个非思考 token 的耗时，再看整体吞吐。']);
+  assert.deepEqual([...parseRewrites({ fixes: [{ n: 1, new: '改好了。' }, { n: 9, new: '越界' }, { n: 2, new: '' }] }, 2)], [[0, '改好了。']]);
+  const twice = { paragraphs: ['慢下来是一种能力。慢下来是一种能力。', '慢下来是一种能力。', '| 慢下来是一种能力 |'], takeaway: '' };
+  assert.equal(dropRepeats(twice), 2);
+  assert.deepEqual(twice.paragraphs, ['慢下来是一种能力。', '| 慢下来是一种能力 |']);
+});
+
+it('提问和过渡句不列入没有依据的疑点', () => {
+  const s = { paragraphs: ['为什么会这样？接下来看第二个原因。市场已经饱和。'], takeaway: '' };
+  const units = sentenceUnits(s);
+  const out = applySentences(s, units, units.map((u) => ({ n: u.n, kind: 'none' as const, next: '' })), [short], '', { whole: false, strict: true });
+  assert.deepEqual(out.doubts, ['没有找到依据：「市场已经饱和。」']);
+});
+
 it('改正一个数量后，全文里同一处错误一并改；另一件事的相同数量不动', () => {
   const sections = [
     { paragraphs: ['上线要三到五天。培训要 3-5 天。'], takeaway: '上线需要3到5天。' },
@@ -1191,6 +1221,9 @@ it('正文里的内部行号由代码去掉，资料里本来就有的编号不�
   assert.equal(clean('L921 的说法不作为现行口径。'), '资料里的说法不作为现行口径。');
   assert.equal(clean('口径已定（L921、L930）。依据 L45-L47 可知。'), '口径已定。依据资料可知。');
   assert.equal(clean('产线 L12 停机，型号 XL200。'), '产线 L12 停机，型号 XL200。');
+  // 连写和省略写法不留下短横
+  for (const mark of ['[L21]-[L25]', '[L21-25]', '[资料L21-25]', '[L5]', '（L21、L23）', '[资料2 L5-7]']) assert.equal(clean('慢是能力' + mark + '。'), '慢是能力。', mark);
+  assert.deepEqual(markdownChapter('慢是能力{L21}-{L25}。\n\n##小标题\n\n正文。').paragraphs, ['慢是能力。', '### 小标题', '正文。']);
 });
 
 it('长资料反查：补提的要点动笔前分到各章，旧说法先注明再写', async (t) => {
@@ -1254,6 +1287,8 @@ it('写作过程用语由代码查出并去掉，资料原话不算', () => {
 
 it('“五篇逐一说明”这类许诺交给全文核对数一数', () => {
   assert.deepEqual(promises('下面把五篇论文逐一说明。第一篇讲速度。'), ['下面把五篇论文逐一说明。']);
+  assert.equal(promises('原文共五篇，此处列出其中四篇。').length, 1);
+  assert.equal(promises('可延伸的至少有五个方向。').length, 1);
   assert.deepEqual(promises('共有五篇论文。分别负责不同模块。看见第一次结果后再定。'), []);
   assert.equal(promises('其余三场的建议时长见各讲座末尾。').length, 1);
 });

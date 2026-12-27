@@ -253,11 +253,35 @@ const NUM = '(?:\\d{1,2}|[一二两三四五六七八九]?十[一二三四五六
 const KIND = '\\s*(?:大类|种|类|层|项|步|条|个|篇|家|点)';
 const EACH = '(?:逐一|逐个|逐篇|逐项|依次|分别)';
 const TELL = '(?:说明|介绍|展开|讨论|分析|讲|看|梳理)';
-const PROMISE = new RegExp(NUM + KIND + '[^。！？\\n]{0,20}' + EACH + '[^。！？\\n]{0,4}' + TELL + '|' + EACH + '[^。！？\\n]{0,4}' + TELL + '[^。！？\\n]{0,8}' + NUM + KIND);
+const PROMISE = new RegExp(NUM + KIND + '[^。！？\\n]{0,20}' + EACH + '[^。！？\\n]{0,4}' + TELL + '|' + EACH + '[^。！？\\n]{0,4}' + TELL + '[^。！？\\n]{0,8}' + NUM + KIND +
+  '|至少有\\s*' + NUM + KIND + '|共有?\\s*' + NUM + KIND + '[^。！？\\n]{0,8}(?:此处|其中|这里|本章)[^。！？\\n]{0,4}(?:列|讲|介绍|说明)');
 /** “建议时长见各讲座末尾”：指向别处，那里却可能没写 */
 const POINTER = /见(?:各|每|下|后|前|上|第|本)[^。！？\n]{0,8}(?:末尾|结尾|开头|章|节|讲|文|表)/;
 /** “五篇逐一说明”“见各章末尾”这类许诺：后文删改过之后，实际讲到的可能不够数，指向的地方可能没有 */
 export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x) || POINTER.test(x)).map((x) => x.trim());
+
+/** 去掉紧挨着重复的整句，返回去掉几句；代码块、表格和小标题不动 */
+export function dropRepeats(section: Section): number {
+  let last = '';
+  let removed = 0;
+  section.paragraphs = section.paragraphs.map((p) => {
+    if (/^\s*(?:`{3,}|~{3,})/.test(p)) { last = ''; return p; }
+    return p.split('\n').flatMap((line) => {
+      if (/^\s*(?:\||#{1,6}\s)/.test(line)) { last = ''; return [line]; }
+      if (!line.trim()) return [line];
+      const kept = (line.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\[(?:资料|数据)\d+\])*|$)/g) ?? [line]).filter((x) => {
+        const key = normalizeQuote(x);
+        // 短句可能是有意的反复
+        const same = key.length >= 8 && key === last;
+        last = key;
+        if (same) removed++;
+        return !same;
+      }).join('');
+      return kept.trim() ? [kept] : [];
+    }).join('\n');
+  }).filter((p) => p.trim());
+  return removed;
+}
 
 /** 一章的全部文字：各段加结论 */
 export const bodyText = (s: Section): string => [...s.paragraphs, s.takeaway].join('\n');
