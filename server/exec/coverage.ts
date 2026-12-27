@@ -1,7 +1,7 @@
 /**
- * 反查遗漏。漏内容有两种，要分两处查：
+ * 防止漏写重要内容，都在动笔之前做，不在成稿上打补丁：
  * 1 通读时没提成要点（每段的要点数有上限，信息密的段落装不下）：列大纲之前，带着全文补提。
- * 2 有要点但没写进正文：定稿之前，拿要点对照成稿，按现有要点补一句，不重写章节。
+ * 2 提了要点却没分到任何一章：大纲定稿之前，逐条安排到合适的章，写作时一起写进正文。
  *
  * 模型只提名，要点编号、引文和数字由代码核实。拼请求和解析都是纯函数，调用由主流程负责。
  */
@@ -11,7 +11,6 @@ import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
 
 /** 与 chapterWriter 的要点同形 */
 export type CoverageCard = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
-type Section = { paragraphs: string[]; takeaway: string };
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const lineOf = (c: CoverageCard) => '[' + c.id + '] 第 ' + c.line + ' 行 ' + c.claim + (c.caveat ? '（限定：' + c.caveat + '）' : '');
 
@@ -46,42 +45,38 @@ export function parseMissedCards(data: any, cards: CoverageCard[], docs: Uploade
   return added;
 }
 
-// ———————————————— 对照成稿 ————————————————
+// ———————————————— 安排没用到的要点 ————————————————
 
-const MAX_OMITTED = 8;
-/** chapter 从 0 起，-1 表示没有合适的章；sentence 是可以直接补进该章的一句 */
-export type Omission = { card: number; chapter: number; sentence: string; why: string };
+/** 一章最多分到这么多条，写作时也只带这么多 */
+export const MAX_CHAPTER_CARDS = 20;
+type Planned = { heading: string; focus: string; claim?: string; cards: number[] };
 
-export const coverageRequest = (cards: CoverageCard[], outline: { heading: string }[], sections: Section[], prompt: string) =>
-  '用户的要求：' + prompt.slice(0, 600) + '\n从资料提取的要点：\n' + cards.map(lineOf).join('\n') + '\n\n成稿：\n' +
-  sections.map((s, i) => '第' + (i + 1) + '章 ' + outline[i].heading + '\n' + s.paragraphs.join('\n') + '\n结论：' + s.takeaway).join('\n\n') +
-  '\n\n逐条对照，找出成稿里完全没有讲到、而缺了它读者会误判或漏做事的要点，最多 ' + MAX_OMITTED + ' 条，重要的排前面，没有就返回空数组。' +
-  '换了说法讲过的、只是枝节的不列。底线和硬性要求、风险、交付范围、已定的数字优先。\n' +
-  '返回单个 JSON 对象 {"missing":[{"card":1,"chapter":1,"sentence":"补进这一章的一句完整的话，只写这条要点说了的，保留限定条件，不超过120字","why":"缺了会怎样，不超过30字"}]}，没有合适的章时 chapter 填 0。引用文字用「」，不要用英文双引号。';
+/** thin：依据偏少、写不够约定字数的章（从 0 起） */
+export const placeRequest = (unused: CoverageCard[], outline: Planned[], open: number[], thin: number[], prompt: string) =>
+  '用户的要求：' + prompt.slice(0, 600) + '\n各章安排：\n' +
+  open.map((i) => '第' + (i + 1) + '章 ' + outline[i].heading + '｜回答：' + outline[i].focus + (outline[i].claim ? '｜结论：' + outline[i].claim : '') +
+    '（已有 ' + outline[i].cards.length + ' 条要点' + (thin.includes(i) ? '，依据偏少' : '') + '）').join('\n') +
+  '\n\n下面这些要点还没有安排到任何一章：\n' + unused.map(lineOf).join('\n') +
+  '\n\n逐条判断该写进哪一章，写作时会和该章其他要点一起写。能帮助回答某一章问题的，安排到那一章，依据偏少的章优先；底线和硬性要求、风险、交付范围、例外、并存的做法不能漏。' +
+  '重复已有内容的、寒暄和枝节不用安排。很重要却没有一章合适的，chapter 填 0。\n' +
+  '返回单个 JSON 对象 {"place":[{"card":1,"chapter":2}]}，不用安排的不写，没有就返回空数组。';
 
-export function parseCoverage(data: any, cards: CoverageCard[], sections: Section[], docs: UploadedDocumentContext[]): Omission[] {
-  if (!Array.isArray(data?.missing)) throw Error('缺少 missing');
-  const draft = normalizeQuote(sections.flatMap((s) => [...s.paragraphs, s.takeaway]).join('\n'));
-  const found: Omission[] = [];
-  for (const x of data.missing) {
-    const card = cards.find((c) => c.id === Number(x?.card));
-    const sentence = str(x?.sentence, 240);
-    // 成稿已经引过这条的原句，就不是没讲到
-    if (!card || !sentence || found.some((f) => f.card === card.id) || (normalizeQuote(card.quote).length >= 8 && draft.includes(normalizeQuote(card.quote)))) continue;
-    if (unsourcedNumbers(sentence, docs).length) continue;
-    const chapter = Number(x.chapter) - 1;
-    found.push({ card: card.id, chapter: sections[chapter] ? chapter : -1, sentence, why: str(x.why, 60) });
-    if (found.length >= MAX_OMITTED) break;
+/** 按模型的安排把要点加进各章；返回加了几条，以及重要却没有地方写的 */
+export function placeCards<T extends Planned>(data: any, outline: T[], unused: CoverageCard[], open: number[]): { outline: T[]; placed: number; left: CoverageCard[] } {
+  if (!Array.isArray(data?.place)) throw Error('缺少 place');
+  const next = outline.map((c) => ({ ...c, cards: [...c.cards] }));
+  const done = new Set<number>();
+  const left: CoverageCard[] = [];
+  let placed = 0;
+  for (const x of data.place) {
+    const card = unused.find((c) => c.id === Number(x?.card));
+    const chapter = Number(x?.chapter) - 1;
+    if (!card || done.has(card.id)) continue;
+    // 编号写错的不算“没有合适的章”，直接忽略
+    if (chapter !== -1 && !open.includes(chapter)) continue;
+    done.add(card.id);
+    if (chapter === -1 || next[chapter].cards.length >= MAX_CHAPTER_CARDS) left.push(card);
+    else { next[chapter].cards.push(card.id); placed++; }
   }
-  return found;
-}
-
-/** 把补写的句子接在对应章节末尾，返回没有合适位置、只能写进交付说明的 */
-export function addOmitted(sections: Section[], omitted: Omission[], locked: (i: number) => boolean = () => false): Omission[] {
-  const placed = omitted.filter((x) => x.chapter >= 0 && !locked(x.chapter));
-  for (const [i, s] of sections.entries()) {
-    const own = placed.filter((x) => x.chapter === i).map((x) => (/[。！？!?]$/.test(x.sentence) ? x.sentence : x.sentence + '。'));
-    if (own.length) s.paragraphs.push(own.length > 1 ? own.map((x) => '- ' + x).join('\n') : own[0]);
-  }
-  return omitted.filter((x) => !placed.includes(x));
+  return { outline: next, placed, left };
 }

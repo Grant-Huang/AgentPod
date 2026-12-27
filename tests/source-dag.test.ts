@@ -13,8 +13,8 @@ import { markdownChapter, passages, renderBlock, writeChapters } from '../server
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { dropLineMarks, headingCountProblems, unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
-import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
-import { markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
+import { dropRepeats, applyCuts, applyMends, applySeams, dropClaims, dropProcessTalk, processTalk, promises, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
+import { parseRewrites, markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
 import { concernLines } from '../server/exec/deliveryNotes.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts } from '../server/exec/sourceDoubts.ts';
 import { applySentences, applySupport, correctedUnits, findEchoes, isOwnView, narrowedThesis, parseEchoes, parseSentences, parseSupport, replaceSentence, sentenceUnits, settleCorrections, wordsPerCard } from '../server/exec/grounding.ts';
@@ -131,7 +131,7 @@ it('通读、关系、大纲审核、依据核对、分章、逐句核对依次�
     at = next;
   }
   // 审核走强模型，其余走轻量模型
-  for (const c of calls) assert.equal(c.model, /已经提取的要点：|从头到尾找出下面三类事项|找出成稿里完全没有讲到|"problems"|核对大纲依据：|逐句核对下面稿件|\{"cuts"|定稿核对|检查资料本身/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
+  for (const c of calls) assert.equal(c.model, /已经提取的要点：|从头到尾找出下面三类事项|还没有安排到任何一章|"problems"|核对大纲依据：|逐句核对下面稿件|\{"cuts"|定稿核对|检查资料本身/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
   assert.equal(used.length, calls.length);
   // 大纲请求带上主线和有出处的关系，无出处的关系丢弃
   const outlineCall = calls.find((c) => c.text.includes('只列大纲'))!.text;
@@ -586,6 +586,45 @@ it('修正关系和本章要点同时交给写作与逐句核对', async (t) => 
     // 修正方不属于本章，也要给出它的原文
     assert.match(text, /\nL500 第500行/);
   }
+});
+
+it('修正方在原文里更靠前的关系是说反了，不采用；修正方又被最终说法取代的也不采用', async (t) => {
+  // 真实出现过：模型让第 921 行去“修正”第 1153 行，写作和核对都把中间说法当成了最终口径
+  const cards = [{ id: 1, doc: 1, line: 1, claim: '早说法', quote: long.fullText.split('\n')[0], caveat: '' }, { id: 2, doc: 1, line: 9, claim: '晚说法', quote: long.fullText.split('\n')[8], caveat: '' }];
+  const relate = async (relations: object[]) => {
+    const fake = await fakeModel(t, '', [], (text) => text.includes('找出要点之间的关系') ? JSON.stringify({ relations }) : undefined);
+    let checkpoint = '';
+    // 换一份资料名，避免取到缓存的通读成果
+    await runOnce(fake, { docs: [{ ...long, docId: 'd_rel' + relations.length + JSON.stringify(relations).length, fullText: long.fullText + '\n' + JSON.stringify(relations) }],
+      draft: 'chapters-v1\n' + JSON.stringify({ gist: '主线', readDone: 99, cards }), save: (x) => (checkpoint = x) });
+    return JSON.parse(checkpoint.slice('chapters-v1\n'.length)).relations as string[];
+  };
+  assert.deepEqual(await relate([{ type: '修正', from: 1, to: 2, note: '说反' }, { type: '因果', from: 1, to: 2, note: '照留' }]), ['[1](L1) 因果 [2](L9) 照留']);
+  assert.deepEqual(await relate([{ type: '修正', from: 2, to: 1, note: '改口' }]), ['[2](L9) 修正 [1](L1) 改口']);
+
+  const fake = await fakeModel(t);
+  const old = long.fullText.split('\n')[8];
+  await runOnce(fake, { draft: 'chapters-v1\n' + JSON.stringify({
+    gist: '主线', readDone: 99, cards, relations: ['[2](L9) 修正 [1](L1) 改口'],
+    settled: [{ subject: '口径', final: '第三种说法', quote: '最后一句', doc: 1, line: 20, older: [old], stale: [2] }],
+  }) });
+  assert.doesNotMatch(fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /以 L9「晚说法」为准/);
+});
+
+it('写作过程的话不进正文：改写里带的按没找到依据处理，稿件自己写的定稿前清理', () => {
+  const source = doc('d_p', '班车路线下个月再定，旧站牌要拆掉');
+  const section = { paragraphs: ['班车路线待定。旧站牌怎么处理，给出的段落里未提及。行政给出的依据是乘车人数下降。'], takeaway: '' };
+  const units = sentenceUnits(section);
+  const quote = '班车路线下个月再定';
+  const verdicts = parseSentences({ sentences: [
+    { n: 1, kind: 'wrong', quote, new: '班车路线在给出的段落里没有说明。' }, { n: 2, kind: 'fact', quote }, { n: 3, kind: 'fact', quote },
+  ] }, units, [source]);
+  assert.deepEqual(verdicts[0], { n: 1, kind: 'none', next: '' });
+  const out = applySentences(section, units, verdicts, [source], '', { whole: false, strict: true });
+  assert.equal(dropProcessTalk(out.section, [source.fullText]).length, 1);
+  assert.deepEqual(out.section.paragraphs, ['班车路线待定。行政给出的依据是乘车人数下降。']);
+  assert.match(out.doubts[0], /班车路线待定/, '留给全文核对');
+  assert.equal(replaceSentence({ paragraphs: ['班车路线待定。'], takeaway: '' }, '班车路线待定。', '所给段落没有提到班车路线。'), false);
 });
 
 it('大纲契约：重复论据由代码归一章，缺结论和承接会报出来', () => {
@@ -1110,6 +1149,36 @@ it('章末结论被删空：按留下的句子重拟并改章名；重拟不成�
   assert.deepEqual(applySentences(s, units, units.map((u) => ({ n: u.n, kind: u.text.includes('爆发') ? 'none' as const : 'fact' as const, next: '' })), [short], '', { whole: true, strict: true }).section.paragraphs, ['前文照旧。']);
 });
 
+it('重拟的结论先核对：有问题重写一次，仍有问题就不写', async (t) => {
+  const run = async (good: boolean) => {
+    const fake = await fakeModel(t, '', [], (text) => text.includes('重拟本章结论') ? JSON.stringify({ from: [1], takeaway: text.includes('上次写的结论有问题') && good ? '两者偏好相同。' : '偏好可能只是未必相同。', heading: '' })
+      : text.includes('检查重拟的结论：') ? JSON.stringify(text.includes('只是未必') ? { ok: false, problem: '读不通' } : { ok: true, problem: '' })
+      : text.includes('只写第 1 章') ? '评审和生成偏好相同。' : undefined);
+    let checkpoint = '';
+    await runOnce(fake, { docs: [doc('d_mid', '评审和生成共享同一套偏好\n所以要用独立证据来校验结论')], save: (x) => (checkpoint = x) });
+    return JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[0].takeaway;
+  };
+  assert.equal(await run(true), '两者偏好相同。');
+  assert.equal(await run(false), '');
+});
+
+it('只错几个字的只换那几个字，不删整句；紧挨着的重复句只留一句', () => {
+  const s = { paragraphs: ['模型先看首 token 的耗时，再看整体吞吐。'], takeaway: '' };
+  assert.ok(replaceSentence(s, '先看首 token 的耗时', '先看首个非思考 token 的耗时'));
+  assert.deepEqual(s.paragraphs, ['模型先看首个非思考 token 的耗时，再看整体吞吐。']);
+  assert.deepEqual([...parseRewrites({ fixes: [{ n: 1, new: '改好了。' }, { n: 9, new: '越界' }, { n: 2, new: '' }] }, 2)], [[0, '改好了。']]);
+  const twice = { paragraphs: ['慢下来是一种能力。慢下来是一种能力。', '慢下来是一种能力。', '| 慢下来是一种能力 |'], takeaway: '' };
+  assert.equal(dropRepeats(twice), 2);
+  assert.deepEqual(twice.paragraphs, ['慢下来是一种能力。', '| 慢下来是一种能力 |']);
+});
+
+it('提问和过渡句不列入没有依据的疑点', () => {
+  const s = { paragraphs: ['为什么会这样？接下来看第二个原因。市场已经饱和。'], takeaway: '' };
+  const units = sentenceUnits(s);
+  const out = applySentences(s, units, units.map((u) => ({ n: u.n, kind: 'none' as const, next: '' })), [short], '', { whole: false, strict: true });
+  assert.deepEqual(out.doubts, ['没有找到依据：「市场已经饱和。」']);
+});
+
 it('改正一个数量后，全文里同一处错误一并改；另一件事的相同数量不动', () => {
   const sections = [
     { paragraphs: ['上线要三到五天。培训要 3-5 天。'], takeaway: '上线需要3到5天。' },
@@ -1152,9 +1221,12 @@ it('正文里的内部行号由代码去掉，资料里本来就有的编号不�
   assert.equal(clean('L921 的说法不作为现行口径。'), '资料里的说法不作为现行口径。');
   assert.equal(clean('口径已定（L921、L930）。依据 L45-L47 可知。'), '口径已定。依据资料可知。');
   assert.equal(clean('产线 L12 停机，型号 XL200。'), '产线 L12 停机，型号 XL200。');
+  // 连写和省略写法不留下短横
+  for (const mark of ['[L21]-[L25]', '[L21-25]', '[资料L21-25]', '[L5]', '（L21、L23）', '[资料2 L5-7]']) assert.equal(clean('慢是能力' + mark + '。'), '慢是能力。', mark);
+  assert.deepEqual(markdownChapter('慢是能力{L21}-{L25}。\n\n##小标题\n\n正文。').paragraphs, ['慢是能力。', '### 小标题', '正文。']);
 });
 
-it('长资料反查：补提要点、统一最终说法、漏写的核对后补进正文，旧说法不补', async (t) => {
+it('长资料反查：补提的要点动笔前分到各章，旧说法先注明再写', async (t) => {
   const source = { ...long, fullText: '试点先上 50 台终端。\n' + long.fullText + '\n终端数量最后就按 20 台来。\n夜班切换时必须有人值守，否则会丢数据。\n盘点放到明年再做。' };
   const quotes = ['夜班切换时必须有人值守', '试点先上 50 台终端', '盘点放到明年再做'];
   const fake = await fakeModel(t, '', [], (text) => {
@@ -1162,26 +1234,27 @@ it('长资料反查：补提要点、统一最终说法、漏写的核对后补�
     if (text.includes('从头到尾找出下面三类事项')) return JSON.stringify({ settled: [{ subject: '终端数量', final: '20 台', quote: '终端数量最后就按 20 台来', older: ['试点先上 50 台终端'], scope: '', done: false }] });
     // 存疑检查把改口当成了矛盾：已有最终说法的不再列为存疑
     if (text.includes('检查资料本身')) return JSON.stringify({ doubts: [{ type: 'conflict', quotes: ['试点先上 50 台终端', '终端数量最后就按 20 台来'], issue: '数量说法不同' }] });
-    if (text.includes('找出成稿里完全没有讲到')) {
+    if (text.includes('还没有安排到任何一章')) {
       const id = (q: string) => Number(new RegExp('\\[(\\d+)\\] 第 \\d+ 行 补提：' + q).exec(text)?.[1] ?? 0);
-      return JSON.stringify({ missing: quotes.map((q) => ({ card: id(q), chapter: 2, sentence: q + '。', why: '会误判' })) });
+      return JSON.stringify({ place: [{ card: id(quotes[0]), chapter: 2 }, { card: id(quotes[2]), chapter: 0 }] });
     }
-    // 补写的第二句被判没有依据
-    if (text.includes('[1] 夜班切换')) return JSON.stringify({ sentences: [{ n: 1, kind: 'fact', quote: quotes[0] }, { n: 2, kind: 'none', quote: '' }] });
   });
   const events: StreamEvent[] = [];
   let checkpoint = '';
   await runOnce(fake, { docs: [source], emit: (e) => events.push(e), save: (x) => (checkpoint = x) });
   const d = JSON.parse(checkpoint.slice('chapters-v1\n'.length));
-  assert.equal(d.cards.filter((c: any) => c.claim.startsWith('补提：')).length, 3);
   assert.equal(new Set(d.cards.map((c: any) => c.id)).size, d.cards.length, '编号不重复');
-  assert.match(d.sections[1].paragraphs.at(-1), /^夜班切换时必须有人值守。$/);
-  const compare = fake.calls.find((c) => c.text.includes('找出成稿里完全没有讲到'))!;
-  assert.doesNotMatch(compare.text, /补提：试点先上 50 台/, '旧说法不当遗漏');
+  const night = d.cards.find((c: any) => c.quote === quotes[0]);
+  assert.ok(d.outline[1].cards.includes(night.id));
+  assert.match(fake.calls.find((c) => c.text.includes('只写第 2 章'))!.text, /本章要点都要写到[\s\S]*本章要点与原文引文[\s\S]*补提：夜班切换时必须有人值守/, '写作时就拿到');
+  const place = fake.calls.find((c) => c.text.includes('还没有安排到任何一章'))!;
+  assert.doesNotMatch(place.text, /补提：试点先上 50 台/, '旧说法不必安排');
+  assert.match(fake.calls.find((c) => c.text.includes('只列大纲'))!.text, /补提：试点先上 50 台终端（限定：旧说法，已被替换，最终是：20 台）/);
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
   assert.deepEqual(d.sourceDoubts, []);
   assert.doesNotMatch(delta, /原文存疑/);
   assert.match(delta, /没有写进正文的重要内容：补提：盘点放到明年再做/);
+  assert.match(logOf(events), /各章依据和目标字数：第 1 章 \d+ 条/);
   // 大纲、写作、逐句核对和全文核对都拿到同一份最终说法
   for (const mark of ['只列大纲', '只写第 1 章', '逐句核对下面稿件', '定稿核对'])
     assert.match(fake.calls.find((c) => c.text.includes(mark))!.text, /终端数量：20 台/, mark);
@@ -1190,10 +1263,53 @@ it('长资料反查：补提要点、统一最终说法、漏写的核对后补�
   assert.equal(fake.calls.length, before, '续跑不重复反查');
 });
 
+it('改过两次的说法以最后一次为准，中间说法不当定论', async (t) => {
+  const source = { ...long, fullText: ['先按甲做一版。', '后来改成按乙做。', '最终定下按丙做。'].join('\n') + '\n' + long.fullText };
+  const card = (claim: string) => ({ claim, quote: claim, caveat: '' });
+  let first = true;
+  const fake = await fakeModel(t, '', [], (text) => {
+    if (text.includes('通读下面这一段原文') && first) { first = false; return JSON.stringify({ cards: ['先按甲做一版', '后来改成按乙做', '最终定下按丙做'].map(card) }); }
+    if (text.includes('找出要点之间的关系')) return JSON.stringify({ relations: [{ type: '修正', from: 2, to: 1, note: '' }, { type: '修正', from: 3, to: 2, note: '' }] });
+  });
+  await runOnce(fake, { docs: [source] });
+  const write = fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text;
+  assert.match(write, /以 L3「最终定下按丙做」为准，取代 L1「先按甲做一版」/);
+  assert.doesNotMatch(write, /以 L2「/);
+});
+
+it('写作过程用语由代码查出并去掉，资料原话不算', () => {
+  const s = { paragraphs: ['夜班要有人值守，给出的段落里未提及人数。其余照旧。', '- 此处列全四项'], takeaway: '先小范围试点。' };
+  assert.equal(dropProcessTalk(s, []).length, 2);
+  assert.deepEqual(s.paragraphs, ['夜班要有人值守。其余照旧。']);
+  assert.deepEqual(processTalk('合同原文没有列出附件。', ['我看原文没有列出附件']), []);
+  assert.deepEqual(processTalk('这种材料未经处理，资料没有写明单价。', []), []);
+});
+
+it('“五篇逐一说明”这类许诺交给全文核对数一数', () => {
+  assert.deepEqual(promises('下面把五篇论文逐一说明。第一篇讲速度。'), ['下面把五篇论文逐一说明。']);
+  assert.equal(promises('原文共五篇，此处列出其中四篇。').length, 1);
+  assert.equal(promises('可延伸的至少有五个方向。').length, 1);
+  assert.deepEqual(promises('共有五篇论文。分别负责不同模块。看见第一次结果后再定。'), []);
+  assert.equal(promises('其余三场的建议时长见各讲座末尾。').length, 1);
+});
+
+it('没用到的要点不占篇幅名额，写明“不少于”时允许讲得更细', () => {
+  assert.ok(wordsPerCard([long], 80) > wordsPerCard([long], 100));
+  assert.ok(wordsPerCard([long], 100, true) > wordsPerCard([long], 100));
+});
+
+it('以后再选的、紧接着说出各项的，不算名单缺失', () => {
+  const miss = (text: string, quote: string) => parseSourceDoubts({ doubts: [], counts: [{ quote, n: 3, items: [], listed: false }] }, [doc('会议', text)]).length;
+  assert.equal(miss('先放三个方案，到时再选。\n下一个话题。', '先放三个方案，到时再选'), 0);
+  assert.equal(miss('一共三类单据。\n就是入库单、出库单、退货单。', '一共三类单据'), 0);
+  assert.equal(miss('一共三类单据。\n第一是入库，第二是出库，第三是退货。', '一共三类单据'), 0);
+  assert.equal(miss('一共三类单据。\n下一个话题。', '一共三类单据'), 1);
+});
+
 it('短资料不做长资料的反查', async (t) => {
   const fake = await fakeModel(t);
   await runOnce(fake, { docs: [doc('d_mid', '评审和生成共享同一套偏好\n所以要用独立证据来校验结论')] });
-  assert.ok(!fake.calls.some((c) => /已经提取的要点：|从头到尾找出下面三类事项|找出成稿里完全没有讲到/.test(c.text)));
+  assert.ok(!fake.calls.some((c) => /已经提取的要点：|从头到尾找出下面三类事项|还没有安排到任何一章/.test(c.text)));
 });
 
 it('依据不够时写短，并说明缺什么；撤掉的章节续跑时不影响校验', async (t) => {
