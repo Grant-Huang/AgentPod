@@ -16,19 +16,32 @@ const unique = (s: string, re: RegExp) => {
   return matches.length === 1 ? matches[0] : undefined;
 };
 
+// 只比较同一项中的公式和分母说明。其他分母（如已判件数）不能套用完成量。
+function checkDenominator(text: string, confirmed: number, actual: number, unit: string,
+  scope: string | undefined, errors: Set<string>) {
+  for (const block of text.split(/[。；\n]/)) {
+    if (!block.includes('合格率') || !block.includes('待判不计入分母')) continue;
+    const line = lineOf(block);
+    if (line && line !== scope) continue;
+    const ratio = unique(block, /(?<![\d.])(\d+)[÷/](\d+)(?![\d.])/g);
+    if (ratio && +ratio[1] === confirmed && +ratio[2] === actual)
+      errors.add(ratio[0] + '的分母' + actual + unit + '已含待判' + (actual - confirmed) + unit);
+  }
+}
+
 // 只对单一口径、同单位的明确数量关系作硬校验。目标值出现在原文中也不能充当实际值。
 function computedFacts(source: string, text: string) {
-  const facts: { label: string; unit: string; value: number; line?: string }[] = [];
+  const facts: { label: string; unit: string; value: number; upper?: number; line?: string }[] = [];
   let scope: string | undefined;
   const errors = new Set<string>();
-  const put = (label: string, unit: string, value: number) => {
-    if (label.length <= 60 && Number.isFinite(value)) facts.push({ label, unit, value, line: scope });
+  const put = (label: string, unit: string, value: number, upper?: number) => {
+    if (label.length <= 60 && Number.isFinite(value)) facts.push({ label, unit, value, upper, line: scope });
   };
   const rate = (label: string, part: number, total: number) => {
     if (total > 0) put(label, '%', part * 100 / total);
   };
   const plan = unique(source, /计划(?:交付|生产)?(\d+)(件|单|台|套)/g);
-  const done = unique(source, /(按期|完成)(?:交付)?(\d+)(件|单|台|套)/g);
+  const done = unique(source, /(?<!未)(按期|完成)(?:交付)?(\d+)(件|单|台|套)/g);
   if (plan && done && plan.index < done.index && plan[2] === done[3] && +plan[1] > 0 &&
       lineOf(source.slice(0, plan.index)) === lineOf(source.slice(0, done.index)) &&
       !/[。；]/.test(source.slice(plan.index, done.index))) {
@@ -42,12 +55,28 @@ function computedFacts(source: string, text: string) {
       if (target) {
         const gap = (+target[1] * total - actual * 100) / total;
         put('差距', '个百分点', Math.abs(gap));
-        if (gap > 0 && /(?:^|[，。；！]|按期率(?:为?[0-9.]+%)?)(?:已达标|符合目标|达标|达到目标)(?:[，。；！]|$)/.test(text))
+        if (gap > 0 && /(?:^|[，。；！\n]|按期率(?:为?[0-9.]+%)?)(?:已达标|符合目标|达标|达到目标)(?:[，。；！\n]|$)/.test(text))
           errors.add('按期率低于目标，尚未达标');
       }
     }
     const good = unique(source, /其中合格(\d+)(件|单|台|套)/g);
-    if (good && good[2] === unit && +good[1] <= actual) rate('合格率', +good[1], actual);
+    if (done[1] === '完成' && good && good[2] === unit && +good[1] <= actual &&
+        done.index < good.index && !/[。；]|[A-Za-z0-9]+线/.test(source.slice(done.index, good.index))) {
+      const confirmed = +good[1];
+      const pending = unique(source, /待判(\d+)(件|单|台|套)/g);
+      if (!source.includes('待判')) rate('合格率', confirmed, actual);
+      // 只有同批数量闭合时，才知道待判已包含在分母里。
+      if (pending && pending[2] === unit && confirmed + +pending[1] === actual && actual > 0 &&
+          good.index < pending.index && !/[。；]|[A-Za-z0-9]+线/.test(source.slice(good.index, pending.index))) {
+        const low = confirmed * 100 / actual;
+        const high = (confirmed + +pending[1]) * 100 / actual;
+        // 未明确限定的合格率只能判断是否越界，不能把待判当作不合格。
+        put('合格率', '%', low, high);
+        put('合格率下限', '%', low);
+        put('合格率上限', '%', high);
+        if (+pending[1]) checkDenominator(text, confirmed, actual, unit, scope, errors);
+      }
+    }
   }
 
   // 同一分句并列给出的停机时长。不能跨产线加总，也不把小计当分项。
@@ -70,15 +99,20 @@ function computedFacts(source: string, text: string) {
   if (!facts.length) return [];
   // 一次扫描成稿，按指标和单位配对，按成稿精度比较。未绑定指标的数字只作来源提醒。
   for (const m of text.matchAll(/(\d+(?:\.\d+)?)(%|个百分点|分钟|件|单|台|套)/g)) {
-    const before = text.slice(Math.max(0, m.index - 80), m.index)
-      .replace(/(?:为|是|约)$/, '').replace(/(?:低于|高于)目标$/, '差距');
+    const before = text.slice(Math.max(0, m.index - 80), m.index).split('\n').at(-1)!
+      .replace(/(?:为|是|约)$/, '')
+      .replace(/合格率[（(](下限|最坏情形)[）)]$/, '合格率下限')
+      .replace(/合格率[（(]上限[）)]$/, '合格率上限')
+      .replace(/(?:低于|高于)目标$/, '差距');
     // A 线的合计不能拿来校验 B 线的数值。
     const line = lineOf(before.split(/[，。；]/).at(-1)!);
-    for (const { label, unit, value, line: origin } of facts) {
-      if (line && origin && line !== origin) continue;
-      if (unit !== m[2] || !before.endsWith(label) || /(目标|要求|计划|预计|上期)$/.test(before.slice(0, -label.length))) continue;
-      const rounded = Number(value.toFixed(Math.min(100, m[1].split('.')[1]?.length ?? 0)));
-      if (+m[1] !== rounded) errors.add(label + '应为' + rounded + unit);
+    for (const { label, unit, value, upper, line: origin } of facts) {
+      if (line && line !== origin) continue;
+      if (unit !== m[2] || !before.endsWith(label) || /(目标|要求|计划|预计|上期|未|不)$/.test(before.slice(0, -label.length))) continue;
+      const precision = Math.min(100, m[1].split('.')[1]?.length ?? 0);
+      const low = Number(value.toFixed(precision)), high = Number((upper ?? value).toFixed(precision));
+      if (+m[1] < low || +m[1] > high)
+        errors.add(label + '应为' + low + unit + (low === high ? '' : '～' + high + unit));
     }
   }
   if (errors.size) throw Error('文件事实核对未通过：' + [...errors].slice(0, 3).join('，'));
@@ -88,7 +122,8 @@ function computedFacts(source: string, text: string) {
 // 在登记文件前检查渲染器实际使用的文本。低置信度问题随文件提示，绝不静默改稿。
 export function checkArtifactFacts(source: ArtifactSource, content: string, html: boolean): string[] {
   const { prompt, docs } = source;
-  const prose = html ? htmlToText(content.replace(/<svg\b[^>]*>([\s\S]*?)<\/svg>/gi, '$1'))
+  const prose = html ? htmlToText(content.replace(/<svg\b[^>]*>([\s\S]*?)<\/svg>/gi,
+    (_, svg: string) => '\n' + svg.replace(/<\/text>/gi, '\n') + '\n'))
     : content.replace(/^### 第 \d+ 页：|^由 SheetFlow 工作台自动生成 .*$|^（字数：\d+）$/gm, '');
   const warnings: string[] = [];
   const report = fidelityReport(prose, docs);
@@ -102,7 +137,8 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     }
     return warnings;
   }
-  const input = compact(prompt), output = compact(prose);
+  // 保留预览中每个项目、表格行和图中文字节点的边界，避免相邻项拼成错误断言。
+  const input = compact(prompt), output = prose.split('\n').map(compact).join('\n');
   if (input.length > SHORT_SOURCE_CHARS) return warnings;
   const derived = computedFacts(input, output);
   if (derived.length) {
@@ -118,7 +154,10 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     const condition = /^(.*?)(?:后)?(?:方可|才可|才能)(.+)$/.exec(clause.trim());
     if (!condition) continue;
     const missing = condition[1].split(/并且?|且/).filter(x => x.length >= 2 && !key.includes(normalizeQuote(x)));
-    if (input.includes('暂缓' + condition[2]) && output.includes('已' + condition[2]))
+    // 只拦明确状态断言。“与已放行物料隔离”中的已放行修饰其他对象。
+    const action = compact(condition[2]);
+    if (input.includes('暂缓' + action) && output.split(/[，。；！？、\n]/)
+        .some(s => s.replace(/^[->]*(?:本批次?|当前批次)?/, '') === '已' + action))
       throw Error('文件事实核对未通过：原文要求暂缓' + condition[2] + '，请保留前置条件');
     if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + clause.trim().slice(0, 80));
   }

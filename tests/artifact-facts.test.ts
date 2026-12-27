@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
+import { pptxToolInput } from '../server/pptxRequest.ts';
+import { parseInlineSvgsArg } from '../server/svgSanitize.ts';
 import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
 import { checkArtifactFacts } from '../server/exec/artifactFacts.ts';
 import { runCreateArtifactCall } from '../server/harness/contentTools.ts';
@@ -147,4 +149,50 @@ test('Native 普通会话通过原工具反馈纠错，最终只交付修订后�
     endpoint.closeAllConnections();
     endpoint.close();
   }
+});
+
+// #451 证据提交 d55e74be：13 份原始工具参数、两份原始 PPTX 及验收题，离线回放。
+const evidence = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451.zip', import.meta.url)));
+const tasks = JSON.parse(await evidence.file('tasks.json')!.async('text'));
+for (const draft of evidence.file(/^(on|off)-.*\.json$/)) {
+  test('#451 不误退 ' + draft.name, async () => {
+    const args = JSON.parse(await draft.async('text'));
+    const prompt = tasks[args.format];
+    assert.ok(prompt);
+    const file = await createArtifactFile({ ...args, factSource: { prompt, docs: [] },
+      svgs: parseInlineSvgsArg(args.svgs), slidesJson: pptxToolInput(args) });
+    assert.ok(file.artifactId);
+  });
+}
+
+for (const [arm, reason] of [['开', /分母/], ['关', /95%/]] as const) {
+  test('#451 画像' + arm + '，回读原件第 3 页的合格率卡片，经生成入口阻断', async () => {
+    const zip = await JSZip.loadAsync(await evidence.file('PPTX-画像' + arm + '.pptx')!.async('nodebuffer'));
+    const xml = await zip.file('ppt/slides/slide3.xml')!.async('text');
+    const shapes = [...xml.matchAll(/<p:sp>.*?<\/p:sp>/gs)].map(m => m[0].replace(/<[^>]*>/g, '').trim()).filter(Boolean);
+    const i = shapes.findIndex(s => s.startsWith(arm === '开' ? '合格率（按完成量）' : '合格率（最坏情形）'));
+    assert.ok(i > 0);
+    const [label, value, detail] = shapes.slice(i, i + 3);
+    const make = (v: string, d: string) => createArtifactFile({ format: 'pptx', title: '班前会', factSource: { prompt: tasks.pptx, docs: [] },
+      slidesJson: { slides: [{ title: shapes[0], layout: 'stats', items: [{ label, value: v, detail: d }] }] } });
+    await assert.rejects(make(value, detail), reason);
+    await make('95%', detail.replace('不计入分母', '计入分母'));
+  });
+}
+
+test('不同数量和单位按当前批次重算，分母与说明不跨行，不推断其他批次', () => {
+  const batch = 'A线计划90台，完成60台，其中合格45台，待判15台。';
+  assert.throws(() => check(batch, '合格率（最坏情形）为65%'), /75%/);
+  assert.throws(() => check(batch, '合格率上限90%'), /100%/);
+  assert.throws(() => check(batch, '合格率70%'), /75%～100%/);
+  assert.doesNotThrow(() => check(batch, '若待判全部合格，合格率100%'));
+  assert.throws(() => check(batch, '合格率75%，45/60，待判不计入分母'), /已含待判15台/);
+  for (const text of ['合格率下限75%，合格率上限100%', '合格率（已判）100%，45/45，待判不计入分母',
+    '合格率75%，45/60\n其他算法：待判不计入分母', 'B线合格率下限60%', '未完成30台，不合格率0%'])
+    assert.doesNotThrow(() => check(batch, text));
+  for (const input of ['待判12台', '待判15件', 'B线待判15台', '待判15台，待判20台'])
+    assert.doesNotThrow(() => check(batch.replace('待判15台', input), '合格率下限50%'));
+  assert.throws(() => check(handover, '本批次已放行。'), /暂缓放行/);
+  assert.doesNotThrow(() => check(handover, '本批次暂缓放行，避免与已放行物料混放。'));
+  assert.throws(() => check(delivery, '按期率90%\n达标\n'), /尚未达标/);
 });
