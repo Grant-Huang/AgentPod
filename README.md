@@ -48,10 +48,13 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类通用组件、只能在看板里与数据搭配的概念图示 `figure`，以及结构化试算组件 `scenario`（首版 `shift_capacity` 班次产能与人员配置试算，见 [A2UI_SCENARIO_GUIDE](docs/A2UI_SCENARIO_GUIDE.md)；快照是事实不是模型的产物，会话里模型只传引用，见 [SCENARIO_SNAPSHOT_CONTRACT](docs/SCENARIO_SNAPSHOT_CONTRACT.md)；桌面沙箱的 `renderWidget` 也支持 `scenario`，用同一份内核，页面经桥接读快照后原样传入）、**26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`）与 **5 类制造分析预设**（`energy_flow` / `production_attainment` / `resource_load` / `state_timeline` / `correlation_matrix`），并与 G-UI 沙箱共用同一套统计引擎（样本标准差、缺失值剔除、SPC 7 点规则、规格限 `lsl`/`usl` 分离、全量样本分析与保异常下采样），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
 
 ### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
+
+- **财报核验**　新上传的文本型 PDF 按坐标提取科目、列、原始金额和数值。问「分析财报并视觉核验第 3 页」可用当前 Native 模型核对原图。财务问题对已识别的视觉模型自动尝试，单轮最多四个候选页。模型需要支持图片输入。错位、跨页表头和合并单元格仍需人工核对。
+- **跨会话续读**　开启附件落盘后，在空白普通会话的上下文抽屉中选择「续读其他会话的文档」，沿用相同版本、顺序和 ID 的附件，发送「查看阅读进度」或「继续阅读」。首份附件的 `<id>.reading.json` 保留最近一次通读的原问题、批次大小、摘要及引句，重开通读会覆盖记录。重新上传会获得新 ID。
 - 支持解析 `.txt`、`.md`、`.docx`、`.pptx`、`.pdf`、`.csv`、`.json`、`.html`，并提供上下文抽屉支持**在线审阅、编辑文本与手动新增片段**。
   - **PDF**：读取文本层并按「### 第 N 页」分块。**不做 OCR**：扫描件/纯图片 PDF、加密 PDF、损坏文件都会明确报错，不会返回空内容。
 - Native 文档问答复用附件存储中的完整解析正文，超过 14000 字时先看批次目录，再按需搜索、读取和续读；明确通读时顺序分批并检查引文与覆盖率。预算不足、正文缺失或空白 PDF 页会报告缺口。其他大文档场景启用分片相关性检索与字符预算控制，避免重复轮次把整本长文档全量塞入 Prompt 造成 Token 暴涨。片段注入时先附完整章节大纲并标注每章正文是否已载入，总结类与产物生成任务按位置均匀取样，未载入的章节不得被编造；支持文档间对比矩阵以及文档与 Excel 数据的交叉核验。
-- **按格式溯源**：技能指令按格式规定出处写法——PDF 引用页码，DOCX / Markdown 引用标题，TXT 摘录原文短句，JSON 引用 JSONPath；只引用解析文本里真实存在的锚点。已知的解析限制会在指令里如实告知模型：DOCX 标题层级不保留、表格按单元格拆段（行列关系丢失）；PDF 无 OCR、表格被压成文字行；只注入了片段或已截断时，结论限定在已注入范围，JSON 的计数/求和/占比不给确定数字。
+- **按格式溯源**：技能指令按格式规定出处写法——PDF 引用页码，DOCX / Markdown 引用标题，TXT 摘录原文短句，JSON 引用 JSONPath；只引用解析文本里真实存在的锚点。已知的解析限制会在指令里如实告知模型：DOCX 标题层级不保留、表格按单元格拆段（行列关系丢失）；PDF 无 OCR，正文表格压成文字行，另按坐标提取候选财报表格；只注入了片段或已截断时，结论限定在已注入范围，JSON 的计数/求和/占比不给确定数字。
 
 ### 4. Tavily 联网检索与小模型摘要 (`server/gateway.ts`)
 - `web_search` 接入 Tavily Search API 获取实时新闻与公开网页正文，随后由系统配置的轻量小模型提炼带 `[1]`、`[2]` 编号与可点击外链的结构化简报。
@@ -366,6 +369,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── sqlWorker.ts           # 只读 SQL 执行线程（超时可中止，不阻塞主线程）
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
+│   ├── pdfFinance.ts         # 按坐标恢复财报行列并渲染原页 PNG
 │   ├── sessionStore.ts        # 会话记录落盘：每个会话一个文件，全量保存（浏览器侧见 src/app/sessionSync.ts）
 │   ├── attachmentStore.ts     # 会话附件落盘：文档、PDF 原件与工作簿，重启后可恢复
 │   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成、XLSX 登记与内存下载缓存

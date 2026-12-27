@@ -304,6 +304,7 @@ export default function App({ boot }: { boot: SessionBoot }) {
       )}
 
       <SessionContextDrawer
+        sessions={sessions}
         open={contextDrawerOpen}
         session={headerTargetSession}
         updateSession={updateSession}

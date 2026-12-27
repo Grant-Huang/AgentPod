@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
+    "@napi-rs/canvas": "0.1.80",
     "@tailwindcss/vite": "^4.3.3",
     "@types/multer": "^2.3.0",
     "@types/sql.js": "^1.16.1",

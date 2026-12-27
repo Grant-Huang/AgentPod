@@ -5,16 +5,25 @@ import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from '../ContextDrawer';
 
 interface SessionContextDrawerProps {
   open: boolean;
+  sessions: ChatSession[];
   session: ChatSession | undefined;
   updateSession: SessionStore['updateSession'];
   onClose: () => void;
   onQuickPrompt: (prompt: string) => void;
 }
 
-export function SessionContextDrawer({ open, session, updateSession, onClose, onQuickPrompt }: SessionContextDrawerProps) {
+export function SessionContextDrawer({ open, sessions, session, updateSession, onClose, onQuickPrompt }: SessionContextDrawerProps) {
   return (
     <ContextDrawer
       open={open}
+      reuseSources={session && session.scope !== 'desktop' && !session.documents.length
+        ? sessions.filter(s => s.id !== session.id && s.scope !== 'desktop' && s.documents.length > 0)
+        : []}
+      onReuseDocuments={id => {
+        const source = sessions.find(s => s.id === id && s.scope !== 'desktop');
+        if (!source || !session || session.scope === 'desktop') return;
+        updateSession(session.id, s => s.documents.length ? s : { ...s, documents: [...source.documents] });
+      }}
       workbook={session?.workbook ?? null}
       documents={session?.documents ?? []}
       contextConfig={session?.contextConfig ?? DEFAULT_CONTEXT_CONFIG}

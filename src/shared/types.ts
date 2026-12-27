@@ -242,7 +242,14 @@ export interface WorkbookSummary {
   initialSuggestions: string[];
 }
 
+export interface FinancialTable {
+  page: number;
+  columns: string[];
+  rows: { label: string; cells: ({ raw: string; value: number | null } | null)[] }[];
+}
+
 export interface UploadedDocumentContext {
+  financialTables?: FinancialTable[];
   docId: string;
   fileName: string;
   fileType: 'txt' | 'md' | 'docx' | 'pptx' | 'pdf' | 'csv' | 'json' | 'html';

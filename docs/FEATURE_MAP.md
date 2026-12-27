@@ -308,3 +308,5 @@ W2 历史裁剪保留无法判定的用户原话，首次与重试都计入预�
 **Native 附件问答**　完整解析文本见 `server/docParser.ts`，意图和预算见 `server/exec/readingPlan.ts`，按需检索、顺序通读和引句校验见 `server/harness/reading.ts`。`tests/doc-skill.test.ts` 以回环模型验证跨批尾部证据进入最终回答，未验证生产模型。
 
 **附件混合检索**　`server/harness/documentSearch.ts` 按页标题定位，按标题、短语和 BM25 排序。单号、金额和跨批页码见 `tests/doc-skill.test.ts`。
+
+**PDF 财报与续读**　`server/pdfFinance.ts` 按坐标提取表格，`server/harness/pageCheck.ts` 独立读取原页并核对金额，`server/harness/readingJournal.ts` 记录全文进度。见 `tests/pdf-reading.test.ts`，真实 PDF 与回环模型，生产视觉模型待验证。
