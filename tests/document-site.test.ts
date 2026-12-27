@@ -285,3 +285,16 @@ it('Sphinx 导航用于发现链接，正文保留 main 内所有文章', async 
   assert.match(result.docs[0].text, /第一部分[\s\S]*第二部分/);
   assert.doesNotMatch(result.docs[0].text, /导航|页脚/);
 });
+
+it('写作补读跨块续到同页句末，保留限定条件和准确行号', async t => {
+  const { chapterReading } = await import('../server/exec/chapterReading.ts');
+  const { readBlocks } = await import('../server/exec/sourceFidelity.ts');
+  t.mock.method(siteServices, 'read', async (url: URL) => url.pathname.endsWith('llms.txt') ?
+    '[Types](/docs/types)' : 'x'.repeat(610) + '\nBaseException is the parent of\nException, with specific exclusions.\nUnrelated.');
+  const result = await sitePages('sentence', root, 'BaseException', settings);
+  const docs = getDocumentContexts(result!.docs.map(d => d.docId!));
+  const text = chapterReading(docs, readBlocks(docs), 'BaseException').supplement('BaseException');
+  assert.match(text, /L1-3 /);
+  assert.match(text, /parent of\nException, with specific exclusions\./);
+  assert.doesNotMatch(text, /Unrelated/);
+});
