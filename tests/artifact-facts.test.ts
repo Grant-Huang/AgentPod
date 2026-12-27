@@ -270,3 +270,90 @@ test('用户指定图、表、明细、品牌或页数及使用外部资料时�
   assert.equal(operationsBrief(source, 'pptx', { branded: true, sourcePages: [], docs: [], evidence: [] }), undefined);
   assert.equal(operationsBrief({ ...source, prompt: shift.replace('40件', '30件') }, 'pptx'), undefined);
 });
+
+// #451 issue-451-evidence-p2 @2011366。保留原始 Office 文件、HTML 和四组退回稿及配图。
+const replay = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451-p2.zip', import.meta.url)));
+for (const file of replay.file(/\.html$/)) {
+  test('#451 P2 分项与总量 ' + file.name, async () => {
+    const svg = replay.file(file.name.replace('.html', '-svg.svg'));
+    const body = (await file.async('text')) + (svg ? await svg.async('text') : '');
+    assert.doesNotThrow(() => checkArtifactFacts({ prompt: tasks.html, docs: [] }, body, true));
+  });
+}
+
+for (const file of replay.file(/\.docx$/)) {
+  test('#451 P2 回放 Word 正文 ' + file.name, async () => {
+    const zip = await JSZip.loadAsync(await file.async('nodebuffer'));
+    const xml = await zip.file('word/document.xml')!.async('text');
+    const [title, stamp, ...paragraphs] = [...xml.matchAll(/<w:p[ >].*?<\/w:p>/gs)]
+      .map(m => m[0].replace(/<[^>]*>/g, ''));
+    assert.match(stamp, /^生成时间/);
+    const make = createArtifactFile({ format: 'docx', title, content: paragraphs.join('\n'),
+      factSource: { prompt: tasks.docx, docs: [] } });
+    if (/^DOCX-(off-r1|on-r[23])\.docx$/.test(file.name)) await assert.rejects(make, /正文/);
+    else assert.ok((await make).artifactId);
+  });
+}
+
+for (const file of replay.file(/\.pptx$/)) {
+  test('#451 P2 逐页核对 ' + file.name, async () => {
+    const zip = await JSZip.loadAsync(await file.async('nodebuffer'));
+    const pages = await Promise.all(zip.file(/^ppt\/slides\/slide\d+\.xml$/).map(async slide =>
+      [...(await slide.async('text')).matchAll(/<p:sp>.*?<\/p:sp>/gs)]
+        .map(m => m[0].replace(/<[^>]*>/g, '')).join('\n')));
+    const run = () => check(tasks.pptx, pages.join('\n'));
+    if (/off-r[13]/.test(file.name)) assert.doesNotThrow(run);
+    else assert.throws(run, /合格率/);
+  });
+}
+
+test('分项按来源名称匹配，保留总量校验，不把未知分项或另一产线当成合计', () => {
+  const source = '停机情况。A线检修12分钟、计划检修18分钟。';
+  assert.doesNotThrow(() => check(source, '计划检修停机18分钟。检修停机12分钟。B线检修停机2分钟。局部停机3分钟。'));
+  assert.throws(() => check(source, 'A线计划检修停机12分钟'), /18分钟/);
+  assert.throws(() => check(source, 'A线停机合计12分钟'), /30分钟/);
+  assert.throws(() => check(source, 'A线停机18分钟'), /30分钟/);
+});
+
+test('同一来源跨页复核，明确不同范围的预测、计划占比和别线公式不套用当前完成量', async () => {
+  const make = (claim: string) => createArtifactFile({ format: 'pptx', title: '进度',
+    factSource: { prompt: 'A线计划90台，完成60台，其中合格45台，待判15台。', docs: [] },
+    slidesJson: { slides: [{ title: '当前', bullets: ['已完成中合格率75%'] }, { title: '判断', bullets: [claim] }] } });
+  await assert.rejects(make('合格率从75%降至50%'), /75%/);
+  await assert.rejects(make('合格率（45÷90）'), /分母/);
+  await make('占计划50%（45/90）。B线合格率50%（45/90）。预计班末合格率降至50%。');
+});
+
+test('DOCX 按渲染分支检查，无正文不能用备用文字蒙混，短句与数据表均可交付', async () => {
+  const make = (section: object) => createArtifactFile({ format: 'docx', title: '交接',
+    content: '备用正文', sectionsJson: JSON.stringify([section]) });
+  await assert.rejects(make({ heading: '交接', paragraphs: [' ', '交接'] }), /正文/);
+  await make({ bullets: ['暂缓放行'] });
+  await make({ table: { headers: ['余量'], rows: [['0']] } });
+});
+
+test('情景省略只在同项恢复，计划分母与已判分母独立', () => {
+  const batch = 'A线计划90台，完成60台，其中合格45台，待判15台。';
+  const pair = '若全部合格：合格率100%；若全部不合格：50%';
+  assert.throws(() => check(batch, 'A线' + pair), /75%/);
+  assert.doesNotThrow(() => check(batch, 'B线' + pair));
+  assert.doesNotThrow(() => check(batch, pair.replace('；', '\n')));
+  assert.doesNotThrow(() => check(batch, '已判合格率100%（45/45）。合格率75%，占计划50%（45/90）。'));
+  assert.doesNotThrow(() => check(batch, '合格率75%（45/60）\n计划占比50%（45/90）'));
+});
+
+test('普通会话空 Word 不登记、不发卡片，原工具可补正文重试', async () => {
+  const events: StreamEvent[] = [], conversation: GatewayTurnMessage[] = [];
+  const title = '线束试制交接纪要';
+  const run = (content: string) => runCreateArtifactCall({
+    stepCount: 1, conversation, emit: e => events.push(e),
+    call: { id: 'word', name: 'create_artifact', args: { format: 'docx', title, content } },
+    params: {}, output: 'word', outputs: ['word'], pptxRequest: undefined,
+    factSource: { prompt: tasks.docx, docs: [] },
+  });
+  assert.equal((await run('')).emittedArtifact, false);
+  assert.equal((await run('# ' + title)).emittedArtifact, false);
+  assert.equal(events.some(e => e.type === 'artifact'), false);
+  assert.match(JSON.stringify(conversation[0].toolResult), /正文/);
+  assert.ok((await run(handover)).emittedArtifact);
+});
