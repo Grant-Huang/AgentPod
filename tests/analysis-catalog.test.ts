@@ -209,6 +209,7 @@ describe('分析目录接口与限定范围运行', () => {
     assert.equal(mixed.includes('emit_report_ui'), false, '看板会提前结束回答，新闻部分会丢');
     assert.equal(selectToolsForWorkflow('news_search', [], false, '今天有什么热搜？我们工厂上一班产量达成多少？', 'auto').includes('emit_report_ui'), false);
     assert.equal(selectToolsForWorkflow('news_search', [], false, '今天AI行业最新动态，我们工厂上一班产量达成多少', 'auto').includes('emit_report_ui'), false);
+    assert.equal(selectToolsForWorkflow('news_search', [], false, '今天产线进展怎么样，画个柱状图', 'auto').includes('emit_report_ui'), true);
     assert.equal(selectToolsForWorkflow('news_search', [], false, '搜索一下 A 产线今天的停机记录，做个仪表盘', 'auto').includes('emit_report_ui'), true);
     assert.equal(selectToolsForWorkflow('excel_sql_analysis', [], true, '按班次汇总这张表', 'auto').includes('world_query'), false);
     assert.equal(selectToolsForWorkflow('document_qa', [], false, '总结这份文档里的产量达成情况', 'auto', true).includes('world_query'), false);

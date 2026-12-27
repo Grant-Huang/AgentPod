@@ -126,8 +126,10 @@ interface DeltaToolCall {
   function?: { name?: string; arguments?: string };
 }
 
-function isJson(text: string): boolean {
-  try { JSON.parse(text); return true; } catch { return false; }
+/** 一行自身就是带 error 的完整 JSON 对象 */
+function hasError(line: string): boolean {
+  if (!line.startsWith('{')) return false;
+  try { return Boolean(JSON.parse(line).error); } catch { return false; }
 }
 
 /**
@@ -165,8 +167,9 @@ export async function readChatCompletionStream(
     const bare = !line.startsWith('data:');
     if (bare) {
       if (/^(?:event|id|retry):/.test(line)) return; // SSE 的其他字段
-      // 也可能排成多行，攒到能解析为止；新的一行以 { 开头且自身完整时，丢掉前面没拼成的残行
-      if (line.startsWith('{') && isJson(line)) bareLines = [];
+      // 也可能排成多行，攒到能解析为止；前面若有没拼成的残行，
+      // 遇到自身完整的错误行，或顶格的单个 {（新对象开头）时丢掉它
+      if (hasError(line) || raw.trimEnd() === '{') bareLines = [];
       if (!line.startsWith('{') && !bareLines.length) return;
       bareLines.push(line);
     } else {

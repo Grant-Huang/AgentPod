@@ -97,6 +97,11 @@ describe('readChatCompletionStream', () => {
     // 先有一行残缺的裸 JSON，不能让后面的错误行也认不出来
     await assert.rejects(readChatCompletionStream(sseResponse(sse('{"a":1\n\n', { choices: [{ delta: { content: '半截' } }] }, 'event: error\n' + JSON.stringify(blocked)))), /内容审核/);
     await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, '{"a":1\n' + JSON.stringify(blocked)))), /内容审核/);
+    // 多行错误里夹着一行完整的小对象；前面还有残行
+    const inner = '{\n"contentFilter": [\n{"level":1,"role":"assistant"}\n],\n"error": {"code":"1301","message":"敏感内容"}\n}';
+    for (const lead of ['', '{"a":1\n']) {
+      await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, lead + inner))), /内容审核/);
+    }
     // 夹杂的非错误裸行仍然忽略，不影响正常结果
     const fine = await readChatCompletionStream(sseResponse(sse('{"ping":1}\n\n', { choices: [{ delta: { content: '好' }, finish_reason: 'stop' }] })));
     assert.equal(fine.choices[0].message.content, '好');
