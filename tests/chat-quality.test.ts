@@ -36,6 +36,9 @@ test('缺图、源码外露、行号残留、写作备注都算不合格', () =>
   // 把整理资料的口吻写给了读者
   assert.deepEqual(checks(page(chapter('一', '资料给出了一张对应表。'))), ['notes']);
   assert.deepEqual(checks(page(chapter('一', '企业要保存原始资料。'))), []);
+  // 介绍讲座怎么策划，而不是讲内容
+  assert.deepEqual(checks(page(chapter('一', '讲座四建议时长 30 分钟。'))), ['notes']);
+  assert.deepEqual(checks(page(chapter('一', '讲座三讲过工具如何扩展认知。'))), []);
 });
 
 test('同章重复和大段跨章照搬要报，偶尔回扣核心观点不报', () => {
