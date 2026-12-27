@@ -70,7 +70,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         // 与运行态同一套续页，否则试读只看首页，会误拒需要全部记录的图
         const listKey = pagedListKey(spec.blocks, b.worldId, op.id, b.arguments);
         let interrupted: PageInterruption | undefined;
-        const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters, (reason) => { interrupted = reason; }) : first;
+        const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters, (i) => { interrupted = i; }) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
         // 供下游取参数：与运行时一致，用户只取 1 条时只看首页
         results.set(JSON.stringify([b.worldId, op.id]), takesOnlyOne(args) ? { data: first.data, truncated: first.truncated, args }

@@ -584,15 +584,23 @@ export async function invokeManifestOperation(
 
   // 跨页面：相同读取共用结果，并限制打到来源的总量
   let receivedAt: string | undefined;
-  let overBudget: SourceBudgetError | undefined;
-  const through: SourceReadGate = async (source, call) => {
+  // 一次对外读取。碰到总量上限时抛出限频错误本身：注册表会把它换成“世界不可用”，这里换回来。
+  // 限频只跟着这一次读取走，不能记在整次调用上：一次调用可能读好几个上游，别处的限频会盖住或漏掉真正的失败原因
+  const readSource = async <T>(run: (through: SourceReadGate) => Promise<T>): Promise<T> => {
+    let limited: SourceBudgetError | undefined;
     try {
-      const read = await throttle.readSource(reg, JSON.stringify([source.worldId, source.operation]), source.key, call);
-      receivedAt = read.receivedAt;
-      return read.value;
+      return await run(async (source, call) => {
+        try {
+          const read = await throttle.readSource(reg, JSON.stringify([source.worldId, source.operation]), source.key, call);
+          receivedAt = read.receivedAt;
+          return read.value;
+        } catch (e) {
+          if (e instanceof SourceBudgetError) limited = e;
+          throw e;
+        }
+      });
     } catch (e) {
-      if (e instanceof SourceBudgetError) overBudget = e; // 注册表会把未知异常换成“世界不可用”，这里先记下
-      throw e;
+      throw limited ?? e;
     }
   };
 
@@ -643,26 +651,23 @@ export async function invokeManifestOperation(
           },
         );
         if (transient) {
-          // 原因可能是续页碰到总量上限：overBudget 保留，下面按限频返回，页面会自动重试
-          throw new WorldError('WORLD_UNAVAILABLE', problems.join('；'));
+          // 是限频导致的就按限频返回，页面会自动重试
+          throw transient.errors.find((e) => e instanceof SourceBudgetError) ?? new WorldError('WORLD_UNAVAILABLE', problems.join('；'));
         }
         if (problems.length) {
-          overBudget = undefined; // 续页时可能碰过总量上限并已退回部分结果，这里失败的原因不是限频
           throw new WorldError('INVALID_ARGUMENT', `${problems.join('；')}。请回到设计会话核对后重新固化`);
         }
-        // 参数已经确定：读上游时碰过的总量上限不再相关，否则目标自己的错误会被报成限频
-        overBudget = undefined;
-        const query = (a: Args) => traceStage('desktop.world.query', () => reg.query(
+        const query = (a: Args) => traceStage('desktop.world.query', () => readSource((through) => reg.query(
           target.worldId,
           { operation: target.operationId, arguments: a },
           { refs: getRunLedger(reg, runKey), through },
-        ));
+        )));
         const first = await query(args);
         // 列表区块要覆盖全部对象：由宿主把同一水位的后续页读完，读不完时保留游标。
         // 区块声明里没有带入的参数，所以用带入前的参数认区块
         const listKey = asUpstream && takesOnlyOne(args) ? undefined : manifestListKey(manifest, target.worldId, target.operationId, params);
         let interrupted: PageInterruption | undefined;
-        const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, targetOp?.parameters, (reason) => { interrupted = reason; }) : first;
+        const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, targetOp?.parameters, (i) => { interrupted = i; }) : first;
         return { r, args, interrupted };
       };
       const { r, args } = await readQuery(binding, rawParams);
@@ -689,10 +694,10 @@ export async function invokeManifestOperation(
         typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
           ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
           : 20;
-      const r = await traceStage('desktop.world.observe', () => reg.observe(binding.worldId, {
+      const r = await traceStage('desktop.world.observe', () => readSource((through) => reg.observe(binding.worldId, {
         selection: { type: objectType, ...(binding.mode === 'observe_get' ? { id: objectId } : {}) },
         limit,
-      }, through));
+      }, through)));
       return {
         status: 200,
         body: {
@@ -719,7 +724,7 @@ export async function invokeManifestOperation(
       typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
         ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
         : 20;
-    const r = await traceStage('desktop.world.subscribe', () => reg.subscribe(binding.worldId, { cursor, limit }, through));
+    const r = await traceStage('desktop.world.subscribe', () => readSource((through) => reg.subscribe(binding.worldId, { cursor, limit }, through)));
     return {
       status: 200,
       body: {
@@ -733,9 +738,9 @@ export async function invokeManifestOperation(
       },
     };
   } catch (e) {
-    if (overBudget) {
+    if (e instanceof SourceBudgetError) {
       throttle.refund(...page);
-      return rateLimited('同时打开的页面过多：该来源操作每分钟调用总数已达上限', overBudget.retryAfterSec);
+      return rateLimited('同时打开的页面过多：该来源操作每分钟调用总数已达上限', e.retryAfterSec);
     }
     if (e instanceof WorldError) {
       const httpStatus = e.code === 'ACCESS_DENIED' ? 403 : e.code === 'INVALID_CURSOR' ? 409 : e.code === 'INVALID_ARGUMENT' ? 400 : 502;

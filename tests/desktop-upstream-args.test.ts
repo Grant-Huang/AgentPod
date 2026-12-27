@@ -278,6 +278,36 @@ it('上游续页碰到总量上限、但参数已带入时，下游自己的错�
   assert.deepEqual([r.status, r.body.code], [502, 'NOT_VISIBLE'], JSON.stringify(r.body));
 });
 
+it('两个参数取自不同上游，其中一个续页碰到总量上限：不论参数先后都按限频返回；中间层自己的错误照实返回', async () => {
+  const up = { ...query('two.up', {}, ['items.run']), parameters: ['cursor', 'tag'].map((name) => ({ name, type: 'string' })) };
+  const blocks = [{ id: 'u', label: '上游', worldId: 'mes', operationId: 'two.up', type: 'list' as const, path: 'data.items', columns: [{ key: 'run' }] }];
+  const spend = async (m: DesktopManifest) => {
+    now += 3600_000;
+    for (let i = 0; i < MAX_SOURCE_CALLS_PER_MINUTE - 1; i += 1) await invoke({ ...m, blocks: [] }, { bindingId: 'two.up', params: { tag: `t${i}` }, runSessionId: `page-${i}` });
+  };
+  const run: [string, string] = ['two.up', 'items.run'];
+  const lot: [string, string] = ['two.b', 'lot'];
+  for (const [n, from] of [{ run, lot }, { lot, run }].entries()) {
+    const down = `two.down${n}`;
+    reg = registry([up, query('two.b', {}, ['lot']), query(down, from, ['v'])], (op) => op === 'two.up' ? { items: [{ run: 'R1' }], next_cursor: 'p2' } : op === 'two.b' ? { lot: 'L1' } : { v: 'x' });
+    const m = { ...manifestOf('two.up', 'two.b', down), blocks };
+    await spend(m);
+    const r = await invoke(m, { bindingId: down, runSessionId: 'late' });
+    assert.deepEqual([r.status, r.body.code, (r.body.retry_after_sec ?? 0) > 0], [429, 'RATE_LIMITED', true], `${Object.keys(from)} ${JSON.stringify(r.body)}`);
+  }
+  // 三层：最上层续页限频但值已确定（取自顶层字段），中间层自己报错，不能说成限频
+  const top = { ...up, fields: [...up.fields, { name: 'run', type: 'string', meaning: 'run' }] };
+  reg = registry([{ ...top, id: 'two.top' }, query('two.mid', { run: ['two.top', 'run'] }, ['lot']), query('two.end', { lot: ['two.mid', 'lot'] }, ['v'])], (op) => {
+    if (op === 'two.mid') throw new WorldError('NOT_VISIBLE', '目标不存在或无权查看');
+    return { run: 'R1', items: [{ run: 'x' }], next_cursor: 'p2' };
+  });
+  const m = { ...manifestOf('two.top', 'two.mid', 'two.end'), blocks: [{ ...blocks[0], operationId: 'two.top' }] };
+  now += 3600_000;
+  for (let i = 0; i < MAX_SOURCE_CALLS_PER_MINUTE - 1; i += 1) await invoke({ ...m, blocks: [] }, { bindingId: 'two.top', params: { tag: `t${i}` }, runSessionId: `page-${i}` });
+  const mid = await invoke(m, { bindingId: 'two.end', runSessionId: 'late' });
+  assert.deepEqual([mid.status, mid.body.code], [502, 'NOT_VISIBLE'], JSON.stringify(mid.body));
+});
+
 it('用户只取 1 条时，取参数只看首页；上游自己的列表区块照常续页', async () => {
   const p = paged('one', (op, args) => op !== 'one.up' ? { v: `v-${args.run}` }
     : args.cursor ? { items: [{ run: 'R2' }] } : { items: [{ run: 'R1' }], next_cursor: 'p2' }, ['items.run']);
