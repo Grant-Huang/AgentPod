@@ -89,8 +89,8 @@ export function samePlanningShape(a: SpecShape, b: SpecShape): boolean {
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
 
-/** 按钮文案里最多列 24 个字段名，每个最多 80 字；完整清单由服务端的上轮签名反馈带给规划。 */
-const FEEDBACK_FIELD_LIMIT = 24;
+/** 最多列 64 个字段名（与试读摘要的上限一致），每个最多 80 字。截得更短会丢掉排在后面的字段，规划就会误判来源没有 */
+const FEEDBACK_FIELD_LIMIT = 64;
 const FEEDBACK_FIELD_CHARS = 80;
 
 function clipFeedbackFields(fields: string[]): string[] {

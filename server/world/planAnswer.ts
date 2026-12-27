@@ -19,7 +19,9 @@
 export const WORLD_PROMPT_RE = /(工单|世界|外部系统|MES|MOM|设备|产线|车间|事件|停机|报警|world)/i;
 
 /** 工厂现场的业务词：产线、班次、班组、工位、工序、节拍、产能、人手、排班……单独出现就算 */
-const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍|产能|人手|排班|人员配置|在制|换型|停机|不良(?:数|件|率|品(?!牌))|(?:产量|产出|生产)(?:计划)?的?达成)/;
+const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍|产能|人手|排班|人员配置|在制|换型|停机)/;
+/** 工厂指标：上传的表格里也常有，所以已经载入表格时不能单凭它去查外部系统 */
+const PLANT_METRICS = /不良(?:数(?!据)|件|率|品(?![牌行]))|(?:产量|产出|生产)(?:计划)?的?达成/;
 /** 口语说法：“上一班”“当班”“我们工厂”。日常话里也常见（上一班火车、当班长），所以要与下面的产出类词同现才算 */
 const PLANT_SPOKEN = /(?:上一个?|上个|当)班(?![级车机飞长])|(?:我们|咱们|(?<!日)本)的?(?:工厂|厂)(?![商家牌])/;
 const PLANT_OUTPUT = /产量|产出|达成|不良|合格|报废|返工|交付|多少件|几件|完工|计划量/;
@@ -28,8 +30,9 @@ const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|
 /** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
 const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
 
-export function asksAboutPlantEntities(text: string): boolean {
-  if (!PLANT_TERMS.test(text) && !(PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text))) return false;
+/** hasTables：本轮已有上传的表格 */
+export function asksAboutPlantEntities(text: string, hasTables = false): boolean {
+  if (!PLANT_TERMS.test(text) && !(!hasTables && PLANT_METRICS.test(text)) && !(PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text))) return false;
   const concrete = CONCRETE_ENTITY.test(text);
   return concrete || !EXPLAIN_LEAD.test(text);
 }

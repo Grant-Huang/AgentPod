@@ -97,8 +97,6 @@ export interface SpecReadiness {
   checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[]; conditions?: string }>;
   /** 必需区块按真实回包的逐块核验结果（#255）；signature 只含结构事实 */
   blocks?: Array<{ id: string; label: string; ok: boolean; state: DesktopBlockState; reason?: string; signature: string }>;
-  /** 已读取、但没有可核验区块的接口名称；写进 scopeNotes 由用户确认 */
-  uncovered?: string[];
   /** 阻止生成的原因（信息缺口）；state 不是 blocked 时为空 */
   blockers: string[];
   /** 数据缺口，原样带出，供界面明说"请移除缺口或补足数据" */

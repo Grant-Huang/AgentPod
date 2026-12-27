@@ -94,6 +94,9 @@ describe('readChatCompletionStream', () => {
     for (const text of [JSON.stringify(blocked), JSON.stringify(blocked, null, 2)]) {
       await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, text))), /内容审核/);
     }
+    // 先有一行残缺的裸 JSON，不能让后面的错误行也认不出来
+    await assert.rejects(readChatCompletionStream(sseResponse(sse('{"a":1\n\n', { choices: [{ delta: { content: '半截' } }] }, 'event: error\n' + JSON.stringify(blocked)))), /内容审核/);
+    await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, '{"a":1\n' + JSON.stringify(blocked)))), /内容审核/);
     // 夹杂的非错误裸行仍然忽略，不影响正常结果
     const fine = await readChatCompletionStream(sseResponse(sse('{"ping":1}\n\n', { choices: [{ delta: { content: '好' }, finish_reason: 'stop' }] })));
     assert.equal(fine.choices[0].message.content, '好');

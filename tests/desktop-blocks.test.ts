@@ -86,6 +86,9 @@ describe('区块核验内核', () => {
     const wrong = desktopBlockEngine.evaluateBlock(list('data.items', ['operation']), root({ items: [{ key: 'SECRET-1', qty: 5 }] }));
     assert.match(wrong.reason ?? '', /可用列：key、qty/);
     assert.doesNotMatch(wrong.reason ?? '', /SECRET-1/);
+    // 嵌套字段给出能直接用的点号路径；读错的列很多时也不挤掉可用列名
+    const nested = desktopBlockEngine.evaluateBlock(list('data.items', Array.from({ length: 12 }, (_, i) => 'ghost.' + 'x'.repeat(30) + i)), root({ items: [{ metrics: { qty: 1 }, tags: ['a'], key: 'k' }] })).reason ?? '';
+    assert.match(nested, /等 12 列.*（可用列：metrics\.qty、key）$/);
     // 列很多时在完整列名处收住，不留残缺列名
     const wide = Object.fromEntries(Array.from({ length: 40 }, (_, i) => ['long_column_name_' + String(i).padStart(2, '0'), 1]));
     const long = desktopBlockEngine.evaluateBlock(list('data.items', ['ghost']), root({ items: [wide] })).reason ?? '';
@@ -435,21 +438,26 @@ describe('必需区块：范围核对、证据与固化路由', () => {
 
   it('读了却没有区块的接口点名交用户确认；真正带入必填参数的上游查询除外（#271 第 3 项）', async () => {
     const extra = (id: string) => ({ id, label: id, capability: 'planning', kind: 'query', status: 'enabled', parameters: [], fields: [{ name: 'items.order_no', type: 'string', meaning: '编号' }] });
+    let notes: string[] = [];
     const review = async (r: WorldRegistry, other: string, args: object = {}) => {
       const worlds = await listDesktopWorldOptions(r);
       const raw = rawSpec([block('data.items')]) as { bindings: object[] };
-      return reviewDesktopScope(normalizeSpec({ ...raw, bindings: [{ worldId: 'mes', operationId: other, reason: 'r' }, ...raw.bindings.map((b) => ({ ...b, arguments: args }))] }, worlds), worlds, r);
+      const spec = normalizeSpec({ ...raw, bindings: [{ worldId: 'mes', operationId: other, reason: 'r' }, ...raw.bindings.map((b) => ({ ...b, arguments: args }))] }, worlds);
+      const result = await reviewDesktopScope(spec, worlds, r);
+      notes = spec.scopeNotes ?? [];
+      return result;
     };
     const lone = await review(registry([extra('mes.planning.read_yield')]), 'mes.planning.read_yield');
     assert.equal(lone.state, 'ready', '只供页面筛选的读取是支持的用法，不能一律拦下');
-    assert.deepEqual(lone.uncovered, ['mes.planning.read_yield']);
+    assert.match(notes[0], /^有 1 项读取没有可核验的区块.*read_yield/);
     const from = { operation: 'mes.planning.list_lines', field: 'items.order_no' };
     current = orders(1);
     const chained = registry([extra('mes.planning.list_lines')], [{ name: 'line', type: 'string', required: true, from }]);
     const fed = await review(chained, 'mes.planning.list_lines');
     assert.equal(fed.state, 'ready', fed.blockers.join('|'));
-    assert.equal(fed.uncovered, undefined);
-    assert.deepEqual((await review(chained, 'mes.planning.list_lines', { line: 'L1' })).uncovered, ['mes.planning.list_lines'], '参数已由用户填好，上游结果没被用上，不能豁免');
+    assert.deepEqual(notes, []);
+    await review(chained, 'mes.planning.list_lines', { line: 'L1' });
+    assert.match(notes[0] ?? '', /list_lines/, '参数已由用户填好，上游结果没被用上，不能豁免');
   });
 
   it('漏写区块时，规划结果带一条要用户确认的范围提示；没确认不能生成', async () => {
@@ -471,7 +479,7 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     assert.match(turn.spec.scopeNotes?.[0] ?? '', /没有可核验的区块/);
     const reviewed = { ...turn.spec, reviewId: turn.readiness.scope };
     await assert.rejects(assertSpecReady(reviewed, reg), /请知晓/);
-    await assert.rejects(assertSpecReady({ ...reviewed, scopeNotes: [] }, reg), /重新核对/, '删掉提示会使签名失效');
+    await assert.rejects(assertSpecReady({ ...reviewed, scopeNotes: [] }, reg), /请知晓/, '删掉提示，服务端会补回并继续要求确认');
     await assertSpecReady({ ...reviewed, acceptedScopeNotes: true }, reg);
   });
 

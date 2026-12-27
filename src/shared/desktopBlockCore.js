@@ -61,12 +61,12 @@ export function createDesktopBlockEngine() {
   }
 
   /**
-   * 信封与分页字段只出现在回包顶层或 data 下一层。更深处的同名明细数组是业务数据：
-   * 例如 data.layers.operation 是“按工序分层”的明细，不是信封里的操作编号。
+   * operation 既是信封里的操作编号，也是业务上的“工序”。更深处的 operation 明细数组（如 data.layers.operation，按工序分层）
+   * 是业务数据；source、scope 等其他名称没有这种歧义，一律按元数据处理。
    */
   function isMetadataPath(path, hit) {
     if (!METADATA.test(lastKey(path))) return false;
-    return !(hit.found && Array.isArray(hit.value) && String(path).split('.').length > 2);
+    return !(lastKey(path) === 'operation' && hit.found && Array.isArray(hit.value) && String(path).split('.').length > 2);
   }
 
   function fmtScalar(v) {
@@ -127,13 +127,24 @@ export function createDesktopBlockEngine() {
     return { ok: false, state: state, reason: reason, visible: [], signature: state };
   }
 
-  /** 读错列名时附上真实列名（只有名称，不带数值），让规划下一轮照着改，不用再猜 */
+  /** 读错列名时附上真实列名（只有名称，不带数值），让规划下一轮照着改。嵌套对象写成可直接使用的点号路径 */
   function availableColumns(rows) {
     var names = [];
-    rows.slice(0, 20).forEach(function (r) {
-      Object.keys(r || {}).forEach(function (k) { if (names.indexOf(k) < 0) names.push(k); });
-    });
+    function walk(v, path, depth) {
+      if (v && typeof v === 'object') {
+        // 数组不能当列（要先展开），不列出
+        if (!Array.isArray(v) && depth < 5) Object.keys(v).forEach(function (k) { walk(v[k], path ? path + '.' + k : k, depth + 1); });
+      } else if (path && names.indexOf(path) < 0) names.push(path);
+    }
+    rows.slice(0, 20).forEach(function (r) { walk(r, '', 0); });
     return hint('可用列', names);
+  }
+
+  /** 列出读错的名称，总长约 120 字以内，给后面的可用列名留出位置 */
+  function brief(names) {
+    var n = 1, size = names[0].length;
+    while (n < names.length && size + names[n].length + 1 <= 120) size += names[n++].length + 1;
+    return names.slice(0, n).join('、') + (n < names.length ? ' 等 ' + names.length + ' 列' : '');
   }
 
   /** 列名逐个放入，总长不超过 240 字；放不下就写“等”，不截断单个名字 */
@@ -155,9 +166,9 @@ export function createDesktopBlockEngine() {
   function evaluateTable(block, rows) {
     var cols = block.columns.map(function (c) { return typeof c === 'string' ? { key: c } : c; });
     var present = cols.filter(function (c) { return rows.some(function (r) { return pick(r, c.key).found; }); });
-    if (!present.length) return fail('no_column', '声明的列 ' + cols.map(function (c) { return c.key; }).join('、') + ' 在回包里都不存在' + availableColumns(rows));
+    if (!present.length) return fail('no_column', '声明的列 ' + brief(cols.map(function (c) { return c.key; })) + ' 在回包里都不存在' + availableColumns(rows));
     var missingCols = cols.filter(function (c) { return present.indexOf(c) < 0; }).map(function (c) { return c.key; });
-    if (missingCols.length) return fail('missing_path', '列「' + missingCols.join('、') + '」在回包里不存在' + availableColumns(rows));
+    if (missingCols.length) return fail('missing_path', '列「' + brief(missingCols) + '」在回包里不存在' + availableColumns(rows));
     var shown = rows.slice(0, MAX_ROWS).map(function (r) {
       var o = {};
       cols.forEach(function (c) {

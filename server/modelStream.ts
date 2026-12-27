@@ -126,6 +126,10 @@ interface DeltaToolCall {
   function?: { name?: string; arguments?: string };
 }
 
+function isJson(text: string): boolean {
+  try { JSON.parse(text); return true; } catch { return false; }
+}
+
 /**
  * 读取 text/event-stream 形式的聊天补全，累积成一份完整结果。
  * - 每收到一个数据块（含心跳注释行）就调用 onChunk，用来给看门狗续命、给进度回调计数；
@@ -160,8 +164,13 @@ export async function readChatCompletionStream(
     // 忽略它就会误报成“断开了连接”，让人去查网络（#271 第 4 项）
     const bare = !line.startsWith('data:');
     if (bare) {
+      if (/^(?:event|id|retry):/.test(line)) return; // SSE 的其他字段
+      // 也可能排成多行，攒到能解析为止；新的一行以 { 开头且自身完整时，丢掉前面没拼成的残行
+      if (line.startsWith('{') && isJson(line)) bareLines = [];
       if (!line.startsWith('{') && !bareLines.length) return;
-      bareLines.push(line); // 也可能排成多行，攒到能解析为止
+      bareLines.push(line);
+    } else {
+      bareLines = [];
     }
     const payload = bare ? bareLines.join('\n') : line.slice(5).trim();
     if (payload === '[DONE]') { sawDone = true; return; }

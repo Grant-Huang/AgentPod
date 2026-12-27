@@ -425,7 +425,7 @@ describe('#293 规划纠错反馈', () => {
     assert.match(stale.seen, /当前规格的服务端核验反馈/);
     assert.equal(stale.reads, 2, '失效反馈只补读一次');
 
-    const longFields = Array.from({ length: 30 }, (_, i) => 'field_' + i + '_' + 'x'.repeat(90));
+    const longFields = Array.from({ length: 70 }, (_, i) => 'field_' + i + '_' + 'x'.repeat(90));
     const clipped = buildDesignFeedback(spec(), {
       state: 'blocked', blockers: [], dataGaps: [],
       checks: [{ worldId: 'mes', operationId: 'wo_list', source: '仿真 MES', fields: longFields }],
@@ -434,10 +434,10 @@ describe('#293 规划纠错反馈', () => {
       worldId: 'mes', label: '仿真 MES', source: '仿真 MES',
       operations: [{ id: 'wo_list', label: '工单列表', capability: 'production', kind: 'observe', status: 'enabled', fields: longFields.map((name) => ({ name, type: 'string', meaning: name })) }],
     }], 1);
-    assert.equal(clipped.interfaces[0]?.readFields.length, 24);
-    assert.equal(clipped.interfaces[0]?.cardFields.length, 24);
+    assert.equal(clipped.interfaces[0]?.readFields.length, 64);
+    assert.equal(clipped.interfaces[0]?.cardFields.length, 64);
     assert.ok(clipped.interfaces[0]?.readFields.every((name) => name.length <= 80));
-    assert.equal(clipped.blocks[0]?.readFields.length, 24);
+    assert.equal(clipped.blocks[0]?.readFields.length, 64);
   });
 
   it('规范化丢掉的区块记入诊断；截断与候选未改分开记录', async () => {

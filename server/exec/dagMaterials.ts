@@ -16,7 +16,7 @@ export const DATA_TOOLS: readonly SkillToolId[] = ['run_sql', 'world_query'];
 export function nodeSources(p: { tools: readonly SkillToolId[]; prompt: string; tables: number; desktop: boolean }): MaterialKind[] {
   const sql = p.tools.includes('run_sql') && p.tables > 0;
   const world = p.tools.includes('world_query') && hasConfiguredWorlds() &&
-    (!sql || p.desktop || wantedSources(p.prompt).includes('world') || asksAboutPlantEntities(p.prompt));
+    (!sql || p.desktop || wantedSources(p.prompt).includes('world') || asksAboutPlantEntities(p.prompt, true));
   return [...(sql ? ['sql' as const] : []), ...(world ? ['world' as const] : [])];
 }
 

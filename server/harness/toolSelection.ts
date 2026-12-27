@@ -54,8 +54,9 @@ export function selectToolsForWorkflow(
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');
-      // 看板成功后主循环立即结束；新闻混问时给看板，新闻那半句就可能没有回答
-      if (workflow !== 'news_search') toolSet.add('emit_report_ui');
+      // 看板成功后主循环立即结束；真的在问新闻时给看板，新闻那半句就可能没有回答。
+      // news_search 的分类词很宽（“今天产线进展”也算），所以按提问里有没有新闻词判断，不按工作流
+      if (workflow !== 'news_search' || !/(新闻|资讯|头条|热点|时事|news)/i.test(prompt)) toolSet.add('emit_report_ui');
     }
   }
 

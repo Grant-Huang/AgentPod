@@ -1,6 +1,6 @@
 import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { createHmac, randomBytes } from 'node:crypto';
-import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
+import { evaluateSpecReadiness, SPEC_LIMITS, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
@@ -40,6 +40,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   const results = new Map<string, UpstreamResult>();
   // 每个读取绑定的真实回包根（data + objects），供必需区块逐块核验
   const roots = new Map<string, unknown>();
+  const uncovered: string[] = [];
   for (const b of spec.bindings) {
     signal?.throwIfAborted();
     const world = worlds.find(w => !w.unavailable && w.worldId === b.worldId);
@@ -91,7 +92,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         && world.operations.find(x => x.id === o.operationId)?.parameters?.some(p =>
           p.fromOperation === op.id && p.required && o.arguments?.[p.name] == null));
       if (spec.blocks.length && !feedsOther && !spec.blocks.some(x => x.worldId === b.worldId && x.operationId === b.operationId)) {
-        (readiness.uncovered ??= []).push(b.label);
+        uncovered.push(b.label);
       }
       const fields = businessFields(rows);
       if (!fields.length) { fail('未读到业务数据，请调整范围或移除此项'); continue; }
@@ -100,6 +101,12 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
       signal?.throwIfAborted();
       fail((error as { code?: string })?.code === 'INVALID_ARGUMENT' ? '试读参数无效，请核对筛选条件' : '试读失败，请检查连接和权限后重试');
     }
+  }
+  // 写进范围提示：对话、AI 提议、生成和固化都经过这里，提示进签名，用户确认后才能生成。
+  // 警示放在前面，名称再多也不会被截掉
+  if (uncovered.length) {
+    const note = `有 ${uncovered.length} 项读取没有可核验的区块，页面不保证显示，要显示请补上区块：${uncovered.join('、')}`.slice(0, SPEC_LIMITS.chars);
+    spec.scopeNotes = [note, ...(spec.scopeNotes ?? []).filter((n) => n !== note)];
   }
   // 必需区块：宿主按真实回包逐块校验。读错路径、空明细、类型不符都指出具体区块与原因，不放行（#255）
   const blockChecks: NonNullable<SpecReadiness['blocks']> = [];

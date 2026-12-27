@@ -919,8 +919,8 @@ function feedbackDigest(...parts: unknown[]) {
  * layers.operation 被截掉，规划就以为来源没有工序分层，把“按工序”换成了“按设备”（#271 第 3 项）。
  */
 const FEEDBACK_FIELDS = 64;
-/** 失败原因末尾附着可用列名（内核限制在 240 字内），截断会给出残缺列名让模型照抄 */
-const FEEDBACK_REASON_CHARS = 420;
+/** 失败原因末尾附着可用列名（内核把读错的列名收在约 120 字、可用列名收在 240 字内），截断会给出残缺列名让模型照抄 */
+const FEEDBACK_REASON_CHARS = 640;
 function planningDetails(readiness: SpecReadiness) {
   return JSON.stringify({
     reads: readiness.checks?.map(({worldId, operationId, fields}) =>
@@ -1057,7 +1057,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   // 只有反馈缺失或失效时才补读一次。有效摘要已经绑定当前规格和修订号，不再另做一轮试读。
   let feedbackBlock = '';
   if (!feedback && (prevSpec.bindings.length || prevSpec.blocks.length)) {
-    const prior = await reviewDesktopScope(prevSpec, allWorlds, params.reg, params.signal);
+    const prior = await reviewDesktopScope({ ...prevSpec }, allWorlds, params.reg, params.signal); // 核对会补范围提示，不改上一版规格
     const fieldWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
     feedbackBlock = formatDesignFeedback(buildDesignFeedback(prevSpec, prior, fieldWorlds, prevRevision));
   }
@@ -1375,9 +1375,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       spec.dataGaps.push(...gaps.slice(0, SPEC_LIMITS.items));
       readiness.blockers.push(...gaps.map(g => '未覆盖 · ' + g));
     } else {
-      const uncovered = readiness.uncovered?.length
-        ? [`「${readiness.uncovered.join('」「')}」会读取，但没有可核验的区块，页面不保证显示；要显示请补上区块`.slice(0, SPEC_LIMITS.chars)] : [];
-      const combined = [...new Set([...uncovered, ...(spec.scopeNotes ?? []), ...notes])];
+      const combined = [...new Set([...(spec.scopeNotes ?? []), ...notes])];
       if (combined.length > SPEC_LIMITS.items) {
         readiness.blockers.push('范围说明过多，请精简后重新复核');
         return;
