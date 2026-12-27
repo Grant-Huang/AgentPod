@@ -15,7 +15,7 @@ const overrides: Record<WritingAxis, RegExp> = {
   voice: /语气|口吻|立场|客观|审慎|鲜明|中立/,
   support: /举例|案例|实例|原理|机制|操作步骤/,
   rhetoric: /比喻|修辞|类比|直述|短句|形象表达/,
-  layout: /段落|自然段|标题|列表|表格|分点|条列|清单|排版|格式|模板/,
+  layout: /段落|自然段|标题|列表|表格|分点|条列|清单|排版|(?:以下|如下|原有?|正文|段落)格式|模板/,
 };
 
 export function writingAxes(text: string) {
@@ -24,7 +24,8 @@ export function writingAxes(text: string) {
 
 export function prepareWritingStyle(
   profile: StoredWritingStyle, query: string, stage: WritingStage, rules: TasteRule[],
-  budget = stage === 'direct' ? 150 : 480, maxAnchors = profile.maxAnchors as number,
+  { budget = stage === 'direct' ? 150 : 480, maxAnchors = profile.maxAnchors, delivery }:
+    { budget?: number; maxAnchors?: number; delivery?: boolean } = {},
 ) {
   const manual = rules.filter(r => r.dimension === 'writing' && r.source !== 'built_in');
   const constraints = [query, ...manual.map(r => r.rule)].join('\n');
@@ -35,7 +36,7 @@ export function prepareWritingStyle(
   const skip = (reason: string) => ({ text: '', trace: { ...trace, writingSkip: reason } });
   if (!profile.enabled) return skip('disabled');
   if ((stage === 'native' || stage === 'mixed' || stage === 'direct') &&
-      !requestsWriting(query)) return skip('not_writing');
+      !requestsWriting(query, delivery)) return skip('not_writing');
   const detail = result.input.detail;
   const banned = result.agentpod.antiPatterns;
   const hard = banned.length ? '禁用词句：' + banned.join('、') : '';

@@ -344,3 +344,29 @@ it('四种格式共用分章写作，只有正文有偏好，隔离执行完全�
     }
   } finally { cognition.changeWritingStyle(saved.revision, null); }
 });
+
+it('普通会话做班前会简报时，模型收到一次结构指令，隔离会话不带画像', async () => {
+  const { runHarnessSession } = await import('../server/harness.ts');
+  const { detailLevels, writingQuestions } = await import('../src/shared/writingCalibration.ts');
+  const f = await fakeModel(['已完成']);
+  const saved = cognition.saveWritingStyleProfile({ answers: Array(6).fill(0), reversed: Array(6).fill(false),
+    detail: detailLevels[0], words: [], patterns: [] }, null);
+  try {
+    for (const isolated of [false, true]) {
+      f.bodies.length = 0;
+      await runHarnessSession({
+        prompt: '做班前会简报。计划 1000 件，完成 800 件。生成可下载的指定格式文件。',
+        history: [], enterpriseAssets: isolated ? 'none' : 'auto',
+        settings: { lightweight: f.endpoint, escalation: f.endpoint, maxSteps: 2, sqlErrorThreshold: 2, autoEscalate: false, disableDag: true },
+        emit: () => {},
+      });
+      const system = f.bodies.at(-1).messages[0].content;
+      for (const request of f.bodies.slice(0, -1)) assert.doesNotMatch(request.messages[0].content, /【写作偏好】/);
+      assert.equal(system.split('【写作偏好】').length - 1, isolated ? 0 : 1);
+      assert.equal(system.includes(writingQuestions.find(q => q.axis === 'layout')!.options[0].instruction), !isolated);
+    }
+  } finally {
+    f.close();
+    cognition.changeWritingStyle(saved.revision, null);
+  }
+});

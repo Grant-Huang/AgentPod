@@ -157,14 +157,14 @@ export function changeWritingStyle(expectedRevision: string, enabled: boolean | 
   saveSnapshot(next);
 }
 
-export function writingForCall(query: string, stage: WritingStage, budget?: number) {
+export function writingForCall(query: string, stage: WritingStage, options: { budget?: number; delivery?: boolean } = {}) {
   let snap: CognitionSnapshot;
   try { snap = readSnapshot(); } catch (err) {
     if (!(err instanceof CognitionFileError)) throw err;
     return { text: '', trace: { writingStage: stage, writingSkip: 'unreadable', writingAxes: '', writingAnchors: '' } };
   }
   if (!snap.writingStyle) return;
-  return prepareWritingStyle(snap.writingStyle, query, stage, taskTaste(snap.tasteRules, query), budget);
+  return prepareWritingStyle(snap.writingStyle, query, stage, taskTaste(snap.tasteRules, query), options);
 }
 
 /** 解析文件内容。结构不对就抛错：按默认值补齐会在下次保存时抹掉原数据。缺字段仍用默认值。 */

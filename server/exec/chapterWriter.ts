@@ -724,7 +724,7 @@ export async function writeChapters(p: {
     const wanted = Math.min(cap + headroom, p.remaining());
     // 知道窗口时，输出上限不超过窗口里剩下的部分
     const writing = stage.prose && !p.isolated && !p.exportOnly && !recover
-      ? writingForCall(prompt, 'chapter', window ? Math.max(0, Math.min(480, window - tokensOf(system.length + user.length) - wanted - 500)) : 480)
+      ? writingForCall(prompt, 'chapter', { budget: window ? Math.max(0, Math.min(480, window - tokensOf(system.length + user.length) - wanted - 500)) : 480 })
       : undefined;
     const maxOutputTokens = window ? Math.max(256, Math.min(wanted, window - tokensOf(system.length + user.length + (writing?.text.length ?? 0)) - 500)) : wanted;
     try {

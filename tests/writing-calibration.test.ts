@@ -62,6 +62,39 @@ test('兼容旧画像，只保留一份；冲突、写入失败均保留旧版',
   assert.doesNotMatch(store.buildDirectHeader(2000, '写报告，先写背景'), /结论先行/);
 });
 
+test('#451 普通会话按成稿意图注入，文件格式保留结构，当次要求只覆盖对应维度', () => {
+  const saved = store.saveWritingStyleProfile(input, null);
+  const axes = writingQuestions.map(q => q.axis);
+  const cases = [
+    '写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少 95%。说明达标情况与建议。',
+    '制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟。B 线未上报。用图形突出最大损失。',
+    '写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。',
+    '做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。',
+  ];
+  try {
+    for (const [i, format] of ['MD', 'HTML', 'DOCX', 'PPTX'].entries()) {
+      const expected = axes.filter(axis => i !== 2 || axis !== 'opening');
+      for (const kind of ['指定', format]) {
+        const query = cases[i] + '面向制造运营现场负责人，生成可下载的' + kind + '格式文件。只依据已给事实，建议与事实分开。';
+        for (const stage of ['native', 'mixed', 'direct'] as const) {
+          const call = store.writingForCall(query, stage)!;
+          assert.deepEqual(call.trace.writingAxes.split(','), expected, stage + query);
+          assert.match(call.text, /写作偏好/);
+        }
+      }
+    }
+    for (const query of ['按以下格式写月报', '做简报，用列表，文件格式为 HTML']) {
+      assert.deepEqual(store.writingForCall(query, 'native')!.trace.writingAxes.split(','), axes.filter(a => a !== 'layout'));
+    }
+    assert.match(store.writingForCall('沿用上一轮内容', 'native', { delivery: true })!.text, /写作偏好/);
+    for (const query of ['不要做班前会简报，只查库存', '如何制作简报', '做产线分析', '找出昨日简报', '先不做简报']) {
+      assert.equal(store.writingForCall(query, 'native')!.text, '', query);
+    }
+  } finally {
+    store.changeWritingStyle(saved.revision, null);
+  }
+});
+
 test('提交即生效，预算、任务和覆盖维度决定实际注入；停用和删除不影响手写规范', () => {
   const initial = store.saveWritingStyleProfile(input, null);
   assert.equal(store.writingForCall('写制造运营月报', 'native')!.trace.writingAnchors, '');
@@ -80,7 +113,7 @@ test('提交即生效，预算、任务和覆盖维度决定实际注入；停�
   for (const format of ['Markdown','HTML','DOCX','PPTX']) {
     assert.match(store.writingForCall('生成一份' + format + '文件', 'native')!.text, /写作偏好/);
   }
-  assert.equal(store.writingForCall(query, 'chapter', 1)!.text, '');
+  assert.equal(store.writingForCall(query, 'chapter', { budget: 1 })!.text, '');
   for (const stage of ['direct', 'mixed', 'review'] as const) assert.equal(store.writingForCall(query, stage)!.trace.writingAnchors, '');
   store.upsertTasteRule({ dimension: 'writing', rule: '结论先行；金额统一为万元', antiPatterns: ['夸大'] });
   const manual = store.writingForCall(query, 'dag')!;

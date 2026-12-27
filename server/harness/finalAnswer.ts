@@ -77,7 +77,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
   });
   try {
     const synthResp = await invokeGatewayModel({
-      writing: ctx.enterpriseAssets === 'none' ? undefined : writingForCall(ctx.prompt, 'native'),
+      writing: ctx.enterpriseAssets === 'none' ? undefined : writingForCall(ctx.prompt, 'native', { delivery: !!(ctx.output || ctx.pptxRequest) }),
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,

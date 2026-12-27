@@ -183,12 +183,19 @@ const asksReport = (prompt: string) =>
     const m = new RegExp('(?:写|撰写|编写|生成|形成|做|整理|输出|完成|汇总)[^，,。；\\n]{0,24}(?:' + REPORT + ')').exec(clause);
     return Boolean(m) && !NEGATED_LEAD.test(clause.slice(0, m!.index)) && !/(?:先不|不)$/.test(clause.slice(0, m!.index));
   });
-// 普通会话与文件交付共用格式、报告和否定语义，提到附件名本身不触发校准。
-export function requestsWriting(prompt: string) {
-  if (documentOutput(prompt) || asksReport(prompt)) return true;
+// 分段分析也接受“做分析”，仅写作偏好要求有成稿意图。
+export const shortReportPattern = (analysis: boolean) => new RegExp(
+  '(?:写|整理|生成|制作|输出|做|' + (analysis ? '出' : '^出') + ')[^，,。；\\n]{0,24}(?:报告|小结|简报|总结' +
+  (analysis ? '|分析' : '|纪要|周报|月报|邮件|通知') + ')');
+const shortWriting = shortReportPattern(false);
+
+export function requestsWriting(prompt: string, delivery = !!documentOutput(prompt)) {
+  if (delivery || asksReport(prompt)) return true;
   return prompt.split(/[，,。；！？\n]/).some(clause => {
-    const action = /润色|改稿|起草|撰文|写(?!入|代码|脚本|程序|SQL)|(?:生成|整理|制作|输出).{0,12}(?:纪要|简报|周报|月报|邮件|通知)|\b(?:write|draft|rewrite)\b/i.exec(clause);
-    return !!action && !NEGATED_LEAD.test(clause.slice(0, action.index));
+    const action = /润色|改稿|起草|撰文|写(?!入|代码|脚本|程序|SQL)|\b(?:write|draft|rewrite)\b/i.exec(clause) ?? shortWriting.exec(clause);
+    if (!action) return false;
+    const lead = clause.slice(0, action.index);
+    return !NEGATED_LEAD.test(lead) && !/(?:不|别)$/.test(lead);
   });
 }
 

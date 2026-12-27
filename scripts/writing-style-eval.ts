@@ -18,7 +18,7 @@ const queries = [
 ];
 for (const [i, query] of queries.entries()) {
   for (const n of [[0,2,6],[2,6,0],[6,0,2]][i]) {
-    const { text, trace } = prepareWritingStyle(profile, query, 'native', [], 2200, n);
+    const { text, trace } = prepareWritingStyle(profile, query, 'native', [], { budget: 2200, maxAnchors: n });
     const seq = context.getSequence();
     const session = new LlamaChatSession({ contextSequence: seq, systemPrompt: '仅依据任务事实写中文正文，限150字。\n' + text });
     const started = performance.now();
