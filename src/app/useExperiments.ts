@@ -208,7 +208,7 @@ export function useExperiments(deps: ExperimentsDeps) {
       reset: () => {
         track.replyText = '';
         updateExperimentSide(sessionId, expId, side, (m) => ({
-          msg: { ...track.preTask, isStreaming: true, liveStatus: RECONNECTED_STATUS, firstOutputMs: m.firstOutputMs, routeTraceId: m.routeTraceId },
+          msg: { ...track.preTask, isStreaming: true, liveStatus: RECONNECTED_STATUS, firstOutputMs: m.firstOutputMs, routeTraceId: m.routeTraceId, runStartedAt: m.runStartedAt },
         }));
       },
       onEvent: (event) => {
@@ -331,9 +331,11 @@ export function useExperiments(deps: ExperimentsDeps) {
     ]
       .filter(Boolean)
       .join('\n\n');
-    const track = newSideTracker(side === 'a' ? experiment.responseA : experiment.responseB);
-    // 串行时轮到这一侧才开始计时：耗时不含等待另一侧的时间
-    updateExperimentSide(session.id, experiment.id, side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
+    // 串行时轮到这一侧才开始计时：t0 用于实测耗时，runStartedAt 用于执行轨迹的实时计时，两者都不含等待另一侧的时间
+    const runStartedAt = Date.now();
+    const initialMsg = { ...(side === 'a' ? experiment.responseA : experiment.responseB), liveStatus: undefined, runStartedAt };
+    const track = newSideTracker(initialMsg);
+    updateExperimentSide(session.id, experiment.id, side, (m) => ({ msg: { ...m, liveStatus: undefined, runStartedAt } }));
     const t0 = performance.now();
     try {
       signal.throwIfAborted();
@@ -395,6 +397,8 @@ export function useExperiments(deps: ExperimentsDeps) {
       suggestions: [],
       usage: undefined,
       firstOutputMs: undefined,
+      durationMs: undefined,
+      runStartedAt: Date.now(),
       error: undefined,
       stopped: false,
       isStreaming: true,

@@ -298,4 +298,32 @@ describe('ExperimentCard 内嵌图表与统一渲染器复用', () => {
     assert.ok(!hiddenHtml.includes('data-testid="correction-action"'), 'hideCorrection 为 true 时应隐藏选段纠错');
     assert.ok(defaultHtml.includes('data-testid="correction-action"'), '默认普通会话应保留选段纠错');
   });
+
+  it('串行后启动侧传入 runStartedAt 时，实时计时以实际开跑时间而非 createdAt 计算', () => {
+    const oldCreatedAt = new Date(Date.now() - 65_000).toISOString();
+    const msg = {
+      id: 'm_serial_b',
+      role: 'assistant' as const,
+      content: '',
+      createdAt: oldCreatedAt,
+      runStartedAt: Date.now(),
+      isStreaming: true,
+      traces: [{ id: 't1', kind: 'route' as const, label: '路由中', status: 'running' as const }],
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(AssistantMessageView, {
+        message: msg,
+        fontSize: 'base',
+        isStreaming: true,
+        fallbackModelId: 'qwen3.8-9b',
+        onDrillDown: () => {},
+        onOpenSkillsSettings: () => {},
+        onOpenDagSettings: () => {},
+        onOpenCognitionSettings: () => {},
+        hideCorrection: true,
+      }),
+    );
+    assert.ok(!html.includes('1m '), `实时计时不应包含 createdAt 之前的等待时间，实际 HTML: ${html}`);
+    assert.ok(html.includes('0.'), `实时计时应从 0.x 秒开始，实际 HTML: ${html}`);
+  });
 });
