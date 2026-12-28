@@ -1,0 +1,169 @@
+label	port	poll	genMs	downloaded
+[MD-on-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481557082_exxkf\",\"title\":\"新会话\",\"pinned\":fal"]
+[MD-on-r1] 输入长度: 96
+[MD-on-r1] 产物轮询: DONE 16s
+[MD-on-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/1d46461c-37d5-4891-a8e3-f5fd1fcd49c5/download"},{"tag":"A","text":"下载","href":"/api/artifacts/57257148-c27c-4367-a7f1-07369eed1b78/download"},{"tag":"A","text":"下载","href":"/api/artifacts/57257148-c27c-4367-a7f1-07369eed1b78/download"}]
+[MD-on-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/交付月报_按期率分析.md
+[MD-on-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/MD-on-r1.md
+{"label":"MD-on-r1","poll":"DONE","genMs":16015,"downloaded":true}
+[MD-off-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481579015_t5pn4\",\"title\":\"新会话\",\"pinned\":fal"]
+[MD-off-r1] 输入长度: 96
+[MD-off-r1] 产物轮询: DONE 4s
+[MD-off-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/31b3355c-a9f5-4201-be92-ad3569d4aa52/download"},{"tag":"A","text":"下载","href":"/api/artifacts/31b3355c-a9f5-4201-be92-ad3569d4aa52/download"}]
+[MD-off-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/delivery-monthly-report.md
+[MD-off-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/MD-off-r1.md
+{"label":"MD-off-r1","poll":"DONE","genMs":4039,"downloaded":true}
+[HTML-on-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481588956_n0i7f\",\"title\":\"新会话\",\"pinned\":fal"]
+[HTML-on-r1] 输入长度: 101
+[HTML-on-r1] 产物轮询: DONE 4s
+[HTML-on-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/3e8ab5c6-aecb-4e63-a676-37b274fa6c3e/download"},{"tag":"A","text":"下载","href":"/api/artifacts/3e8ab5c6-aecb-4e63-a676-37b274fa6c3e/download"}]
+[HTML-on-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/停机损失简报.html
+[HTML-on-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/HTML-on-r1.html
+{"label":"HTML-on-r1","poll":"DONE","genMs":4013,"downloaded":true}
+[HTML-off-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481598921_rng8a\",\"title\":\"新会话\",\"pinned\":fal"]
+[HTML-off-r1] 输入长度: 101
+[HTML-off-r1] 产物轮询: DONE 6s
+[HTML-off-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/1a9ba463-a78d-4a2e-942e-d0c2994c35dc/download"},{"tag":"A","text":"下载","href":"/api/artifacts/1a9ba463-a78d-4a2e-942e-d0c2994c35dc/download"}]
+[HTML-off-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/downtime-loss-brief-a-b-line.html
+[HTML-off-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/HTML-off-r1.html
+{"label":"HTML-off-r1","poll":"DONE","genMs":6014,"downloaded":true}
+[DOCX-on-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481610849_b7s9h\",\"title\":\"新会话\",\"pinned\":fal"]
+[DOCX-on-r1] 输入长度: 105
+[DOCX-on-r1] 产物轮询: DONE 14s
+[DOCX-on-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/6c6b5267-2d6f-4c89-ab0c-1a1f4fd40afa/download"},{"tag":"A","text":"下载","href":"/api/artifacts/6c6b5267-2d6f-4c89-ab0c-1a1f4fd40afa/download"}]
+[DOCX-on-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/线束试制交接纪要.docx
+[DOCX-on-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/DOCX-on-r1.docx
+{"label":"DOCX-on-r1","poll":"DONE","genMs":14023,"downloaded":true}
+[DOCX-off-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481630833_uic9w\",\"title\":\"新会话\",\"pinned\":fal"]
+[DOCX-off-r1] 输入长度: 105
+[DOCX-off-r1] 产物轮询: DONE 12s
+[DOCX-off-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/897ece5e-f55f-411e-b044-698e79bf3da8/download"},{"tag":"A","text":"下载","href":"/api/artifacts/897ece5e-f55f-411e-b044-698e79bf3da8/download"}]
+[DOCX-off-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/线束试制交接纪要.docx
+[DOCX-off-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/DOCX-off-r1.docx
+{"label":"DOCX-off-r1","poll":"DONE","genMs":12020,"downloaded":true}
+[PPTX-on-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481648817_n58wp\",\"title\":\"新会话\",\"pinned\":fal"]
+[PPTX-on-r1] 输入长度: 108
+[PPTX-on-r1] 产物轮询: DONE 4s
+[PPTX-on-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/d6b2c3c4-3c9d-4531-8b6c-5eab96662228/download"},{"tag":"A","text":"下载","href":"/api/artifacts/d6b2c3c4-3c9d-4531-8b6c-5eab96662228/download"}]
+[PPTX-on-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/banqianhui-jianbao.pptx
+[PPTX-on-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/PPTX-on-r1.pptx
+{"label":"PPTX-on-r1","poll":"DONE","genMs":4022,"downloaded":true}
+[PPTX-off-r1] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481658787_g4r4h\",\"title\":\"新会话\",\"pinned\":fal"]
+[PPTX-off-r1] 输入长度: 108
+[PPTX-off-r1] 产物轮询: DONE 4s
+[PPTX-off-r1] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/e609d776-228e-4a73-9435-73b7ae459cc2/download"},{"tag":"A","text":"下载","href":"/api/artifacts/e609d776-228e-4a73-9435-73b7ae459cc2/download"}]
+[PPTX-off-r1] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/banqianjianbao.pptx
+[PPTX-off-r1] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/PPTX-off-r1.pptx
+{"label":"PPTX-off-r1","poll":"DONE","genMs":4014,"downloaded":true}
+[MD-off-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481668703_045w2\",\"title\":\"新会话\",\"pinned\":fal"]
+[MD-off-r2] 输入长度: 96
+[MD-off-r2] 产物轮询: DONE 6s
+[MD-off-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/721aec92-2cfa-4252-9ec8-20f3ded77bcd/download"},{"tag":"A","text":"下载","href":"/api/artifacts/721aec92-2cfa-4252-9ec8-20f3ded77bcd/download"}]
+[MD-off-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/delivery-monthly-report.md
+[MD-off-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/MD-off-r2.md
+{"label":"MD-off-r2","poll":"DONE","genMs":6009,"downloaded":true}
+[MD-on-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481680671_h35e8\",\"title\":\"新会话\",\"pinned\":fal"]
+[MD-on-r2] 输入长度: 96
+[MD-on-r2] 产物轮询: DONE 4s
+[MD-on-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/2bced5ce-12b9-4251-a67c-b0acfdcdd87a/download"},{"tag":"A","text":"下载","href":"/api/artifacts/2bced5ce-12b9-4251-a67c-b0acfdcdd87a/download"}]
+[MD-on-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/交付月报-按期率分析.md
+[MD-on-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/MD-on-r2.md
+{"label":"MD-on-r2","poll":"DONE","genMs":4010,"downloaded":true}
+[HTML-off-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481690572_nbb67\",\"title\":\"新会话\",\"pinned\":fal"]
+[HTML-off-r2] 输入长度: 101
+[HTML-off-r2] 产物轮询: DONE 4s
+[HTML-off-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/85959428-badb-47ba-bec0-424c5c37234a/download"},{"tag":"A","text":"下载","href":"/api/artifacts/85959428-badb-47ba-bec0-424c5c37234a/download"}]
+[HTML-off-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/downtime-loss-brief.html
+[HTML-off-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/HTML-off-r2.html
+{"label":"HTML-off-r2","poll":"DONE","genMs":4019,"downloaded":true}
+[HTML-on-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481700488_1zmyd\",\"title\":\"新会话\",\"pinned\":fal"]
+[HTML-on-r2] 输入长度: 101
+[HTML-on-r2] 产物轮询: DONE 4s
+[HTML-on-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/f04c25ab-d351-4dcf-a3bf-4dbbb2c53fb8/download"},{"tag":"A","text":"下载","href":"/api/artifacts/f04c25ab-d351-4dcf-a3bf-4dbbb2c53fb8/download"}]
+[HTML-on-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/停机损失简报.html
+[HTML-on-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/HTML-on-r2.html
+{"label":"HTML-on-r2","poll":"DONE","genMs":4018,"downloaded":true}
+[DOCX-off-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481710423_f3a7m\",\"title\":\"新会话\",\"pinned\":fal"]
+[DOCX-off-r2] 输入长度: 105
+[DOCX-off-r2] 产物轮询: DONE 12s
+[DOCX-off-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/df0792ab-c80b-4124-af18-b5377f5b7eb7/download"},{"tag":"A","text":"下载","href":"/api/artifacts/df0792ab-c80b-4124-af18-b5377f5b7eb7/download"}]
+[DOCX-off-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/线束试制交接纪要.docx
+[DOCX-off-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/DOCX-off-r2.docx
+{"label":"DOCX-off-r2","poll":"DONE","genMs":12010,"downloaded":true}
+[DOCX-on-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481728389_djhg7\",\"title\":\"新会话\",\"pinned\":fal"]
+[DOCX-on-r2] 输入长度: 105
+[DOCX-on-r2] 产物轮询: DONE 12s
+[DOCX-on-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/26392f10-1bf5-4d3e-8757-780030bd5eaf/download"},{"tag":"A","text":"下载","href":"/api/artifacts/26392f10-1bf5-4d3e-8757-780030bd5eaf/download"}]
+[DOCX-on-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/线束试制交接纪要.docx
+[DOCX-on-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/DOCX-on-r2.docx
+{"label":"DOCX-on-r2","poll":"DONE","genMs":12018,"downloaded":true}
+[PPTX-off-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481746366_fo4uo\",\"title\":\"新会话\",\"pinned\":fal"]
+[PPTX-off-r2] 输入长度: 108
+[PPTX-off-r2] 产物轮询: DONE 4s
+[PPTX-off-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/dfd64dcd-b0cb-4425-bb9a-0ca7b893bf8a/download"},{"tag":"A","text":"下载","href":"/api/artifacts/dfd64dcd-b0cb-4425-bb9a-0ca7b893bf8a/download"}]
+[PPTX-off-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/班前会简报-进度与风险.pptx
+[PPTX-off-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/PPTX-off-r2.pptx
+{"label":"PPTX-off-r2","poll":"DONE","genMs":4017,"downloaded":true}
+[PPTX-on-r2] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481756290_8hx0x\",\"title\":\"新会话\",\"pinned\":fal"]
+[PPTX-on-r2] 输入长度: 108
+[PPTX-on-r2] 产物轮询: DONE 4s
+[PPTX-on-r2] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/98406e90-1ab0-45e2-a3e0-1ee04719a58c/download"},{"tag":"A","text":"下载","href":"/api/artifacts/98406e90-1ab0-45e2-a3e0-1ee04719a58c/download"}]
+[PPTX-on-r2] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/班前会简报_完成进度与待判风险.pptx
+[PPTX-on-r2] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/PPTX-on-r2.pptx
+{"label":"PPTX-on-r2","poll":"DONE","genMs":4016,"downloaded":true}
+[MD-on-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481766236_0ttsg\",\"title\":\"新会话\",\"pinned\":fal"]
+[MD-on-r3] 输入长度: 96
+[MD-on-r3] 产物轮询: DONE 4s
+[MD-on-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/12eac0c0-6ccd-44d5-88b4-f5b13059829d/download"},{"tag":"A","text":"下载","href":"/api/artifacts/12eac0c0-6ccd-44d5-88b4-f5b13059829d/download"}]
+[MD-on-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/交付月报-12月-按期率分析.md
+[MD-on-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/MD-on-r3.md
+{"label":"MD-on-r3","poll":"DONE","genMs":4019,"downloaded":true}
+[MD-off-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481776173_hl1g6\",\"title\":\"新会话\",\"pinned\":fal"]
+[MD-off-r3] 输入长度: 96
+[MD-off-r3] 产物轮询: DONE 8s
+[MD-off-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/e58a2805-71bf-4ee8-bd2d-60a0879b8996/download"},{"tag":"A","text":"下载","href":"/api/artifacts/ad24e9ba-ef70-4c08-b65a-5558a6ecea22/download"},{"tag":"A","text":"下载","href":"/api/artifacts/ad24e9ba-ef70-4c08-b65a-5558a6ecea22/download"}]
+[MD-off-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/交付月报-按期率分析.md
+[MD-off-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/MD-off-r3.md
+{"label":"MD-off-r3","poll":"DONE","genMs":8016,"downloaded":true}
+[HTML-on-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481790108_7jvix\",\"title\":\"新会话\",\"pinned\":fal"]
+[HTML-on-r3] 输入长度: 101
+[HTML-on-r3] 产物轮询: DONE 6s
+[HTML-on-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/661aa932-3fe0-40c4-9f29-7a7ce1a6cc25/download"},{"tag":"A","text":"下载","href":"/api/artifacts/661aa932-3fe0-40c4-9f29-7a7ce1a6cc25/download"}]
+[HTML-on-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/停机损失简报.html
+[HTML-on-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/HTML-on-r3.html
+{"label":"HTML-on-r3","poll":"DONE","genMs":6013,"downloaded":true}
+[HTML-off-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481801956_tdzbo\",\"title\":\"新会话\",\"pinned\":fal"]
+[HTML-off-r3] 输入长度: 101
+[HTML-off-r3] 产物轮询: DONE 2s
+[HTML-off-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/af0dbd71-a2bb-4b20-96d8-7d7c8d1774e0/download"},{"tag":"A","text":"下载","href":"/api/artifacts/af0dbd71-a2bb-4b20-96d8-7d7c8d1774e0/download"}]
+[HTML-off-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/停机损失简报.html
+[HTML-off-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/HTML-off-r3.html
+{"label":"HTML-off-r3","poll":"DONE","genMs":2014,"downloaded":true}
+[DOCX-on-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481809907_or22x\",\"title\":\"新会话\",\"pinned\":fal"]
+[DOCX-on-r3] 输入长度: 105
+[DOCX-on-r3] 产物轮询: DONE 18s
+[DOCX-on-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/cf98434d-74c6-41eb-a67c-fdca6efccd9f/download"},{"tag":"A","text":"下载","href":"/api/artifacts/cf98434d-74c6-41eb-a67c-fdca6efccd9f/download"}]
+[DOCX-on-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/线束试制交接纪要.docx
+[DOCX-on-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/DOCX-on-r3.docx
+{"label":"DOCX-on-r3","poll":"DONE","genMs":18015,"downloaded":true}
+[DOCX-off-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481833920_ug9lx\",\"title\":\"新会话\",\"pinned\":fal"]
+[DOCX-off-r3] 输入长度: 105
+[DOCX-off-r3] 产物轮询: DONE 12s
+[DOCX-off-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/ae70225b-eaa1-44a8-b395-e67a59f3697b/download"},{"tag":"A","text":"下载","href":"/api/artifacts/ae70225b-eaa1-44a8-b395-e67a59f3697b/download"}]
+[DOCX-off-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/线束试制交接纪要.docx
+[DOCX-off-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/DOCX-off-r3.docx
+{"label":"DOCX-off-r3","poll":"DONE","genMs":12018,"downloaded":true}
+[PPTX-on-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481851918_6pmvh\",\"title\":\"新会话\",\"pinned\":fal"]
+[PPTX-on-r3] 输入长度: 108
+[PPTX-on-r3] 产物轮询: DONE 4s
+[PPTX-on-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/9666c225-0e6d-43b7-81f8-b9a0fb6232b0/download"},{"tag":"A","text":"下载","href":"/api/artifacts/9666c225-0e6d-43b7-81f8-b9a0fb6232b0/download"}]
+[PPTX-on-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/班前会简报-进度与风险.pptx
+[PPTX-on-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/PPTX-on-r3.pptx
+{"label":"PPTX-on-r3","poll":"DONE","genMs":4018,"downloaded":true}
+[PPTX-off-r3] 会话键: ["agentpod_sessions_v1=[{\"id\":\"sess_1798481861857_hewvk\",\"title\":\"新会话\",\"pinned\":fal"]
+[PPTX-off-r3] 输入长度: 108
+[PPTX-off-r3] 产物轮询: DONE 4s
+[PPTX-off-r3] 产物卡片： [{"tag":"A","text":"下载","href":"/api/artifacts/42a50c7a-0eac-4e88-a8d7-888df15f5fdd/download"},{"tag":"A","text":"下载","href":"/api/artifacts/42a50c7a-0eac-4e88-a8d7-888df15f5fdd/download"}]
+[PPTX-off-r3] 下载： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/班前会简报.pptx
+[PPTX-off-r3] 归档为： /Users/admin/temp/agentpod-451-r2/evidence/originals-r6/PPTX-off-r3.pptx
+{"label":"PPTX-off-r3","poll":"DONE","genMs":4021,"downloaded":true}
