@@ -286,7 +286,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       videoDocId = createManualDocumentContext(source.name, source.content).docId;
       emit({ type: 'text_delta', delta: source.notice + '\n\n' });
     } else if (!onFinal.input && !docIds.length && !p.workbookId && !p.comparison &&
-        /视频|字幕|刚才|上述|继续|基于|整理|生成|制作|写成|改成|总结|翻译|ppt|video|transcript|summari[sz]e/i.test(prompt)) {
+        /视频|字幕|深入分析|深度分析|分章|撰写报告|刚才|上述|继续|基于|整理|生成|制作|写成|改成|总结|翻译|ppt|video|transcript|summari[sz]e/i.test(prompt)) {
       videoDocId = taskManager.latestVideo(conversationId, isolated);
     }
     if (videoDocId && !getDocumentContexts([videoDocId]).length) {
