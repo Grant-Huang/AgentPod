@@ -506,3 +506,28 @@ test('#451 R4 补交版同项算式与待判情景不能推翻已确认量', () 
   assert.doesNotThrow(() => check(shift, risk.replace('76%', '80%')));
   assert.throws(() => check(shift.replace('1000件','950件'), risk.replace('76%', '80%')), /760\/950/);
 });
+
+test('#451 R5 续页待判不能减少已确认量，极端情景共用分母', () => {
+  assert.throws(() => check(shift, '40件待判品可能使合格数低于760；剩余计划量200件'), /已确认合格的760件/);
+  const pair = (high: number, low: number) => '若待判全部合格最高'+high+'%，全部不合格最低'+low+'%。';
+  assert.throws(() => check(shift, pair(96,76)), /95%～100%.*76%～80%/);
+  assert.throws(() => check(shift, pair(100,76)), /共用分母/);
+  assert.throws(() => check(shift, '合格率' + pair(80,76)), /共用分母/);
+  for (const text of [pair(100,95),pair(80,76),'待判不会使合格数低于760件']) assert.doesNotThrow(() => check(shift,text));
+  assert.doesNotThrow(() => check(shift.replace('1000件','1600件'),pair(50,47.5)));
+});
+
+test('#451 R5 指定目标不改变实绩，执行人待定不等于授权', () => {
+  assert.doesNotThrow(() => check(delivery, '同时将按期率95%目标拆解到下月'));
+  assert.throws(() => check(delivery, '将按期率95%列为本月实绩'), /90%/);
+  assert.match(check(handover, handover+'\n|放行执行|现场负责人|签字后|').join(), /授权/);
+  assert.deepEqual(check(handover, handover+'\n|放行执行|待定|签字后|'), []);
+});
+
+test('#451 R5 补报期限不等于统计期，复测限制可以同句回指', () => {
+  assert.deepEqual(check(loss, 'B线未上报。建议要求B线当日补报停机数据。'), []);
+  assert.match(check(loss, 'A线当日停机100分钟，B线未上报。').join(), /统计时段/);
+  const text = handover.replace('端子拉力复测未完成', '放行前需完成端子拉力复测，截至目前该项复测尚未完成');
+  assert.deepEqual(check(handover, text), []);
+  assert.match(check(handover, '批次已完成本阶段试制工作。'+text).join(), /判断依据/);
+});

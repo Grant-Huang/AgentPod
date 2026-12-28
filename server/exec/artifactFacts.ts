@@ -10,6 +10,8 @@ export interface ArtifactSource {
 }
 
 const compact = (s: string) => s.replace(/[\s*#|·：:]/g, '').replace(/％/g, '%').replace(/(?<=\d),(?=\d{3}\b)/g, '');
+const roundedLike = (value: number, shown: string) =>
+  Number(value.toFixed(Math.min(100, shown.split('.')[1]?.length ?? 0)));
 const otherBasis = /(?:目标|要求|计划|预计|上期|未|不|班末)$/;
 const lineOf = (s: string) => s.match(/[A-Za-z0-9]+线/g)?.at(-1);
 const unique = (s: string, re: RegExp) => {
@@ -30,8 +32,7 @@ function checkDenominator(text: string, confirmed: number, actual: number, total
     if (endpoint && ratios.length === 1 && +ratios[0][2] === actual &&
         [confirmed, actual].includes(+ratios[0][1]) &&
         /待判|判不合格|全部合格/.test(block) && !/计划|目标/.test(block)) {
-      const digits = Math.min(100, endpoint[1].split('.')[1]?.length ?? 0);
-      const expected = Number((+ratios[0][1] * 100 / actual).toFixed(digits));
+      const expected = roundedLike(+ratios[0][1] * 100 / actual, endpoint[1]);
       if (+endpoint[1] !== expected) errors.add(endpoint[0] + '与' + ratios[0][0] + '不符，应为' + expected + '%');
     }
     const drop = block.match(/待判[^，。；]*不合格[^。；]*?合格占计划(?:将|会)?低于(\d+(?:\.\d+)?)%/);
@@ -151,6 +152,21 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           detail: `已完成中确认合格占比 ${percent(confirmed, actual)}，合格占计划 ${percent(confirmed, total)}`,
           basis: `${confirmed} ÷ ${actual}（含待判），${confirmed} ÷ ${total}（计划）`,
         });
+        // 同批待判只能增加确认量。省略分母时，两个端点也必须共享一个可行口径。
+        for (const clause of text.split(/[。；\n]/)) {
+          if (!clause.includes('待判') || /班末|复判|撤销|调整计划/.test(clause)) continue;
+          const lower = clause.match(/待判[^，。；]*使合格数低于(\d+)(?![\d.%])/);
+          if (lower && +lower[1] <= confirmed && !/不会|不能|并非/.test(clause))
+            errors.add('待判结果不会减少已确认合格的' + confirmed + unit);
+          const ends = clause.match(/待判(?:品)?全(?:部)?合格[，、]?(?:最高|上限)(\d+(?:\.\d+)?)%[，、](?:若)?全(?:部)?不合格[，、]?(?:最低|下限)(\d+(?:\.\d+)?)%/);
+          if (!ends) continue;
+          const basis = clause.slice(0, ends.index).split(/[，、]/).at(-1)!;
+          const bases = /占计划/.test(basis) ? [total] : /合格率|占已完成/.test(basis) ? [actual] : [actual, total];
+          if (!bases.some(base => roundedLike(actual * 100 / base, ends[1]) === +ends[1] &&
+              roundedLike(confirmed * 100 / base, ends[2]) === +ends[2]))
+            errors.add('待判两种情景须共用分母，按已完成量为' + percent(confirmed, actual) + '～100%，按计划为' +
+              percent(confirmed, total) + '～' + percent(actual, total));
+        }
         put('合格率', '%', low, high);
         rate('已完成中确认合格占比', confirmed, actual);
         rate('合格占计划', confirmed, total);
@@ -231,6 +247,11 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       if (unit !== m[2] || !before.endsWith(label)) continue;
       const prefix = before.slice(0, -label.length);
       if (otherBasis.test(prefix)) break;
+      // “将”也可以引出实绩，仅在后文明确指向目标时跳过实绩比较。
+      if (label === '按期率' && prefix.endsWith('将') &&
+          /^(?:目标|作为目标|设为目标)/.test(text.slice(m.index + m[0].length))) {
+        break;
+      }
       // 区分差额和实绩。动词后的数量修饰任务对象时，不是产量。
       if ((label === '按期' || label === '完成') && /(?<!至)[少多差]$/.test(prefix)) break;
       if (label === '完成' &&
@@ -239,8 +260,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       // 未知分项或小计无法证明是整线总量。
       if (unit === '分钟' && totals.includes(label) &&
           !/(?:^|[，。；、-]|线)$/.test(prefix)) break;
-      const precision = Math.min(100, m[1].split('.')[1]?.length ?? 0);
-      const low = Number(value.toFixed(precision)), high = Number((upper ?? value).toFixed(precision));
+      const low = roundedLike(value, m[1]), high = roundedLike(upper ?? value, m[1]);
       if (+m[1] < low || +m[1] > high) {
         const excerpt = text.slice(Math.max(0, m.index - 24), m.index + m[0].length).split(/[。；\n]/).at(-1);
         const basis = label === '合格率' && upper !== undefined ? '（按已完成量计算，使用计划量时请改称合格占计划）' : '';
@@ -276,11 +296,11 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   if (input.length > SHORT_SOURCE_CHARS) return warnings;
   // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
   if (input.includes('待判') || input.includes('暂缓')) {
-    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|按计划推进|(?:已完成试制|进入放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序)/g);
+    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|按计划推进|(?:已完成(?:本阶段)?试制|进入放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
     const unverified = claims?.filter(c => !input.includes(c));
     if (unverified?.length) warnings.push('请核对判断依据：' + [...new Set(unverified)].slice(0, 3).join('、'));
   }
-  if (input.includes('未上报') && !/(?:今日|当日|本班)/.test(input) && /(?:今日|当日|本班)[^，。；\n]{0,12}停机/.test(output))
+  if (input.includes('未上报') && !/(?:今日|当日|本班)/.test(input) && /(?:今日|当日|本班)(?:(?!补报)[^，。；\n]){0,12}停机/.test(output))
     warnings.push('未提供停机统计时段，请核对日期或班次');
   if (input.includes('未上报') && /全厂[^，。；\n]{0,12}被[低高]估/.test(output))
     warnings.push('缺报不能确定全厂偏差方向，请核对判断依据');
@@ -293,7 +313,19 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   const key = restrictionKey(prose);
   // 缺报、待判和未完成都不能自动归零。允许同义改写，但提醒读者核对未能匹配的原始限制。
   const gaps = restrictions(input);
-  const unclear = gaps.filter(g => !key.includes(restrictionKey(g)));
+  const unclear = gaps.filter(g => {
+    if (key.includes(restrictionKey(g))) return false;
+    // “复测，……该项复测尚未完成”只在同一句内回指前一项。
+    if (g.endsWith('未完成')) {
+      const subject = g.slice(0, -'未完成'.length);
+      const reference = '该项' + subject.slice(-2) + '未完成';
+      return !output.replace(/尚未/g, '未').split(/[。；\n]/).some(s => {
+        const parts = s.split('，');
+        return parts.some((part, i) => part.endsWith(subject) && parts[i + 1]?.includes(reference));
+      });
+    }
+    return true;
+  });
   if (unclear.length) warnings.push('请核对原始限制：' + unclear.slice(0, 3).join('、'));
   for (const condition of conditions(prompt)) {
     const missing = condition[1].split(/并且?|且/).filter(x => x.length >= 2 && !key.includes(normalizeQuote(x)));
@@ -305,7 +337,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     if (input.includes('暂缓' + action) && prose.split('\n').some(row => {
       if (!row.trim().startsWith('|')) return false;
       const [task, owner] = row.slice(row.indexOf('|') + 1).split('|').map(s => s.trim());
-      return task?.endsWith(action) && owner && !input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
+      return task?.replace(/执行$/, '').endsWith(action) && owner && !/^(?:待定|未定|[—-]+)$/.test(owner) && !input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
     })) warnings.push('请核对' + action + '执行人的授权，前置条件不能代替授权');
     if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + condition[0].slice(0, 80));
   }
