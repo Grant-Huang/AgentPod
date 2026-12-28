@@ -369,6 +369,13 @@ function query(a) {
   if (op.id.endsWith('.read_delay')) {
     return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ ...(TIME_BASE === 'on' ? { time_base: 'rfc3339' } : {}), evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
   }
+  if (process.env.SERIES_TEST === 'on' && args.detail) {
+    const center = args.detail === 'summary' ? 9998.61 : 10002.70;
+    return reply({total:53,chart:{chart:'Xbar-R',center,ucl:center+20,lcl:center-20,
+      points:Array.from({length:53},(_,i)=>({subgroup:i+1,value:center+(i===19?30:i%2),n:5,
+        beyond_limit:i===19,pad:'x'.repeat(440)}))},
+      capability:{cpk:null,limitations:['mixed_specifications']}});
+  }
   if (BREAK === 'query_huge') return reply({ total: ORDERS.length, blob: 'x'.repeat(300_000) });
   return reply({ total: ORDERS.length });
 }

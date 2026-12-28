@@ -1,3 +1,4 @@
+import { evidenceGuide } from './seriesEvidence.ts';
 import { planContext } from './contextBudget.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
 import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
@@ -60,9 +61,27 @@ function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
   }
 }
 
+export function summaryRequest(ctx: HarnessContext, run: HarnessRun) {
+  const {prompt, contextConfig, tables, docs, promptSkills, routeDecision, cognitiveBlocks} = ctx;
+  const systemInstruction = buildHarnessSystemPrompt({
+    tools: [],
+    tables,
+    docs,
+    queryText: prompt,
+    workflow: routeDecision.workflow,
+    matchedSkills: promptSkills,
+    contextConfig,
+    cognitiveStableHeader: cognitiveBlocks.stableHeader,
+    cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
+  }) + (run.series.active ? '\n' + evidenceGuide : '');
+  const messages = [...run.conversation, {role: 'user' as const,
+    text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。证据不足时说明缺口，不得编造。'}];
+  return {systemInstruction,messages};
+}
+
 /** 没有正文、看板和文件时，再调一次模型写最终回答；失败或空回答时抛错，让任务如实失败 */
 async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<string> {
-  const { prompt, settings, contextConfig, emit, signal, tables, docs, promptSkills, routeDecision, cognitiveBlocks, maxSteps } = ctx;
+  const { settings, emit, signal, maxSteps } = ctx;
   const synthTraceId = `trace_synth_${Date.now()}`;
   const synthT0 = Date.now();
   emit({
@@ -76,21 +95,10 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     status: `正在汇总结果并生成回答（${run.activeEndpoint.modelId}）`,
   });
   try {
-    const systemInstruction = buildHarnessSystemPrompt({
-      tools: [],
-      tables,
-      docs,
-      queryText: prompt,
-      workflow: routeDecision.workflow,
-      matchedSkills: promptSkills,
-      contextConfig,
-      cognitiveStableHeader: cognitiveBlocks.stableHeader,
-      cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
-    });
-    const messages = [...run.conversation, {role: 'user' as const,
-      text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。证据不足时说明缺口，不得编造。'}];
+    const {systemInstruction,messages} = summaryRequest(ctx,run);
     const limit = ctx.params.tokenLimit;
-    const plan = limit == null ? undefined : planContext(messages, systemInstruction, [], limit - run.totalUsage.totalTokens, false);
+    const plan = limit == null ? undefined : planContext(messages, systemInstruction, [], limit - run.totalUsage.totalTokens, false,
+      undefined, undefined, Math.max(1,run.inputFactors.get(run.activeEndpoint) ?? 1));
     if (limit != null && !plan) throw new Error('剩余 Token 预算无法容纳总结请求，请缩小查询范围');
     const synthResp = await invokeGatewayModel({
       timeouts: settings.timeouts,
@@ -106,7 +114,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     emit({
       type: 'step_done',
       traceId: synthTraceId,
-      detail: '已完成最终总结生成',
+      detail: '已完成最终总结生成', contextEstimate: plan?.estimate,
       usage: synthResp.usage,
       durationMs: Date.now() - synthT0,
     });
@@ -190,6 +198,9 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<v
       run.finalAnswerText = await synthesizeAnswer(ctx, run);
     }
   }
+
+  const components = run.series.charts();
+  if (components.length) emit({type:'a2ui_surface',surface:{surfaceId:'series_' + Date.now(),components}});
 
   if (!run.emittedSurface && !hasInlineVisual(run.finalAnswerText) && run.lastSqlRows.length > 0) {
     emitFallbackSurface(ctx, run);

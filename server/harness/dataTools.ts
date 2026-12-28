@@ -109,9 +109,14 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
             : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
   });
   run.worldToolCalled = true;
-  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, routeSimulation: ctx.routeSimulation, acceptRoute: spec => { run.routeDiagram = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
+  const regular = !deviceList && !ctx.routeSources && ctx.routeDecision.workflow === 'general_qa';
+  const draw = /图表|曲线|趋势图|控制图|折线图|绘图|画图|chart|plot/i.test(ctx.prompt) && !/(?:不要|无需|不必|不需要).{0,6}图/.test(ctx.prompt);
+  const worldRes = await runWorldTool(toolName, call.args, {
+    discoveryText: regular ? ctx.prompt : undefined,
+    projectSeries: regular ? (raw,args,source) => run.series.project(raw,args,source,draw) : undefined,
+    refs: run.worldRefs, routeSimulation: ctx.routeSimulation, acceptRoute: spec => { run.routeDiagram = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
   run.gapEvidence.observe(toolName, call.args, worldRes);
-  const reusable = worldRecord(toolName, call.args, worldRes);
+  const reusable = worldRes.series_summary ? undefined : worldRecord(toolName, call.args, worldRes);
   if (reusable) recordQuery(params.queryLog, reusable);
   const worldOk = worldRes.ok === true;
   if (deviceList && worldOk) {
@@ -129,6 +134,7 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
     traceId: toolTraceId,
     tool: toolName,
     ok: worldOk,
+    seriesEvidence: worldRes.series_summary ? run.series.lastRead : undefined,
     detail: worldOk
       ? toolName === 'world_list'
         ? `共 ${(worldRes.worlds as unknown[]).length} 个世界`

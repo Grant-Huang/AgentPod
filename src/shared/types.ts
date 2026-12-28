@@ -796,7 +796,18 @@ export interface AgentAction {
   requiresApproval?: boolean;
 }
 
-/** 执行预算 */
+/** 调用前估算，无请求正文。 */
+export interface ContextEstimate {
+  factor: number;
+  system: number;
+  tools: number;
+  messages: number;
+  remaining: number;
+  reserve: number;
+  compacted: number;
+  gate: boolean;
+}
+
 export interface ExecutionBudget {
   maxSteps: number;
   maxTokens: number;
@@ -1004,6 +1015,7 @@ export type StreamEvent =
     }
   | {
       type: 'step_done';
+      contextEstimate?: ContextEstimate;
       cumulativeUsage?: TokenUsage;
       /** 本次任务的累计用量与上限（整个任务所有模型调用之和，不是模型的上下文窗口） */
       budget?: StepBudget;
@@ -1026,6 +1038,7 @@ export type StreamEvent =
     }
   | {
       type: 'tool_result';
+      seriesEvidence?: {ref:string; points:number; autoChart:boolean};
       step: number;
       traceId?: string;
       tool?: SkillToolId;

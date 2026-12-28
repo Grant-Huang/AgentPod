@@ -26,7 +26,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queryharness-'));
 process.chdir(dir);
 fs.writeFileSync(
   path.join(dir, '.agentpod_worlds.json'),
-  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a' } }] }),
+  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', SERIES_TEST: 'on', INSTANCE: 'plant-a' } }] }),
 );
 const { runHarnessSession } = await import('../server/harness.ts');
 const { withSharedRun } = await import('../server/sharedResults.ts');
@@ -100,6 +100,31 @@ describe('world_query 在主循环里的接线', () => {
     resetWorldRegistryForTests();
     process.chdir(origCwd);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('原题双序列：超长嵌套数据裁剪前取证，真实工具循环发出两张完整图', async () => {
+    const ep = await scriptedModel(['summary','full'].map(detail=>({name:'world_query',
+      args:{world_id:'mes',operation:'mes.work_order.read_summary',arguments_json:JSON.stringify({detail})}})),
+      [7647,10646,13601]);
+    const events: StreamEvent[] = [];
+    try {
+      await run(ep.url,events,'按宽度/直径特性拉 SPC 控制图与 Cpk，判断是均值漂移还是波动变大',4,80000,true);
+      const charts = events.filter(e=>e.type==='a2ui_surface').flatMap(e=>e.surface.components);
+      assert.equal(charts.length,2);
+      for(const chart of charts) {
+        assert.ok(chart.kind==='chart' && chart.chartType==='spc_control');
+        assert.equal(chart.data.length,53);
+        assert.equal(chart.data[19].value,chart.thresholds!.target!+30);
+      }
+      const results = ep.bodies.at(-1).messages.filter((m:any)=>m.role==='tool').map((m:any)=>JSON.parse(m.content));
+      assert.equal(results.length,2);
+      for(const result of results) {
+        assert.deepEqual(result.data.chart.points.sourceFlagIndices,[20]);
+        assert.equal(result.data.capability.cpk,null);
+        assert.ok(!JSON.stringify(result).includes('xxxxx'));
+      }
+      assert.ok(events.some(e=>e.type==='step_done' && e.contextEstimate?.tools));
+    } finally { ep.close(); }
   });
 
   it('能力发现不提前触发强模型，80K 内第五步仍可直接回答', async () => {
