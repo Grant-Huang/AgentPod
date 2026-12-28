@@ -660,6 +660,8 @@ POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{
 
 Native 长附件按需搜索使用本轮内存索引。页码匹配解析标题，其他查询结合标题、完整短语和 BM25 词项排序。结果仅用于选择阅读批次，全文审阅仍顺序遍历。
 
+普通问答在未读取业务记录就回答“暂无产量数据”等情况时，最多提醒模型补查一次。空查询的时间窗超过来源业务截止时，提示核对同源时间，不自动平移用户指定的日期。详见 [World 协议](docs/WORLD_PROTOCOL.md)。
+
 普通问答对结构化序列保留完整点列用于图表，模型接收统计摘要。第二阶段验证脚本 `scripts/verify-spc-live.mjs` 的执行与隐私要求见 [部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md)。
 
 普通问答遇到混合规格或不可比样本时，要求模型说明指标限制并避免跨口径估算。完成前端构建后，安装可选测试依赖 `npm install --no-save --package-lock=false playwright-core@1.66.1`，可用 `node scripts/verify-series-render.mjs` 在本机 Chromium（默认 `/usr/bin/chromium`，其他位置用 `CHROME_BIN` 指定）验证双图、控制线和异常点。

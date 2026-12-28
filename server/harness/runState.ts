@@ -82,6 +82,7 @@ export class HarnessRun {
   readonly calendarStops = new Set<string>();
   /** 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次） */
   worldToolCalled = false;
+  worldReadAttempted = false;
   planNudged = false;
   deviceStage: 'list' | 'describe' | 'read' | 'present' = 'list';
 
@@ -99,6 +100,7 @@ export class HarnessRun {
     this.lastSqlQuery = reused.sql?.query;
     this.collectedSources = [...reused.sources];
     this.worldToolCalled = reused.usedWorld;
+    this.worldReadAttempted = reused.usedWorld;
   }
 
   readonly recordUsage = (

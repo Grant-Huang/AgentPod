@@ -100,6 +100,36 @@ async function run(prompt: string, replies: Reply[], maxSteps?: number) {
 }
 
 describe('主循环：只写计划不执行', () => {
+  it('产量未查即弃答只纠正一次，仍无读数则不转述空结果', async () => {
+    const r = await run('SITE-A 产线今日产量', [{ text: '暂无产量数据。' }]);
+    assert.equal(r.bodies.length, 2);
+    assert.match(JSON.stringify(r.bodies[1]), /本轮还没有实际读取/);
+    assert.match(r.text, /未实际读取/);
+    assert.doesNotMatch(r.text, /暂无产量数据/);
+  });
+
+  it('只列能力不能证明没有记录，纠正后按实际读数回答', async () => {
+    const r = await run('查询工单 WO-1', [
+      { tool: 'world_list', args: {} },
+      { text: '未找到工单记录。' },
+      { tool: 'world_query', args: { world_id: 'mes', operation: 'mes.work_order.find',
+        arguments_json: JSON.stringify({order_number:'WO-1'}) } },
+      { text: '查询到工单。' },
+    ]);
+    assert.equal(r.worldCalls, 2);
+    assert.match(r.text, /查询到工单/);
+  });
+
+  it('缺条件追问、禁止查询和已读后答空不追加调用', async () => {
+    assert.equal((await run('产线今日产量', [{ text: '请提供产线编号。' }])).bodies.length, 1);
+    assert.equal((await run('不要查 MES，润色这句：暂无产量数据', [{ text: '暂无产量数据。' }])).bodies.length, 1);
+    const r = await run('查询工单 WO-X', [
+      { tool: 'world_query', args: {world_id:'mes',operation:'mes.work_order.find',arguments_json:'{"order_number":"WO-X"}'} },
+      { text: '未查到工单记录。' },
+    ]);
+    assert.equal(r.bodies.length, 2);
+  });
+
   it('第一次写计划 → 重提示一次 → 模型改为调用世界工具并正常回答，不加警告', async () => {
     const r = await run('查询工单 WO-123 的迟交情况', [
       { text: PLAN },
