@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, it } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { deriveLayoutManifestFromDesktopManifest } from '../src/shared/desktopLayoutManifest.ts';
 import express from 'express';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
 import { emptySpec } from '../src/shared/desktopSpec.ts';
@@ -142,7 +142,8 @@ it('生成提示按规范化后的绑定保留完整嵌套字段，其他操作�
   assert.doesNotMatch(userPrompt, /summary_only_secret_field|disabled_field/);
   assert.match(system, /字段路径只以卡片的 fields\[\]\.name 为准/);
   assert.match(system, /typeof v === 'number' && Number\.isFinite\(v\)/);
-  assert.match(system, /只读看板统一使用.*createReadRefresh.*只有所有读取成功才调用 render/);
+  assert.match(system, /宿主根据清单读取和渲染/);
+  assert.doesNotMatch(system, /AgentPodDesktop|createReadRefresh|renderWidget|renderChart/);
   assert.match(system, /可选筛选（如空的 `equipment_id`）必须省略/);
   assert.match(system, /`format: 'percent'`.*原始有限数值或 null/);
   assert.deepEqual(observations, []);
@@ -259,24 +260,7 @@ it('损坏、结构异常与不可读的桌面文件保持原样，恢复后同�
   assert.equal(new DesktopStore(file).list().length, 1);
 });
 
-class PageControl {
-  value = '';
-  textContent = '';
-  disabled = false;
-  children: PageControl[] = [];
-  events = new Map<string, () => unknown>();
-
-  appendChild(child: PageControl) {
-    if (this.children.length === 0) this.value = child.value;
-    this.children.push(child);
-  }
-
-  replaceChildren() { this.children = []; }
-  addEventListener(name: string, fn: () => unknown) { this.events.set(name, fn); }
-  setAttribute() {}
-}
-
-it('引导页只调用筛选后的读操作，下拉项按卡片实际传参，运行期继续遵守管理员策略', async () => {
+it('声明式引导页只绑定筛选后的读操作，按卡片实际传参，运行期继续遵守管理员策略', async () => {
   const { registry, queries, observations } = fixture([
     GET, REF, { ...QUERY, id: 'disabled' }, { ...QUERY, id: 'disconnected', status: 'not_connected' },
     { ...QUERY, id: 'equipment', parameters: [{ name: 'equipment_id', type: 'string', required: true }] },
@@ -290,87 +274,26 @@ it('引导页只调用筛选后的读操作，下拉项按卡片实际传参，�
   const [desktop] = store.createStarterPack(options);
   const version = desktop.versions[0];
   assert.deepEqual(version.manifest.operations.map((binding) => binding.id), [LIST.id, QUERY.id, 'lean']);
-  assert.match(version.html, /选择要读取的对象.*前序查询取得引用.*管理员已关闭.*equipment_id.*from.*取得游标/s);
-
-  const elements = new Map(['opSelect', 'filters', 'runBtn', 'meta', 'out', 'readNotice'].map((id) => [id, new PageControl()]));
-  let pending: Promise<unknown> | undefined;
-  const requests: { bindingId: string; params: Record<string, unknown> }[] = [];
-  const outcomes: number[] = [];
-  let temporaryFailure: 'limited' | 'network' | undefined;
-  const script = version.html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-  assert.ok(script);
-  runInNewContext(script, {
-    document: { getElementById: (id: string) => elements.get(id), createElement: () => new PageControl() },
-    Option: class extends PageControl {
-      constructor(text: string, value: string) { super(); this.textContent = text; this.value = value; }
-    },
-    window: {
-      AgentPodDesktop: {
-        invoke(bindingId: string, params: Record<string, unknown>) {
-          if (temporaryFailure === 'network') return Promise.reject(new Error('网络断开'));
-          if (temporaryFailure === 'limited') {
-            return Promise.resolve({ ok: false, code: 'RATE_LIMITED', error: '请求过快', retry_after_sec: 15 });
-          }
-          requests.push({ bindingId, params: { ...params } });
-          return pending = invokeDesktopOperation(store, registry, desktop.id, {
-            bindingId, params, mode: 'runtime', runSessionId: String(requests.length),
-          }).then(({ status, body }) => { outcomes.push(status); return body; });
-        },
-        onEvent() {}, reportStatus() {},
-      },
-    },
-  });
-  await pending;
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  const select = elements.get('opSelect')!;
-  const click = elements.get('runBtn')!.events.get('click')!;
-  select.value = QUERY.id;
-  select.events.get('change')!();
-  const filter = elements.get('filters')!.children[0];
-  assert.deepEqual(filter.children.slice(1).map((option) => option.textContent), views);
-  filter.value = filter.children.find((option) => option.textContent === 'work_in_process')!.value;
-  await click();
-  select.value = 'lean';
-  select.events.get('change')!();
-  await click();
-  assert.deepEqual(requests, [
-    { bindingId: LIST.id, params: {} },
-    { bindingId: QUERY.id, params: { view: 'work_in_process' } },
-    { bindingId: 'lean', params: {} },
-  ]);
-  assert.deepEqual(outcomes, [200, 200, 200]);
+  assert.equal(version.html, '');
+  const layout = deriveLayoutManifestFromDesktopManifest(version.manifest);
+  assert.deepEqual(layout.sources.map(s => s.binding), [LIST.id, QUERY.id, 'lean']);
+  assert.deepEqual(layout.rows.map(row => row.cells[0].component.sourceId), layout.sources.map(s => s.id));
+  const invoke = (bindingId: string, params: Record<string, string> = {}) =>
+    invokeDesktopOperation(store, registry, desktop.id, { bindingId, params, mode: 'runtime', runSessionId: 'starter' });
+  assert.equal((await invoke(LIST.id)).status, 200);
+  assert.equal((await invoke(QUERY.id, { view: 'work_in_process' })).status, 200);
+  assert.equal((await invoke('lean')).status, 200);
   assert.equal(observations.length, 1);
-  assert.deepEqual(queries.map((query) => query.arguments), [{ view: 'work_in_process' }, {}]);
-  const lastData = elements.get('out')!.textContent;
-  const lastSource = elements.get('meta')!.textContent;
-  assert.ok(lastData.includes('count'));
-  temporaryFailure = 'limited';
-  await click();
-  assert.equal(elements.get('out')!.textContent, lastData);
-  assert.equal(elements.get('meta')!.textContent, lastSource);
-  assert.match(elements.get('readNotice')!.textContent, /请求过快.*15 秒.*保留/);
-  temporaryFailure = 'network';
-  await click();
-  assert.equal(elements.get('out')!.textContent, lastData);
-  assert.equal(elements.get('meta')!.textContent, lastSource);
-  assert.match(elements.get('readNotice')!.textContent, /读取失败.*保留/);
-  temporaryFailure = undefined;
-  select.value = LIST.id;
-  select.events.get('change')!();
-  await click();
-  assert.notEqual(elements.get('out')!.textContent, lastData);
-  assert.equal(elements.get('readNotice')!.textContent, '');
-  select.value = 'lean';
-  select.events.get('change')!();
-
+  assert.deepEqual(queries.map(q => q.arguments), [{ view: 'work_in_process' }, {}]);
+  assert.equal((await invoke(QUERY.id, { view: 'unknown' })).status, 400);
   await registry.setOperationEnabled('mes', 'lean', false);
-  await click();
-  assert.equal(outcomes.at(-1), 403);
+  resetDesktopThrottleForTests(); // 隔离上一轮同参限频，验证撤权本身。
+  assert.equal((await invoke('lean')).status, 403);
   assert.equal(queries.length, 2);
 
   const [blocked] = store.createStarterPack([{ ...options[0], operations: options[0].operations.filter((o) => o.id === GET.id) }]);
   assert.equal(blocked.versions[0].manifest.operations.length, 0);
-  assert.match(blocked.versions[0].html, /当前没有可直接读取的操作/);
+  assert.deepEqual(deriveLayoutManifestFromDesktopManifest(blocked.versions[0].manifest).sources, []);
   assert.doesNotMatch(blocked.versions[0].html, /<script>|id="runBtn"|示例数据/);
 });
 

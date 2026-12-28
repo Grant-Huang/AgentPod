@@ -228,7 +228,7 @@ export function DesktopWorkspace({
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // 全屏时按 Esc 退出。焦点在沙箱 iframe 内时按键到不了宿主，所以右上角另有常显的收起图标。
+  // 全屏时按 Esc 退出。右上角另有常显的收起图标。
   // 输入法组字中的 Esc 只是取消候选词，不能当作退出
   useEffect(() => {
     if (!fullscreen) return;

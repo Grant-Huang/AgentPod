@@ -1,5 +1,5 @@
 /**
- * 单一宿主 React 实时声明式桌面运行器（替代原 iframe/postMessage DesktopCanvas）。
+ * 单一宿主 React 实时声明式桌面运行器。
  *
  * 边界与特性（docs/DESKTOP_LAYOUT_SPEC.md）：
  *  - 零 iframe、零 postMessage、零 srcDoc、零 dangerouslySetInnerHTML；
@@ -87,7 +87,7 @@ export function DeclarativeLiveDesktop({
   onPickNavigationCandidate,
   onNavigateError,
 }: DeclarativeLiveDesktopProps) {
-  const runSessionIdRef = useRef<string>(`run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
+  const runSessionIdRef = useRef('');
   const [generation, setGeneration] = useState(0);
   const [sourcePayloads, setSourcePayloads] = useState<Record<string, DeclarativeSourcePayload>>({});
   const [loading, setLoading] = useState(false);
@@ -134,6 +134,9 @@ export function DeclarativeLiveDesktop({
 
   // 换桌面、换版本或切模式时清空旧状态与时间基，杜绝跨版本串扰
   useEffect(() => {
+    // 预览与运行不能共享同参缓存或服务端引用账本。
+    runSessionIdRef.current = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+    readShare.current = new DesktopReadShare<DesktopInvokeResult>();
     sessions.current.clear();
     successful.current.clear();
     previewReads.current.clear();

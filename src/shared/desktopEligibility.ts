@@ -2,7 +2,7 @@
  * 工作桌面「数据源 × 组件资格矩阵」共享纯函数模块（P0）。
  *
  * 边界（docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md）：
- *  - 零外部依赖、零 Node 内置模块、绝不读取 process.env（前后端共用）；
+ *  - 零外部依赖、零 Node 内置模块、不读取运行环境变量（前后端共用）；
  *  - 不识别任何具体外部系统名（宪章第 11 条），仅基于能力卡片的通用字段与契约 produces；
  *  - 区分显式声明（card_declared）、试读证实（trial_verified）与启发式（heuristic）。
  */

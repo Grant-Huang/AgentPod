@@ -1,13 +1,12 @@
 /**
- * A2UI 统一视觉令牌（前后端/沙箱/React 渲染器共享，纯数据无 DOM / Node 依赖）。
+ * A2UI 统一视觉令牌（前后端/React 渲染器共享，纯数据无 DOM / Node 依赖）。
  *
  * 设计原则：
  *  1. 分类色板（A2UI_SERIES_COLORS）与语义状态色（A2UI_STATUS_COLORS）分离，
  *     兼顾色觉无障碍与白底 WCAG AA 对比度。
  *  2. 字体栈与字号阶梯与 index.css / desktopBlueprint.ts 单源对齐：
  *     Plus Jakarta Sans（标题）、DM Sans（正文与坐标轴）统一追加中文字体回退栈，JetBrains Mono（等宽数字与指标）。
- *  3. React 渲染器（A2UISurfaceRenderer.tsx）与 G-UI 沙箱运行态（desktopWidgetRuntime.ts）
- *     共用同一套色板、字号、边框与阴影令牌，保证两套渲染链路风格一致。
+ *  3. 会话与工作桌面共享视觉令牌。
  */
 import {
   DENSITY_TOKENS,

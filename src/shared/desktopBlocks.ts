@@ -1,6 +1,6 @@
 /**
  * 必需业务区块（#255）：类型与共享入口。前后端共用，不依赖 Node 内置模块。
- * 判定逻辑在 desktopBlockCore.js（同一份代码也被注入沙箱运行时），这里只提供类型和规整。
+ * 判定逻辑在 desktopBlockCore.js，由服务端与 React 宿主共享。
  */
 import { createDesktopBlockEngine } from './desktopBlockCore.js';
 
@@ -304,7 +304,7 @@ export function describeBlockChart(chart: DesktopBlockChart): string {
   return CHART_LABELS[chart.kind] + '（' + fields.join('、') + '）' + alert;
 }
 
-/** 页面排版用的宽度类，样式由沙箱运行时提供（desktopWidgetRuntime.ts 的 `.ap-row`） */
+/** 设计规格中静态区块骨架的宽度标记。 */
 export type DesktopBlockWidth = 'ap-stat' | 'ap-w4' | 'ap-w6' | 'ap-w8' | 'ap-w12';
 
 /**

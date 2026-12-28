@@ -5,7 +5,7 @@
  *  - 桌面是数据，不是代码：由 DesktopDesignBlueprint 确定性派生布局清单，无需模型写 HTML；
  *  - 单一事实来源：DesktopManifest（世界、只读操作、意图、接收参数、刷新档位、必需区块）
  *    直接由布局清单推导，不可能漂移；
- *  - 零外部依赖、零 Node 内置模块、绝不读取 process.env（兼容 Node 22 strip-types）。
+ *  - 零外部依赖、零 Node 内置模块、不读取运行环境变量（兼容 Node 22 strip-types）。
  */
 import {
   COMPONENT_CATALOG,

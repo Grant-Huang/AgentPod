@@ -1,11 +1,10 @@
 /**
  * Issue #101 & #102 全量验收测试：
- *  - #101：会话报告 (a2uiCharts / A2UIRichMessageBody / normalizeA2UIComponents) 与
- *          G-UI 桌面沙箱 (desktopWidgetRuntime) 共用同一确定性统计引擎、缺失值规则、
+ *  - #101：会话报告与服务端共享统计内核，覆盖缺失值规则、
  *          样本标准差 (n-1)、Nelson Rule 2 (连续7点严格同侧)、规格限 lsl/usl 分离、
  *          以及全量样本分析与展示抽样解耦。
  *  - #102：五类制造运营分析预设 (energy_flow / production_attainment / resource_load /
- *          state_timeline / correlation_matrix) 在会话与沙箱两端独立可跑、口径正确，
+ *          state_timeline / correlation_matrix) 的计算与展示口径，
  *          并校验未知 preset 显式告警、metadata 透传及缺失/异常边界行为。
  */
 import assert from 'node:assert/strict';

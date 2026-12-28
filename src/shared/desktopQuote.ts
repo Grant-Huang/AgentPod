@@ -3,7 +3,7 @@
  *
  * 信任分层（与 desktopReadLog.ts 配套）：
  *  - 读取记录（desktopReadLog）：宿主从服务端返回结果生成，是事实依据；
- *  - 本文件处理的三类内容都由 iframe 里的桥接脚本经 postMessage 报给宿主，**页面脚本能伪造**，
+ *  - 本文件处理的三类内容均属于未核验的用户上下文，
  *    只用来说明"用户指的是哪里、页面上现在选了什么条件"，一律标注"页面自报，未验证"，
  *    宿主只做校验、截断和清理，不据此做任何授权或判定。
  * 本文件不得使用 Node 环境变量或 Node 内置模块（会被 Vite 前端打包）。
@@ -69,7 +69,7 @@ function oneLine(text: string, max: number): string {
 }
 
 /**
- * 校验并整理 iframe 报来的一条引用。无效（不是对象、种类不认识、没有正文）返回 null。
+ * 校验并整理 传入的一条引用。无效（不是对象、种类不认识、没有正文）返回 null。
  * 原文长度由页面一并报（页面可能只截了前 N 字），宿主取"页面报的长度"与"收到的长度"较大者，
  * 以便界面能如实提示"已截取前 800 字"。
  */
@@ -99,7 +99,7 @@ export function sanitizeQuote(raw: unknown): DesktopQuote | null {
   };
 }
 
-/** 校验并整理 iframe 报来的控件列表：条数、标签、值、总长度都有上限；空值与重复项丢弃 */
+/** 校验并整理 传入的控件列表：条数、标签、值、总长度都有上限；空值与重复项丢弃 */
 export function sanitizeControls(raw: unknown): DesktopControlValue[] {
   if (!Array.isArray(raw)) return [];
   const out: DesktopControlValue[] = [];

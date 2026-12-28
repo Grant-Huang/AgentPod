@@ -1,8 +1,7 @@
 /**
  * A2UI 专业制造运营与精益分析图表数据计算层（Typed Wrapper）。
  *
- * 所有计算委托自 `src/shared/a2uiStatsCore.js`，与 G-UI 沙箱运行态
- * （`src/shared/desktopWidgetRuntime.ts`）共享同一份确定性统计引擎，杜绝口径漂移。
+ * 计算委托给共享统计内核 src/shared/a2uiStatsCore.js。
  */
 import type {
   A2UIChartAnalysis,

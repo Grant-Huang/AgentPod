@@ -19,7 +19,7 @@ flowchart LR
     subgraph Client["前端 React 19 (src/)"]
         SB["ChatHistorySidebar<br/>会话 | 工作桌面 切换<br/>桌面清单 + 归档库 + 专属会话"]
         Tabs["DesktopWorkspace & DesignView<br/>多标签工作区(运行桌面 + 设计会话)<br/>(来源/as_of/刷新/重设计/专属会话)"]
-        IFrame["Sandboxed IFrame<br/>sandbox='allow-scripts'<br/>window.AgentPodDesktop SDK"]
+        View["DeclarativeLiveDesktop + DeclarativeDesktopView"]
         Chat["桌面专属会话抽屉<br/>业务分析 & 排障问答<br/>(不改写桌面源码)"]
     end
 
@@ -32,9 +32,9 @@ flowchart LR
     end
 
     SB --> Tabs
-    Tabs --> IFrame
+    Tabs --> View
     Tabs --> Chat
-    IFrame <-->|"postMessage (非同源隔离)"| Tabs
+    View -->|"受控读取"| DR
     Tabs -->|"REST / SSE"| DR
     Chat -->|"设计/重设计/分析"| DR
     DR --> DS
@@ -56,7 +56,7 @@ flowchart LR
 export type DesktopOperationMode = 'observe_list' | 'observe_get' | 'query' | 'subscribe' | 'write';
 
 export interface DesktopOperationBinding {
-  /** 绑定标识，前端 SDK 按 opKey 或 (worldId, operationId) 调用 */
+  /** 宿主按绑定标识读取已确认操作 */
   id: string;
   worldId: string;
   /** observe 时可对应 card op id 或 `observe:${objectType}:${mode}`；query/write 时为卡片 op.id */
@@ -131,61 +131,15 @@ export interface OperationsDesktop {
 
 ---
 
-## 3. 安全隔离与受控 `postMessage` 桥接协议
+## 3. 声明式桌面的读取边界
 
-### 3.1 Iframe 沙箱与宿主代理边界
-- 固化桌面与预览态均渲染于 `<iframe sandbox="allow-scripts" srcDoc={wrappedHtml} />`。
-- **绝不授予 `allow-same-origin`**：生成的 JS 位于独立 `null` origin 中，无法读取主站 `localStorage`、无法触发同源 Cookie 请求、无法访问宿主页 DOM。
-- 宿主机向 `srcDoc` 头部注入轻量的 **`AgentPodDesktop` 运行时胶水与零外部依赖图表渲染内核**（`src/components/DeclarativeDesktopView.tsx`），提供统一的异步调用、联动与 26 类 A2UI 图表/5 类组件渲染 API。
+### 3.1 宿主渲染
 
-### 3.2 `AgentPodDesktop` Bridge & Widget SDK（页面内可用）
+预览与固化版本均使用 `DeclarativeLiveDesktop`。宿主从能力清单派生布局，读取已声明的只读操作，并由 `DeclarativeDesktopView` 渲染。模型生成的 HTML 骨架只参与结构核对，不执行页面脚本。HTML 产物预览仍单独隔离。
 
-```ts
-window.AgentPodDesktop = {
-  /** 调用 Manifest 白名单内的 World/MCP 操作 */
-  invoke(bindingOrOpId: string, params?: Record<string, unknown>): Promise<{
-    ok: boolean;
-    dryRun?: boolean;
-    payloadPreview?: unknown;
-    as_of?: string;
-    source?: string;
-    maturity?: string;
-    data?: unknown;
-    objects?: unknown[];
-    error?: string;
-    code?: string;
-  }>;
+### 3.2 会话与缓存
 
-  /** 请求宿主机带参跳转到另一桌面 Tab（必须在点击等交互下使用） */
-  navigate(req: {
-    targetDesktopId?: string;
-    intent?: string;
-    params?: Record<string, string | number | boolean>;
-  }): Promise<{ ok: boolean; error?: string }>;
-
-  /** 获取当前桌面收到的联动入参（如从看板跳转传入的 work_order_no） */
-  getInitialParams(): Record<string, string | number | boolean>;
-
-  /** 监听宿主机推送事件（params_changed / refresh / world_mutated） */
-  onEvent(cb: (event: { type: string; payload?: any }) => void): () => void;
-
-  /** 上报运行态信息（as_of 观测时间、错误信息用于固化前健康检查） */
-  reportStatus(status: { asOf?: string; source?: string }): void;
-
-  /** 内置图表与组件内核版本（来自 desktopWidgetRuntime.ts） */
-  widgetsVersion: '1.1';
-
-  /**
-   * 零 CDN 渲染全部 26 类 A2UI 图表（pareto / waterfall / spc_control / yamazumi / vsm / andon / sankey 等）。
-   * 按 target 的实际像素宽度绘制，宽度变化时自动重画；spec.height 是绘图区像素高度，默认 200，
-   * 按行排布的图型（横向条形、甘特、时间轴等）高度由行数决定，忽略 height。
-   */
-  renderChart(target: string | HTMLElement, spec: Record<string, unknown>): boolean;
-
-  /** 零 CDN 渲染 5 类 A2UI 组件（metric_grid / chart / table / insight / composite）与只读的班次产能试算 scenario（1.1 起） */
-  renderWidget(target: string | HTMLElement, component: Record<string, unknown>): boolean;
-};
-```
+预览走 preview-invoke，运行态走活动版本的 invoke。同一会话内可合并相同请求。桌面、版本或模式变化时重建读取会话和缓存，清除旧证据。失败的读取显示原因，不把错误解释为业务值为零。
 
 ### 3.3 服务端三重门禁与限频（`POST /api/desktops/:id/invoke`）
 1. **身份门禁**：挂载于 `app.use('/api', auth.guard)` 之后，只有已认证用户可调用。
@@ -195,11 +149,11 @@ window.AgentPodDesktop = {
 3. **WorldRegistry 策略与参数门禁**：
    - Phase 1 只放行 `observe / query / subscribe`，全部经 `getWorldRegistry()` 执行（受 `WorldPolicy` 收窄、`WorldCard` 参数校验、每桌面运行会话级 `ReferenceLedger` 约束）；
    - `observe_get` 在预览和运行态都要求非空字符串 `object_id` 或 `id`，缺失或无效返回 400 / `INVALID_ARGUMENT`。`observe_list` 始终按列表策略执行。
-   - 当前版本运行态收到 `write` 请求一律返回 HTTP 403，错误码 `WRITE_NOT_ENABLED`，说明文字是固定短语（写入会修改外部系统数据，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放；这不是页面故障）。外壳（`DesktopCanvas`）收到这个错误码时，在画布上方显示一条可关闭的说明，不依赖页面自己展示错误。开放写通道后再改。
+   - 运行态写操作一律返回 HTTP 403 和 `WRITE_NOT_ENABLED`。宿主展示拒绝原因。
 4. **限频**（`server/desktopThrottle.ts`，进程内存，重启清零）：
    - 单个页面：相同调用至少间隔 5 秒，每个绑定每分钟最多 60 次。
    - 所有页面合计：相同读取在 5 秒内共用一次结果（包括正在进行的读取），`received_at` 保持真正收到数据的时间；同一世界的同一操作每分钟最多 120 次外部调用。共用发生在权限和参数校验之后，换源后不共用。
-   - 超限返回 HTTP 429、`RATE_LIMITED` 和 `retry_after_sec`。必需区块收到它时保留已显示的内容，并在到时后只补读被限的读取，不显示成读取失败。对话里的世界工具不受这组限制。
+   - 超限返回 HTTP 429、`RATE_LIMITED` 和 `retry_after_sec`。声明式运行器对等待不超过 6 秒的限流响应补读一次。
 
 ---
 
@@ -214,9 +168,9 @@ window.AgentPodDesktop = {
 - **卡片会过期**：用户在卡片之后又说了话、规格有了新版本，旧卡片按钮置灰并注明"规格已更新，请使用后面最新的卡片"。生成中也置灰（"上一版还在生成，完成后再点"），同一时刻只允许一个生成，避免并行烧钱与结果错位。
 - **生成不阻塞讨论**：生成期间可继续在同一输入框发言（规格阶段对话走独立的 `design-turn`，不占用"生成中"状态，也不会被「停止生成」中止）；生成结果标注它依据的规格版本，之后规格再变化不会让旧结果"变成"新规格。
 - **版本号**：新桌面的候选从 v1 起，重新设计已有桌面则接着目标桌面最大版本号往后排（基线 v3，候选就是 v4、v5…）；失败的一轮不占号。固化时把所选候选的编号作为桌面版本号提交，服务端取 `max(最新版本+1, 请求编号)`（替换）或 `max(1, 请求编号)`（新建）；被丢弃的候选编号就空着，如实反映"那一版没有成为桌面版本"。
-- **左对话、右桌面**（`DesktopDesignSessionView.tsx` + `DesktopDesignPreviewPanel.tsx`）：桌面本来就是独立显示的，不挤在对话流里。对话流里每个版本只留一张小卡片（`DesktopDesignRoundCard.tsx`：依据的需求、构建过程、摘要与能力校验警告、「在右侧预览」「基于此版继续改」）；右侧面板在**有了第一个版本后才出现**，含版本切换条（v1、v2…，生成中的版本显示「vN 生成中」占位）、实时沙箱预览、Manifest 权限、HTML 源码与固化入口。预览哪一版由 `resolvePreviewRoundId` 决定：点选过且仍可预览就用它，否则跟随最新可预览版本；新的一版生成完成会自动切过去。
-- **运行桌面两档显示**：进入「工作桌面」直接打开桌面，左侧栏保持原来的开合与宽度，桌面只占右栏。标签栏最右侧图标进入完整全屏（隐藏侧栏与标签栏，保留运行工具栏），图标随之变为浮在右上角的收起图标；点它或按 `Esc` 退出。切换全屏不重挂载 iframe；回到会话或切到设计标签会自动退出。下一条说的是设计会话里的预览全屏，两者互不影响。
-- **预览可全屏，有数据连接就是实时的**：预览就是真实的沙箱画布（`DesktopCanvas`），绑定了世界的读操作直接读真数据，写操作只出 Dry-run，服务端刷新频率下限照常生效——全屏只是放大，不放宽任何限制。全屏用页面内覆盖层（不用浏览器全屏接口），同一个根元素只切换样式，iframe 不会被重新挂载，页面里已读到的数据和状态保留；切换版本不会掉出全屏。退出：面板里的「退出全屏」，或焦点不在页面内时按 `Esc`（焦点在沙箱 iframe 内时按键事件到不了宿主，所以退出按钮始终可见）。
+- **左对话、右桌面**：`DesktopDesignSessionView.tsx` 与 `DesktopDesignPreviewPanel.tsx` 负责设计会话和版本预览。
+- **运行桌面**：标签栏提供全屏切换，组件按容器宽度重新排布。
+- **预览读取**：宿主通过预览接口读取真实来源，使用独立的会话和相同的服务端策略校验。
 - **窄屏**：工作区宽度不足 900px 放不下两栏（左栏 440px + 预览）时，改为顶部「对话 | 预览」分段切换，同一时刻只显示一边；对话页上有新版本完成时，「预览」上亮一个提示点。
 - **会话持久化**：`ChatSession.desktopDesignTurns`（对话）、`desktopDesignSpec` / `desktopDesignSpecRevision`（当前规格与版本）随会话保存，刷新或切标签后不丢；页面刷新时仍在生成中的一轮标为"页面刷新中断，请重新生成"。
 
@@ -265,7 +219,7 @@ window.AgentPodDesktop = {
   | `trend` | 数值随时间变化 | `label`（须为时间）、`series[]` | `unit` |
   | `vsm` | 按流经顺序看加工、等待和在制 | `label`（每行一道工序）、`process`、`wait` | `move`（运入本工序的搬运时间）、`wip`、`count`（经过数量）、`order`（顺序，省略则按来源顺序）、`takt`（从回包根开始的路径，如 `data.takt_minutes`）、`unit` |
 
-  几何和统计由 `src/shared/desktopBlockCore.js` 计算，沙箱运行时只负责画，宿主比对合计、图例和名称等可见文字；图形的坐标不在比对范围内。绘制与内置图表共用同一套卡片外壳、字号和色板（`desktopWidgetRuntime.ts` 的 `mountCard`），宽度变化时重画，可见文字不变，复核仍然有效。红色只用于 `alert` 声明的异常，其余状态只用冷色和中性色。`alert` 列出视为异常的状态原值，未声明时颜色只区分状态。列表区块由宿主按来源游标自动读完后续页（`server/queryPages.ts`：最多 20 页、约 1000 行、15 秒，各页须同一水位；来源声明了 `at_<字段>` 参数时回传首页同名字段作锚点），试读、预览与运行同一套；水位变化、续页失败或触顶时停在已读部分。来源仍有未读取的记录时，图下注明只统计本次返回的行数；需要靠 `order` 取最新状态的安灯墙则拒绝显示。趋势图缺值处断开，纵轴包含 0。回包自报读取窗口时（`data.from`、`data.to`），时间轴只画出并统计窗口内的部分，并在图下注明。仍在持续的状态画到这次读取的“现在”：依次取 `data.snapshot_time`、业务截止，实时来源再取采集时刻；都没有就画到图上最晚时刻，不用本机时间。时刻按来源钟点显示并保留偏移，仿真与实时来源画法相同。
+  计算规则见 `src/shared/desktopBlockCore.js`，拆分区块直接展示服务端已核验结果。
 
   明细表和统计值同样写明：表格下方固定显示条数和是否还有更多，统计值注明只统计已读取的部分。来源给了 `total` 才写总数。页面脚本自己读取的列表，提示固定在画布上方（`src/shared/desktopCoverage.ts`）。
 
@@ -273,7 +227,7 @@ window.AgentPodDesktop = {
 
   设计对话先明确使用者和要做的决定，再按“异常 → 原因或趋势 → 明细”安排区块。
 
-  **排布**：分行与宽度不交给模型估算。`layoutBlocks`（`src/shared/desktopBlocks.ts`）按区块类型算出骨架写进生成提示：单个指标每行最多 4 个，趋势图和时间轴占 8 份、帕累托占 4 份，安灯墙、价值流图和明细表占整行，每行合计 12 份，不改变已确认的顺序。样式类 `ap-page`（四周留白）、`ap-head`（一行页头）、`ap-row`、`ap-stat`、`ap-w4`、`ap-w6`、`ap-w8` 由沙箱运行时提供，同行等高，放不下自动换行。用户对位置或大小有要求时以要求为准；修改既有桌面而没提布局时保留原排布。骨架是提示而非门禁，模型没有照做时不拦截固化。确认卡列出每张图用到的字段和异常状态，未声明时写明“未声明异常状态”。
+  **排布**：`layoutBlocks` 给出静态占位骨架，宿主按布局清单和容器宽度确定实际列数。
 
 #### 4.0.2 按已接入能力给建议，且每条都先验证
 
@@ -351,7 +305,7 @@ window.AgentPodDesktop = {
 模型返回严格 JSON（带容错解析与自动剥离代码块）：
 - `name` / `description` / `category` / `summary`
 - `manifest`（经过服务端 `verifyAndNormalizeManifest` 与真实 WorldRegistry 能力核验，自动标记每个操作真实的 `read | write` 属性与存在性警告。模型多写一层世界 ID 前缀时，仅当去掉该前缀后的操作 ID 精确匹配同一世界的卡片时才归一，页面用的绑定 ID 原样保留）
-- `html`（完整单文件 HTML5，内置轻量样式 + SVG/Canvas 或内置微图表脚本，无外部 CDN 依赖，全部数据通过 `window.AgentPodDesktop.invoke(...)` 获取）
+- `html` 为静态区块骨架，供设计阶段检查占位与规格的一致性。运行时不执行其中代码。
 
 ---
 
@@ -378,14 +332,7 @@ desktopId?: string;
 
 ### 5.3 跨桌面 Tab 联动与刷新
 
-只读看板通过 `AgentPodDesktop.createReadRefresh({ button, notice, reads, render })` 处理首次读取、页内按钮和宿主刷新。每项读取的 `params` 保留必需值，`filters` 中空白或未填写的可选条件（如 `equipment_id`）会省略。SDK 等本轮读取全部成功后才调用 `render`。读取失败时保留上次成功的 KPI、表格和图表，独立提示栏显示错误或 `retry_after_sec`，并恢复刷新按钮。确认换源或权限失效时，宿主仍丢弃旧页面和读取记录。内置直连引导桌面也用单独的读取提示保留上次结果。
-
-- 右侧顶部多标签栏支持同时承载运行态桌面 Tab 与设计会话 Tab（`getDesktopTabKey` 区分 `desktopId` 与 `design:<sessionId>`）。
-- 源桌面调用 `AgentPodDesktop.navigate(...)` 后：
-  1. 宿主机校验 `params` 只含标量键值；
-  2. 匹配目标桌面（`targetDesktopId` 优先，其次按 `intent` 与 `acceptsParams` 匹配；多个候选弹窗选择）；
-  3. 激活或新建目标 Tab，向目标 `iframe` 发送 `{ type: 'agentpod:params_changed', params }`（避免重载整个 iframe）；
-  4. 在 Phase 2 写操作或触发 `world_mutated` 时，标记相关 `worldId` 关联的其它打开 Tab，切回时自动向对应 `iframe` 发送 `{ type: 'agentpod:refresh' }`。
+宿主响应刷新请求。表格联动只传清单声明的意图与字段，匹配目标桌面后更新其标签页参数。多候选时由用户选择。
 
 ---
 
@@ -410,11 +357,11 @@ desktopId?: string;
 | `POST /api/desktops/:id/restore` | 从个人历史桌面库捞回恢复至活跃清单 |
 | `PATCH /api/desktops/:id` | 重命名、置顶、修改描述或分类 |
 | `DELETE /api/desktops/:id` | 彻底删除桌面（含从历史库永久清除） |
-| `POST /api/desktops/:id/invoke` | 固化/预览桌面运行期桥接调用（校验身份 + Manifest 白名单 + 开发/运行态 + WorldRegistry） |
+| `POST /api/desktops/:id/invoke` | 固化桌面运行期读取（校验身份 + Manifest 白名单 + 开发/运行态 + WorldRegistry） |
 
 ---
 
-工作桌面列表与详情请求返回 `X-Trace-ID`。同一次桌面加载的浏览器、画布、运行态桥接及世界调用共用这个编号。找不到或打不开桌面、画布加载超时、脚本异常、运行调用失败时，界面显示编号。按编号从服务端 JSON 行查找 `desktop.load`、`desktop.canvas.*`、`desktop.invoke` 和 `desktop.world.*`，各阶段分别记录耗时与结果。
+工作桌面列表与详情请求返回 `X-Trace-ID`。同一次桌面加载的浏览器、画布、运行态读取及世界调用共用这个编号。找不到或打不开桌面、画布加载超时、脚本异常、运行调用失败时，界面显示编号。按编号从服务端 JSON 行查找 `desktop.load`、`desktop.canvas.*`、`desktop.invoke` 和 `desktop.world.*`，各阶段分别记录耗时与结果。
 
 `POST /api/desktops/telemetry` 接收宿主上报的固定事件类型和耗时，使用现有 API 登录保护。上报的是浏览器观察，服务端响应和世界调用由服务端自行记录。日志不收集页面源码、参数值、业务回包或脚本报错原文。
 
@@ -425,7 +372,7 @@ desktopId?: string;
    - 已实现 `.agentpod_desktops.json` 原子落盘（单激活版 + 个人归档库）；
    - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
    - 已实现 G-UI 无状态设计/重设计流水线与 Manifest Diff 校验。
-3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopFloatingChat.tsx`, `src/components/DeclarativeLiveDesktop.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignPreviewPanel.tsx`, `src/components/DesktopDesignIntro.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
+3. **声明式运行与预览**（`src/components/DeclarativeLiveDesktop.tsx`、`src/components/DeclarativeDesktopView.tsx`）。
    - 已实现多类型多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览（右侧预览面板含全屏）与浮动可收起/可拖拽移动的桌面专属分析会话框（收起至右下角图标，点击其他桌面区域自动折叠正文仅保留输入框）。
 4. **左栏与主应用集成**（`src/components/ChatHistorySidebar.tsx`, `src/App.tsx`, `src/shared/types.ts`）：
    - 已上线左栏顶部「会话 | 工作桌面」切换。进入工作桌面时先读取清单：失败只提示重试；有桌面时按上次运行、置顶、清单首项恢复；没有正式桌面时只给一个建议，不自动新建设计会话。归档仍留在历史库。支持桌面清单与桌面专属历史会话；

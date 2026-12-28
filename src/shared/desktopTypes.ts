@@ -254,7 +254,7 @@ export interface DesktopTabState {
   sourceDesktopName?: string;
   /** 当同一 world 被修改后，标记本 Tab 切回时需刷新 */
   needsRefresh?: boolean;
-  /** 参数变化序号，用于通知已打开的 iframe 增量更新 */
+  /** 参数变化序号，用于触发已打开桌面的读取更新 */
   paramsRevision?: number;
 }
 

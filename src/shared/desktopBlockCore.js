@@ -2,7 +2,7 @@
  * 桌面「必需业务区块」的确定性取值与校验内核（#255）。ES Module，零外部依赖。
  *
  * 与 a2uiStatsCore.js 同一套做法：`createDesktopBlockEngine()` 必须 100% 自包含（不引用模块级变量），
- * 这样服务端、前端和沙箱 iframe 里的运行时可以用同一份代码判定同一个区块，口径不会漂移。
+ * 服务端和声明式渲染器使用同一套区块计算规则。
  *
  * 区块声明（由用户确认的规格给出，页面和模型改不了）：
  *   { id, label, worldId, operationId, type: 'list'|'number'|'string'|'boolean', path,

@@ -2,7 +2,7 @@
  * 工作桌面「全局 7 步设计蓝图」与三向对齐账本共享纯函数（P0）。
  *
  * 边界（docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md）：
- *  - 零外部依赖、零 Node 内置模块、绝不读取 process.env（前后端共用）；
+ *  - 零外部依赖、零 Node 内置模块、不读取运行环境变量（前后端共用）；
  *  - 布局策略提前定调：仅支持 preset / guided_flex / custom_grid，不采用模型自由写 HTML；
  *  - 直接复用 src/shared/types.ts 的 TasteRule / TasteDimension，避免重复建设。
  */
@@ -714,7 +714,7 @@ export function clampChatPaneWidth(desiredWidth: number, containerWidth: number)
   return Math.round(Math.max(DESIGN_CHAT_MIN_WIDTH, Math.min(maxWidth, desiredWidth)));
 }
 
-/** 计算固定目标视口在当前预览容器内的等比缩放参数（只缩放、不重挂载 iframe） */
+/** 计算固定目标视口在当前预览容器内的等比缩放参数（只缩放、不重挂载画布） */
 export function computeViewportFit(
   containerWidth: number,
   containerHeight: number,

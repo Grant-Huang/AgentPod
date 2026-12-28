@@ -165,8 +165,8 @@ Native DAG 默认共用本次任务的 80,000 Token。批处理按调用预留�
 - **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
 - **桌面保存与引导**：设计 Agent 先查授权 MCP 能力卡，按目标只读试查，再用字段名复核需求。无数据、缺少必要参数或必需字段时不能生成。用户核对来源、接口与参数后点击「确认数据范围并生成」。规划阶段提出的疑点若不影响本轮已核验的区块，确认卡列出疑点及保留区块，用户须点击「已知晓，仅按核验范围生成」。预览读到数据后才开放固化，服务端重新检查范围和数据。生成后可续问检查缺口、指标口径或下钻机会。文件原子替换成功后才更新状态。
 - **资产与能力中心**：会话右上角「资产与能力」打开全页，默认展示当前可做的分析，并管理业务连接、技能和工作流。只安装技能、尚未验证数据时，分析不会标成可用。「可以做成工作桌面」一栏随已接入的来源变化，每条都用真实数据试读过，选中后进入桌面设计会话并带上已核验的方案；没有工作桌面时，桌面首页也直接列出其中几条。点「让 AI 再想几项」可由桌面设计模型补充预设主题之外的分析，同样逐条试读，通过的标明 AI 提议。点击「开始分析」只把问题和范围写入空草稿，不覆盖已有输入，也不自动发送。会话可选择「不使用企业资产」，此时服务端不向外部世界发请求，也不从历史回答补入企业数据。模型、密钥、记忆和高级权限仍在侧栏设置。旧链接 `?settings=world`、`?settings=skills`、`?settings=dag` 进入中心对应页。
-- **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：进入工作桌面时先读取清单。加载中不展示首次建议；失败只提示重试。已有桌面按上次运行、置顶、清单首项恢复。没有正式桌面时只给一个建议，不自动新建设计会话。运行态把重新设计和源码收进「更多」，浮动会话仍可拖动、展开和最小化。运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK（含零 CDN 内置 `renderChart` / `renderWidget` 渲染 26 类图谱与 5 类组件）经服务端三重门禁直连 World/MCP 接口并支持跨桌面带参跳转联动；桌面内配备浮动、可拖拽移动的专属会话框（支持缩小到右下角会话图标、点击桌面其他区域自动收起正文仅保留输入框，并支持全部 A2UI 图表与 `[[comp_id]]` 富媒体渲染），与界面修改严格隔离；桌面顶部由外壳统一显示来源、观测时间、数据性质（仿真 / 实时 / 历史快照）、时间基与数据成熟度（非“已验证”时显示“数据未验证 / 原型数据”标签，悬停说明哪些操作、该怎么看），采集与接收时间、各项读取范围和导出证据在「数据范围」里点开查看，页面不再重复这些信息（`src/shared/desktopEvidenceView.ts`）；表格只显示部分数据时，系统固定写明条数和是否还有更多，例如“仅前 20 条，还有更多（来源未提供总数）”，读完整时不显示（`src/shared/desktopCoverage.ts`）；提问时自动附带画布最近读取的数据（由宿主从服务端返回结果记录：来源、参数、观测时间与时间基、范围限制、行数与按行截断的原始行，页面脚本无法改写），并支持把桌面上的内容“引用”进会话：划选文字后点选区旁的「问问这个」，或鼠标移到带标记的组件上点「问问这个」（同一时刻一个引用，上限 800 字，发送一次后清除），页面上筛选控件的当前值与跳转联动参数一并带入；这些页面内容均为页面自报、未验证，会在上下文中逐段标注，页面上显示的数值也视为页面自算、口径未验证，见 `src/shared/desktopReadLog.ts`、`src/shared/desktopQuote.ts`。
-- **只读看板刷新**：沙箱 SDK 的 `createReadRefresh` 统一处理页内按钮与宿主刷新。读取失败时保留已显示的 KPI、趋势和表格，在独立提示栏显示错误或限流等待时间，并恢复刷新按钮。同一页面 5 秒内的相同读取（例如区块与页面脚本各读一次）由宿主合并成一次请求，服务端限频不变。必需区块刷新时遇到限频，保留已显示的内容并注明多少秒后自动补读；来源真正读取失败时清掉旧数字。未填写的可选筛选省略，设备 OEE 缺失时显示「缺失」。
+- **声明式桌面与专属会话**：进入工作桌面时先读取清单。加载失败时提示重试。运行态与设计预览由 React 宿主根据清单读取并渲染，模型生成的 HTML 骨架仅用于设计与结构校验。服务端核对身份、操作白名单、参数与来源权限。桌面专属会话使用宿主记录的读取结果，界面变更在独立设计会话中进行。
+- **只读看板刷新**：同一读取会话中的短时间同参请求可合并。切换桌面、版本或预览模式时重建读取会话。短期限流按服务端提示补读一次，读取失败显示错误，隐藏受影响的旧值。
 - **接入职责与权限**：当前只支持可信单用户，操作开关全局生效，[员工级授权](docs/AUTH.md)尚未实现。AgentPod 是 World Client / World Registry，普通 MCP 仅供只读诊断。厂商映射、来源授权、运行绑定和 DES 控制归 MOM-MCP 等外部 World Adapter / World Service。实时桌面按当前授权读取并展示公开范围、时间窗及截断限制。历史试算保留原快照、指纹与证据版本，不跟随换源。
 - **世界接入与时钟**：基础卡片须在配置中声明业务域（如 `"domain": "mes"`），缺域仅供诊断。接入和重新启用会验证实际凭据、工具与能力卡片。同 ID 改绑或替换独占域来源时，先核对原来源和受影响桌面，再按 [切换规则](docs/WORLD_ADAPTER.md) 确认。模型和桌面保留来源声明的 `time_base`，分列业务截止、真实采集和本机接收。世界工具回包附带服务端解析的 `relative_window`；同一次分析读到第二个世界后附带 `reconcile`。桌面可导出读取证据，时间列沿用来源投影。MOM-MCP 回包保留类型化水位、窗口端点、一致性令牌、历史原观测以及冻结站点规则。 [World 时间契约](docs/WORLD_PROTOCOL.md)
 - **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员策略收窄（`server/world/policy.ts`）、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。只读调用共享重试预算，连接测试分开显示连通、工具验证和能力可用；`GET /api/world/call-metrics` 返回脱敏的首次/最终成功率、拒绝、空集、超时、P95 和样本量。每个业务域同一时刻只绑定一个外部来源（没有“对照源”这种例外），多个连接可以配在清单里、已连接的才算绑定，部署阶段用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md) §9.1。
@@ -347,7 +347,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── observability.ts       # 追踪编号与阶段日志
 │   ├── sharedResults.ts       # A/B 对照两侧共用工具结果与前段产出
 │   ├── evaluation.ts          # 对比评测的方案规划与检查
-│   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
+│   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁受控读取
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
 │   ├── boardCheck.ts          # 看板参数检查：键名写坏时不显示，改在正文里写
 │   ├── componentBinding.ts    # 会话只读查询凭据、字段校验和动态重读
@@ -414,7 +414,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── AssistantMessageView.tsx # 一条助手消息：思考轨迹、正文、看板、来源与产物
 │       ├── EvidenceManifestView.tsx # 回复下方的证据清单：报告用了哪些数据
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
-│       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
+│       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、声明式画布与固化入口
 │       ├── DeclarativeLiveDesktop.tsx    # 单一宿主 React 实时声明式桌面运行器（零 iframe/postMessage，直连服务端读取与核验）
 │       ├── DesktopEvidenceTags.tsx      # 桌面副顶栏的成熟度、时间基与数据范围（运行态与设计预览共用）
 │       ├── ComponentDraft.tsx           # 把会话组件收集到桌面草稿
@@ -429,7 +429,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── DesktopDesignRoundCard.tsx   # 对话流里「一个版本」的小卡片（需求、构建过程、摘要与警告、在右侧预览 / 基于此版继续改）
 │       ├── DesktopBlueprintBar.tsx       # 设计会话顶部全局 7 步设计蓝图折叠条（目标/主题/布局模式/风格/字号/Taste 快照/校验）
 │       ├── DeclarativeDesktopView.tsx    # 单一宿主 React 声明式桌面渲染器（零 HTML/iframe，支持 9 类可核验图型）
-│       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、实时沙箱预览、目标视口缩放、全屏、Manifest/HTML 源码、固化入口）
+│       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、声明式预览、目标视口缩放、全屏、Manifest/HTML 源码、固化入口）
 │       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
@@ -555,7 +555,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ### 1. 制造工作桌面（G-UI）与安全边界
 - **[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)**（**核心必读**）：设计原则、推荐模式（Patterns）、严禁反模式（Anti-Patterns）、设计态 vs 运行态会话对比、员工自建桌面风险控制，以及三端 Token 映射与用户态业务子集引导方案。
 - **[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md)**：制造运营工作桌面的顶层业务场景与需求规格说明书。
-- **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、沙箱 SDK 协议、服务端三重门禁及 Phase 2 预留契约。
+- **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、声明式渲染与读取协议、服务端三重门禁及 Phase 2 预留契约。
 - **[`docs/DESKTOP_LAYOUT_SPEC.md`](docs/DESKTOP_LAYOUT_SPEC.md)**：声明式桌面（布局清单）**设计草案，尚未实现**：去掉模型自由写页面，改由宿主按清单渲染；含删除清单、宪章修改要点与分步实施。
 - **[`docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md`](docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md)**：数据源×设计目标×可用组件拉通契约与需求规划**（设计草案，尚未实现）**：含字段语义角色、组件资格矩阵、结构化设计目标、三向对齐账本、会话→设计无损手递的类型草案与分期验收。
 

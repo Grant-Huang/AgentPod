@@ -82,7 +82,7 @@ export function DesktopDesignPreviewPanel({
   const selected = rounds.find((r) => r.id === selectedId && r.status === 'done' && r.candidate);
   const generating = rounds.find((r) => r.status === 'streaming');
 
-  // 全屏时 Esc 退出（焦点在沙箱 iframe 内时到不了这里，所以另有可见的退出按钮）
+  // 全屏时 Esc 退出（另有可见的退出按钮）
   useEffect(() => {
     if (!fullscreen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -230,7 +230,7 @@ function PanelBody({ round, allDesktops, targetDesktop, blueprint, fullscreen, o
   const activeViewport = PREVIEW_VIEWPORT_PRESETS.find((p) => p.id === viewportId) ?? PREVIEW_VIEWPORT_PRESETS[0];
   const viewportFit = computeViewportFit(stageSize.width, stageSize.height, activeViewport.widthPx, 16);
 
-  // 构造给 DesktopCanvas 和 DesktopSolidifyModal 使用的版本与虚拟桌面对象
+  // 构造给 DeclarativeLiveDesktop 和 DesktopSolidifyModal 使用的版本与虚拟桌面对象
   const bundle = useMemo<{ desktop: OperationsDesktop; canvasDesktop: OperationsDesktop; version: DesktopVersion; tabState: DesktopTabState }>(() => {
     const previewVersionNumber =
       round.versionNumber ??
@@ -498,7 +498,7 @@ function PanelBody({ round, allDesktops, targetDesktop, blueprint, fullscreen, o
             </div>
           )}
 
-          {/* 画布占满面板剩余高度；选中固定目标视口时等比缩放显示，不重挂载 iframe */}
+          {/* 画布占满面板剩余高度；选中固定目标视口时等比缩放显示，不重挂载画布 */}
           <div
             ref={stageRef}
             className={`flex-1 min-h-[320px] overflow-hidden bg-slate-100/80 ${
