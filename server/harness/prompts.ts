@@ -326,7 +326,7 @@ export function buildHarnessSystemPrompt(params: {
 
   const docsSection =
     docs.length > 0
-      ? `## 上下文文档（按需片段）\n${DOCUMENT_ANSWER_RULES}\n\n${params.reading ?? buildDocumentsPrompt(docs, queryText, workflow, params.docBudget)}`
+      ? `## 上下文文档（${params.reading ? "审阅证据，范围见下文" : "按需片段"}）\n${DOCUMENT_ANSWER_RULES}\n\n${params.reading ?? buildDocumentsPrompt(docs, queryText, workflow, params.docBudget)}`
       : '';
 
   const rules = sessionRules(contextConfig);

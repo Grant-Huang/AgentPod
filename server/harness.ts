@@ -8,7 +8,7 @@ import { getWorkbookSession } from './excelToSql.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { checkPages } from './harness/pageCheck.ts';
 import { prepareReading } from './harness/reading.ts';
-import { wantsFullReview } from './exec/readingPlan.ts';
+import { readingGaps, wantsFullReview } from './exec/readingPlan.ts';
 import { documentOutput, documentOutputs } from './exec/documentPlan.ts';
 import { prepareReuse, recordQuery, reuseSummary } from './exec/queryReuse.ts';
 import { runSplitAnalysis } from './harness/analysis.ts';
@@ -212,8 +212,16 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     (settings.maxSteps || 4) >= 4 &&
     wantsDeviceList(prompt) && hasConfiguredWorlds() &&
     !shouldBypassSmallModelRouter(prompt, tables, docs, enabledSkills, history.length, skipDag);
-  const fullReview = docs.length > 0 && (params.siteReview || wantsFullReview(prompt)) && !documentOutputs(prompt).length && !routeDrawing;
-  const routeDecision: SmallModelRoutingResult = fullReview
+  const fullReview = !!(docs.length || docIds?.length) && (params.siteReview || wantsFullReview(prompt)) && !routeDrawing;
+  const fileRequest = documentOutputs(prompt).length > 0;
+  if (fullReview && !params.siteReview) {
+    const gaps = readingGaps(docs, docIds);
+    if (gaps.length) {
+      emit({ type: 'error', message: '全文审查未完成，已停止成稿。' + gaps.join('；') });
+      return;
+    }
+  }
+  const routeDecision: SmallModelRoutingResult = fullReview && !fileRequest
     ? { workflow: 'document_qa', matchedSkillIds: ['doc-context-reader'], reason: '按顺序分批通读附件并校验覆盖率' }
     : routeDrawing
     ? { workflow: 'artifact_creation', matchedSkillIds: [], reason: '核实工艺路线后绘图' }
@@ -225,6 +233,9 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
         prompt, tables, docs, skills: enabledSkills,
         historyCount: history.length, skipDag, signal,
       });
+  if (fullReview && fileRequest && routeDecision.workflow !== 'artifact_creation') {
+    routeDecision.workflow = 'artifact_creation';
+  }
   run.recordUsage(settings.lightweight, 'lightweight', routeDecision.usage);
 
   const matchedSkills = enabledSkills.filter((s) =>

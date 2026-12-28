@@ -269,14 +269,10 @@ describe('端到端：长文档分段精读 DAG', () => {
     assert.match(((brief.events.filter((e: any) => e.type === 'step_done') as any[])[0]).detail, /（默认）/);
   });
 
-  it('某一段处理失败：只记录，其余照常；汇总节点被明确告知哪一段没覆盖', async () => {
-    const { big, events } = await run({ lightRespond: (_s, u) => (u.includes('MARK-MID') ? 500 : digestOf(u)) });
-    assert.match(big.calls[0].user, /该条处理失败/);
-    assert.match(big.calls[0].user, /没有进入汇总/);
-    assert.ok(big.calls[0].user.includes('MARK-TAIL'), '其他段不受影响');
-    const mapDone = (events.filter((e: any) => e.type === 'step_done') as any[])[1];
-    assert.match(mapDone.detail, /失败 1 个/);
-    assert.equal((events.at(-1) as any).type, 'done');
+  it('某段失败或为空，不允许继续汇总为完整报告', async () => {
+    for (const failure of [500, '']) {
+      await assert.rejects(run({ lightRespond: (_s, u) => u.includes('MARK-MID') ? failure : digestOf(u) }), /全文审查未完成.*缺少/);
+    }
   });
 
   it('用户取消：向上抛出，汇总不再调用，也不发 done', async () => {

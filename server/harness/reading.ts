@@ -5,18 +5,18 @@ import { invokeGatewayModel } from '../gateway.ts';
 import { resolveContextWindow } from '../modelContext.ts';
 import { modelObject } from '../exec/modelOutput.ts';
 import { journal, type Finding } from './readingJournal.ts';
-import { batchChars, readingStatus, resumeReading } from '../exec/readingPlan.ts';
+import { readingGaps, batchChars, readingStatus, resumeReading } from '../exec/readingPlan.ts';
 import { documentSearch } from './documentSearch.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 
-type Part = { id: number; file: string; url?: string; start: number; text: string; location: string; headings: string[] };
+type Part = { docIndex: number; id: number; file: string; url?: string; start: number; text: string; location: string; headings: string[] };
 type Ask = (instruction: string, data: string, label: string) => Promise<string>;
 
 export function partition(docs: UploadedDocumentContext[], size: number) {
   if (!Number.isSafeInteger(size) || size < 2) throw Error('批次大小无效');
   const parts: Part[] = [];
-  for (const doc of docs) {
+  for (const [docIndex, doc] of docs.entries()) {
     const headings = [...doc.fullText.matchAll(/^#{1,6} .+$/gm)];
     let h = 0;
     for (let start = 0; start < doc.fullText.length;) {
@@ -30,7 +30,7 @@ export function partition(docs: UploadedDocumentContext[], size: number) {
       if (h && headings[h]?.index !== start) titles.push(headings[h - 1][0]);
       while (h < headings.length && headings[h].index! < end) titles.push(headings[h++][0]);
       const text = doc.fullText.slice(start, end);
-      parts.push({ id: parts.length + 1, file: doc.fileName, url: doc.web?.url, start, text, headings: titles,
+      parts.push({ docIndex, id: parts.length + 1, file: doc.fileName, url: doc.web?.url, start, text, headings: titles,
         location: (titles.join(' / ') || text.trim().slice(0, 50)).slice(0, 160) });
       start = end;
     }
@@ -50,7 +50,7 @@ async function readPart(part: Part, total: number, ask: Ask, query: string) {
   const label = source(part);
   const step = `审阅第 ${part.id}/${total} 批 · ${part.file}`;
   const raw = await ask(
-    '审阅整批原文，保留与问题有关的数字、结论和矛盾。只返回 JSON {"quote":"原文中连续的一小段","summary":"一句话摘要或无相关内容"}。先逐字复制一行内的关键证据，禁止翻译、改写或省略号，无相关内容也摘录一处。',
+    '审阅整批原文，保留与问题有关的数字、结论和矛盾。只返回 JSON {"quote":"原文中连续的一小段","summary":"按议题保留关键论点、数据、限定条件和反例，或注明无相关内容"}。先逐字复制一行内的关键证据，禁止翻译、改写或省略号，无相关内容也摘录一处。',
     label + '\n' + part.text, step);
   try {
     const { summary, quote } = modelObject(raw);
@@ -180,7 +180,9 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
   const review = reviewContext(stateEvidence(read.map(p => ({ id: source(p), text: p.text }))),
     read.map(p => reviewed.get(p.id)!));
   if (review) notes += review;
-  return { notes, progress: progress(), failure, missing, complete: !failure && !missing.length && parts.length > 0 };
+  const readChars = read.reduce((n, p) => n + p.text.length, 0);
+  const totalChars = parts.reduce((n, p) => n + p.text.length, 0);
+  return { notes, readChars, totalChars, progress: progress(), failure, missing, complete: !failure && !missing.length && parts.length > 0 };
 }
 
 export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full: boolean) {
@@ -206,6 +208,16 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   const saved = resume ? prior : undefined;
   const size = saved?.size ?? (full ? room : Math.min(room, 5000));
   const parts = saved && previous ? previous : partition(docs, size);
+  // Check source intervals independently of the model and of the indexed search chunks.
+  const offsets = docs.map(() => 0);
+  for (const part of parts) {
+    const { docIndex, start, text } = part;
+    if (start !== offsets[docIndex] || !docs[docIndex].fullText.startsWith(text, start)) {
+      throw Error('全文分批范围重复或缺失，已停止成稿。');
+    }
+    offsets[docIndex] += text.length;
+  }
+  if (docs.some((doc, i) => offsets[i] !== doc.fullText.length)) throw Error('全文分批未覆盖尾部，已停止成稿。');
   const question = saved?.prompt ?? prompt;
   const findings = saved?.findings.slice() ?? [];
   if (saved) {
@@ -230,8 +242,11 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
       const r = await invokeGatewayModel({ endpoint, tier, signal, timeouts: settings.timeouts, allowTools: false,
         systemInstruction, messages: [{ role: 'user', text }], maxOutputTokens: 1300, jsonMode: instruction.includes('JSON') });
       run.recordUsage(endpoint, tier, r.usage);
-      emit({ type: 'step_done', traceId, durationMs: Date.now() - start, usage: r.usage, detail: label });
-      return r.text;
+      const clipped = r.finishReason === 'length';
+      emit({ type: 'step_done', traceId, durationMs: Date.now() - start, usage: r.usage,
+        ok: !clipped, detail: clipped ? '阅读结果被截断，未计入覆盖' : label });
+      // Invalid JSON triggers the existing single re-read with segment references.
+      return clipped ? '' : r.text;
     } catch {
       emit({ type: 'step_done', traceId, durationMs: Date.now() - start, ok: false, detail: '阅读调用失败' });
       signal?.throwIfAborted();
@@ -242,15 +257,12 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
     persist();
   } } : undefined, question);
   signal?.throwIfAborted();
-  const warnings = docs.flatMap(d => [
-    ...(d.charCount > d.fullText.length || /已截断保留前 \d+ 字符）$/.test(d.fullText) || !d.fullText.trim() ? [d.fileName + ' 正文缺失，请重新上传'] : []),
-    ...Array.from(d.fullText.matchAll(/^### (第 \d+ 页)\n（本页无文字）/gm), m => d.fileName + ' ' + m[1] + ' 无文字层'),
-  ]);
-  if (!params.checkpoint?.docs && params.docIds?.some(id => !docs.some(d => d.docId === id))) warnings.push('有附件不可用');
+  const warnings = readingGaps(docs, params.enterpriseAssets === 'none' ? params.publicDocIds : params.docIds);
   if (params.siteReview && docs.filter(d => d.web).length !== params.siteReview.total) warnings.push('目录页与实际载入的网页数量不一致');
-  if (full && (!result.complete || warnings.length)) {
-    emit({ type: 'text_delta', delta: ['全文审查未完成', result.progress, result.failure, ...warnings,
+  if (full && (!result.complete || result.readChars !== result.totalChars || warnings.length)) {
+    emit({ type: 'text_delta', delta: ['全文审查未完成', result.progress, '已读解析正文 ' + result.readChars + '/' + result.totalChars + ' 字符', result.failure, ...warnings,
       result.missing.length ? '未审阅范围从 ' + source(result.missing[0]) + ' 开始' : '', result.notes && '阶段性证据\n' + result.notes].filter(Boolean).join('\n\n') });
+    emit({ type: 'error', message: ['全文审查未完成，已停止成稿。', result.progress, result.failure, ...warnings].filter(Boolean).join(' ') });
     run.emitDone(calls);
     return false;
   }

@@ -351,3 +351,102 @@ it('选中正确批次但摘录偏题时同时回填问题命中的原文', asyn
   const result = await review(parts, false, async () => JSON.stringify(actions.shift()), 5000, undefined, 'zip');
   assert.match(result.notes, /问题相关原文：[\s\S]*zip pairs sequences/);
 });
+
+it('整体分析、总结、精读和报告默认通读，指定范围、查找和抽样保留按需路径', async () => {
+  const { wantsFullReview, readingGaps, readingBudget } = await import('../server/exec/readingPlan.ts');
+  for (const prompt of ['长文精读', '分析一下这篇文章', '总结', '不要只看摘要，分析文章', '请给我一份报告', '请提炼主要观点', '基于附件写一份分析报告',
+    '根据材料生成 Word 报告', '把这份资料做成 PPT', '请比较这两份合同', 'summarize this file']) {
+    assert.ok(wantsFullReview(prompt), prompt);
+  }
+  for (const prompt of ['分析第三章', '总结第 4 页', '只看摘要', '抽样分析即可', '会议记录整理为会议纪要',
+    '附件：分析报告.docx\n付款日期是什么？', '全文搜索 SL42']) assert.ok(!wantsFullReview(prompt), prompt);
+  const doc = await ingest('甲'.repeat(90000), '长文.txt');
+  assert.ok(readingBudget([doc]).maxTokens > 90000);
+  assert.ok(readingGaps([doc], ['missing']).length);
+  assert.ok(readingGaps([{ ...doc, fullText: doc.fullText.slice(0, 24000) }]).length);
+});
+
+it('21 批只成功 5 批时，Native 分析与文件交付均停止，不调用最终模型', async () => {
+  const { runHarnessSession } = await import('../server/harness.ts');
+  const { createServer } = await import('node:http');
+  const doc = await ingest('甲'.repeat(12000 * 21), '覆盖率.txt');
+  let calls = 0;
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      calls++;
+      const content = calls <= 5 ? JSON.stringify({summary:'阶段结论',quote:'甲'}) : '{}';
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15}}));
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const endpoint = { provider: 'local' as const, modelId: 'reader', contextWindow: 32000, baseUrl: 'http://127.0.0.1:' + address.port + '/v1' };
+    for (const prompt of ['分析一下这篇文章', '长文精读', '总结这份材料', '基于附件写一份分析报告', '根据附件一次生成 HTML 分析报告']) {
+      calls = 0;
+      let text = '', failure = '', files = 0;
+      await runHarnessSession({ prompt, docIds:[doc.docId], history:[], tokenLimit:400000,
+        settings:{lightweight:endpoint,escalation:endpoint,maxSteps:4,sqlErrorThreshold:2,autoEscalate:false},
+        emit: e => {
+          if (e.type === 'text_delta') text += e.delta;
+          if (e.type === 'error') failure = e.message;
+          if (e.type === 'artifact') files++;
+        } });
+      assert.match(text, /全文审查未完成[\s\S]*5\/21/, prompt + text.slice(0, 90));
+      assert.match(text, /60000\/252000 字符/);
+      assert.match(failure, /已停止成稿/);
+      assert.doesNotMatch(text, /100%/);
+      assert.equal(files, 0);
+      assert.equal(calls, 7, '5 批成功，第 6 批失败并复核一次，不应请求成稿');
+    }
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+it('超出原来 24 段的分章报告也通读每一段，包括中间的独有证据', async () => {
+  const { chapterReading } = await import('../server/exec/chapterReading.ts');
+  const { readBlocks } = await import('../server/exec/sourceFidelity.ts');
+  const doc = await ingest('甲'.repeat(15000) + '仅此一处' + '乙'.repeat(15000), '报告.txt');
+  const blocks = readBlocks([doc], 1000);
+  assert.ok(blocks.length > 24);
+  const result = chapterReading([doc], blocks, '生成报告');
+  assert.equal(result.read.map(b => b.text).join(''), doc.fullText);
+});
+
+it('旧的 24 段抽样断点不能作为通读进度，分批变化或失败也不能沿用', async () => {
+  const { readingLayout, canResumeReading } = await import('../server/exec/chapterReading.ts');
+  const blocks = Array.from({length: 30}, (_, i) => ({ doc: 1, start: i+1, end: i+1, text: '正文' }));
+  const saved = { readDone: 24, layout: readingLayout(blocks) };
+  assert.equal(canResumeReading({readDone:24}, blocks), false);
+  assert.equal(canResumeReading(saved, blocks), true);
+  assert.equal(canResumeReading(saved, blocks.slice(1)), false);
+  assert.equal(canResumeReading({...saved,failedBlocks:1}, blocks), false);
+});
+
+it('九万字完整覆盖按实际原文区间计算，首中尾证据均进入汇总', async () => {
+  const { partition, review } = await import('../server/harness/reading.ts');
+  const text = Array.from({ length: 21 }, (_, n) => ('证据' + String(n + 1).padStart(2, '0')).padEnd(4400, '甲')).join('');
+  const parts = partition([await ingest(text, '长文.txt')], 4400);
+  assert.equal(parts.length, 21);
+  const result = await review(parts, true, async (_instruction, input) => {
+    const quote = input.match(/证据\d{2}/)?.[0];
+    return JSON.stringify({ summary: quote, quote });
+  }, 12000);
+  assert.ok(result.complete);
+  assert.equal(result.readChars, text.length);
+  assert.equal(result.totalChars, text.length);
+  assert.match(result.notes, /证据01[\s\S]*证据11[\s\S]*证据21/);
+});
+
+it('长报告按全部分片估算预算，严格额度不足以留出汇总时提前停止', async () => {
+  const { writingPlan } = await import('../server/exec/documentPlan.ts');
+  const { readingAllowance } = await import('../server/exec/chapterReading.ts');
+  const doc = await ingest('甲'.repeat(250000), '预算.txt');
+  const plan = writingPlan('根据这份附件写报告，HTML 格式', [doc], 0);
+  assert.ok(plan && plan.blocks > 24);
+  assert.throws(() => readingAllowance('甲'.repeat(5000), 1800, () => 8000), /全文审查未完成/);
+  assert.equal(readingAllowance('甲'.repeat(5000), 1800, () => 20000), 1800);
+});

@@ -36,7 +36,7 @@ export const SOURCE_FIDELITY_RULES = [
   '8. 原文没有标明说话人时，不写“客户说”“客户原话”，写“讨论中提出”；靠上下文推断的，用“应该是”这类说法写进句子，不要在正文里加“原文未标注说话人”这类备注。',
 ].join('\n');
 
-/** 通读时每段的字符数与最多段数：超出部分不读，并在交付说明里写明 */
+/** 通读每段字符数及额外检索索引的启用阈值，通读不截段 */
 export const READ_BLOCK_CHARS = 8000;
 export const MAX_READ_BLOCKS = 24;
 
