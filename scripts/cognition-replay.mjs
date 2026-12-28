@@ -130,31 +130,26 @@ async function choose(question, options) {
 }
 const labels = ['none', 'memory', 'soul', 'taste', 'glossary'];
 const pairs = labels.slice(1).flatMap((a, i) => labels.slice(i+1).map(b => a + '+' + b));
-const endpoints = [];
-for (const [tier, size] of [['lightweight', '9B'], ['escalation', '35B']]) {
-  const baseUrl = (process.env['LOCAL_LLM_' + tier.toUpperCase() + '_BASE_URL'] || LOCAL_DEFAULT_BASE_URLS[tier]).replace(/\/+$/, '');
-  try {
-    const key = process.env.LOCAL_LLM_API_KEY;
-    const res = await fetch(baseUrl + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(5000) });
-    if (!res.ok) throw new Error();
-    const models = (await res.json()).data;
-    const configured = process.env['REPLAY_' + tier.toUpperCase() + '_MODEL'];
-    const modelId = configured || (models?.length === 1 && models[0].id);
-    if (!modelId || !models.some(m => m.id === modelId)) throw new Error();
-    const inferred = modelId.match(/(?:^|[^0-9.])(35|9)b(?![a-z0-9])/i)?.[1];
-    if (inferred ? inferred + 'B' !== size : !configured) throw new Error();
-    endpoints.push({ size, endpoint: { provider: 'local', baseUrl, modelId } });
-  } catch {
-    console.error(size, '请核对本机服务、模型大小及 REPLAY_' + tier.toUpperCase() + '_MODEL。');
-  }
+// 第三轮与生产一致，只访问本地 9B。不要探测升级档或在失败后切换模型。
+const baseUrl = (process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL || LOCAL_DEFAULT_BASE_URLS.lightweight).replace(/\/+$/, '');
+async function resolve9B() {
+  const key = process.env.LOCAL_LLM_API_KEY;
+  const res = await fetch(baseUrl + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(5000) });
+  if (!res.ok) throw new Error();
+  const models = (await res.json()).data;
+  const configured = process.env.REPLAY_LIGHTWEIGHT_MODEL;
+  const modelId = configured || (models?.length === 1 && models[0].id);
+  if (!modelId || !models.some(m => m.id === modelId)) throw new Error();
+  const inferred = modelId.match(/(?:^|[^0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/i)?.[1];
+  if (inferred ? inferred !== '9' : !configured) throw new Error();
+  return { provider: 'local', baseUrl, modelId, thinking: 'off' };
 }
-if (endpoints.length !== 2 || (endpoints[0].endpoint.baseUrl === endpoints[1].endpoint.baseUrl &&
-    endpoints[0].endpoint.modelId === endpoints[1].endpoint.modelId)) {
-  console.error('需要两个不同模型，已停止。');
+const endpoint = await resolve9B().catch(() => {
+  console.error('请核对 9B 本机服务、模型大小及 REPLAY_LIGHTWEIGHT_MODEL。');
   process.exit(1);
-}
+});
 
-const report = { version: 2, historyCount: cases.length - controls.length, controlCount: controls.length,
+const report = { version: 3, historyCount: cases.length - controls.length, controlCount: controls.length,
   judging: audit, allCasesRun: false, complete: false, rows: [] };
 const save = () => fs.writeFileSync(out, JSON.stringify(report, null, 2), { mode: 0o600 });
 if (!report.historyCount) console.warn('没有历史样本，仅运行补充对照。');
@@ -167,37 +162,35 @@ for (const [index, sample] of cases.entries()) {
     console.log('用户输入', safeDisplay(sample.userPrompt.slice(0, 1200)));
     if (!sample.expected) row.expected = await choose('先判应保留的类别，重复类别代表两条', [...labels, ...pairs, 'unknown']);
   }
-  // 轮换推理顺序，评审时另行打乱，避免固定先后顺序影响评分。
+  // 不显示题型、期望和判定结果，多候选随机呈现。单模型评审不声称模型身份盲法。
   const blind = [];
-  for (const { size, endpoint } of index % 2 ? [...endpoints].reverse() : endpoints) {
-    const start = performance.now();
-    const result = { outcome: 'request_failed', items: [] };
-    row.models[size] = result;
-    try {
-      const { userPrompt, assistantReply, workbookName } = sample;
-      const { outcome, candidates, diagnostics } = await detectMemoryCandidatesWithLLM({
-        userPrompt, assistantReply, workbookName, endpoint,
-      });
-      result.diagnostics = diagnostics;
-      if (sample.expected && outcome !== 'parse_failed') {
-        result.sectionMatch = (candidates.map(c => cognitionKinds[c.category][0]).sort().join('+') || 'none')
-          === sample.expected.split('+').sort().join('+');
-        result.subtypeMatch = candidates.map(c => c.category).sort().join('+') === [...sample.expectedCategories].sort().join('+');
-        result.scopeMatch = candidates.length === sample.expectedCategories.length && candidates.every(c => c.scope === sample.expectedScope);
-      }
-      result.outcome = outcome;
-      for (const c of candidates) {
-        const item = { section: cognitionKinds[c.category][0], category: c.category, scope: c.scope,
-          genericImpact: /提升效率|更加准确|提升质量/.test(c.impact) };
-        result.items.push(item);
-        blind.push({ item, c });
-      }
-    } catch {
-      // 错误消息可能包含地址、提示词或原始回复，不输出。
+  const start = performance.now();
+  const result = { outcome: 'request_failed', items: [] };
+  row.models['9B'] = result;
+  try {
+    const { userPrompt, assistantReply, workbookName } = sample;
+    const { outcome, candidates, diagnostics } = await detectMemoryCandidatesWithLLM({
+      userPrompt, assistantReply, workbookName, endpoint,
+    });
+    result.diagnostics = diagnostics;
+    if (sample.expected && outcome !== 'parse_failed') {
+      result.sectionMatch = (candidates.map(c => cognitionKinds[c.category][0]).sort().join('+') || 'none')
+        === sample.expected.split('+').sort().join('+');
+      result.subtypeMatch = candidates.map(c => c.category).sort().join('+') === [...sample.expectedCategories].sort().join('+');
+      result.scopeMatch = candidates.length === sample.expectedCategories.length && candidates.every(c => c.scope === sample.expectedScope);
     }
-    result.ms = Math.round(performance.now() - start);
-    if (result.outcome === 'request_failed' || result.outcome === 'parse_failed') process.exitCode = 1;
+    result.outcome = outcome;
+    for (const c of candidates) {
+      const item = { section: cognitionKinds[c.category][0], category: c.category, scope: c.scope,
+        genericImpact: /提升效率|更加准确|提升质量/.test(c.impact) };
+      result.items.push(item);
+      blind.push({ item, c });
+    }
+  } catch {
+    // 错误消息可能包含地址、提示词或原始回复，不输出。
   }
+  result.ms = Math.round(performance.now() - start);
+  if (result.outcome === 'request_failed' || result.outcome === 'parse_failed') process.exitCode = 1;
   if (audit) {
     while (blind.length) {
       const [{ item, c }] = blind.splice(Math.floor(Math.random() * blind.length), 1);
@@ -205,6 +198,11 @@ for (const [index, sample] of cases.entries()) {
       item.verdict = await choose('必要性与归属', ['correct', 'temporary', 'unsupported', 'duplicate', 'wrong_category', 'wrong_subtype', 'wrong_scope', 'reversed_alias', 'unknown']);
       item.impactScore = Number(await choose('改善说明：0 空泛、复述或误导，1 方向明确，2 具体可验证', ['0','1','2']));
     }
+  }
+  if (sample.expected && audit && result.outcome !== 'parse_failed' && result.outcome !== 'request_failed') {
+    // 要求完整命中；C43 只拿到一条、重复或归属错误都不能算通过。
+    result.strictMatch = result.sectionMatch && result.subtypeMatch && result.scopeMatch
+      && result.items.every(item => item.verdict === 'correct' && item.impactScore === 2);
   }
   report.rows.push(row);
   save();

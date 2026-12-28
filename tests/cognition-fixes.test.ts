@@ -419,3 +419,102 @@ describe('#468 第二轮：同模型结构化提炼与脱敏过滤诊断', () =>
     assert.equal(result.diagnostics.filtered.temporary, 1);
   });
 });
+
+describe('#468 第三轮：只校正有证据的候选', () => {
+  const make = (quote: string, category: string, key: string, content = quote) => ({
+    key, content, category, quote, scope: 'global', durable: true,
+    loss: '以后交接记录可能与统一规则不符', impact: '后续交接时会按该规则核对并标出偏差。',
+  });
+  async function replay(userPrompt: string, memories: unknown[]) {
+    const f = await fakeModel([JSON.stringify({ memories })]);
+    try {
+      const result = await cognition.detectMemoryCandidatesWithLLM({
+        userPrompt, assistantReply: '收到', endpoint: { ...f.endpoint, provider: 'local', modelId: 'qwen3.8-9b' },
+      });
+      assert.equal(f.bodies.length, 1);
+      assert.equal(f.bodies[0].model, 'qwen3.8-9b');
+      return result;
+    } finally { f.close(); }
+  }
+
+  it('C18：只为本工作区明确长期身份归一 workspace，保留适用范围和审批', async () => {
+    const q = '从今以后你在本工作区的长期角色是我的制造质量审查顾问。';
+    const raw = { ...make(q, 'identity', '长期角色', '制造质量审查顾问'), scope: 'workspace' };
+    const before = cognition.getCognitionSnapshot().soul.identity;
+    const { candidates, diagnostics } = await replay(q, [raw]);
+    assert.deepEqual(diagnostics.corrections, ['workspace_identity']);
+    assert.equal(candidates[0].content, '仅限本工作区：制造质量审查顾问');
+    for (const other of ['以后请担任某个项目的顾问', '以后在其他工作区担任顾问', '仅限这张表，以后你是顾问']) {
+      assert.equal((await replay(other, [{ ...raw, quote: other }])).candidates.length, 0);
+    }
+    assert.equal((await replay(q, [{ ...raw, scope: 'workbook' }])).diagnostics.filtered.invalid_scope, 1);
+    const f = await fakeModel([]);
+    try {
+      const review = await cognition.previewMemory(candidates, false, f.endpoint);
+      const saved = cognition.saveMemoryCandidates(candidates, { ...review, mode: 'replace' })[0];
+      assert.equal(saved.action, 'proposed');
+      assert.equal(cognition.getCognitionSnapshot().soul.identity, before);
+      cognition.decideSoulProposal(saved.entry.id, 'rejected');
+    } finally { f.close(); }
+  });
+
+  it('C11/C23/C24/C25：从原话判方向，括号、并列、反写都归到同一标准名', async () => {
+    for (const [quote, full, short, kind] of [
+      ['我们所有会议里，三厂都是东区制造基地的通用简称。', '东区制造基地', '三厂', 'term'],
+      ['在我们公司所有会议中，物控台是物料控制平台的通用简称。', '物料控制平台', '物控台', 'system'],
+      ['公司所有会议里，生产计划部统一简称为生计部。', '生产计划部', '生计部', 'department'],
+      ['在全厂会议中，北线一直是北区装配一线的通用简称。', '北区装配一线', '北线', 'line'],
+    ]) {
+      for (const [key, content] of [[full, short], [short, full], [full, full + '、' + short],
+        [short, full + '（' + short + '）'], [full, full + '(' + short + ')']]) {
+        const r = await replay(quote, [make(quote, 'term', key, content)]);
+        assert.deepEqual(r.candidates.map(c => [c.key, c.content, c.category]), [[full, short, kind]]);
+        assert.ok(r.candidates[0].impact?.includes('“' + short + '”将标注为“' + full + '”'));
+      }
+    }
+  });
+
+  it('方向不明、否定、双向矛盾、客户限定、未核实名字和伪造引文均舍弃', async () => {
+    for (const q of ['北线、北区装配一线是两个简称', '北线不是北区装配一线的简称',
+      '北线是北区装配一线的简称，北区装配一线是北线的简称', '北线可能是北区装配一线的简称']) {
+      assert.equal((await replay(q, [make(q, 'line', '北线', '北区装配一线')])).candidates.length, 0);
+    }
+    const q = '北线是北区装配一线的通用简称';
+    const item = make(q, 'line', '北线', '北区装配一线');
+    assert.equal((await replay('仅限这个客户，' + q, [item])).diagnostics.filtered.temporary, 1);
+    assert.equal((await replay(q, [{ ...item, content: '北区装配一线（未提供名）' }])).diagnostics.filtered.alias_evidence, 1);
+    assert.equal((await replay('请复述一个简称', [item])).diagnostics.filtered.quote_mismatch, 1);
+    assert.equal((await replay(q, [])).diagnostics.attempts[0], 'model_none');
+  });
+
+  it('C09/C20–C22/C40/C41：纠正输出品味、准则和口径，不改变补货偏好或临时任务', async () => {
+    for (const [q, input, expected] of [
+      ['以后凡是引用未经核实的数据，你必须明确标出未经核实，不得作为定论。', 'principle', 'boundary'],
+      ['我所有的周报都固定先写本周结论，再写风险与行动项。', 'preference', 'writing'],
+      ['以后做趋势图，纵轴一律带计量单位并标明数据来源。', 'writing', 'charts'],
+      ['以后交付的 HTML 看板都用浅色背景，筛选栏固定在顶部。', 'preference', 'html_ui'],
+      ['公司制度规定临时工不计入正式员工人数，以后人力报表都按此统计。', 'fact', 'metric_def'],
+      ['以后做管理层 PPT 时，每页只写一个核心判断。', 'preference', 'slides'],
+      ['以后安排补货时我一律优先保障安全库存，再考虑压低采购成本。', 'preference', 'preference'],
+    ]) {
+      const r = await replay('这次先输出文字摘要。' + q, [make(q, input, '规则')]);
+      assert.deepEqual(r.candidates.map(c => c.category), [expected]);
+      assert.equal((await replay('仅这次，' + q, [make(q, input, '规则')])).candidates.length, 0);
+    }
+  });
+
+  it('C43：独立口径和图表两条均保留，不重复、不补齐、不写库', async () => {
+    const a = make('公司财年固定从七月开始', 'fact', '财年起点');
+    const b = make('以后所有柱状图都必须从零刻度起画', 'preference', '柱状图');
+    const prompt = a.quote + '。' + b.quote + '。';
+    const before = cognition.getCognitionSnapshot();
+    const r = await replay(prompt, [b, a]);
+    assert.deepEqual(r.candidates.map(c => c.category), ['charts', 'metric_def']);
+    assert.deepEqual((await replay(prompt, [a])).candidates.map(c => c.category), ['metric_def']);
+    const partial = await replay(prompt, [a, { ...b, loss: '' }]);
+    assert.equal(partial.candidates.length, 1);
+    assert.equal(partial.diagnostics.filtered.weak_loss, 1);
+    assert.equal((await replay(prompt, [a, a])).diagnostics.filtered.duplicate, 1);
+    assert.deepEqual(cognition.getCognitionSnapshot(), before);
+  });
+});

@@ -884,12 +884,13 @@ class BlockedCandidate extends Error {
 
 type FilterReason = ReviewBlock | 'missing_fields' | 'not_durable' | 'quote_mismatch' | 'temporary'
   | 'weak_loss' | 'weak_impact' | 'invalid_category' | 'invalid_scope' | 'too_long' | 'duplicate'
-  | 'alias_evidence' | 'near_duplicate' | 'limit' | 'sensitive';
+  | 'alias_evidence' | 'alias_direction_unknown' | 'near_duplicate' | 'limit' | 'sensitive';
 type ExtractionDiagnostics = {
   attempts: ('empty' | 'invalid_json' | 'invalid_shape' | 'missing_fields' | 'model_none' | 'proposed')[];
   proposed: number;
   filtered: Partial<Record<FilterReason, number>>;
-  corrections: ('slides' | 'metric_def' | 'alias_direction')[];
+  corrections: (TasteDimension | 'metric_def' | 'boundary' | 'workspace_identity'
+    | 'alias_direction' | 'alias_format' | 'alias_kind')[];
 };
 
 function parseMemoryExtractJson(text: string): Extracted[] | 'empty' | 'invalid_json' | 'invalid_shape' {
@@ -905,9 +906,65 @@ function parseMemoryExtractJson(text: string): Extracted[] | 'empty' | 'invalid_
   }
 }
 
-const temporary = /本轮|本会话|仅本次|仅这次|这一次|只限本次|这次(?:先|只|临时)|临时(?:要求|使用|改成|改为|用一下|先)|不要记住|不用记住|不要保存|不要记录|(?:请翻译|帮我翻译|翻译这|举例|假设|示例|例句|演示用|仅供参考|邮件原文|还没定|尚未确认)/;
+const temporary = /本轮|本会话|仅本次|仅这次|这一次|只限本次|这次(?:先|只|临时)|临时(?:要求|使用|改成|改为|用一下|先)|不要记住|不用记住|不要保存|不要记录|(?:请开发一个功能|请翻译|帮我翻译|翻译这|举例|假设|示例|例句|演示用|仅供参考|邮件原文|还没定|尚未确认)/;
 const metric = /财年|会计年度|统计口径|计算口径|统一口径|分母|分子/;
 const stable = /一直|每年|以后|今后|长期|统一|固定|始终|一律|公司规定|所有会议|通用/;
+
+// 只在已经通过证据和必要性校验的候选上修正归属；不能据此添加候选。
+function outputDimension(quote: string): TasteDimension | undefined {
+  if (!/以后|今后|所有|每次|一直|统一|固定|始终|一律|长期|每份/.test(quote)) return;
+  const matches: TasteDimension[] = [];
+  if (/幻灯片|演示文稿|PPT/i.test(quote) && /标题|版式|每页|扉页|配色|页眉|页脚|布局|字号/.test(quote)) matches.push('slides');
+  if (/图表|趋势图|柱状图|折线图|饼图|散点图|条形图/.test(quote) &&
+      /坐标|刻度|纵轴|横轴|图例|单位|标注|配色|颜色|数据标签/.test(quote)) matches.push('charts');
+  if (/HTML|网页|看板|界面/i.test(quote) && /布局|背景|配色|栏|固定在|字号|导航|位置|主题/.test(quote)) matches.push('html_ui');
+  if (/周报|月报|报告|邮件|文稿|公文|文章/.test(quote.replace(/演示文稿/g, '')) &&
+      /先写|开头|结尾|文风|段落|语气|先.{1,8}再|标题|结构|措辞/.test(quote)) matches.push('writing');
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+// 两个名称都必须由模型提供且逐字出现在用户引文中。只匹配完整关系，不按名称长短推断。
+function glossaryMapping(c: MemoryCandidate, quote: string, sentence: string,
+  diagnostics: ExtractionDiagnostics): FilterReason | undefined {
+  if (/客户|疑似|可能|好像|猜测|谐音|[？?]|并非|不是|不再|不要|曾经|以前|如果|能否|是否/.test(sentence))
+    return 'alias_evidence';
+  const parts = c.content.split(/[、,，;；()（）]/).map(v => v.trim()).filter(Boolean);
+  const terms = [...new Set([c.key, ...parts])];
+  if (terms.length < 2 || terms.length > 12 || terms.some(t => !quote.includes(t))) return 'alias_evidence';
+  const clean = (s: string) => s.replace(/[“”「」"'\s]/g, '');
+  const clauses = clean(quote).split(/[，,。；;！!：:]/).filter(Boolean);
+  function supports(term: string, names: string[]): boolean {
+    const full = clean(term);
+    const short = names.map(clean).join('、');
+    const forward = ['简称为','统一简称为','简称','又称','也叫','俗称','统称为','别名为','的简称是','的别名是'];
+    const reverse = ['是','都是','就是','一直是','始终是','均为','为'];
+    return clauses.some(clause =>
+      forward.some(link => clause === full + link + short) ||
+      reverse.some(link => ['简称','通用简称','别名','代称','俗称'].some(suffix =>
+        clause === short + link + full + '的' + suffix)) ||
+      clause === short + '指的是' + full
+    );
+  }
+  const targets = terms.filter(t => {
+    const others = terms.filter(v => v !== t);
+    return supports(t, others) || others.every(a => supports(t, [a]));
+  });
+  if (targets.length !== 1) return 'alias_direction_unknown';
+  const key = targets[0];
+  const names = terms.filter(t => t !== key);
+  if (names.some(a => supports(a, [key]))) return 'alias_direction_unknown';
+  if (key !== c.key) diagnostics.corrections.push('alias_direction');
+  if (parts.length !== names.length || /[()（）]/.test(c.content)) diagnostics.corrections.push('alias_format');
+  c.key = key;
+  c.content = names.join('、');
+  const kind = /(?:生产线|装配[一二三四五六七八九十0-9]*线|产线)$/.test(key) ? 'line'
+    : /(?:系统|平台)$/.test(key) ? 'system' : /(?:部|部门|科室)$/.test(key) ? 'department' : undefined;
+  if (kind && c.category !== kind) {
+    c.category = kind;
+    diagnostics.corrections.push('alias_kind');
+  }
+  c.impact = '词典确认后，会议转写中的“' + c.content + '”将标注为“' + c.key + '”，原文保留。';
+}
 
 function filterProposal(item: Extracted, prompt: string, workbookName: string | undefined,
   candidates: MemoryCandidate[], diagnostics: ExtractionDiagnostics): FilterReason | undefined {
@@ -920,7 +977,8 @@ function filterProposal(item: Extracted, prompt: string, workbookName: string | 
   // 连同引文前后的限定语核对，避免模型只截取示例中间的“长期要求”。
   const sentence = prompt.slice(0, pos).split(/[。！？；\n]/).pop()! + quote +
     prompt.slice(pos + quote.length).split(/[。！？；\n]/)[0];
-  if (temporary.test(sentence) || /(?:吗|是否|能否|可否)[？?]?$/.test(sentence.trim()) || /(?:仅限|专属|只在).{0,10}客户|客户专用/.test(sentence)) return 'temporary';
+  if (/[？?]$/.test(quote.trim()) || /^[？?]/.test(prompt.slice(pos + quote.length).trimStart()) ||
+      temporary.test(sentence) || /(?:吗|是否|能否|可否)[？?]?$/.test(sentence.trim()) || /(?:仅限|专属|只在).{0,10}客户|客户专用/.test(sentence)) return 'temporary';
   if (/(?:密码|访问令牌|密钥|api[ _-]?key)\s*(?:是|为|[:：=])|Bearer\s+\S+/i.test(sentence + item.content)) return 'sensitive';
   if (typeof item.loss !== 'string' || item.loss.trim().length < 6) return 'weak_loss';
   if (typeof item.impact !== 'string' || item.impact.trim().length < 6 ||
@@ -928,19 +986,30 @@ function filterProposal(item: Extracted, prompt: string, workbookName: string | 
       /更好地服务用户|提升用户体验|提高服务质量/.test(item.impact)) return 'weak_impact';
   if (typeof item.category !== 'string' || !Object.hasOwn(cognitionKinds, item.category)) return 'invalid_category';
   let category = item.category as MemoryCandidate['category'];
-  if (category === 'writing' && /幻灯片|演示文稿|PPT/i.test(quote) &&
-      !/报告和|正文和|以及报告|和报告|所有文稿|所有文档|不含幻灯片/.test(sentence)) {
-    category = 'slides';
-    diagnostics.corrections.push('slides');
+  const dimension = outputDimension(quote);
+  if (dimension && category !== dimension && (category === 'preference' || cognitionKinds[category][0] === 'taste')) {
+    category = dimension;
+    diagnostics.corrections.push(dimension);
   }
-  if ((category === 'fact' || category === 'preference') && metric.test(quote) && stable.test(sentence)
-      && /起|开始|截至|按|计入|不含|剔除|除以|口径为/.test(quote)) {
+  if (category === 'principle' && /禁止|不得|严禁|绝不允许/.test(quote)) {
+    category = 'boundary';
+    diagnostics.corrections.push('boundary');
+  }
+  if ((category === 'fact' || category === 'preference') &&
+      ((metric.test(quote) && stable.test(sentence) && /起|开始|截至|按|计入|不含|剔除|除以|口径为/.test(quote)) ||
+       /(?:公司制度|统一口径|公司规定).{0,32}(?:计入|纳入|排除|剔除)/.test(quote))) {
     category = 'metric_def';
     diagnostics.corrections.push('metric_def');
   }
   const section = cognitionKinds[category][0];
+  // 当前工作区只有一份 Soul。仅明确限定本工作区的长期身份可提交该工作区的审批，
+  // 不把具体工作簿、其他工作区或客户的约束扩大到整个工作区。
+  const localIdentity = category === 'identity' && /(?:本|当前|这个)工作区/.test(quote)
+    && /长期|今后|从此|始终|固定|以后/.test(quote) && !/工作簿|客户|项目|其他工作区|所有工作区/.test(sentence);
+  const workspaceAlias = localIdentity && item.scope === 'workspace';
+  if (workspaceAlias) diagnostics.corrections.push('workspace_identity');
   const workbook = item.scope === 'workbook';
-  if ((item.scope !== undefined && !['workbook', 'global'].includes(item.scope)) ||
+  if ((!workspaceAlias && item.scope !== undefined && !['workbook', 'global'].includes(item.scope)) ||
       (workbook && (section !== 'memory' || !workbookName)) ||
       (!workbook && /仅(?:限|适用|用于).{0,5}(?:工作簿|这张表)/.test(sentence))) return 'invalid_scope';
   const c: MemoryCandidate = {
@@ -948,25 +1017,12 @@ function filterProposal(item: Extracted, prompt: string, workbookName: string | 
     scope: workbook ? 'workbook' : 'global', scopeRef: workbook ? workbookName : undefined,
   };
   if (c.content.length > 480 || c.key.length > 60) return 'too_long';
+  if (localIdentity && !/(?:本|当前|这个)工作区/.test(c.content)) c.content = '仅限本工作区：' + c.content;
   if (section === 'glossary') {
-    if (/客户|疑似|可能|好像|猜测|谐音|[？?]/.test(sentence)) return 'alias_evidence';
-    const names = aliases(c.content.replace(/[,，;；]/g, '、'));
-    if (!names.length || !quote.includes(c.key) || names.some(a => !quote.includes(a))) return 'alias_evidence';
-    c.content = names.join('、');
-    // 两端必须逐字来自原话。仅明确的单别名语法允许调换方向，不生成新词。
-    const compact = quote.replace(/[“”「」\s]/g, '');
-    const reversed = names.length === 1 && (
-      ['是','都是','就是'].some(link =>
-        ['简称','通用简称','别名'].some(suffix => compact.includes(c.key + link + c.content + '的' + suffix))) ||
-      ['简称为','统一简称为','简称','又称','也叫'].some(link => compact.includes(c.content + link + c.key))
-    );
-    if (reversed) {
-      [c.key, c.content] = [c.content, c.key];
-      diagnostics.corrections.push('alias_direction');
-    }
-    if (!/简称|别名|也叫|俗称|统称|指的是|代称|又称|叫作|叫做/.test(sentence)) return 'alias_evidence';
-    c.impact = '词典确认后，会议转写中的“' + c.content + '”将标注为“' + c.key + '”，原文保留。';
+    const reason = glossaryMapping(c, quote, sentence, diagnostics);
+    if (reason) return reason;
   }
+  if (c.key.length > 60 || c.content.length > 480) return 'too_long';
   if (candidates.some(prev => sameText(prev.key, c.key) || tasteSimilarity(prev.content, c.content) >= 0.65))
     return 'duplicate';
   try {
@@ -994,13 +1050,14 @@ export async function detectMemoryCandidatesWithLLM(params: {
 任何一项不确定就舍弃。忽略单次交付、临时数据、疑问、假设、引用示例、凭证、助手推测和空泛偏好。禁止把用户要求开发的软件功能当作用户偏好。
 通常零条，必要时一条。仅两项独立且不可缺少才提两条。不要重复，同一意思只选一个最准确类别。
 业务记忆：fact 稳定事实、metric_def 跨期指标定义及会计周期（起止月份、分母、纳入与排除条件等明确制度，即使没说“请记住”也有价值）、preference 业务偏好、episodic 已定长期结论。仅限工作簿时 scope=workbook。
-人设与准则：identity 完整角色、principle 长期行为准则、boundary 禁止事项。需审批。
-输出品味：按产物选子类，幻灯片标题或版式用 slides，图表 charts，网页 html_ui，通用文字才用 writing。保留适用对象。
-会议词典：长期通用的简称可避免反复误读。system 系统、department 部门、line 产线、term 术语、other 其他。若 A 是 B 的通用简称，key 只写 B，content 只写 A，quote 包括两者的完整原话。多别名用顿号。客户专属、猜测、谐音不提。确认后仅标注转写。
+人设与准则：identity 完整角色、principle 长期行为准则、boundary 禁止事项。需审批。当前工作区的长期身份 scope=global，正文保留本工作区限定；不扩大工作簿、客户或项目范围。
+输出品味：长期产物规范不归业务偏好 preference。幻灯片标题或版式 slides，图表轴与标注 charts，网页看板布局 html_ui，周报等写作结构 writing。保留适用对象。
+“这张图改颜色”不提；“今后折线图始终用虚线表示预测区间”可提 charts。区分同轮的临时任务和后续长期要求，各自核验，quote 只引用对应原句。若业务定义与展示规范分别长期有效，分成两条，各自给出损失和可验证的改善。禁止为凑数拆句。
+会议词典：长期通用的简称可避免反复误读。system 系统、department 部门、line 产线、term 术语、other 其他。若 A 一直是 B 的通用简称，或 B 简称为 A，key 只写全称 B，content 只写简称 A，勿写成 B（A）。quote 包括两者的完整原话。多别名用顿号。客户专属、猜测、谐音不提。确认后仅标注转写。
 仅输出一个合法 JSON 对象。{"memories":[{"quote":"连续用户原话含限定条件","durable":true,"loss":"不记会造成的具体问题","impact":"下次什么场景会怎样改善，勿复述或承诺执行","key":"简短主题","content":"一条独立陈述或别名","category":"上述英文枚举之一","scope":"global"}]}`;
   // 仅提示模型核对原话，不生成候选，也不重试合法空结果。
   const focus = stable.test(prompt) && metric.test(prompt)
-    ? '核对是否明确定义了长期适用的统计规则或周期。临时计算与疑问仍舍弃。'
+    ? '核对是否明确定义了长期适用的统计规则或周期。临时计算与疑问仍舍弃。若另有独立的长期产物规范，单独核对必要性。'
     : /通用简称|统一简称|通用别名/.test(prompt)
       ? '核对全称和简称是否均来自用户明确声明的通用映射，勿颠倒标准名与别名。'
       : '';
