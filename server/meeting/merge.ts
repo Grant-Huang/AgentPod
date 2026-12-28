@@ -133,6 +133,17 @@ export function mergeSameTitleClusters(clusters: FactCluster[], items: Clusterab
   );
 }
 
+/** 长文已逐条精简，仅合并相同陈述，保留各片来源。 */
+export function deduplicateItems(items: Clusterable[]) {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const ids = groups.get(item.content) ?? [];
+    ids.push(item.id);
+    groups.set(item.content, ids);
+  }
+  return reconcileClusters({ clusters: [...groups.values()].map(itemIds => ({ itemIds })) }, items);
+}
+
 /** 调用模型归并；任何失败都退化为"每条自成一簇"，不让整份纪要作废 */
 export async function mergeItems(params: {
   items: Clusterable[];
