@@ -465,6 +465,9 @@ describe('会话组件动态绑定', () => {
     const { default: express } = await import('express');
     const registry = getWorldRegistry();
     const oldCalendar = process.env.AGENTPOD_SITE_CALENDAR_FILE;
+    const { resetDesktopThrottleForTests } = await import('../server/desktopThrottle.ts');
+    let now = Date.now();
+    resetDesktopThrottleForTests(() => now);
     const calendarFile = path.join(root, 'calendar.json');
     process.env.AGENTPOD_SITE_CALENDAR_FILE = calendarFile;
     fs.writeFileSync(
@@ -544,6 +547,8 @@ describe('会话组件动态绑定', () => {
     });
     const manifest = {
       worldIds: ['line'],
+      intents: [],
+      acceptsParams: [],
       operations: [{ id: 'readQty', mode: 'query', access: 'read', worldId: 'line', operationId: op }],
       blocks: [
         {
@@ -568,7 +573,8 @@ describe('会话组件动态绑定', () => {
     };
 
     const { DesktopStore } = await import('../server/desktops.ts');
-    const store = new DesktopStore(null);
+    const desktopFile = path.join(root, 'desktops.json');
+    let store = new DesktopStore(desktopFile);
     const original = store.createActive({
       name: '集成测试',
       description: '',
@@ -725,16 +731,47 @@ describe('会话组件动态绑定', () => {
       assert.equal(active.html, original.versions[0].html);
       assert.deepEqual(active.composition?.tiles, tiles);
       assert.equal(active.composition?.items[0].live, undefined);
+      // A tab opened before publication still has the same revision but an obsolete base.
+      const staleRemoval = await post(original.id, {
+        revision: 1, base: original.activeVersionId, remove: [second.items[0].id],
+      });
+      assert.equal(staleRemoval.status, 409);
+      store = new DesktopStore(desktopFile);
+      assert.deepEqual(store.get(original.id)?.versions[0].composition?.tiles, tiles);
       const change = await post(original.id, { revision: 1, base: saved.version, remove: [second.items[0].id] });
       assert.equal(change.items.length, 2);
       qty = 42;
+      now += 60_000; // 下一轮定时刷新，越过跨页面共享读取的时间窗。
       const runtime = await post(original.id, { refresh: true, version: saved.version });
       assert.equal(runtime.items.length, 3);
       assert.equal(runtime.blocks.length, 2);
       assert.ok(runtime.blocks[0].result.ok);
+      assert.equal(runtime.blocks[0].result.visible[0], '42');
       assert.equal(runtime.items[0].live.snapshot.rows[0].qty, 42);
+      const whole = {
+        base: saved.version, revision: change.revision, split: false, columns: 12,
+        tiles: arrange(compositionSpecs(change.items), 12),
+      };
+      const preview = await post(original.id, { ...whole, layoutAction: 'verify' });
+      assert.ok(preview.proof, JSON.stringify(preview));
+      const restored = await post(original.id, { ...whole, layoutAction: 'publish', proof: preview.proof });
+      assert.equal(restored.status, 200, JSON.stringify(restored));
+      store = new DesktopStore(desktopFile);
+      const page = store.get(original.id)!.versions[0];
+      assert.equal(page.html, active.html);
+      assert.equal(page.composition?.split, false);
+      assert.equal(page.composition?.items.length, 2);
+      const archive = store.listArchived().find((d) => store.get(d.id)?.versions[0].composition?.split)!;
+      const history = store.restoreDesktop(archive.id);
+      assert.deepEqual(history.versions[0].composition?.windows, payload.windows);
+      assert.deepEqual(history.versions[0].composition?.tiles, tiles);
+      const historyRefresh = { refresh: true, version: history.activeVersionId };
+      const historical = await post(history.id, historyRefresh);
+      assert.equal(historical.items.length, 3);
+      assert.equal(historical.blocks[0].result.visible[0], '42');
+      assert.equal(store.get(original.id)?.activeVersionId, restored.version);
       fs.writeFileSync(calendarFile, '{"sites":[]}');
-      const stopped = await post(original.id, { refresh: true, version: saved.version });
+      const stopped = await post(history.id, historyRefresh);
       assert.ok(stopped.blocks[0].issue && !stopped.blocks[0].result);
       assert.ok(stopped.blocks[1].result.ok);
       assert.ok(stopped.items.every((i: { issue?: string }) => i.issue));
@@ -763,6 +800,7 @@ describe('会话组件动态绑定', () => {
       await blocked(HOME_ID);
       assert.equal(calls, count);
     } finally {
+      resetDesktopThrottleForTests();
       if(oldCalendar===undefined)delete process.env.AGENTPOD_SITE_CALENDAR_FILE;
       else process.env.AGENTPOD_SITE_CALENDAR_FILE=oldCalendar;
       server.closeAllConnections();

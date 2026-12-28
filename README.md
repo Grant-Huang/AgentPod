@@ -617,7 +617,7 @@ POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{
 
 单用户草稿保存在本地 .agentpod_component_drafts.json，包含原始快照和可选的加密查询凭据，请按工作数据保护。历史快照不自动执行查询，不影响运行版本。
 
-登录保护下的 GET /api/desktops/component-draft?target= 返回无目标草稿，已有桌面传入目标 ID，个人首页使用保留目标 `personal:home`。POST 同一路径，传 base、revision 与 add 或 remove。首页还可单独传 order（完整、不重复的原组件 ID 排列），撤销移除可随单项 add 传 insertAt。修订或基础版本冲突返回 409。每份草稿最多 50 项，单项最多 400000 字节。
+登录保护下的 GET /api/desktops/component-draft?target= 返回无目标草稿，已有桌面传入目标 ID，个人首页使用保留目标 `personal:home`。POST 同一路径，传 base、revision 与 add 或 remove。首页还可单独传 order（完整、不重复的原组件 ID 排列），撤销移除可随单项 add 传 insertAt。修订或基础版本冲突返回 409。移除时也必须传入读取草稿时返回的 base，固化前打开的旧标签页需重新读取。每份草稿最多 50 项，单项最多 400000 字节。
 
 **按班历滚动**。在成果栏或拆分后的业务区块中选择兼容的窗口。当前班次和上一班次使用含偏移的起止时间戳，或班次编号加日期。夜班的 shift_date 取开班日期，production_date 按生产日起点归属。本生产日、上一生产日按连续生产日期切换。最近工作日包含当前生产日，前一工作日从昨天开始回溯。时间戳窗口含开始、不含结束。来源必须提供站点投影，或提供可按配置偏移换算的业务截止时间。缺失、配置冲突、跨窗口或来源换线时停止显示受影响的数值。
 

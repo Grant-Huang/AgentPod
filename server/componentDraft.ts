@@ -524,7 +524,7 @@ export function componentDraftRouter(
           }
         : req.method === 'GET' || refreshing
           ? drafts.read(target, base)
-          : req.body.base !== base && !req.body.remove
+          : req.body.base !== (req.body.remove ? drafts.read(target, base).base : base)
             ? null
             : drafts.change(
                 target,
