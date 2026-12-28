@@ -243,6 +243,8 @@ npm run start    # 生产模式运行 server.ts
 npm run check:start # 用 node 直接启动服务并请求 /api/health，确认能启动后自动退出
 ```
 
+桌面混排浏览器回归可单独运行 `node_modules/.bin/tsx --test tests/component-layout-browser.test.ts`。需要可选的 Playwright（支持 page.clock）和 Chromium（Playwright 安装版或 /usr/bin/chromium），缺少依赖时跳过。测试使用模拟接口和浏览器时钟，覆盖改窗口后重新验证、拆分固化、暂停恢复、跨班次刷新、失败隐藏、窄屏单列和恢复整页。真实数据对账另行验收。
+
 本地部署循环可用 `scripts/deploy-monitor.mjs` 记录停摆并检查模型网关档位。接入方式见[部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#本地部署循环监控)。
 
 ---
