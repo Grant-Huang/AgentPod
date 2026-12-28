@@ -3,6 +3,8 @@ import type { TokenUsage } from '../../src/shared/types.ts';
 import { TaskAbortedError } from './abort.ts';
 
 interface Hooks {
+  grow?(needed: number): void;
+  save?(id: string, text: string): void;
   remaining(): number;
   charge(usage: TokenUsage): void;
   stop(error: TaskAbortedError): void;
@@ -13,6 +15,11 @@ const context = new AsyncLocalStorage<DagBudget>();
 
 export function withDagBudget<T>(budget: DagBudget, run: () => T): T {
   return context.run(budget, run);
+}
+
+// Native tool/reading loops share the policy without enabling gateway double charging.
+export function nativeBudget() {
+  return context.getStore();
 }
 
 export function currentDagBudget() {
@@ -51,6 +58,23 @@ export class DagBudget {
     this.keep = Math.floor(this.hooks.remaining() * (1 - 1 / count));
   }
 
+  private seen = new Set<string>();
+
+  // Only bounded, known work or a new successful result may unlock headroom.
+  provision(required: number) {
+    const gap = required - this.available();
+    if (gap > 0) this.hooks.grow?.(gap);
+  }
+
+  progress(text: string, id?: string) {
+    if (!text.trim()) return;
+    if (id) this.hooks.save?.(id, text);
+    const key = text.slice(0, 500);
+    if (this.seen.has(key)) return;
+    this.seen.add(key);
+    if (this.hooks.remaining() < Math.max(4096, this.keep + 4096)) this.hooks.grow?.(4096);
+  }
+
   available() {
     return this.hooks.remaining() - this.reserved - this.keep;
   }
@@ -64,6 +88,7 @@ export class DagBudget {
   async call<T extends { usage?: TokenUsage; text: string }>(
     input: number, requested: number, invoke: (limit: number) => Promise<T>
   ): Promise<T> {
+    if (this.seen.size && !this.keep) this.provision(input + requested);
     const limit = Math.min(requested, this.available() - input);
     if (limit < Math.min(256, requested)) {
       this.fail(`DAG Token 预算不足，预计输入 ${input}，可用 ${this.available()}，已预留 ${this.keep}`);
@@ -75,6 +100,7 @@ export class DagBudget {
       const result = await invoke(limit);
       const usage = result.usage?.totalTokens ? result.usage : { promptTokens: input, completionTokens: limit, totalTokens: held };
       this.hooks.charge(usage);
+      if (this.hooks.remaining() >= 0 && this.keep && result.text) this.progress(result.text);
       if (this.hooks.remaining() < 0) this.fail('DAG Token 预算耗尽，已停止后续请求');
       return { ...result, usage };
     } finally {

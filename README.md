@@ -7,7 +7,7 @@ Native 根据网站文档和附件作答、写作时，会在交付前检索本�
 普通会话粘贴公开 HTTPS 文档入口（例如 https://orca.dev/docs ），可直接提问、追问或要求制作教程和 PPT。支持 docs 后紧接“公开文档”“为什么”等常见表达，遇到歧义请用空格分隔网址和问题。读取失败会提示原因，首次普通读取未取得正文时不沿用该入口。Native 和 Pi 共用网站文档来源。发送“刷新文档”重新取材，“清除文档源”停止沿用。开启附件落盘后，已取得的完整解析正文和会话目录（`<id>.site.json`）可在服务重启后恢复。可发送「通读全文」「查看阅读进度」「继续阅读」。覆盖率仅针对本次发现的目录快照。写作按章节主题回查原文并保留来源。进度查询与续读都会按快照复核批数和引文。覆盖率表示分批处理进度，摘要和结论仍需对照原文。
 
 普通会话支持 YouTube 视频链接。Native 和 Pi 优先读取人工字幕，再尝试自动字幕。读取失败时，用 Tavily 搜索替代资料（需配置 TAVILY_API_KEY），未取得可核实资料时提示上传文字稿。
-Native 普通问答的单轮预算默认上限仍为 80,000 Token。工具结果按需精简，剩余额度不足时优先总结。详见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#native-普通问答上下文)。
+日常 Native 任务按路由分档采用弹性预算，L 档以 80,000 Token 为目标，最多 160,000。A/B 和显式上限保持严格。工具结果按需精简，剩余额度不足时优先总结。详见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#native-普通问答上下文)。
 普通会话的追问建议根据本轮问答和最近对话生成，生成失败时隐藏。通用推荐仅在新会话欢迎页展示。
 
 [AgentNexus 原始讨论与四组讲稿评测](docs/CHAT_DEPLOYMENT_TESTS.md#agentnexus)。Native 使用 JSON 大纲和 Markdown 正文，Pi 自主选择取材与写入顺序。两者都能看到已用和剩余时间、Token。
@@ -109,7 +109,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 9. Direct-first 三级执行架构（`server/exec/`）
 
-Native DAG 默认共用本次任务的 80,000 Token。批处理按调用预留和结算，默认超时按并发批次延长，最长 15 分钟。会议长文会精简抽取并为归并和渲染预留额度，A/B 仅在实际命中时提示复用。详见 `server/exec/dagBudget.ts` 和 `docs/DIRECT_FIRST_ARCHITECTURE.md`。
+Native DAG 各节点共用任务额度。批处理按调用预留和结算，默认超时按并发批次延长，最长 15 分钟。会议长文会精简抽取并为归并和渲染预留额度，A/B 仅在实际命中时提示复用。详见 `server/exec/dagBudget.ts` 和 `docs/DIRECT_FIRST_ARCHITECTURE.md`。
 - 所有消息先进入 **Direct**：简单问答单次模型调用直接完成（不创建任务、不启动 Agent）；工具/业务类交给 **Native Agent**（复用现有 harness）；复杂自主执行（开发、构建测试、多步骤自主研究）交给 **Pi Agent**。
 - **Pi Agent**：接入官方 Pi SDK（`@earendil-works/pi-coding-agent`，可选依赖，Node ≥ 22.19）。每任务独立临时工作目录 + 路径约束；可选 Docker 沙箱执行 bash/Python（`AGENTPOD_PI_SANDBOX=docker`）；任务产出文件自动登记为可下载产物。SDK 不可用时自动降级为 Native 并如实告知。
 - Native 步数预算耗尽时可携带交接摘要升级到 Pi（用过 SQL 或外部世界工具的运行除外，由强模型继续收口）；写类操作（改生产参数、取消订单、控制设备）进入 **待审批** 状态，批准前不执行。
@@ -347,6 +347,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── modelContext.ts        # 模型上下文窗口
 │   ├── observability.ts       # 追踪编号与阶段日志
 │   ├── sharedResults.ts       # A/B 对照两侧共用工具结果与前段产出
+│   ├── stateReview.ts         # 会议与长文共用的状态证据、范围和冲突核对
 │   ├── evaluation.ts          # 对比评测的方案规划与检查
 │   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁受控读取
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整

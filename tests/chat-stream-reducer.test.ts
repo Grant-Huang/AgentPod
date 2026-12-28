@@ -168,6 +168,14 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     assert.match(msg.traces?.[0]?.detail || '', /^收到，我在后台处理。\n/);
   });
 
+  it('日常弹性预算分开显示目标和硬上限', () => {
+    const msg = reduceMessageWithStreamEvent(baseMessage(), {
+      type: 'direct_route', target: 'native', source: 'heuristic', reason: '全文', routeMs: 1, modelCalls: 0,
+      decision: { kind: 'workflow', band: 'L', ceiling: 80000, hardTokens: 160000, samples: 0, approval: false },
+    });
+    assert.match(msg.traces?.[0]?.detail ?? '', /弹性预算目标 80,000，Token 上限 160,000/);
+  });
+
   it('direct_route 的决策字段写成带名称的中文说明', () => {
     const msg = reduceMessageWithStreamEvent(baseMessage(), {
       type: 'direct_route',

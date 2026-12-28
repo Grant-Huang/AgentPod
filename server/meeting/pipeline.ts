@@ -1,3 +1,4 @@
+import { stateEvidence, reconcileAction } from '../stateReview.ts';
 import { currentDagBudget } from '../exec/dagBudget.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
@@ -229,6 +230,11 @@ export async function runMeetingMinutes(params: {
     merged.usage.forEach((u) => record(settings.escalation, 'escalation', u));
     notes.push(...merged.warnings);
     const base = buildFactBase(extractions, merged.clusters, manifest.structure.speakers);
+    const ledger = stateEvidence(chunks.map(c => ({ id: c.id, text: c.rawText })));
+    for (const action of base.actions) {
+      const from = extractions.findIndex(e => e.items.some(i => action.refs.includes(i.id)));
+      action.review = reconcileAction(action.item, ledger, from, action.ownerAssigned ? action.owner : undefined);
+    }
     if (!manifest.structure.speakers.length && base.actions.some(a => !a.ownerAssigned)) {
       notes.push('没有识别出说话人，未明确点名的行动项负责人为"待认领"。');
     }

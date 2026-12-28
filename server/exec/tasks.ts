@@ -257,6 +257,15 @@ export class TaskManager {
       ...defaultBudget(p.tier, p.input.settings?.maxSteps, p.input.settings?.pi, p.input.settings?.timeouts),
       ...(p.budget || {}),
     };
+    // Explicit limits and all comparisons (including independent A/B runs) stay strict.
+    if (p.tier === 'native' && !currentSharedScope() && !process.env.AGENTPOD_NATIVE_MAX_TOKENS
+      && (!p.budget?.maxTokens || p.budget.softTokens === budget.maxTokens)) {
+      budget.softTokens = budget.maxTokens;
+      budget.hardTokens = budget.maxTokens * 2;
+    } else {
+      delete budget.softTokens;
+      delete budget.hardTokens;
+    }
     const brief = p.prompt.replace(/\s+/g, ' ').trim();
     const task: TaskRecord = {
       taskId: newId('task'),
@@ -349,6 +358,7 @@ export class TaskManager {
     if (!this.inputs.has(taskId)) throw new Error('缺少原始输入，无法重试');
     const input = this.inputs.get(taskId)!;
     input.attemptStartTokens = task.tokens;
+    if (task.budget.softTokens) task.budget.maxTokens = task.budget.softTokens;
     task.error = undefined;
     task.interrupted = false;
     this.audit(task, 'user', 'retry');
@@ -480,7 +490,17 @@ export class TaskManager {
       };
       armTimeout(task.budget.timeoutMs);
 
+      const partial = new Map<string, string>();
       const dag = new DagBudget({
+        save: (id, text) => { if (text.trim() && partial.size < 100) partial.set(id, text.slice(0, 900)); },
+        grow: needed => {
+          const b = task.budget;
+          if (!b.softTokens || !b.hardTokens || ctrl.signal.aborted) return;
+          const next = Math.min(b.hardTokens, b.maxTokens + Math.max(Math.ceil(b.softTokens / 4), Math.ceil(needed)));
+          if (next <= b.maxTokens) return;
+          b.maxTokens = next;
+          this.pushUpdate(task, '有效进展或已知分片需求，弹性预算增加至 ' + next + ' Token，硬上限 ' + b.hardTokens);
+        },
         remaining: () => task.budget.maxTokens - task.tokens + (input.attemptStartTokens ?? 0),
         charge: usage => {
           run.usage = sumUsage(run.usage, usage);
@@ -524,6 +544,9 @@ export class TaskManager {
             task.budget.timeoutMs = extended;
             armTimeout(extended);
           }
+        }
+        if (!dag.active && ev.type === 'tool_result' && ev.ok && !ev.blockedWrite && !ctrl.signal.aborted) {
+          dag.progress(JSON.stringify([ev.tool, ev.sql, ev.rowCount, ev.previewRows]).slice(0, 800));
         }
         this.record(task, run, ev, ctrl);
       };
@@ -570,7 +593,18 @@ export class TaskManager {
         return;
       } catch (err) {
         if (isTerminalState(task.state)) return;
+        if (ctrl.signal.aborted && ctrl.signal.reason instanceof TaskAbortedError) err = ctrl.signal.reason;
         if (err instanceof TaskAbortedError) {
+          if (task.tier === 'native' && (err.reason === 'budget' || err.reason === 'timeout')) {
+            const draft = input.checkpoint?.draft;
+            const content = task.outputs.some(p => p.kind === 'text' && p.text.trim()) ? ''
+              : draft?.slice(0, 12000) || [...partial].sort().map(([id, text]) => id + ' · ' + text).join('\n\n').slice(0, 12000);
+            const delta = '\n\n> ' + (err.reason === 'budget' ? '预算不足' : '任务超时') +
+              '，未完成最终汇总。' + (content ? '以下为部分材料，尚未全局核对。\n\n' + content : '仅保留已输出内容。');
+            const ev = { type: 'text_delta' as const, delta };
+            this.collectPart(task, ev);
+            this.pushEvent(task, ev);
+          }
           if (err.reason === 'cancelled') this.finalize(task, 'cancelled', '已取消');
           else if (err.reason === 'timeout') this.finalize(task, 'failed', err.message);
           else if (err.reason === 'budget') this.finalize(task, 'failed', err.message);

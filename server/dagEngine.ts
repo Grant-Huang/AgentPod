@@ -1,3 +1,4 @@
+import { reviewContext, stateEvidence } from './stateReview.ts';
 import { startDagBudget, currentDagBudget, estimateDagInput } from './exec/dagBudget.ts';
 import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
 import { nativeRuntime } from './thinking.ts';
@@ -1299,6 +1300,11 @@ export async function executeDagWorkflow(params: {
   );
 
   for (const node of orderedNodes) {
+    const active = currentDagBudget();
+    if (active) {
+      active.keep = 0;
+      if (node !== orderedNodes.at(-1)) active.keep = Math.min(16000, Math.floor(active.available() / 5));
+    }
     throwIfAborted(signal);
     const endpoint = node.tier === 'escalation' ? settings.escalation : settings.lightweight;
     lastTier = node.tier;
@@ -1371,7 +1377,8 @@ export async function executeDagWorkflow(params: {
           sum + estimateDagInput(mapSys + JSON.stringify(messagesFor(item, i))), 0);
         // Leave room for downstream synthesis and its copy of the map outputs.
         const downstream = orderedNodes.at(-1) !== node;
-        budget.keep = downstream ? Math.min(8000, Math.floor(budget.available() / 5)) : 0;
+        if (!downstream) budget.keep = 0;
+        budget.provision(inputs + items.length * (downstream ? 1200 : 600));
         mapLimit = Math.min(mapLimit, Math.floor((budget.available() - inputs) / items.length / (downstream ? 2 : 1)));
         if (mapLimit < 256) budget.fail(`DAG 节点「${node.name}」预计超出 Token 预算，请减少条目或缩短输入。`);
       }
@@ -1393,6 +1400,7 @@ export async function executeDagWorkflow(params: {
             });
             recordUsage(endpoint, node.tier, resp.usage);
             if (resp.usage) mapUsage = sumUsage(mapUsage, resp.usage);
+            if (dag.id === LONG_DOC_DIGEST_DAG_ID && resp.text) budget?.progress(resp.text, item.id);
             finished++;
             return { ok: true as const, text: (resp.text || '').trim() || '（模型返回空内容）' };
           } catch (err) {
@@ -1406,11 +1414,14 @@ export async function executeDagWorkflow(params: {
       );
       if (budget) budget.keep = 0;
       const failed = results.filter((r) => !r.ok).length;
+      const review = dag.id === LONG_DOC_DIGEST_DAG_ID
+        ? reviewContext(stateEvidence(items.map((item, i) => results[i].ok ? item : { ...item, text: '' })),
+          results.map(r => r.ok ? r.text : '')) : '';
       nodeOutputs.set(
         node.id,
         items
           .map((it, i) => `### ${it.title}\n${results[i].ok ? results[i].text : `（该条处理失败：${results[i].text}。这一段的内容没有进入汇总。）`}`)
-          .join('\n\n')
+          .join('\n\n') + review
       );
       emit({
         type: 'step_done',
@@ -1892,6 +1903,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
       tier: node.tier,
       systemInstruction: sysPrompt,
       messages: messagesForNode as never,
+      signal,
       allowTools: nodeTools.length > 0,
       enabledTools: nodeTools,
     });

@@ -12,6 +12,7 @@ export async function extractBatch(chunks: TranscriptChunk[], endpoint: ModelEnd
   const max = MEETING_EXTRACT_POLICY.maxOutputTokens;
   if (budget) {
     budget.keep = 20000;
+    budget.provision(sum + chunks.length * 900);
     if (sum + chunks.length * 320 > budget.available()) {
       budget.fail('会议转写预计超出抽取预算，已保留归并和渲染额度。请按议题拆分文档。');
     }
@@ -31,6 +32,7 @@ export async function extractBatch(chunks: TranscriptChunk[], endpoint: ModelEnd
     const limit = compact ? Math.min(endpoint.provider === 'zhipu' ? 4800 : max, Math.max(320, fair)) : max;
     try {
       const result = await extractChunk({ chunk, endpoint, maxOutputTokens: limit, compact, signal: batchSignal });
+      budget?.progress(result.extraction.items.filter(x => x.verified).map(x => x.quote).join('；'), chunk.id);
       if (result.usage?.promptTokens) {
         predicted += costs[i];
         actual += result.usage.promptTokens;
