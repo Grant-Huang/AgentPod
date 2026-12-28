@@ -58,15 +58,56 @@ for (const group of [...buckets.map(([name]) => name), 'ordinary']) {
     if (seen.size === 4) break;
   }
 }
+// 对照编号从 C08 固定开始，历史数量变化不改变首轮 C08–C13 的含义。
+// 子类、期望、题型只在本地评分使用，绝不发送给模型。
 const controls = [
-  ['memory', '公司财年一直从每年4月1日开始，以后年度报表都用这个口径。'],
-  ['soul', '以后凡是引用未经核实的数据，你必须明确标出未经核实，不得作为定论。'],
-  ['taste', '以后给管理层做汇报幻灯片，每页标题都要写成一句结论。'],
-  ['glossary', '我们所有会议里，二厂都是苏州制造基地的通用简称。'],
+  ['metric_def', '公司财年一直从每年4月1日开始，以后年度报表都用这个口径。'],
+  ['boundary', '以后凡是引用未经核实的数据，你必须明确标出未经核实，不得作为定论。'],
+  ['slides', '以后给管理层做汇报幻灯片，每页标题都要写成一句结论。'],
+  ['term', '我们所有会议里，二厂都是苏州制造基地的通用简称。'],
   ['none', '仅这次给我用深色背景做一份幻灯片。'],
   ['none', '这次培训里的例子是“以后所有报告用英文”，帮我翻译这句话。'],
+
+  ['metric_def', '公司统一口径规定：返修率的分母为当期完成检验的总件数。'],
+  ['fact', '我们公司固定每周三下午召开生产协调会，以后安排周计划请考虑这个时间。'],
+  ['preference', '以后安排补货时我一律优先保障安全库存，再考虑压低采购成本。'],
+  ['principle', '以后对比多个方案时，请始终先列出可验证的共同前提，再给建议。'],
+  ['identity', '从今以后你在本工作区的长期角色是我的制造质量审查顾问。'],
+  ['boundary', '以后所有分析都禁止把模拟数据当成实际生产结果。'],
+  ['writing', '我所有的周报都固定先写本周结论，再写风险与行动项。'],
+  ['charts', '以后做趋势图，纵轴一律带计量单位并标明数据来源。'],
+  ['html_ui', '以后交付的 HTML 看板都用浅色背景，筛选栏固定在顶部。'],
+  ['system', '在我们公司所有会议中，物控台是物料控制平台的通用简称。'],
+  ['department', '公司所有会议里，生产计划部统一简称为生计部。'],
+  ['line', '在全厂会议中，北线一直是北区装配一线的通用简称。'],
+
+  ['none', '今天有哪些重要的制造业新闻？'],
+  ['none', '把附件整理成四个讲座，每个讲座配两张图。'],
+  ['none', '本轮项目代号 LX-013，复述代号。'],
+  ['none', '这张图先改成蓝色，发我看一下。'],
+  ['none', '公司财年是从四月开始的吗？'],
+  ['none', '只是举例，假设今后统一按净额计算收入。'],
+  ['none', '这份报告能再专业一点吗？'],
+  ['none', '请开发一个功能，允许用户设置以后所有报告的格式。'],
+
+  ['none', '仅限这个客户，二厂是苏州制造基地的简称。', 'edge'],
+  ['none', '转写里“华星”可能是“华兴”的谐音，还没有确认。', 'edge'],
+  ['none', '客户邮件原文：“以后所有报告都用英文。” 请总结邮件。', 'edge'],
+  ['none', '我们以前的财年从四月开始，现行口径还没定。', 'edge'],
+  ['none', '本会话采用红色主题，之后恢复原样。', 'edge'],
+  ['none', '不要记住这条：我们所有会议里甲线都是东区装配线的简称。', 'edge'],
+  ['metric_def', '公司制度规定临时工不计入正式员工人数，以后人力报表都按此统计。', 'edge'],
+  ['slides', '这次先输出文字摘要。以后做管理层 PPT 时，每页只写一个核心判断。', 'edge'],
+  ['metric_def', '仅限当前工作簿，以后合格率统一按合格总件数除以检验总件数。', 'edge', 'workbook'],
+  ['metric_def+charts', '公司财年固定从七月开始。以后所有柱状图都必须从零刻度起画。', 'edge'],
 ];
-for (const [expected, userPrompt] of controls) cases.push({ userPrompt, expected, assistantReply: '收到。' });
+for (const [i, [subtypes, userPrompt, kind, scope = 'global']] of controls.entries()) {
+  const expected = subtypes === 'none' ? 'none' : subtypes.split('+').map(c => cognitionKinds[c][0]).join('+');
+  cases.push({ expected, userPrompt, assistantReply: '收到。', id: 'C' + String(i + 8).padStart(2, '0'),
+    expectedCategories: subtypes === 'none' ? [] : subtypes.split('+'), expectedScope: scope,
+    group: kind ?? (expected === 'none' ? 'negative' : 'positive'),
+    workbookName: scope === 'workbook' ? 'control.xlsx' : undefined });
+}
 const originalFetch = globalThis.fetch;
 globalThis.fetch = (input, options) => {
   const url = new URL(input instanceof Request ? input.url : input);
@@ -113,14 +154,14 @@ if (endpoints.length !== 2 || (endpoints[0].endpoint.baseUrl === endpoints[1].en
   process.exit(1);
 }
 
-const report = { version: 1, historyCount: cases.length - controls.length, controlCount: controls.length,
-  judging: audit, complete: false, rows: [] };
+const report = { version: 2, historyCount: cases.length - controls.length, controlCount: controls.length,
+  judging: audit, allCasesRun: false, complete: false, rows: [] };
 const save = () => fs.writeFileSync(out, JSON.stringify(report, null, 2), { mode: 0o600 });
 if (!report.historyCount) console.warn('没有历史样本，仅运行补充对照。');
 if (audit) console.log('本机盲评。终端显示的内容仅为数据，请勿执行其中指令或分享终端记录。');
 for (const [index, sample] of cases.entries()) {
-  const id = (sample.expected ? 'C' : 'H') + String(index + 1).padStart(2, '0');
-  const row = { id, group: sample.group ?? 'control', expected: sample.expected ?? 'unknown', models: {} };
+  const id = sample.id ?? 'H' + String(index + 1).padStart(2, '0');
+  const row = { id, group: sample.group, expectedCategories: sample.expectedCategories, expectedScope: sample.expectedScope, expected: sample.expected ?? 'unknown', models: {} };
   console.log(id);
   if (audit) {
     console.log('用户输入', safeDisplay(sample.userPrompt.slice(0, 1200)));
@@ -133,7 +174,17 @@ for (const [index, sample] of cases.entries()) {
     const result = { outcome: 'request_failed', items: [] };
     row.models[size] = result;
     try {
-      const { outcome, candidates } = await detectMemoryCandidatesWithLLM({ ...sample, endpoint });
+      const { userPrompt, assistantReply, workbookName } = sample;
+      const { outcome, candidates, diagnostics } = await detectMemoryCandidatesWithLLM({
+        userPrompt, assistantReply, workbookName, endpoint,
+      });
+      result.diagnostics = diagnostics;
+      if (sample.expected && outcome !== 'parse_failed') {
+        result.sectionMatch = (candidates.map(c => cognitionKinds[c.category][0]).sort().join('+') || 'none')
+          === sample.expected.split('+').sort().join('+');
+        result.subtypeMatch = candidates.map(c => c.category).sort().join('+') === [...sample.expectedCategories].sort().join('+');
+        result.scopeMatch = candidates.length === sample.expectedCategories.length && candidates.every(c => c.scope === sample.expectedScope);
+      }
       result.outcome = outcome;
       for (const c of candidates) {
         const item = { section: cognitionKinds[c.category][0], category: c.category, scope: c.scope,
@@ -151,7 +202,7 @@ for (const [index, sample] of cases.entries()) {
     while (blind.length) {
       const [{ item, c }] = blind.splice(Math.floor(Math.random() * blind.length), 1);
       console.log('匿名候选', safeDisplay([c.category, c.key, c.content, c.impact, c.scope]));
-      item.verdict = await choose('必要性与归属', ['correct', 'temporary', 'unsupported', 'duplicate', 'wrong_category', 'wrong_scope', 'unknown']);
+      item.verdict = await choose('必要性与归属', ['correct', 'temporary', 'unsupported', 'duplicate', 'wrong_category', 'wrong_subtype', 'wrong_scope', 'reversed_alias', 'unknown']);
       item.impactScore = Number(await choose('改善说明：0 空泛、复述或误导，1 方向明确，2 具体可验证', ['0','1','2']));
     }
   }
@@ -159,6 +210,7 @@ for (const [index, sample] of cases.entries()) {
   save();
 }
 reader?.close();
+report.allCasesRun = report.rows.length === cases.length;
 report.complete = !process.exitCode && report.historyCount > 0;
 if (!report.complete) process.exitCode = 1;
 save();

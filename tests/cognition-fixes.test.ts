@@ -333,3 +333,89 @@ describe('普通会话认知提炼', () => {
     } finally { f.close(); }
   });
 });
+
+describe('#468 第二轮：同模型结构化提炼与脱敏过滤诊断', () => {
+  const entry = (quote: string, category: string, key: string, content: string) => ({
+    quote, key, content, category, durable: true, scope: 'global',
+    loss: '后续跨期分析会出现口径偏差', impact: '下次制作月度简报时按此规则核对结果。',
+  });
+  const run = async (userPrompt: string, items: unknown[], first?: string) => {
+    const reply = JSON.stringify({ memories: items });
+    const f = await fakeModel(first === undefined ? [reply] : [first, reply]);
+    try {
+      const result = await cognition.detectMemoryCandidatesWithLLM({
+        userPrompt, assistantReply: '收到', endpoint: { ...f.endpoint, provider: 'local', modelId: 'qwen4-35b-a3b' },
+      });
+      return { ...result, bodies: f.bodies };
+    } finally { f.close(); }
+  };
+
+  it('默认本地9B，通用轻量档切到其他模型不改变提炼模型，也不复用35B地址', () => {
+    assert.equal(cognition.cognitionEndpoint().modelId, 'qwen3.8-9b');
+    assert.deepEqual(cognition.cognitionEndpoint({ provider: 'local', modelId: 'qwen4-35b-a3b', baseUrl: 'http://localhost:8200/v1' }),
+      cognition.cognitionEndpoint());
+    assert.equal(cognition.cognitionEndpoint({ provider: 'local', modelId: 'local-9B-Q4', baseUrl: 'http://localhost:9999/v1' }).baseUrl,
+      'http://localhost:9999/v1');
+  });
+
+  it('本地请求带结构约束，格式错误仅同模型重试一次，模型主动不提取单独标记', async () => {
+    for (const [text, reason] of [['', 'empty'], ['{"memories":[', 'invalid_json'], ['{"memories":{}}', 'invalid_shape']]) {
+      const result = await run('今天有什么新闻？', [], text);
+      assert.deepEqual(result.diagnostics.attempts, [reason, 'model_none']);
+      assert.equal(result.bodies.length, 2);
+      for (const body of result.bodies) {
+        assert.equal(body.model, 'qwen4-35b-a3b');
+        assert.equal(body.response_format.type, 'json_object');
+        assert.equal(body.response_format.schema.properties.memories.maxItems, 2);
+        assert.equal(body.tools, undefined);
+      }
+    }
+    const valid = await run('今天有什么新闻？', [], '<think>{"x":1}</think>\n```json\n{"memories":[]}\n```');
+    assert.deepEqual(valid.diagnostics.attempts, ['model_none']);
+    assert.equal(valid.bodies.length, 1);
+  });
+
+  it('提炼器仅在有原话支持时修正财年和幻灯片子类，不因命中关键词凭空添加', async () => {
+    const a = '公司财年固定从每年七月开始';
+    const b = '以后管理层幻灯片标题采用结论句';
+    const c = '每次审阅必须核对资料';
+    const result = await run([a,b,c].join('。'), [entry(a,'fact','财年定义',a), entry(b,'writing','标题风格',b), entry(c,'principle','审阅',c)]);
+    assert.deepEqual(result.candidates.map(m => m.category), ['metric_def', 'slides']);
+    assert.deepEqual(result.diagnostics.corrections, ['metric_def','slides']);
+    assert.equal(result.diagnostics.filtered.limit, 1);
+    assert.equal((await run(a, [])).candidates.length, 0);
+  });
+
+  it('通用别名方向可纠正，不收猜测、客户专属映射和证据外的别名', async () => {
+    const q = '东楼是东区研发中心的通用简称';
+    const proposed = entry(q, 'term', '东楼', '东区研发中心');
+    const result = await run(q, [proposed]);
+    assert.equal(result.candidates[0].key, '东区研发中心');
+    assert.equal(result.candidates[0].content, '东楼');
+    assert.deepEqual(result.diagnostics.corrections, ['alias_direction']);
+    for (const prefix of ['可能', '仅限这个客户，', '不要记住这条：']) {
+      assert.equal((await run(prefix + q, [proposed])).candidates.length, 0);
+    }
+    assert.equal((await run(q, [{ ...proposed, content: '另一家工厂' }])).diagnostics.filtered.alias_evidence, 1);
+  });
+
+  it('过滤原因不带原文、模型未知枚举、词条和工作簿名', async () => {
+    const q = '以后每周都核查合同 SECRET7788';
+    const proposed = entry(q, 'principle', 'SECRET7788', q);
+    for (const [input, reason] of [
+      [{ ...proposed, category: 'SECRET7788' }, 'invalid_category'],
+      [{ ...proposed, quote: '伪造的证据' }, 'quote_mismatch'],
+      [{ ...proposed, durable: false }, 'not_durable'],
+      [{ ...proposed, impact: q }, 'weak_impact'],
+      [{ ...proposed, loss: '' }, 'weak_loss'],
+      [{ ...proposed, scope: 'workbook' }, 'invalid_scope'],
+    ] as const) {
+      const result = await run(q, [input]);
+      assert.equal(result.diagnostics.filtered[reason], 1);
+      assert.equal(result.candidates.length, 0);
+      assert.ok(!JSON.stringify(result.diagnostics).includes('SECRET7788'));
+    }
+    const result = await run('请翻译：“' + q + '”', [proposed]);
+    assert.equal(result.diagnostics.filtered.temporary, 1);
+  });
+});
