@@ -213,6 +213,12 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         parts: parts.map(p => [p[1].split('线').at(-1)!, +p[2]]),
         basis: parts.map(p => p[2]).join(' + ') + ' = ' + total + ' 分钟',
       });
+      // 只核算成稿明确列出的同线分项，不枚举组合，也不拿整线总量校验小计。
+      if (distinct) for (const m of text.matchAll(/(?:^|[，。；\n])([^，。；\n]{1,54})合计(?=\d+(?:\.\d+)?分钟)/g)) {
+        const names = (scope && m[1].startsWith(scope) ? m[1].slice(scope.length) : m[1]).split(/[与和、]/);
+        if (names.length < 2 || new Set(names).size !== names.length || !names.every(n => labels.includes(n))) continue;
+        put(m[1] + '合计', '分钟', sumParts(names.map(n => +parts[labels.indexOf(n)][2])));
+      }
       for (const label of totals) put(label, '分钟', total);
       if (distinct) for (const p of parts) {
         const label = p[1].split('线').at(-1)!;
@@ -306,6 +312,21 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   // 保留预览中每个项目、表格行和图中文字节点的边界，避免相邻项拼成错误断言。
   const input = compact(prompt), output = prose.split('\n').map(compact).join('\n');
   if (input.length > SHORT_SOURCE_CHARS) return warnings;
+  // 仅在用户明确限定事实来源时退回确定语气的额外结论。建议、疑问和条件句保留人工复核。
+  if (/(?:只|仅)(?:依据|根据)(?:已给|已知|所给|提供的|上述)(?:事实|信息|数据)/.test(input)) {
+    if (html && input.includes('未上报') && !/月|日期|今日|当日|本班|\d[-/]\d/.test(input) &&
+        /停机[^。；\n]{0,12}\d{1,2}月\d{1,2}日/.test(output) && /(?:今日|当日)停机(?:合计)?\d/.test(output))
+      throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
+    for (const clause of output.split(/[。；！\n]/)) {
+      if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|尚未|并非|(?:计划|准备|禁止|不得)进入/.test(clause)) continue;
+      const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
+        clause.match(/(?<!未|不|待|拟|将)(?:进入|处于)放行[^，。；]{0,6}(?:阶段|环节)/);
+      const pace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input) &&
+        clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
+      const claim = stage || pace;
+      if (claim) throw Error('文件事实核对未通过：没有依据断言「' + claim[0] + '」，请只保留已知状态');
+    }
+  }
   // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
   if (input.includes('待判') || input.includes('暂缓')) {
     const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|(?<!是否)整体风险可控|按计划推进|(?:已完成(?:本阶段|本轮)?试制|(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);

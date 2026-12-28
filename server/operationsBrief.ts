@@ -36,7 +36,7 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
       // 月报只指定粒度。无月份依据时，去掉指标前擅加的月份，保留行动期限和原有判断。
       const rawLead = field('lead');
       const lead = compact && source.prompt.includes('月报') && !/(?:\d|[本上下一二三四五六七八九十])\s*月/.test(source.prompt)
-        ? rawLead.replace(/^(?:本|0?[1-9]|1[0-2])\s*月\s*(?=(?:交付按期|按期(?:交付)?)率)/, '')
+        ? rawLead.replace(/^(?:本|0?[1-9]|1[0-2])\s*月\s*(?=(?:交付按期|按期(?:交付)?)率|计划交付\s*\d)/, '')
         : rawLead;
       const action = field('action');
       if (!lead || !action) throw Error('brief 需要 lead 和 action，或改用完整正文');

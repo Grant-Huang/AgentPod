@@ -320,7 +320,12 @@ for (const file of replay.file(/\.docx$/)) {
     const make = createArtifactFile({ format: 'docx', title, content: paragraphs.join('\n'),
       factSource: { prompt: tasks.docx, docs: [] } });
     if (/^DOCX-(off-r1|on-r[23])\.docx$/.test(file.name)) await assert.rejects(make, /正文/);
-    else assert.ok((await make).artifactId);
+    else {
+      // 其余六份有正文，但都添加了来源未给的放行阶段。独立验证正文可渲染。
+      assert.match(paragraphs.join(''), /进入放行/);
+      await assert.rejects(make, /没有依据断言.*进入放行/);
+      assert.ok((await createArtifactFile({ format: 'docx', title, content: paragraphs.join('\n') })).artifactId);
+    }
   });
 }
 
@@ -564,6 +569,7 @@ test('#451 R7 未给月份的月报不借用生成日期，保留指定月份与
   const { operationsBrief } = await import('../server/operationsBrief.ts');
   const render = (prompt: string, lead: string) => operationsBrief({ prompt, docs: [] }, 'markdown')!
     .render({ lead, action: '建议本月复核' }, '月报').content!;
+  assert.match(render(delivery, '本月计划交付200单'), /> 计划交付200单/);
   assert.match(render(delivery, '本月按期率90%'), /> 按期率90%.*建议本月复核/s);
   assert.match(render('写7月月报。'+delivery, '7月按期率90%'), /> 7月按期率/);
   assert.match(render(delivery, '7月按期交付率90%'), /> 按期交付率90%/);
@@ -575,4 +581,30 @@ test('#451 R7 缺报不能推出严格下界，阶段完成和风险判断须有
   assert.match(check(shift, '整体风险可控，'+shift).join(), /判断依据/);
   assert.deepEqual(check(shift, '请确认是否整体风险可控。'+shift), []);
   assert.match(check(handover, '已完成本轮试制工作。'+handover).join(), /判断依据/);
+});
+
+test('#451 R8 严格来源的交接与班次不能自行推断所处阶段或产能', async () => {
+  const prompt = handover + '只依据已给事实。';
+  const word = (content: string) => createArtifactFile({ format: 'docx', title: '交接', content, factSource: { prompt, docs: [] } });
+  await assert.rejects(word('背景：进入放行判定环节。决定：' + handover), /没有依据断言/);
+  await word('背景：端子拉力复测尚未完成。决定：' + handover);
+  assert.doesNotThrow(() => check(prompt, '建议核实是否进入放行阶段。'));
+  assert.doesNotThrow(() => check('已进入放行判定阶段。'+prompt, '进入放行判定阶段。'));
+  assert.throws(() => check(tasks.pptx, '剩余200件可按现有节奏收尾。'), /没有依据断言/);
+  assert.doesNotThrow(() => check(tasks.pptx, '建议核对现有节奏能否完成。'));
+  assert.doesNotThrow(() => check(tasks.pptx, '可按现有节奏完成吗？不可按现有节奏完成的情形需另行评估。'));
+});
+
+test('#451 R8 同线明示小计按分项核算，换序换数仍可验证', () => {
+  assert.deepEqual(check(loss, 'B线未上报；换型与待料合计40分钟。'), []);
+  assert.throws(() => check(loss, '待料和换型合计100分钟。'), /40分钟/);
+  assert.throws(() => check(loss.replace('25分钟','17分钟'), 'A线换型与待料合计40分钟。'), /32分钟/);
+  assert.doesNotThrow(() => check(loss, 'B线换型与待料合计12分钟。'));
+});
+
+test('#451 R8 生成日不能同时变成停机标题日期和统计期', () => {
+  const content = '<h1>停机简报（5月12日）</h1><p>A线今日停机100分钟，B线未上报</p>';
+  const html = (prompt: string) => checkArtifactFacts({ prompt, docs: [] }, content, true);
+  assert.throws(() => html(tasks.html), /统计日期/);
+  assert.doesNotThrow(() => html('今日5月12日。' + tasks.html));
 });
