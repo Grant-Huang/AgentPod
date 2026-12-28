@@ -587,12 +587,15 @@ export async function runWorldTool(
         }
         return snapshotResult;
       }
-      const groups = ctx.projectSeries && Object.values(r.data).some(item => {
+      const restricted = ctx.projectSeries && [r.data, ...Object.values(r.data)].some(item => {
         if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
         const obj = item as Record<string,unknown>;
-        return obj.mixed === true || (Array.isArray(obj.limitations) &&
-          obj.limitations.some(v => typeof v === 'string' && /mixed|incompatible|conflict/.test(v)));
-      }) ? op?.parameters?.filter(p => p.type === 'string' && !p.from && !(p.name in parsed.value))
+        const reasons = [obj.status, ...(Array.isArray(obj.limitations) ? obj.limitations : [])];
+        return obj.mixed === true || obj.comparable === false || obj.calculable === false ||
+          reasons.some(v => typeof v === 'string' &&
+            /(?:^|_)(mixed|incompatible|conflict|not_comparable|not_calculable)(?:_|$)/i.test(v));
+      });
+      const groups = restricted ? op?.parameters?.filter(p => p.type === 'string' && !p.from && !(p.name in parsed.value))
         .map(p => p.name).slice(0,12) : undefined;
       const view = !r.truncated && !r.sourceChanged && ctx.projectSeries
         ? ctx.projectSeries(r.data, parsed.value, worldId + ' · ' + r.operation) : r.data;
@@ -625,8 +628,8 @@ export async function runWorldTool(
         ...(audit?.empty ? {empty_hint:audit.verified
           ? '已核验筛选编码，在当前范围无记录。勿重复查询。仅确属缺口时指定该操作登记。'
           : '筛选条件未核实，不能登记缺口。核对卡片、单位与时间窗。只有明确的同字段名称和编码对应关系才可纠正，不猜测、不删条件；无依据请用户确认。'} : {}),
-        ...(groups?.length ? {scope_hint:{available_filters:groups,
-          note:'口径冲突。仅在已知筛选值且符合用户范围时分开查询，无法确定时询问，不得混算。'}} : {}),
+        ...(restricted ? {scope_hint:{available_filters:groups ?? [],
+          note:'计算条件不满足。说明原因，禁止用不兼容样本补算或估算受限指标。仅按已声明、符合用户范围的条件分组复查，条件不足请用户确认。'}} : {}),
         ...(view !== r.data ? {series_summary: true, evidence_version: createHash('sha256').update(JSON.stringify([head,r.data])).digest('hex')} : {}),
         ...(truncated || r.truncated
           ? { truncated: true, note: omitted ? (summary ? '只保留了系列统计，其他内容超限，请缩小范围。' : '结果太大，未返回内容；请换更具体的参数。') : '结果过长已截断，只给了前面部分；如需完整内容请换更具体的参数。' }

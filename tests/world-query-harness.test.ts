@@ -115,6 +115,11 @@ describe('world_query 在主循环里的接线', () => {
       try {
         await run(ep.url,events,'按宽度/直径特性拉 SPC 控制图与 Cpk，判断是均值漂移还是波动变大',4,80000,true);
         const reads=queryResults(events);
+        assert.deepEqual(reads.map(e=>e.queryAudit?.empty),[false,false]);
+        const finalRequest = JSON.stringify(ep.bodies.at(-1).messages);
+        assert.match(finalRequest,/禁止补算或估算受限指标/);
+        assert.match(finalRequest,/禁止用不兼容样本/);
+        assert.match(finalRequest,/不把未检出异常说成已证明稳定/);
         assert.deepEqual(reads.map(e=>e.queryAudit?.mapped),[1,0]);
         assert.deepEqual(reads.map(e=>e.queryAudit?.corrections),[0,1]);
         const charts=events.filter(e=>e.type==='a2ui_surface').flatMap(e=>e.surface.components);
@@ -127,6 +132,21 @@ describe('world_query 在主循环里的接线', () => {
       if (previous===undefined) delete process.env.AGENTPOD_QUERY_DICTIONARY_FILE;
       else process.env.AGENTPOD_QUERY_DICTIONARY_FILE=previous;
     }
+  });
+
+  it('未知筛选值没有匹配候选时不纠错，阻止重复空查和误报缺口', async () => {
+    const operation = 'mes.work_order.read_summary';
+    const query = {name:'world_query',args:{world_id:'mes',operation,arguments_json:JSON.stringify({dimension:'未知特性'})}};
+    const {events,bodies} = await one([query,query,{name:'record_gap',args:{
+      kind:'availability',world_id:'mes',closest_operation_id:operation,need:'特性数据不足',question:'未知特性的控制图如何？'
+    }}]);
+    const reads = queryResults(events);
+    assert.equal(reads.length,2);
+    assert.deepEqual(reads[0].queryAudit,{mapped:0,corrections:0,empty:true,verified:false});
+    assert.match(JSON.stringify(bodies[1].messages),/筛选条件未核实/);
+    assert.match(String(reads[1].error),/相同条件已返回空结果/);
+    assert.ok(events.some(e=>e.type==='tool_result' && e.tool==='record_gap' && !e.ok));
+    assert.equal(getGapLedger().list().length,0);
   });
 
   it('原题双序列：超长嵌套数据裁剪前取证，真实工具循环发出两张完整图', async () => {
