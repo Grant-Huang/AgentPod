@@ -25,6 +25,7 @@ export interface SourceAnalysis {
   settled?: unknown[];
   /** 是否已带着全文补提过要点 */
   rescanned?: boolean;
+  layout?: string;
   readDone: number;
   failedBlocks: number;
 }

@@ -68,7 +68,9 @@ before(async () => {
     }
     if (/只写第 \d 章/.test(text)) chapters.push(text);
     if (text.includes('通读下面这一段原文')) sources.push(text);
-    const line = text.split('\n').find((l) => l.startsWith('来源：'))?.slice(0, 50) ?? '';
+    // Later blocks do not repeat the source header. Quote the actual block.
+    const block = text.split('以下是本段原文，要点和引文只能来自这里。\n').at(-1)!.split('\n').slice(1);
+    const line = (block.find(l => l.startsWith('来源：')) ?? block.find(l => l.trim()) ?? '').slice(0, 50);
     send({ content:
       text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"先治停机","thread":"","alternatives":[]}'
       : text.includes('通读以上全文') ? '{"gist":"先治停机"}'

@@ -1,7 +1,7 @@
 import { withoutContinue } from './heldMaterials.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import type { DeliveryIntent } from '../../src/shared/types.ts';
-import { MAX_READ_BLOCKS, readBlocks, readingBlocks, SHORT_SOURCE_CHARS } from './sourceFidelity.ts';
+import { readBlocks, readingBlocks, SHORT_SOURCE_CHARS } from './sourceFidelity.ts';
 
 const NEGATED_LEAD = /(?:不需要|不要|无需|不必|不用|禁止|如何|怎么|为什么|解释|能否介绍)[^，,]*$/;
 export type OutputFormat = 'presentation' | 'word' | 'html' | 'markdown' | 'xlsx';
@@ -405,7 +405,7 @@ export function estimateWriting(
 /** 带两道审核的写作计划：先提取要点（审核靠要点定位原文），再把审核算进预算和预估 */
 export const auditedPlan = (plan: NonNullable<ReturnType<typeof writingPlan>>, docs: UploadedDocumentContext[]) => ({
   ...plan,
-  blocks: Math.max(plan.blocks, Math.min(MAX_READ_BLOCKS, readingBlocks(docs).length)),
+  blocks: Math.max(plan.blocks, readingBlocks(docs).length),
   audit: docs.reduce((n, d) => n + d.fullText.length, 0) + materialChars(plan.gather),
 });
 
@@ -454,8 +454,8 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
     visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
     // 需要取材的任务开写前还不知道有多少素材，按上限估
-    blocks: gather.length ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length + gather.reduce((n, k) => n + MATERIAL_CAPS[k].items, 0))
-      : docs.reduce((n, d) => n + d.fullText.length, 0) > 7500 ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length) : 0,
+    blocks: gather.length ? readBlocks(docs).length + gather.reduce((n, k) => n + MATERIAL_CAPS[k].items, 0)
+      : docs.reduce((n, d) => n + d.fullText.length, 0) > 7500 ? readBlocks(docs).length : 0,
     ...(gather.length ? { gather } : {}),
   } as const;
 }

@@ -1,9 +1,32 @@
+import { TaskAbortedError } from './abort.ts';
+import { estimateDagInput, nativeBudget } from './dagBudget.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { documentSearch } from '../harness/documentSearch.ts';
 import { MAX_READ_BLOCKS, readBlocks, type ReadBlock } from './sourceFidelity.ts';
 
-/** 写作卡片有数量预算。额外的原文索引覆盖全部资料，保留文档编号和行号。 */
-export function chapterReading(docs: UploadedDocumentContext[], blocks: ReadBlock[], prompt: string) {
+// Leave space for synthesis even when a reading pass must be retried.
+export function readingAllowance(request: string, wanted: number, remaining: () => number) {
+  const reserved = estimateDagInput(request) + 6000;
+  nativeBudget()?.provision(reserved + wanted);
+  const available = remaining() - reserved;
+  if (available < 500) throw new TaskAbortedError('budget', '全文审查未完成，剩余额度不足以读取下一段并保留汇总空间。');
+  return Math.min(available, wanted);
+}
+
+// Old checkpoints over the former limit could represent a sample instead
+// of a prefix. A changed context window can also move batch boundaries.
+export function readingLayout(blocks: ReadBlock[]) {
+  return blocks.map(b => [b.doc, b.start, b.end, b.text.length].join(':')).join(',');
+}
+
+export function canResumeReading(saved: { readDone?: number; layout?: string; failedBlocks?: number }, blocks: ReadBlock[]) {
+  const n = saved.readDone ?? 0;
+  if (saved.failedBlocks || !Number.isSafeInteger(n) || n < 0 || n > blocks.length) return false;
+  return !n || (saved.layout == null ? blocks.length <= MAX_READ_BLOCKS : saved.layout === readingLayout(blocks));
+}
+
+/** 写作逐段阅读，额外索引用于按章节补读。 */
+export function chapterReading(docs: UploadedDocumentContext[], blocks: ReadBlock[], _prompt: string) {
   const fromSite = docs.some(d => d.web && !d.docId.startsWith('web_'));
   const extra = fromSite || blocks.length > MAX_READ_BLOCKS;
   const chunks = extra ? readBlocks(docs, 650) : [];
@@ -13,23 +36,8 @@ export function chapterReading(docs: UploadedDocumentContext[], blocks: ReadBloc
   })));
   const related = (q: string) => search(q).map(hit => chunks[hit.id - 1]);
   const positions = new Map(chunks.map((chunk, i) => [chunk, i]));
-  const selected = new Set<ReadBlock>();
-  if (blocks.length > MAX_READ_BLOCKS) {
-    // 先保留与任务相关的原文，再覆盖不同文档，最后才按原顺序补足。
-    for (const part of related(prompt).slice(0, 12)) {
-      const block = blocks.find(b => b.doc === part.doc && b.start <= part.start && b.end >= part.start && b.text.includes(part.text.slice(0,80)));
-      if (block) selected.add(block);
-    }
-    const seen = new Set<number>();
-    for (const block of blocks) {
-      if (!seen.has(block.doc)) selected.add(block);
-      seen.add(block.doc);
-    }
-  }
-  const gathered = (b: ReadBlock) => Boolean(docs[b.doc - 1].web || docs[b.doc - 1].data);
-  const chosen = new Set([...new Set([...selected, ...blocks.filter(gathered), ...blocks])].slice(0, MAX_READ_BLOCKS));
   return {
-    read: blocks.filter(b => chosen.has(b)),
+    read: blocks,
     supplement(topic: string) {
       if (!extra) return '';
       const lines = related(topic).slice(0, 2).map(b => {

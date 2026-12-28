@@ -6,7 +6,7 @@ import { videoSource, youtubeId } from './youtube.ts';
 import { generateFollowUps } from '../followUps.ts';
 import type { QueryRecord } from './queryReuse.ts';
 import { readingBudget, readingStatus, resumeReading, wantsFullReview } from './readingPlan.ts';
-import { chapterBudget, documentOutputs, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
+import { chapterBudget, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
@@ -339,7 +339,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const disabled = new Set(p.contextConfig?.disabledTables || []);
     const tables = (session?.tables || []).filter((t) => !disabled.has(t.tableName));
     const docs = getDocumentContexts(docIds);
-    const fullReview = !!siteReview || (docs.length > 0 && wantsFullReview(prompt) && !documentOutputs(prompt).length);
+    const fullReview = !!siteReview || (docIds.length > 0 && wantsFullReview(prompt));
     const lower = prompt.toLowerCase();
     const customSkillHit = !isolated && getEnabledSkills().some(
       (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
@@ -514,13 +514,15 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const source = tier === 'native' ? matchWriting(inputSettings, { prompt, docs, tables: tables.length, maxSteps: inputSettings.maxSteps,
       disabled: isolated || inputSettings.disableDag }) : undefined;
     const writing = source?.plan ?? (tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined);
-    if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;
+    const strict = !!process.env.AGENTPOD_NATIVE_MAX_TOKENS || p.comparison || !!currentSharedScope();
+    if (writing && !strict) decision.ceiling = chapterBudget(writing).maxTokens;
     const exporting = onFinal.exportAs && onFinal.final ? (onFinal.editing ? editBudget(onFinal.final, onFinal.exportAs) : exportBudget(onFinal.final.chapters, onFinal.exportAs)) : undefined;
     const reading = tier === 'native' && fullReview && !exporting
       ? readingBudget(docs) : undefined;
-    if (reading && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens + (writing ? chapterBudget(writing).maxTokens : 0));
-    if (exporting && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = exporting.maxTokens;
-    const elastic = tier === 'native' && !p.comparison && !currentSharedScope() && !process.env.AGENTPOD_NATIVE_MAX_TOKENS;
+    // Chapter writing already includes a full pass. Only site review runs both passes.
+    if (reading && !strict) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens + (siteReview && writing ? chapterBudget(writing).maxTokens : 0));
+    if (exporting && !strict) decision.ceiling = exporting.maxTokens;
+    const elastic = tier === 'native' && !strict;
     if(degradeNote||conflict)ack=undefined;
     if (reading && !needApproval && readingStatus.test(prompt.trim())) ack = '我会查询这些附件的阅读记录。';
     else if (reading && !needApproval && resumeReading.test(prompt.trim())) ack = '我会核对附件版本和上次的阅读记录，从未完成的批次继续。';
@@ -594,7 +596,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       budget: {
         maxTokens: decision.ceiling,
         ...(elastic ? { softTokens: decision.ceiling } : {}),
-        ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs + (writing ? chapterBudget(writing).timeoutMs : 0)) } : {}),
+        ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs + (siteReview && writing ? chapterBudget(writing).timeoutMs : 0), writing ? chapterBudget(writing).timeoutMs : 0) } : {}),
         ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {}),
       },
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,

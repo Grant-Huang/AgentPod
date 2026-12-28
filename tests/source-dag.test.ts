@@ -11,7 +11,7 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
 import { markdownChapter, passages, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
-import { dropLineMarks, headingCountProblems, unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
+import { readingBlocks, dropLineMarks, headingCountProblems, unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
 import { dropRepeats, applyCuts, applyMends, applySeams, dropClaims, dropProcessTalk, processTalk, promises, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
 import { parseRewrites, markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
@@ -612,7 +612,7 @@ it('修正关系和本章要点同时交给写作与逐句核对', async (t) => 
   const fake = await fakeModel(t);
   // 第 2 章的要点修正了第 1 章的要点
   const draft = 'chapters-v1\n' + JSON.stringify({
-    gist: '主线', readDone: 99, relations: ['[2](L500) 修正 [1](L1) 换了分层'],
+    gist: '主线', readDone: readingBlocks([long]).length, relations: ['[2](L500) 修正 [1](L1) 换了分层'],
     cards: [
       { id: 1, doc: 1, line: 1, claim: '早期分层', quote: '所以要用独立证据来校验结论', caveat: '' },
       { id: 2, doc: 1, line: 500, claim: '最终分层', quote: '所以要用独立证据来校验结论', caveat: '' },
@@ -637,7 +637,7 @@ it('修正方在原文里更靠前的关系是说反了，不采用；修正方�
     let checkpoint = '';
     // 换一份资料名，避免取到缓存的通读成果
     await runOnce(fake, { docs: [{ ...long, docId: 'd_rel' + relations.length + JSON.stringify(relations).length, fullText: long.fullText + '\n' + JSON.stringify(relations) }],
-      draft: 'chapters-v1\n' + JSON.stringify({ gist: '主线', readDone: 99, cards }), save: (x) => (checkpoint = x) });
+      draft: 'chapters-v1\n' + JSON.stringify({ gist: '主线', readDone: readingBlocks([long]).length, cards }), save: (x) => (checkpoint = x) });
     return JSON.parse(checkpoint.slice('chapters-v1\n'.length)).relations as string[];
   };
   assert.deepEqual(await relate([{ type: '修正', from: 1, to: 2, note: '说反' }, { type: '因果', from: 1, to: 2, note: '照留' }]), ['[1](L1) 因果 [2](L9) 照留']);
@@ -646,7 +646,7 @@ it('修正方在原文里更靠前的关系是说反了，不采用；修正方�
   const fake = await fakeModel(t);
   const old = long.fullText.split('\n')[8];
   await runOnce(fake, { draft: 'chapters-v1\n' + JSON.stringify({
-    gist: '主线', readDone: 99, cards, relations: ['[2](L9) 修正 [1](L1) 改口'],
+    gist: '主线', readDone: readingBlocks([long]).length, cards, relations: ['[2](L9) 修正 [1](L1) 改口'],
     settled: [{ subject: '口径', final: '第三种说法', quote: '最后一句', doc: 1, line: 20, older: [old], stale: [2] }],
   }) });
   assert.doesNotMatch(fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /以 L9「晚说法」为准/);
