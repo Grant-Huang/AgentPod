@@ -531,3 +531,30 @@ test('#451 R5 补报期限不等于统计期，复测限制可以同句回指', 
   assert.deepEqual(check(handover, text), []);
   assert.match(check(handover, '批次已完成本阶段试制工作。'+text).join(), /判断依据/);
 });
+
+test('#451 R6 按期率门槛反算允许延期数，保留实绩和取整', () => {
+  assert.deepEqual(check(delivery, '最多允许延期10单，实际延期20单。'), []);
+  assert.throws(() => check(delivery, '最多允许延期20单'), /10单/);
+  assert.throws(() => check(delivery, '实际延期10单'), /20单/);
+  assert.throws(() => check(delivery.replace('200单','199单'), '最多延期10单'), /9单/);
+  assert.doesNotThrow(() => check(delivery, '同时将按期率95%目标拆解到下一交付周期跟踪。'));
+});
+
+test('#451 R6 从 PPTX 生成入口拦截续页把完成率写成合格率', async () => {
+  const make = (value: number) => createArtifactFile({ format: 'pptx', title: '班前会', factSource: {prompt: shift, docs: []},
+    slidesJson: {slides: [{title:'进度',bullets:['完成率80%，合格率为95%']},
+      {title:'判断依据',bullets:['班次尚未结束，'+value+'%合格率仅为已完成中确认合格口径，非全计划终值']}] } });
+  await assert.rejects(make(80), /确认合格占比应为95%/);
+  await assert.rejects(make(96), /确认合格占比应为95%/);
+  await make(95);
+  assert.match(check(loss, 'B线未上报，仅覆盖A线当日上报口径').join(), /时段/);
+});
+
+test('#451 R5 畸形结构、空正文和可用 Markdown 回退分开处理', async () => {
+  const make = (sectionsJson: string, content = '') => createArtifactFile({ format: 'docx', title: '交接', sectionsJson, content });
+  const malformed = JSON.stringify([{paragraphs:[handover]}])+',"title":"交接"';
+  await assert.rejects(make(malformed), /sectionsJson.*JSON 数组/);
+  await assert.rejects(make('[]'), /缺少有效正文/);
+  await make(malformed,handover);
+  assert.match(check(handover, handover+'\n|放行|待条件满足后执行|—|').join(), /责任人栏/);
+});

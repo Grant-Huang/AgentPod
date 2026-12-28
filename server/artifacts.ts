@@ -335,12 +335,14 @@ export async function createArtifactFile(params: {
     finalFileName = `${baseName}.docx`;
     mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     let sections: DocxSectionInput[] = [];
+    let invalidSections = false;
     if (params.sectionsJson) {
       try {
         const parsed = JSON.parse(params.sectionsJson);
         if (Array.isArray(parsed)) sections = parsed;
+        else invalidSections = true;
       } catch {
-        sections = [];
+        invalidSections = true;
       }
     }
     if (sections.length === 0) {
@@ -352,6 +354,7 @@ export async function createArtifactFile(params: {
     const distinct = (s: string) => s.trim() && s.trim() !== params.title.trim();
     if (!sections.some(s => s.paragraphs?.some(distinct) || s.bullets?.some(distinct) ||
         (s.table?.headers.length && s.table.rows?.some(row => s.table!.headers.some((_, i) => distinct(String(row[i] ?? ''))))))) {
+      if (invalidSections) throw Error('DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。');
       throw Error('DOCX 缺少有效正文，请补充段落、列表或表格数据后重试。');
     }
     const built = await buildDocxBuffer(params.title, sections);

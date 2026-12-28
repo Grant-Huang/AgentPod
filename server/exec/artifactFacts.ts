@@ -120,7 +120,10 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           put('达标需按期', unit, minimum);
           put('达标线按期率', '%', +target[1]);
           if (minimum > actual) put('距达标差', unit, minimum - actual);
-          if (source.includes('其余延期')) rate('延期占比', total - actual, total);
+          if (source.includes('其余延期')) {
+            put('延期上限', unit, total - minimum);
+            rate('延期占比', total - actual, total);
+          }
         }
         if (source.includes('其余延期') && +target[1] <= 100) figures?.push({
           inputs: [plan[0], done[0], target[0]],
@@ -240,11 +243,20 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       .replace(/(?:低于|高于)目标$/, '差距');
     if (before.endsWith('缺') && text.slice(m.index + m[0].length).startsWith('即达标'))
       before = before.slice(0, -1) + '距达标差';
+    // 只将明确的延期上限与门槛配对，实际延期仍按当期数量核对。
+    before = before.replace(/最多(?:允许)?延期$/, '延期上限');
+    // 百分数也可能写在指标前。必须有明确的已完成口径，避免误读“完成率80%，合格率…”。
+    if (m[2] === '%') {
+      const after = text.slice(m.index + m[0].length);
+      const basis = /^合格率仅?(?:为|是|按)已完成(中确认合格)?/.exec(after);
+      if (basis) before += basis[1] ? '已完成中确认合格占比' : '合格率';
+    }
     // A 线的合计不能拿来校验 B 线的数值。
     const line = lineOf(before.split(/[，。；]/).at(-1)!);
     for (const { label, unit, value, upper, line: origin } of facts) {
       if (line && line !== origin) continue;
       if (unit !== m[2] || !before.endsWith(label)) continue;
+      if (label === '延期' && before.endsWith('允许延期')) break;
       const prefix = before.slice(0, -label.length);
       if (otherBasis.test(prefix)) break;
       // “将”也可以引出实绩，仅在后文明确指向目标时跳过实绩比较。
@@ -296,11 +308,11 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   if (input.length > SHORT_SOURCE_CHARS) return warnings;
   // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
   if (input.includes('待判') || input.includes('暂缓')) {
-    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|按计划推进|(?:已完成(?:本阶段)?试制|进入放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
+    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|按计划推进|(?:已完成(?:本阶段)?试制|(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
     const unverified = claims?.filter(c => !input.includes(c));
     if (unverified?.length) warnings.push('请核对判断依据：' + [...new Set(unverified)].slice(0, 3).join('、'));
   }
-  if (input.includes('未上报') && !/(?:今日|当日|本班)/.test(input) && /(?:今日|当日|本班)(?:(?!补报)[^，。；\n]){0,12}停机/.test(output))
+  if (input.includes('未上报') && !/(?:今日|当日|本班)/.test(input) && /(?:今日|当日|本班)(?:(?!补报)[^，。；\n]){0,12}(?:停机|上报口径)/.test(output))
     warnings.push('未提供停机统计时段，请核对日期或班次');
   if (input.includes('未上报') && /全厂[^，。；\n]{0,12}被[低高]估/.test(output))
     warnings.push('缺报不能确定全厂偏差方向，请核对判断依据');
@@ -334,11 +346,18 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     if (input.includes('暂缓' + action) && output.split(/[，。；！？、\n]/)
         .some(s => s.replace(/^[->]*(?:本批次?|当前批次)?/, '') === '已' + action))
       throw Error('文件事实核对未通过：原文要求暂缓' + condition[2] + '，请保留前置条件');
+    let conditionAsOwner = false;
     if (input.includes('暂缓' + action) && prose.split('\n').some(row => {
       if (!row.trim().startsWith('|')) return false;
       const [task, owner] = row.slice(row.indexOf('|') + 1).split('|').map(s => s.trim());
-      return task?.replace(/执行$/, '').endsWith(action) && owner && !/^(?:待定|未定|[—-]+)$/.test(owner) && !input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
+      if (!task?.replace(/执行$/, '').endsWith(action) || !owner || /^(?:待定|未定|[—-]+)$/.test(owner)) return false;
+      if (/^待[^，。]{1,16}后执行$/.test(owner)) {
+        conditionAsOwner = true;
+        return false;
+      }
+      return !input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
     })) warnings.push('请核对' + action + '执行人的授权，前置条件不能代替授权');
+    else if (conditionAsOwner) warnings.push('请核对' + action + '责任人栏，执行条件不能代替责任人');
     if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + condition[0].slice(0, 80));
   }
   return warnings.slice(0, 3);
