@@ -188,7 +188,6 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
       if (format === 'docx' && sectionsJson) sectionsJson = String(await reviewFields(sectionsJson, ctx.review));
       if (format === 'pptx') slidesJson = await reviewFields(slidesJson, ctx.review);
     }
-    if (content !== undefined) params.saveDraft?.(content);
     const artifact = await traceStage('artifact.create', () => createArtifactFile({
       format,
       factSource: ctx.factSource,
@@ -202,6 +201,7 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
       ...(call.args.brief != null ? plan?.render(call.args.brief, title) : {}),
     }), attempt);
 
+    if (content !== undefined) params.saveDraft?.(content);
     emit({ type: 'artifact', artifact });
     emittedArtifact = true;
     emittedPptx ||= artifact.format === 'pptx';
