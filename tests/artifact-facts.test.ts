@@ -495,3 +495,14 @@ test('#451 R4 续页不能撤销已确认数量，面向现场负责人不等于
   assert.deepEqual(check(shift, '班次尚未结束，760件合格，40件待判尚未判定。'), []);
   assert.match(check('面向制造运营现场负责人。'+handover, handover+'\n|批次放行|制造运营现场负责人|签字完成后|').join(), /授权/);
 });
+
+test('#451 R4 补交版同项算式与待判情景不能推翻已确认量', () => {
+  const card = '- 下限（推算，非事实） · 90% · 40 件全部判不合格时 760/800';
+  assert.throws(() => check(shift, card), /760\/800.*95%/);
+  assert.doesNotThrow(() => check(shift, card.replace('90%', '95%')));
+  assert.doesNotThrow(() => check(shift, card.replace(' · 40', '\n40')));
+  const risk = '若待判品部分不合格，合格占计划将低于76%';
+  assert.throws(() => check(shift, risk), /760\/1000/);
+  assert.doesNotThrow(() => check(shift, risk.replace('76%', '80%')));
+  assert.throws(() => check(shift.replace('1000件','950件'), risk.replace('76%', '80%')), /760\/950/);
+});

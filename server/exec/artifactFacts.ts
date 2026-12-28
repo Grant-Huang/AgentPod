@@ -21,10 +21,23 @@ const unique = (s: string, re: RegExp) => {
 function checkDenominator(text: string, confirmed: number, actual: number, total: number, unit: string,
   scope: string | undefined, errors: Set<string>) {
   for (const block of text.split(/[。；\n]/)) {
-    if (!block.includes('合格率')) continue;
+    if (!/合格率|合格占计划|下限|上限/.test(block)) continue;
     const line = lineOf(block);
     if (line && line !== scope) continue;
     const ratios = [...block.matchAll(/(?<![\d.])(\d+)[÷/](\d+)(?![\d.])/g)];
+    // 卡片标题可省略指标。只在同项有明确算式时复算，不借用相邻卡片的分母。
+    const endpoint = block.match(/^-?(?:下限|上限)(?:[（(][^）)]*[）)])?(\d+(?:\.\d+)?)%/);
+    if (endpoint && ratios.length === 1 && +ratios[0][2] === actual &&
+        [confirmed, actual].includes(+ratios[0][1]) &&
+        /待判|判不合格|全部合格/.test(block) && !/计划|目标/.test(block)) {
+      const digits = Math.min(100, endpoint[1].split('.')[1]?.length ?? 0);
+      const expected = Number((+ratios[0][1] * 100 / actual).toFixed(digits));
+      if (+endpoint[1] !== expected) errors.add(endpoint[0] + '与' + ratios[0][0] + '不符，应为' + expected + '%');
+    }
+    const drop = block.match(/待判[^，。；]*不合格[^。；]*?合格占计划(?:将|会)?低于(\d+(?:\.\d+)?)%/);
+    if (drop && +drop[1] * total <= confirmed * 100 && !/撤销|复判|调整计划|并非|不能推断|不代表|不能说/.test(block))
+      errors.add('待判不合格不会减少已确认合格量，合格占计划至少为' + confirmed + '/' + total);
+    if (!block.includes('合格率')) continue;
     // 同项只写已完成批次的合格率，却以计划量计算一个或两个端点。
     const claim = block.split('合格率');
     if (claim.length === 2 && total > actual && ratios.length && ratios.length <= 2 &&
