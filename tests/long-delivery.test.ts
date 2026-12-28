@@ -157,6 +157,16 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
         }));
         return;
       }
+      // 交付核验另计入读原文用量。模拟服务没有返回有效判定，不能覆盖断点恢复的正文。
+      if (tier === 'native' && body.messages.at(-1).content.startsWith('交付事实核验：')) {
+        reads.push(body);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: '{}' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30, prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 } },
+        }));
+        return;
+      }
       // 章节关系图同样单独应答：这里只看正文交付，回答“不画”
       if (tier === 'native' && JSON.stringify(body.messages).includes('配图，只返回')) {
         reads.push(body);
@@ -377,6 +387,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
         if (mode === 'piCut') assert.equal(task.tokens, 28458);
         return;
       }
+      assert.ok(reads.some(r => r.messages.at(-1).content.startsWith('交付事实核验：')));
       assert.match(raw, /第2次独立正文/);
       assert.match(raw, /&lt;script&gt;/);
       assert.match(raw, /<text[^>]*>提出<\/text>/);
