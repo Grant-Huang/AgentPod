@@ -1,3 +1,4 @@
+import { reviewDelivery } from './factDelivery.ts';
 /** 执行模型发起的一次工具调用：先过阶段限制和对照实验的写入拦截，再交给对应工具。 */
 import type { SkillToolId } from '../../src/shared/types.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from '../compareGuard.ts';
@@ -72,7 +73,8 @@ export async function runToolCall(
   } else if (call.name === 'web_search') {
     await runWebSearchCall({ ...toolCall, prompt, routeDecision, collectedSources: run.collectedSources, settings, params, recordUsage: run.recordUsage });
   } else if (call.name === 'create_artifact') {
-    const made = await runCreateArtifactCall({ ...toolCall, params, output, outputs, pptxRequest });
+    const review = ctx.docs.length && !run.lastSqlRows.length ? reviewDelivery(ctx, run, true) : undefined;
+    const made = await runCreateArtifactCall({ ...toolCall, params, output, outputs, pptxRequest, review });
     run.emittedArtifact ||= made.emittedArtifact;
     run.emittedPptx ||= made.emittedPptx;
   } else if (call.name === 'install_skill') {

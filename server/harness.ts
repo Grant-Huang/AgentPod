@@ -376,5 +376,5 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     { role: 'user', text: enterpriseAssets === 'none' ? `${prompt}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : prompt },
   ];
 
-  if (await runToolLoop(ctx, run)) await finishRun(ctx, run);
+  if (await runToolLoop(ctx, run)) await finishRun(ctx, run, recentHistory);
 }

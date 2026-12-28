@@ -7,6 +7,7 @@ import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import type { GatewaySettings, StreamEvent, TaskRecord } from '../src/shared/types.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
+import { generateFollowUps } from '../server/followUps.ts';
 import { TaskAbortedError, throwIfAborted } from '../server/exec/abort.ts';
 import { assessRisk, validateAction } from '../server/exec/guard.ts';
 import { fastRoute, parseDirectProtocol } from '../server/exec/router.ts';
@@ -400,20 +401,22 @@ describe('端到端（Direct → Complete / Native）', () => {
     return { events, taskManager };
   };
 
-  it('普通问答：恰好 1 次模型调用，不创建任务，不启动 Agent', async () => {
-    reply = () => '你好，有什么可以帮你？';
+  it('普通问答：回答后独立生成首轮追问，不创建任务，不启动 Agent', async () => {
+    reply = () => calls === 1 ? '你好，有什么可以帮你？' : JSON.stringify({ suggestions: ['你能帮我做什么？', '怎么开始？'] });
     const { events, taskManager } = await run('你好');
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
+    assert.deepEqual(events.find(e => e.type === 'suggestions')?.items, ['你能帮我做什么？', '怎么开始？']);
     assert.equal(taskManager.list({ conversationId: 'e2e' }).length, 0);
     const dr = events.find((e) => e.type === 'direct_route') as any;
     assert.equal(dr.target, 'complete');
     assert.equal(events.filter((e) => e.type === 'text_delta').map((e: any) => e.delta).join(''), '你好，有什么可以帮你？');
   });
 
-  it('未命中规则：Direct 单次调用判定可直接回答 → 仍只有 1 次调用', async () => {
+  it('Direct 追问生成失败时保留正文并清空建议', async () => {
     reply = () => '随便聊聊，好呀。';
     const { events } = await run('随便聊聊最近的心情吧');
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
+    assert.deepEqual(events.find(e => e.type === 'suggestions')?.items, []);
     assert.equal((events.find((e) => e.type === 'direct_route') as any).source, 'direct_model');
   });
 
@@ -517,15 +520,26 @@ describe('端到端（Direct → Complete / Native）', () => {
   });
 
   it('direct_plus 模式：命中规则时先发确认语、轨迹含 direct 且携带 handoff', async () => {
-    reply = () => '分析完成。';
+    let followUpInput = '';
+    reply = body => {
+      if (calls === 1) return '分析完成。';
+      followUpInput = JSON.stringify(body.messages);
+      return JSON.stringify({ suggestions: ['迁移期间如何回滚？', '如何验证数据一致性？'] });
+    };
     const { events, taskManager } = await run('分析一下这个方案的风险', {
+      history: [{ role: 'user', content: '数据库迁移方案' }],
       settings: { ...settings, routingStrategy: 'direct_plus' },
     });
     const dr = events.find((e) => e.type === 'direct_route') as any;
     assert.equal(dr.target, 'native');
     assert.deepEqual(dr.executionPath, ['direct', 'native']);
     assert.ok(dr.ack && dr.ack.includes('风险') && dr.ack.includes('应对建议'));
-    assert.equal(calls, 1, '命中规则时不应额外浪费一次 Direct 模型调用');
+    assert.equal(calls, 2, '一次 Native 回答、一次追问生成');
+    assert.equal(dr.modelCalls, 0);
+    assert.match(followUpInput, /数据库迁移方案/);
+    assert.match(followUpInput, /分析一下这个方案的风险/);
+    assert.match(followUpInput, /分析完成/);
+    assert.deepEqual(events.find(e => e.type === 'suggestions')?.items, ['迁移期间如何回滚？', '如何验证数据一致性？']);
     const created = events.find((e) => e.type === 'task_created') as TaskCreated;
     assert.equal(taskManager.get(created.task.taskId)!.state, 'completed');
   });
@@ -581,5 +595,28 @@ describe('NativeRunner：步数用尽时是否交给 Pi（issue #79）', () => {
   it('没用过业务数据工具：步数用尽仍照旧交给 Pi（原有行为不变）', async () => {
     const r = await runWith(['web_search']);
     assert.equal(r.result.outcome, 'upgrade');
+  });
+});
+
+describe('普通会话追问', () => {
+  const input = { settings: DEFAULT_GATEWAY_SETTINGS, history: [], prompt: '如何备份？', answer: '导出快照。' };
+
+  it('丢弃空值、重复问题和非文本，最多保留三条', async () => {
+    const result = await generateFollowUps(input, async () => ({
+      text: JSON.stringify({ suggestions: [null, 1, ' ', input.prompt, ' 如何恢复？ ', '如何恢复？', '怎么校验快照？', '怎么加密快照？', '多久备份？'] }),
+      toolCalls: [],
+    }));
+    assert.deepEqual(result.items, ['如何恢复？', '怎么校验快照？', '怎么加密快照？']);
+  });
+
+  it('服务异常或取消后到达的结果均不展示', async () => {
+    const failed = await generateFollowUps(input, async () => { throw new Error('模型不可用'); });
+    assert.deepEqual(failed.items, []);
+    const controller = new AbortController();
+    const cancelled = await generateFollowUps({ ...input, signal: controller.signal }, async () => {
+      controller.abort();
+      return { text: '{"suggestions":["如何恢复？"]}', toolCalls: [] };
+    });
+    assert.deepEqual(cancelled.items, []);
   });
 });
