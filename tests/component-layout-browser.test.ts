@@ -48,7 +48,7 @@ test('桌面混排、班次刷新、暂停与恢复、窄屏和整页重新固�
   const blocks = ['产量', '合格数'].map((title, i) => ({
     id: 'block:b' + i, title, modes: ['currentShift', 'previousShift'],
   }));
-  const manifest = { operations: [], worldIds: ['line'], blocks: blocks.map(({ title }, i) => ({
+  const manifest = { intents: [], acceptsParams: [], operations: [], worldIds: ['line'], blocks: blocks.map(({ title }, i) => ({
     id: 'b' + i, label: title, type: 'number', worldId: 'line', operationId: 'qty', path: 'data.qty',
   })) };
   const item = { id: 'chat', title: '会话指标', source: 'line', binding: 'fixture', kind: 'metric_grid' };
@@ -78,7 +78,7 @@ test('桌面混排、班次刷新、暂停与恢复、窄屏和整页重新固�
       ...draft, base: body.version ?? draft.base, proof: 'checked-' + requests.length,
       items: [{ ...item, snapshot, live: { snapshot, checkedAt: Date.now(), note: '会话指标' } }],
       blocks: blocks.map((b, i) => ({ ...b, windowLabel: reads < 2 ? '夜班' : '早班',
-        result: { ok: true, visible: [String(500 + reads + i)] } })),
+        result: { ok: true, state: 'ok', value: 500 + reads + i, visible: [String(500 + reads + i)] } })),
     } });
   });
   await page.clock.install();
@@ -112,9 +112,8 @@ test('桌面混排、班次刷新、暂停与恢复、窄屏和整页重新固�
   assert.deepEqual(grid.windows, { 'block:b0': 'currentShift' });
   assert.deepEqual(grid.tiles.map((tile) => tile.id), ['block:b0', 'block:b1', 'chat']);
   await mount('v2', grid, true);
-  const metric = (value: string) => page.frameLocator('iframe[title="产量"]').getByText(value).waitFor();
-  await metric('501');
-  await page.frameLocator('iframe[title="合格数"]').getByText('502').waitFor();
+  await shown('501');
+  await shown('502');
   await shown('801');
   await click('每分钟刷新 · 暂停');
   await shown('恢复自动刷新');
@@ -123,8 +122,9 @@ test('桌面混排、班次刷新、暂停与恢复、窄屏和整页重新固�
   await click('恢复自动刷新');
   await shown('每分钟刷新 · 暂停');
   await page.clock.fastForward(61000);
-  await metric('502');
+  await shown('502');
   await shown('802');
+  await shown('503');
   await page.getByText(/早班/).first().waitFor();
   await page.setViewportSize({ width: 390, height: 800 });
   await page.waitForFunction(() => {
@@ -134,11 +134,11 @@ test('桌面混排、班次刷新、暂停与恢复、窄屏和整页重新固�
   failed = true;
   await click('立即刷新');
   await page.getByText(/来源变化/).first().waitFor();
-  assert.equal(await page.locator('iframe').count(), 0);
+  assert.equal(await page.getByText('502', { exact: true }).count(), 0);
   assert.equal(await page.getByText('802').count(), 0);
   failed = false;
   await click('立即刷新');
-  await metric('504');
+  await shown('504');
   await mount('v2', grid);
   await click('恢复整页');
   const whole = await publish();

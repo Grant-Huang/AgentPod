@@ -608,10 +608,6 @@ function BusinessCard({
     },
     { title: tile.title },
   );
-  const src = singleLayout.sources[0];
-  const sourcePayloads = src
-    ? { [src.id]: { ok: tile.result.ok !== false, data: tile.result.shown ?? tile.result.value ?? tile.result } }
-    : undefined;
   return (
     <div className="h-full flex flex-col overflow-auto">
       <p className="px-2 pt-1 text-xs text-slate-500">
@@ -619,7 +615,7 @@ function BusinessCard({
         {tile.checkedAt && "核验于 " + new Date(tile.checkedAt).toLocaleTimeString()}
       </p>
       <div className="flex-1 min-h-0">
-        <DeclarativeDesktopView layout={singleLayout} sourcePayloads={sourcePayloads} />
+        <DeclarativeDesktopView layout={singleLayout} blockResults={{ [block.id]: tile.result }} />
       </div>
     </div>
   );

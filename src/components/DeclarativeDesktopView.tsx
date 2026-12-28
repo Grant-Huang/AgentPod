@@ -39,6 +39,8 @@ export interface DeclarativeSourcePayload {
 
 export interface DeclarativeDesktopViewProps {
   layout: DesktopLayoutManifest;
+  /** 拆分区块已由服务端按原路径计算，按区块 ID 直接展示。 */
+  blockResults?: Record<string, DesktopBlockResult>;
   /** 可选实时回包（按 LayoutSourceDecl.id 索引）；缺省时诚实显示待读取状态 */
   sourcePayloads?: Record<string, DeclarativeSourcePayload>;
   /** 点击声明了 onRowClick 的表格行时触发，仅传声明过的 intent 与字段值 */
@@ -66,6 +68,7 @@ const STATE_TEXT: Record<string, string> = {
 
 export function DeclarativeDesktopView({
   layout,
+  blockResults,
   sourcePayloads,
   onNavigate,
 }: DeclarativeDesktopViewProps) {
@@ -198,6 +201,7 @@ export function DeclarativeDesktopView({
                         component={cell.component}
                         source={src}
                         payload={payload}
+                        blockResult={cell.component.blockId ? blockResults?.[cell.component.blockId] : undefined}
                         accent={accent}
                         inlineDataBars={layout.style.inlineDataBars}
                         scale={scale}
@@ -231,6 +235,7 @@ interface ComponentCardProps {
   component: LayoutComponentDecl;
   source?: LayoutSourceDecl;
   payload?: DeclarativeSourcePayload;
+  blockResult?: DesktopBlockResult;
   accent: string;
   inlineDataBars: boolean;
   scale: (typeof TYPOGRAPHY_SCALES)['standard'];
@@ -242,6 +247,7 @@ function ComponentCard({
   component,
   source,
   payload,
+  blockResult,
   accent,
   inlineDataBars,
   scale,
@@ -249,6 +255,7 @@ function ComponentCard({
   onNavigate,
 }: ComponentCardProps) {
   const evaluation = useMemo<DesktopBlockResult | null>(() => {
+    if (blockResult) return blockResult;
     if (!source || !payload || !payload.ok) return null;
     const block: DesktopRequiredBlock = {
       id: component.blockId || component.id,
@@ -261,7 +268,7 @@ function ComponentCard({
       ...(component.chart ? { chart: component.chart } : {}),
     };
     return desktopBlockEngine.evaluateBlock(block, desktopBlockEngine.buildRoot(payload));
-  }, [component, source, payload]);
+  }, [component, source, payload, blockResult]);
 
   const effectiveState = payload && !payload.ok
     ? 'read_error'
