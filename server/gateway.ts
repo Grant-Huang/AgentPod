@@ -1597,8 +1597,10 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     model: endpoint.modelId,
     messages: buildOpenAiMessages(systemInstruction, messages, endpoint.provider),
   };
-  if (endpoint.provider === 'local' && jsonMode && params.localJsonSchema && !allowTools)
+  if (endpoint.provider === 'local' && jsonMode && params.localJsonSchema && !allowTools) {
     body.response_format = { type: 'json_object', schema: params.localJsonSchema };
+    body.temperature = 0;
+  }
   if (allowTools && enabledTools.length > 0) {
     body.tools = toOpenAiTools(declarations);
     body.tool_choice = fixedBrand ? { type: 'function', function: { name: 'create_artifact' } } : 'auto';

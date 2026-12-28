@@ -350,12 +350,12 @@ describe('#468 第二轮：同模型结构化提炼与脱敏过滤诊断', () =>
     } finally { f.close(); }
   };
 
-  it('默认本地9B，通用轻量档切到其他模型不改变提炼模型，也不复用35B地址', () => {
-    assert.equal(cognition.cognitionEndpoint().modelId, 'qwen3.8-9b');
-    assert.deepEqual(cognition.cognitionEndpoint({ provider: 'local', modelId: 'qwen4-35b-a3b', baseUrl: 'http://localhost:8200/v1' }),
-      cognition.cognitionEndpoint());
-    assert.equal(cognition.cognitionEndpoint({ provider: 'local', modelId: 'local-9B-Q4', baseUrl: 'http://localhost:9999/v1' }).baseUrl,
-      'http://localhost:9999/v1');
+  it('跟随系统轻量档模型和地址，不覆盖提供商或改写原配置', () => {
+    const endpoint = { provider: 'local', modelId: 'custom-small', baseUrl: 'http://localhost:9999/v1', thinking: 'default' } as const;
+    assert.deepEqual(cognition.cognitionEndpoint(endpoint), { ...endpoint, thinking: 'off' });
+    assert.equal(endpoint.thinking, 'default');
+    const cloud = { provider: 'gemini', modelId: 'configured' } as const;
+    assert.deepEqual(cognition.cognitionEndpoint(cloud), cloud);
   });
 
   it('本地请求带结构约束，格式错误仅同模型重试一次，模型主动不提取单独标记', async () => {
@@ -368,6 +368,7 @@ describe('#468 第二轮：同模型结构化提炼与脱敏过滤诊断', () =>
         assert.equal(body.response_format.type, 'json_object');
         assert.equal(body.response_format.schema.properties.memories.maxItems, 2);
         assert.equal(body.tools, undefined);
+        assert.equal(body.temperature, 0);
       }
     }
     const valid = await run('今天有什么新闻？', [], '<think>{"x":1}</think>\n```json\n{"memories":[]}\n```');
@@ -501,6 +502,55 @@ describe('#468 第三轮：只校正有证据的候选', () => {
       assert.deepEqual(r.candidates.map(c => c.category), [expected]);
       assert.equal((await replay('仅这次，' + q, [make(q, input, '规则')])).candidates.length, 0);
     }
+  });
+
+  it('词典字段包装仅在两名称和原话方向都得到验证时还原', async () => {
+    const q = '星调一直是星港调度平台的通用简称';
+    for (const content of [q, '星调：星港调度平台', '星港调度平台（简称：星调）']) {
+      const r = await replay(q, [make(q, 'term', '系统简称', content)]);
+      assert.deepEqual(r.candidates.map(c => [c.key, c.content]), [['星港调度平台', '星调']]);
+    }
+    for (const content of ['星调', '星调：星港平台', '星调：星港调度平台（错误扩写）']) {
+      assert.equal((await replay(q, [make(q, 'term', '系统简称', content)])).candidates.length, 0);
+    }
+  });
+
+  it('工作簿限定不允许扩大、无绑定拒绝，检索不按文件名片段匹配', async () => {
+    const q = '仅限当前工作簿，以后合格率统一按总件数计算';
+    const item = make(q, 'metric_def', '检验专用口径');
+    assert.equal((await replay(q, [item])).diagnostics.filtered.invalid_scope, 1);
+    const f = await fakeModel([JSON.stringify({ memories: [item] })]);
+    try {
+      const r = await cognition.detectMemoryCandidatesWithLLM({
+        userPrompt: q, assistantReply: '', endpoint: f.endpoint, workbookName: '检验.xlsx',
+      });
+      assert.deepEqual(r.diagnostics.corrections, ['workbook_scope']);
+      assert.equal(r.candidates[0].scopeRef, '检验.xlsx');
+      assert.throws(() => cognition.saveMemoryCandidates([{ ...r.candidates[0], scope: 'global' }]));
+      cognition.saveMemoryCandidates(r.candidates);
+      const context = (workbookName?: string) => cognition.buildCognitivePromptBlocks({ queryText: item.key, workbookName }).dynamicMemoryBlock;
+      assert.ok(context('检验.xlsx').includes(item.key));
+      assert.ok(!context('其他检验.xlsx').includes(item.key));
+      assert.ok(!context().includes(item.key));
+    } finally { f.close(); }
+  });
+
+  it('C43 分区各自允许空，拒绝合并陈述，不对空结果补提', async () => {
+    const a = make('公司财年固定从七月开始', 'metric_def', '财年起点');
+    const b = make('以后所有柱状图都必须从零刻度起画', 'charts', '柱状图');
+    const userPrompt = a.quote + '。' + b.quote;
+    for (const presentation of [[b], []]) {
+      const f = await fakeModel([JSON.stringify({ business: [a], presentation })]);
+      try {
+        const r = await cognition.detectMemoryCandidatesWithLLM({ userPrompt, assistantReply: '',
+          endpoint: { ...f.endpoint, provider: 'local' } });
+        assert.equal(f.bodies.length, 1);
+        assert.deepEqual(f.bodies[0].response_format.schema.required, ['business', 'presentation']);
+        assert.equal(r.candidates.length, 1 + presentation.length);
+      } finally { f.close(); }
+    }
+    assert.equal((await replay(userPrompt, [make(userPrompt, 'charts', '混合规则')])).diagnostics.filtered.mixed_claim, 1);
+    assert.equal((await replay(userPrompt, [])).candidates.length, 0);
   });
 
   it('C43：独立口径和图表两条均保留，不重复、不补齐、不写库', async () => {

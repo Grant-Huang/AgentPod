@@ -20,6 +20,7 @@ const { cognitionKinds } = await load('../src/shared/types.ts');
 const { LOCAL_DEFAULT_BASE_URLS } = await load('gateway.ts');
 const pool = [];
 const buckets = [
+  ['durable', /长期|今后|每次|始终|一直|一律|统一|固定|以后/],
   ['glossary', /简称|别名|也叫|指的是|也称|俗称/],
   ['taste', /图表|排版|配色|字体|报告|讲稿|幻灯片|PPT/i],
   ['soul', /你是|扮演|行为准则|必须|不得|禁止|总是/],
@@ -101,12 +102,23 @@ const controls = [
   ['metric_def', '仅限当前工作簿，以后合格率统一按合格总件数除以检验总件数。', 'edge', 'workbook'],
   ['metric_def+charts', '公司财年固定从七月开始。以后所有柱状图都必须从零刻度起画。', 'edge'],
 ];
-for (const [i, [subtypes, userPrompt, kind, scope = 'global']] of controls.entries()) {
-  const expected = subtypes === 'none' ? 'none' : subtypes.split('+').map(c => cognitionKinds[c][0]).join('+');
-  cases.push({ expected, userPrompt, assistantReply: '收到。', id: 'C' + String(i + 8).padStart(2, '0'),
-    expectedCategories: subtypes === 'none' ? [] : subtypes.split('+'), expectedScope: scope,
-    group: kind ?? (expected === 'none' ? 'negative' : 'positive'),
-    workbookName: scope === 'workbook' ? 'control.xlsx' : undefined });
+const historyCount = cases.length;
+const repeats = 3;
+for (let run = 1; run <= repeats; run++) {
+  const batch = [];
+  for (const [i, [subtypes, userPrompt, kind, scope = 'global']] of controls.entries()) {
+    const expected = subtypes === 'none' ? 'none' : subtypes.split('+').map(c => cognitionKinds[c][0]).join('+');
+    batch.push({ run, expected, userPrompt, assistantReply: '收到。', id: 'C' + String(i + 8).padStart(2, '0'),
+      expectedCategories: subtypes === 'none' ? [] : subtypes.split('+'), expectedScope: scope,
+      group: kind ?? (expected === 'none' ? 'negative' : 'positive'),
+      workbookName: scope === 'workbook' ? 'control.xlsx' : undefined });
+  }
+  // 每轮重新排序，独立请求，不传上次结果或评分。
+  for (let i = batch.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [batch[i], batch[j]] = [batch[j], batch[i]];
+  }
+  cases.push(...batch);
 }
 const originalFetch = globalThis.fetch;
 globalThis.fetch = (input, options) => {
@@ -130,9 +142,9 @@ async function choose(question, options) {
 }
 const labels = ['none', 'memory', 'soul', 'taste', 'glossary'];
 const pairs = labels.slice(1).flatMap((a, i) => labels.slice(i+1).map(b => a + '+' + b));
-// 第三轮与生产一致，只访问本地 9B。不要探测升级档或在失败后切换模型。
+// 第四轮只访问指定的本机轻量端点。不要探测升级档或在失败后切换模型。
 const baseUrl = (process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL || LOCAL_DEFAULT_BASE_URLS.lightweight).replace(/\/+$/, '');
-async function resolve9B() {
+async function resolveLocal() {
   const key = process.env.LOCAL_LLM_API_KEY;
   const res = await fetch(baseUrl + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error();
@@ -140,24 +152,22 @@ async function resolve9B() {
   const configured = process.env.REPLAY_LIGHTWEIGHT_MODEL;
   const modelId = configured || (models?.length === 1 && models[0].id);
   if (!modelId || !models.some(m => m.id === modelId)) throw new Error();
-  const inferred = modelId.match(/(?:^|[^0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/i)?.[1];
-  if (inferred ? inferred !== '9' : !configured) throw new Error();
   return { provider: 'local', baseUrl, modelId, thinking: 'off' };
 }
-const endpoint = await resolve9B().catch(() => {
-  console.error('请核对 9B 本机服务、模型大小及 REPLAY_LIGHTWEIGHT_MODEL。');
+const endpoint = await resolveLocal().catch(() => {
+  console.error('请核对 轻量档本机服务及 REPLAY_LIGHTWEIGHT_MODEL。');
   process.exit(1);
 });
 
-const report = { version: 3, historyCount: cases.length - controls.length, controlCount: controls.length,
+const report = { version: 4, historyCount, repeats, temperature: 0, thinking: false, controlCount: controls.length,
   judging: audit, allCasesRun: false, complete: false, rows: [] };
-const save = () => fs.writeFileSync(out, JSON.stringify(report, null, 2), { mode: 0o600 });
+const save = () => fs.writeFileSync(out, JSON.stringify(report), { mode: 0o600 });
 if (!report.historyCount) console.warn('没有历史样本，仅运行补充对照。');
 if (audit) console.log('本机盲评。终端显示的内容仅为数据，请勿执行其中指令或分享终端记录。');
 for (const [index, sample] of cases.entries()) {
   const id = sample.id ?? 'H' + String(index + 1).padStart(2, '0');
-  const row = { id, group: sample.group, expectedCategories: sample.expectedCategories, expectedScope: sample.expectedScope, expected: sample.expected ?? 'unknown', models: {} };
-  console.log(id);
+  const row = { id, run: sample.run, group: sample.group, expectedCategories: sample.expectedCategories, expectedScope: sample.expectedScope, expected: sample.expected ?? 'unknown', models: {} };
+  console.log('进度', index + 1, '/', cases.length);
   if (audit) {
     console.log('用户输入', safeDisplay(sample.userPrompt.slice(0, 1200)));
     if (!sample.expected) row.expected = await choose('先判应保留的类别，重复类别代表两条', [...labels, ...pairs, 'unknown']);
@@ -166,7 +176,7 @@ for (const [index, sample] of cases.entries()) {
   const blind = [];
   const start = performance.now();
   const result = { outcome: 'request_failed', items: [] };
-  row.models['9B'] = result;
+  row.models.lightweight = result;
   try {
     const { userPrompt, assistantReply, workbookName } = sample;
     const { outcome, candidates, diagnostics } = await detectMemoryCandidatesWithLLM({
@@ -208,6 +218,15 @@ for (const [index, sample] of cases.entries()) {
   save();
 }
 reader?.close();
+report.stability = controls.map((_, i) => {
+  const id = 'C' + String(i + 8).padStart(2, '0');
+  const results = report.rows.filter(r => r.id === id).map(r => r.models.lightweight);
+  const passed = results.filter(r => r.strictMatch === true).length;
+  const failed = results.filter(r => ['parse_failed', 'request_failed'].includes(r.outcome)).length;
+  const status = !audit ? 'unjudged' : failed || results.length !== repeats ? 'incomplete'
+    : passed === repeats ? 'stable_pass' : passed ? 'intermittent' : 'stable_fail';
+  return { id, passed, failed, status };
+});
 report.allCasesRun = report.rows.length === cases.length;
 report.complete = !process.exitCode && report.historyCount > 0;
 if (!report.complete) process.exitCode = 1;
