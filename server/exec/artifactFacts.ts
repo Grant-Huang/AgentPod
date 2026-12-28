@@ -308,20 +308,20 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   if (input.length > SHORT_SOURCE_CHARS) return warnings;
   // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
   if (input.includes('待判') || input.includes('暂缓')) {
-    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|按计划推进|(?:已完成(?:本阶段)?试制|(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
+    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|(?<!是否)整体风险可控|按计划推进|(?:已完成(?:本阶段|本轮)?试制|(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
     const unverified = claims?.filter(c => !input.includes(c));
     if (unverified?.length) warnings.push('请核对判断依据：' + [...new Set(unverified)].slice(0, 3).join('、'));
   }
   if (input.includes('未上报') && !/(?:今日|当日|本班)/.test(input) && /(?:今日|当日|本班)(?:(?!补报)[^，。；\n]){0,12}(?:停机|上报口径)/.test(output))
     warnings.push('未提供停机统计时段，请核对日期或班次');
-  if (input.includes('未上报') && /全厂[^，。；\n]{0,12}被[低高]估/.test(output))
+  if (input.includes('未上报') && /全厂[^，。；\n]{0,12}(?:被[低高]估|(?<!是否|可能)实际[高低]于\d)/.test(output))
     warnings.push('缺报不能确定全厂偏差方向，请核对判断依据');
   const derived = computedFacts(input, output, undefined, warnings);
   if (derived.length) {
     const extra = numbersOutsideSources(prose, [], [prompt, ...derived].join('\n'));
     if (extra.length) warnings.push('下列数字未能从输入或计算中核实：' + extra.slice(0, 3).join('、'));
   }
-  const restrictionKey = (s: string) => normalizeQuote(s).replace(/尚未/g, '未').replace(/(\d+件)待判/g, '待判$1');
+  const restrictionKey = (s: string) => normalizeQuote(s.replace(/(\d+\s*件)\s*待判(?!\s*\d)/g, '待判$1')).replace(/尚未/g, '未');
   const key = restrictionKey(prose);
   // 缺报、待判和未完成都不能自动归零。允许同义改写，但提醒读者核对未能匹配的原始限制。
   const gaps = restrictions(input);

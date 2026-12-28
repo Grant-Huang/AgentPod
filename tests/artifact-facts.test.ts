@@ -206,7 +206,7 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
   const { createServer } = await import('node:http');
   const { runHarnessSession } = await import('../server/harness.ts');
   const cases = [
-    { format: 'markdown', prompt: delivery + '生成 MD 文件。', lead: '本月未达标', action: '建议逐单核对延期原因', expected: /90%.*95%.*未达标/ },
+    { format: 'markdown', prompt: delivery + '生成 MD 文件。', lead: '12 月交付按期率90%，未达标', action: '建议逐单核对延期原因', expected: /90%.*95%.*未达标/ },
     { format: 'html', prompt: tasks.html, lead: '今日A线停机100分钟', action: '建议补报B线记录', expected: /今日A线停机/ },
     { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
     { format: 'docx', prompt: tasks.docx, lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
@@ -250,6 +250,7 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
       const artifact = events.find(e => e.type === 'artifact')?.artifact;
       assert.ok(artifact, JSON.stringify(events.filter(e => e.type === 'tool_result')));
       assert.equal(events.filter(e => e.type === 'artifact').length, 1);
+      if (current.format === 'markdown') assert.doesNotMatch(getStoredArtifact(artifact.artifactId)!.buffer.toString(), /12\s*月/);
       if (current.lead.includes('今日')) {
         assert.match(artifact.warnings?.join() ?? '', /时段/);
         assert.equal(calls.length, 2);
@@ -557,4 +558,21 @@ test('#451 R5 畸形结构、空正文和可用 Markdown 回退分开处理', as
   await assert.rejects(make('[]'), /缺少有效正文/);
   await make(malformed,handover);
   assert.match(check(handover, handover+'\n|放行|待条件满足后执行|—|').join(), /责任人栏/);
+});
+
+test('#451 R7 未给月份的月报不借用生成日期，保留指定月份与建议', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const render = (prompt: string, lead: string) => operationsBrief({ prompt, docs: [] }, 'markdown')!
+    .render({ lead, action: '建议本月复核' }, '月报').content!;
+  assert.match(render(delivery, '本月按期率90%'), /> 按期率90%.*建议本月复核/s);
+  assert.match(render('写7月月报。'+delivery, '7月按期率90%'), /> 7月按期率/);
+  assert.match(render(delivery, '7月按期交付率90%'), /> 按期交付率90%/);
+});
+
+test('#451 R7 缺报不能推出严格下界，阶段完成和风险判断须有依据', () => {
+  assert.match(check(loss, 'B线未上报，全厂停机损失实际高于100分钟').join(), /偏差方向/);
+  assert.deepEqual(check(loss, 'B线未上报，全厂损失可能高于100分钟。建议今日补报。'), []);
+  assert.match(check(shift, '整体风险可控，'+shift).join(), /判断依据/);
+  assert.deepEqual(check(shift, '请确认是否整体风险可控。'+shift), []);
+  assert.match(check(handover, '已完成本轮试制工作。'+handover).join(), /判断依据/);
 });
