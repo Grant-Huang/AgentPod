@@ -1,0 +1,471 @@
+[
+ {
+  "label": "MD-on-r1",
+  "genMs": 6022,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "markdown",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "MD-off-r1",
+  "genMs": 10020,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "markdown",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "HTML-on-r1",
+  "genMs": 8016,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "html",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "HTML-off-r1",
+  "genMs": 8012,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "html",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "DOCX-on-r1",
+  "genMs": 14017,
+  "poll": "DONE",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "docx",
+    "full",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "DOCX-off-r1",
+  "genMs": 14016,
+  "poll": "DONE",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "docx",
+    "full",
+    "error"
+   ],
+   [
+    "docx",
+    "full",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "PPTX-on-r1",
+  "genMs": 10017,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "pptx",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "PPTX-off-r1",
+  "genMs": 8016,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "pptx",
+    "brief",
+    "ok"
+   ],
+   [
+    "markdown",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "MD-off-r2",
+  "genMs": 8017,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "markdown",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "MD-on-r2",
+  "genMs": 10015,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "markdown",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "HTML-off-r2",
+  "genMs": 8018,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "html",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "HTML-on-r2",
+  "genMs": 6009,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "html",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "DOCX-off-r2",
+  "genMs": 8015,
+  "poll": "DONE",
+  "briefModes": [
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "docx",
+    "full",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "DOCX-on-r2",
+  "genMs": 12013,
+  "poll": "DONE",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "docx",
+    "full",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "PPTX-off-r2",
+  "genMs": 14019,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "pptx",
+    "brief",
+    "error"
+   ],
+   [
+    "pptx",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "PPTX-on-r2",
+  "genMs": 180017,
+  "poll": "TIMEOUT",
+  "briefModes": [
+   "compact",
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "pptx",
+    "brief",
+    "error"
+   ],
+   [
+    "pptx",
+    "brief",
+    "error"
+   ],
+   [
+    "pptx",
+    "brief",
+    "error"
+   ],
+   [
+    "pptx",
+    "full",
+    "error"
+   ],
+   [
+    "markdown",
+    "brief",
+    "error"
+   ]
+  ]
+ },
+ {
+  "label": "MD-on-r3",
+  "genMs": 10017,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "markdown",
+    "brief",
+    "error"
+   ],
+   [
+    "markdown",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "MD-off-r3",
+  "genMs": 22017,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "markdown",
+    "brief",
+    "error"
+   ],
+   [
+    "markdown",
+    "full",
+    "error"
+   ],
+   [
+    "markdown",
+    "full",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "HTML-on-r3",
+  "genMs": 8015,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "html",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "HTML-off-r3",
+  "genMs": 6018,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "html",
+    "brief",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "DOCX-on-r3",
+  "genMs": 20017,
+  "poll": "DONE",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "docx",
+    "full",
+    "error"
+   ],
+   [
+    "docx",
+    "full",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "DOCX-off-r3",
+  "genMs": 12021,
+  "poll": "DONE",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "docx",
+    "full",
+    "ok"
+   ]
+  ]
+ },
+ {
+  "label": "PPTX-on-r3",
+  "genMs": 180015,
+  "poll": "TIMEOUT",
+  "briefModes": [
+   "compact",
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "pptx",
+    "brief",
+    "error"
+   ],
+   [
+    "pptx",
+    "brief",
+    "error"
+   ],
+   [
+    "pptx",
+    "full",
+    "error"
+   ],
+   [
+    "pptx",
+    "full",
+    "error"
+   ]
+  ]
+ },
+ {
+  "label": "PPTX-off-r3",
+  "genMs": 10018,
+  "poll": "DONE",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "artifacts": [
+   [
+    "pptx",
+    "brief",
+    "ok"
+   ]
+  ]
+ }
+]
