@@ -1,20 +1,11 @@
 /**
- * 固化前页面脚本语法检查（#152）。
+ * 页面脚本语法检查（供 server/exec/pageEdit.ts 与 lectureTools.ts 的生成网页复用）。
  *
- * 复现样本来自部署环境：模型写的三元表达式缺 else 分支，整块脚本不解析，页面卡在“正在初始化…”。
- * 这里钉住：能抓到这类错误并给出页面行号；不误伤合法脚本；固化路由直接拒绝且不落盘。
+ * 工作桌面已全面切换为纯宿主 React 声明式渲染，不再经由 solidify-round 执行内联 HTML 脚本门禁。
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import type { AddressInfo } from 'node:net';
-import os from 'node:os';
-import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
-import express from 'express';
-import { DesktopStore } from '../server/desktops.ts';
-import { desktopRouter } from '../server/desktopRoutes.ts';
+import { describe, it } from 'node:test';
 import { checkPageScripts, describePageScriptProblems } from '../server/pageScriptCheck.ts';
-import { exampleRegistry, reviewed, withEvidence } from './desktopReviewFixture.ts';
 
 // #152 的原始写法：`?x.y.z` 之后缺了 `: 0`，逗号变成 num() 的参数分隔符
 const BROKEN = `function num(v,d){return typeof v==='number'?v:d}
@@ -60,61 +51,5 @@ describe('checkPageScripts', () => {
     delete g.__pageScriptRan;
     checkPageScripts(page('globalThis.__pageScriptRan = true;'));
     assert.equal(g.__pageScriptRan, undefined);
-  });
-});
-
-describe('solidify-round 拒绝语法错误的页面', () => {
-  let dir = '';
-  let server: import('node:http').Server;
-  let baseUrl = '';
-  let store: DesktopStore;
-  const registry = exampleRegistry();
-  const manifest = { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'query' }], intents: [], acceptsParams: [] };
-
-  before(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pagescript-'));
-    store = new DesktopStore(path.join(dir, '.agentpod_desktops.json'));
-    const app = express();
-    app.use(express.json({ limit: '5mb' }));
-    app.use('/api/desktops', desktopRouter({ store, registry }));
-    server = await new Promise((resolve) => {
-      const s = app.listen(0, '127.0.0.1', () => resolve(s));
-    });
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  });
-
-  after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-
-  const solidify = async (html: string, extra: Record<string, unknown> = {}) => {
-    const r = await fetch(`${baseUrl}/api/desktops/solidify-round`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...(await withEvidence(baseUrl, registry, { spec: await reviewed(registry), html, manifest })), name: 'T', prompt: 'p', ...extra }),
-    });
-    return { status: r.status, body: (await r.json()) as any };
-  };
-
-  it('新建：返回 400 与位置说明，不创建桌面', async () => {
-    const before = store.list().length;
-    const { status, body } = await solidify(page(BROKEN));
-    assert.equal(status, 400);
-    assert.equal(body.code, 'PAGE_SCRIPT_SYNTAX');
-    assert.match(body.error, /页面脚本有语法错误，不能固化/);
-    assert.equal(body.problems[0].line, 8);
-    assert.equal(store.list().length, before, '被拒绝时不能留下桌面');
-  });
-
-  it('替换：被拒绝时目标桌面的激活版本保持不变', async () => {
-    const ok = await solidify(page('const a = 1;'));
-    assert.equal(ok.status, 200, '合法页面照常固化');
-    const id = ok.body.desktop.id as string;
-    const activeBefore = ok.body.desktop.activeVersionId as string;
-    const bad = await solidify(page(BROKEN), { targetDesktopId: id });
-    assert.equal(bad.status, 400);
-    assert.equal(store.get(id)?.activeVersionId, activeBefore, '旧版本不被替换也不被归档');
-    assert.equal(store.listArchived().length, 0);
   });
 });

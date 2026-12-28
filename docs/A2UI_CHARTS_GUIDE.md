@@ -1,6 +1,6 @@
 # A2UI 制造运营与精益分析图表使用指南（Agent & 开发者参考）
 
-> 本文档面向 **AgentPod 智能体（System Prompt / `excel-sql-analytics` / `emit_report_ui` / World 外部世界问答 / G-UI 桌面设计器）** 与前端开发工程师，完整定义全部 **26 类 A2UI 可视化图表** 与 **5 类制造运营分析预设（Preset）** 的适用场景、平铺数据契约（`xKey` / `labelKey` / `series` / `thresholds` / `meta`）、统计口径与常见避坑规则。主对话、A/B 对比会话与工作桌面浮动会话（[`src/components/DesktopFloatingChat.tsx`](../src/components/DesktopFloatingChat.tsx)）统一由 [`src/components/A2UISurfaceRenderer.tsx`](../src/components/A2UISurfaceRenderer.tsx) 与 [`src/shared/a2uiCharts.ts`](../src/shared/a2uiCharts.ts)（底层共用 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js)）渲染；G-UI 沙箱画布通过 [`src/shared/desktopWidgetRuntime.ts`](../src/shared/desktopWidgetRuntime.ts) 暴露的 `window.AgentPodDesktop.renderChart` / `renderWidget` 与会话报告共享同一套确定性统计引擎。
+> 本文档面向 **AgentPod 智能体（System Prompt / `excel-sql-analytics` / `emit_report_ui` / World 外部世界问答 / G-UI 桌面设计器）** 与前端开发工程师，完整定义全部 **26 类 A2UI 可视化图表** 与 **5 类制造运营分析预设（Preset）** 的适用场景、平铺数据契约（`xKey` / `labelKey` / `series` / `thresholds` / `meta`）、统计口径与常见避坑规则。主对话、A/B 对比会话与工作桌面浮动会话（[`src/components/DesktopFloatingChat.tsx`](../src/components/DesktopFloatingChat.tsx)）统一由 [`src/components/A2UISurfaceRenderer.tsx`](../src/components/A2UISurfaceRenderer.tsx) 与 [`src/shared/a2uiCharts.ts`](../src/shared/a2uiCharts.ts)（底层共用 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js)）渲染；G-UI 沙箱画布通过 [`src/components/DeclarativeDesktopView.tsx`](../src/components/DeclarativeDesktopView.tsx) 暴露的 `window.AgentPodDesktop.renderChart` / `renderWidget` 与会话报告共享同一套确定性统计引擎。
 
 ---
 
@@ -263,7 +263,7 @@
 9. **写坏时退回**：键名里混进引号、括号、逗号等 JSON 标点，或 `childrenJson` 不是合法 JSON（直接写成数组也接受）时，或服务商直接拒绝这次调用时，整个看板不显示，也不让模型用同一个工具重试，而是请它在正文里写 ` ```composite ` 看板；没写时只附查询明细。图表自带数据或横轴对得上查询列时仍能画对，不退回。规则在 `server/boardCheck.ts`。
 10. **按列写的数据**：约定仍是逐行数组；模型写成 `{labels, values}` 或 `{labels, series:[{name, values}]}`，或把内容整个包在 `chart` 字段里时，由 `src/shared/chartRows.ts` 转换，长度对不上就不猜。正文组合看板里仍画不出来的图表，换成一张提示卡。
 11. **工具参数**：`emit_report_ui` 只声明常用字段。图表和表格的数据都写在 `dataJson`，省略时用最近一次查询的结果；阈值和口径写在 `optionsJson`（`{"thresholds":{…},"meta":{…}}`）；试算字段只在能查询外部系统时声明。正文代码块的写法不变。
-12. **桌面沙箱的坐标与版面**（`src/shared/desktopWidgetRuntime.ts`，会话报告不受影响；必需区块的图由 `src/shared/desktopBlockRuntime.ts` 绘制，共用同一卡片外壳）：
+12. **桌面沙箱的坐标与版面**（`src/components/DeclarativeDesktopView.tsx`，会话报告不受影响；必需区块的图由 `src/components/DeclarativeDesktopView.tsx` 绘制，共用同一卡片外壳）：
    - 纵轴刻度取整；柱、堆叠、折线、面积图始终包含 0，柱长与数值成正比，负值从零线向下画，堆叠图正负分开累加。
    - `combo` 的柱用左轴，折线共用右轴并画出右轴刻度；右轴按折线的数据范围取整，不一定从 0 开始。
    - 单位只在标题行右侧写一次，卡片不显示图型名；横轴标签放不下时按宽度抽稀。

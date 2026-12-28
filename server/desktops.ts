@@ -458,7 +458,7 @@ export class DesktopStore {
         : classified.flatMap(({ operation, reason }) => reason ? [`${operation.label}：${reason}`] : []);
       const d = this.createActive({
         name: `${w.label} · 实时运营看板`,
-        description: `直连 World「${w.label}」(${w.source || w.worldId}) 的零 LLM 实时观测桌面`,
+        description: `直连 World「${w.label}」(${w.source || w.worldId}) 的零 LLM 实时声明式看板${notes.length ? `（部分操作待配置：${notes.length}）` : ''}`,
         category: 'oee',
         prompt: `为世界 ${w.label} 生成实时只读运营看板`,
         summary: `直连 ${w.label}，绑定 ${bindings.length} 个只读操作`,
@@ -469,7 +469,7 @@ export class DesktopStore {
           acceptsParams: [],
           refreshIntervalSec: 0,
         },
-        html: buildLiveWorldStarterHtml(w.label, readOps, notes),
+        html: '',
       });
       return [d];
     }
@@ -814,121 +814,4 @@ function starterBlockReason(op: DesktopWorldOperation): string | undefined {
   const required = op.parameters?.filter((p) => p.required).map((p) => p.name);
   if (required?.length) return `请先填写参数：${required.join('、')}。`;
   return undefined;
-}
-
-function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldOperation[], notes: string[]): string {
-  const opsJson = JSON.stringify(operations.map((o) => ({
-    id: o.id, label: o.label,
-    enums: o.parameters?.filter((p) => p.enum?.length).map((p) => ({ name: p.name, values: p.enum })),
-  }))).replace(/</g, '\\u003c');
-  return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(worldLabel)} · 实时运营看板</title>
-  <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #0f172a; }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px; }
-    .hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-    .title { font-size: 18px; font-weight: 700; }
-    .sub { font-size: 12px; color: #64748b; margin-top: 2px; }
-    .bar, #filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    select, button { font-size: 13px; border-radius: 8px; border: 1px solid #cbd5e1; padding: 7px 12px; background: #fff; color: #0f172a; }
-    button.primary { background: #0f172a; color: #fff; border-color: #0f172a; cursor: pointer; }
-    button.primary:disabled { opacity: 0.5; }
-    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; }
-    pre { margin: 0; font-size: 12px; line-height: 1.5; background: #f8fafc; padding: 12px; border-radius: 8px; overflow: auto; max-height: 520px; }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="hdr">
-      <div>
-        <div class="title">${escapeHtml(worldLabel)} · 直连工作台</div>
-        <div class="sub" id="meta">${operations.length ? '正在准备直连读取…' : '当前没有可直接读取的操作。'}</div>
-        ${operations.length ? '<div class="sub" id="readNotice" role="status"></div>' : ''}
-      </div>
-      ${operations.length ? `<div class="bar">
-        <select id="opSelect" aria-label="读取操作"></select>
-        <div id="filters"></div>
-        <button class="primary" id="runBtn">立即刷新读取</button>
-      </div>` : ''}
-    </div>
-    <div class="card">
-      <pre id="out">${operations.length ? '正在准备读取。' : '请检查来源连接或操作策略，或在「重新设计」中加入操作所需的输入。'}</pre>
-      ${notes.length ? `<details${operations.length ? '' : ' open'}><summary>暂不可直接读取的原因</summary><ul>${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul></details>` : ''}
-    </div>
-  </div>
-  ${operations.length ? `<script>
-    var OPS = ${opsJson};
-    var sel = document.getElementById('opSelect');
-    var filters = document.getElementById('filters');
-    var btn = document.getElementById('runBtn');
-    var meta = document.getElementById('meta');
-    var out = document.getElementById('out');
-    var readNotice = document.getElementById('readNotice');
-    var hasData = false;
-    OPS.forEach(function(o){
-      var opt = document.createElement('option');
-      opt.value = o.id;
-      opt.textContent = o.label;
-      sel.appendChild(opt);
-    });
-    var selectedFilters = [];
-    function showFilters() {
-      filters.replaceChildren();
-      var op = OPS.find(function(o) { return o.id === sel.value; });
-      selectedFilters = (op.enums || []).map(function(p) {
-        var input = document.createElement('select');
-        input.setAttribute('aria-label', p.name);
-        input.appendChild(new Option(p.name + '（默认）', ''));
-        p.values.forEach(function(value, index) { input.appendChild(new Option(String(value), String(index))); });
-        filters.appendChild(input);
-        return { input: input, param: p };
-      });
-    }
-    async function load() {
-      if (!sel.value || btn.disabled) return;
-      btn.disabled = true;
-      sel.disabled = true;
-      readNotice.textContent = '直连查询中…';
-      var params = Object.fromEntries(selectedFilters
-        .filter(function(filter) { return filter.input.value !== ''; })
-        .map(function(filter) { return [filter.param.name, filter.param.values[Number(filter.input.value)]]; }));
-      var res;
-      try {
-        res = await window.AgentPodDesktop.invoke(sel.value, params);
-      } catch {
-        res = { ok: false, error: '读取失败，请重试。' };
-      } finally {
-        btn.disabled = false;
-        sel.disabled = false;
-      }
-      if (res?.ok !== true) {
-        var error = res?.error || res?.code || '未知错误';
-        var retry = res?.retry_after_sec;
-        var wait = res?.code === 'RATE_LIMITED' && Number.isFinite(retry) && retry > 0
-          ? ' · 请等待 ' + Math.ceil(retry) + ' 秒后重试' : '';
-        readNotice.textContent = '读取失败：' + error + wait + (hasData ? ' · 保留上次成功结果' : '');
-        if (!hasData) out.textContent = '暂无成功读取的数据。';
-        return;
-      }
-      hasData = true;
-      readNotice.textContent = '';
-      meta.textContent = '来源：' + (res.source || '');
-      out.textContent = JSON.stringify(res.objects || res.data || res.events || res, null, 2);
-    }
-    sel.addEventListener('change', showFilters);
-    showFilters();
-    btn.addEventListener('click', load);
-    window.AgentPodDesktop.onEvent(function(ev){ if (ev.type === 'refresh') load(); });
-    load();
-  </script>` : ''}
-</body>
-</html>`;
-}
-
-function escapeHtml(str: string): string {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }

@@ -1,9 +1,53 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* 与 src/shared/desktopBlueprint.ts 的 TYPOGRAPHY_SCALES / DENSITY_TOKENS 保持一致 */
+:root,
+[data-ap-scale="standard"] {
+  --ap-text-meta: 11px;
+  --ap-text-axis: 12px;
+  --ap-text-body: 13px;
+  --ap-text-card-title: 14px;
+  --ap-text-page-title: 18px;
+  --ap-text-kpi-value: 24px;
+}
+
+[data-ap-scale="compact"] {
+  --ap-text-meta: 11px;
+  --ap-text-axis: 11px;
+  --ap-text-body: 12px;
+  --ap-text-card-title: 13px;
+  --ap-text-page-title: 16px;
+  --ap-text-kpi-value: 22px;
+}
+
+[data-ap-scale="large"] {
+  --ap-text-meta: 13px;
+  --ap-text-axis: 14px;
+  --ap-text-body: 15px;
+  --ap-text-card-title: 16px;
+  --ap-text-page-title: 22px;
+  --ap-text-kpi-value: 32px;
+}
+
+:root,
+[data-ap-density="comfortable"] {
+  --ap-gap: 12px;
+  --ap-pad-x: 14px;
+  --ap-pad-y: 12px;
+  --ap-row-pad-y: 8px;
+}
+
+[data-ap-density="dense"] {
+  --ap-gap: 8px;
+  --ap-pad-x: 12px;
+  --ap-pad-y: 10px;
+  --ap-row-pad-y: 5px;
 }
 
 @layer base {

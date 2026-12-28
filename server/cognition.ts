@@ -617,6 +617,11 @@ export function selectHeaderTasteRules(
   return rules.filter((r) => picked.has(r));
 }
 
+/** 读取当前已启用的 Taste 规范（供桌面设计蓝图快照复用，不暴露内部持久化对象） */
+export function getEnabledTasteRules(): TasteRule[] {
+  return loadSnapshot().tasteRules.filter((r) => r.enabled);
+}
+
 /**
  * 把已启用的 taste 规范按「该先进头部的顺序」排队（全部返回，不截断）：
  * 手写 / 内置在前，自动蒸馏在后；同级按权重从高到低，权重相同保持原列表顺序（新的在前）；

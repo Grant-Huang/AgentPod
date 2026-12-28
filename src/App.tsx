@@ -387,7 +387,7 @@ export default function App({ boot }: { boot: SessionBoot }) {
             saveSelection: artifact.saveSelection,
             busy: quickHome.busy || !quickHome.draft,
             home: () => handleOpenDesktopTab(HOME_ID),
-            design: (prompt) => design.handleStartDesignSession(undefined, prompt),
+            design: (prompt, seeds) => design.handleStartDesignSession(undefined, prompt, seeds),
             save: async (add) => {
               const updated = await quickHome.change({ add });
               if (updated)

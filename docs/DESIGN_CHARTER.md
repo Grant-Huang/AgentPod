@@ -22,7 +22,7 @@
 
 - **规则**：模型生成的桌面页面放在 `sandbox="allow-scripts"` 的内嵌框架里，**不授予同源权限**；内容安全策略由宿主注入，封堵数据外发；页面只能通过宿主提供的桥接调用世界，不能自己请求后端接口。
 - **为什么**：页面是模型写的，一旦有缺陷或被恶意构造，同源权限会让它读到主站会话、越权调用接口。沙箱本身不限制网络，所以不能只靠提示词里的“不要外链”。
-- **现状**：内嵌框架都只有 `allow-scripts`（`src/components/DesktopCanvas.tsx`、`src/components/ArtifactHtmlFrame.tsx`，以及 `src/shared/artifactPreview.ts` 的新窗口外壳），全仓没有 `allow-same-origin`；内容安全策略在 `src/shared/desktopTypes.ts` 里注入。
+- **现状**：内嵌框架都只有 `allow-scripts`（`src/components/DeclarativeLiveDesktop.tsx`、`src/components/ArtifactHtmlFrame.tsx`，以及 `src/shared/artifactPreview.ts` 的新窗口外壳），全仓没有 `allow-same-origin`；内容安全策略在 `src/shared/desktopTypes.ts` 里注入。
 - **详见**：[`DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md) 原则 2 与反模式 6。
 - **拟变更（尚未实施）**：负责人已决定去掉模型自由写页面的做法，改为声明式布局清单，届时本条改写，见 [`DESKTOP_LAYOUT_SPEC.md`](DESKTOP_LAYOUT_SPEC.md)。上面的“现状”在实施前仍然成立。
 
@@ -143,7 +143,7 @@
 
 - **规则**：用户确认的规格列出每个必需业务区块的 ID、来源、操作、实参、字段路径、类型、派生指标的计算规则，以及要画的图；页面只放一个占位元素，读取、字段映射、计算和渲染由宿主运行时完成。固化前，服务端重读真实数据逐块核验，并签发与本次候选绑定的预览证据；新建与覆盖都要校验。0、false 和权威来源证实的零异常数是合法业务值；必需明细为空、全空值、仅元数据、字段缺失、类型错误、读取失败均阻止固化，不能补成 0。仅用户明确确认的可选区块可以展示空状态。图表同样由宿主计算和绘制：哪些状态算异常只认规格里的声明，不按关键字猜；来源没给状态的单独标出，不当作正常；只读到一部分数据时明示，不能据此判断最新状态。价值流图按来源给出的顺序画工序、在制和时间阶梯：来源没有的（供应商与客户频次、信息流、节拍等）标“未提供”，不补 0、不推算；工序没读全或顺序不明时拒绝显示；加工占比不称为增值占比，增值由用户界定。已固化的桌面自然转空时保留桌面并明示业务空状态，请求失败另行提示，不显示成业务清零。
 - **为什么**：接口调用成功或返回非空，都不能证明用户看得到数据。读错字段的页面可以带着“暂无数据”被固化，重开和刷新后仍为空（#255）；让模型自己写字段映射，等于让它给自己的输出打分。
-- **现状**：区块内核 `src/shared/desktopBlockCore.js`（服务端、前端与沙箱运行时共用同一份）；运行时 `src/shared/desktopBlockRuntime.ts`；宿主核验判定 `judgeBlockCheck`（`src/shared/desktopBlocks.ts`）与 `src/components/DesktopCanvas.tsx`；证据签发与校验 `server/desktopEvidence.ts`，路由 `POST /api/desktops/verify-preview` 与 `solidify-round`（`server/desktopRoutes.ts`）。测试：`tests/desktop-blocks.test.ts`、`tests/desktop-blocks-browser.test.ts`（真实 Chromium 沙箱 iframe）。
+- **现状**：区块内核 `src/shared/desktopBlockCore.js`（服务端、前端与沙箱运行时共用同一份）；运行时 `src/components/DeclarativeDesktopView.tsx`；宿主核验判定 `judgeBlockCheck`（`src/shared/desktopBlocks.ts`）与 `src/components/DeclarativeLiveDesktop.tsx`；证据签发与校验 `server/desktopEvidence.ts`，路由 `POST /api/desktops/verify-preview` 与 `solidify-round`（`server/desktopRoutes.ts`）。测试：`tests/desktop-blocks.test.ts`、`tests/declarative-e2e.test.ts`（真实 Chromium 沙箱 iframe）。
 - **已知限制**：区块运行时与页面脚本在同一个 iframe 内，它的“已渲染”是自报；宿主只拿它和自己用服务端回包算出的结构签名、可见文本比对，服务端再读一次真实数据复核，但恶意构造的页面仍可能伪造这类自报。
 - **详见**：[`OPERATIONS_DESKTOP_DESIGN.md`](OPERATIONS_DESKTOP_DESIGN.md) §4.0.1、[#255](https://github.com/Grant-Huang/AgentPod/issues/255)。
 

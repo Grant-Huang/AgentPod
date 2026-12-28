@@ -27,7 +27,7 @@
 
 这和[设计宪章](DESIGN_CHARTER.md)第 1 条的方向相反：“必须展示观测时间、未验证要提示、被截断要提示”现在仍然靠模型自觉写进页面。
 
-**同时有一个副产品**：现在桌面里有两套图表渲染——主应用里的 React 组件（`src/components/A2UISurfaceRenderer.tsx`），和注入内嵌页面的字符串脚本（`src/shared/desktopWidgetRuntime.ts`，1204 行）。声明式之后只需要一套。
+**同时有一个副产品**：现在桌面里有两套图表渲染——主应用里的 React 组件（`src/components/A2UISurfaceRenderer.tsx`），和注入内嵌页面的字符串脚本（`src/components/DeclarativeDesktopView.tsx`，1204 行）。声明式之后只需要一套。
 
 ## 3. 布局清单包含什么
 
@@ -118,8 +118,8 @@
 
 - 模型自由写页面的整条路径：设计器里要求输出 `html` 的提示词、`DesktopVersion.html` 字段、预览和固化里对页面的处理、“桌面输出解析与页面校验”的提示文案；
 - 页面脚本语法检查（`server/pageScriptCheck.ts`）及其使用处、`tests/page-script-check.test.ts`；
-- 注入脚本的整套桥接：`src/shared/desktopTypes.ts` 里的 `buildDesktopBridgeScript`、`wrapDesktopHtmlWithBridge`、内容安全策略常量，`src/components/DesktopCanvas.tsx` 里的消息桥；
-- 字符串版的组件运行库 `src/shared/desktopWidgetRuntime.ts`（组件改用主应用已有的 React 组件）及相关测试，`tests/a2ui-stats-parity.test.ts` 里“运行库与主应用一致”的那部分只需保留一份实现的断言；
+- 注入脚本的整套桥接：`src/shared/desktopTypes.ts` 里的 `buildDesktopBridgeScript`、`wrapDesktopHtmlWithBridge`、内容安全策略常量，`src/components/DeclarativeLiveDesktop.tsx` 里的消息桥；
+- 字符串版的组件运行库 `src/components/DeclarativeDesktopView.tsx`（组件改用主应用已有的 React 组件）及相关测试，`tests/a2ui-stats-parity.test.ts` 里“运行库与主应用一致”的那部分只需保留一份实现的断言；
 - 各处“查看页面源码”的界面（版本检查、归档、预览面板里的 HTML 展示），改为展示清单。
 
 **已有桌面不做迁移**：按 [AGENTS.md](../AGENTS.md) 的“设计阶段不做向前兼容”，已固化的桌面直接删除重建（负责人此前已确认开发阶段损失可以忽略）。

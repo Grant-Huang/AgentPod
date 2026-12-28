@@ -33,7 +33,8 @@ import {
 } from '../shared/desktopTypes';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession, ChatMessage } from '../shared/types';
-import { DesktopCanvas } from './DesktopCanvas';
+import { deriveLayoutManifestFromDesktopManifest } from '../shared/desktopLayoutManifest';
+import { DeclarativeLiveDesktop } from './DeclarativeLiveDesktop';
 import { DesktopEvidenceTags } from './DesktopEvidenceTags';
 import { describeDesktopReconcile, formatCanvasContext, formatReadEvidenceExport, type DesktopReadRecord } from '../shared/desktopReadLog';
 import { formatInteractionContext, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
@@ -780,16 +781,23 @@ export function DesktopWorkspace({
                     </pre>
                   </div>
                   <div>
-                    <div className="font-semibold text-slate-900 mb-1.5">HTML 源码</div>
+                    <div className="font-semibold text-slate-900 mb-1.5">声明式布局清单 (JSON)</div>
                     <pre className="p-3 rounded-lg border border-slate-200 bg-white font-mono text-[11px] overflow-x-auto">
-                      {activeVersion.html}
+                      {JSON.stringify(
+                        deriveLayoutManifestFromDesktopManifest(activeVersion.manifest, {
+                          title: activeDesktop.name,
+                          scopeHint: activeVersion.summary || activeDesktop.description,
+                        }),
+                        null,
+                        2,
+                      )}
                     </pre>
                   </div>
                 </div>
               ) : (
                 <RuntimeGrid version={activeVersion} state={published}>
                 <div className={`h-full flex-1 min-h-0 ${chatDockDragging ? 'pointer-events-none' : ''}`}>
-                  <DesktopCanvas
+                  <DeclarativeLiveDesktop
                     desktop={activeDesktop}
                     traceId={desktopLoad?.traceId}
                     tabState={activeTab ?? { desktopId: activeDesktop.id }}

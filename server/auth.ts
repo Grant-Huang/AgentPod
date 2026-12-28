@@ -106,6 +106,11 @@ export function isLoopbackHost(host: string): boolean {
   return h === 'localhost' || h === '::1' || h === '[::1]' || (isIPv4(h) && h.startsWith('127.'));
 }
 
+/** Hosted preview environment (behind platform HTTPS reverse proxy, embedded in an iframe). */
+export function isHostedPreviewEnv(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.APP_URL?.trim() && (env.NGINX_PORT?.trim() || env.K_SERVICE?.trim()));
+}
+
 /** Anonymous mode is for direct local HTTP only. A local peer alone can be a tunnel. */
 export const requireDirectLocal: express.RequestHandler = (req, res, next) => {
   const peer = req.socket.remoteAddress?.replace(/^::ffff:/i, '') ?? '';
@@ -181,6 +186,45 @@ export function loadSessionSecret(env: NodeJS.ProcessEnv, file: string = AUTH_FI
     console.warn('[auth] 无法保存会话密钥文件，重启后需要重新登录');
   }
   return secret;
+}
+
+/** 读取首次认领保存在 .agentpod_auth.json 中的管理员凭据（仅在环境变量未设置时兜底）。 */
+export function loadClaimedAuth(file: string = AUTH_FILE()): AuthConfig | null {
+  try {
+    if (!fs.existsSync(file)) return null;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { user?: unknown; passwordHash?: unknown };
+    if (typeof raw?.user !== 'string' || typeof raw?.passwordHash !== 'string') return null;
+    const user = raw.user.trim();
+    const passwordHash = raw.passwordHash.trim();
+    if (!user || user.length > MAX_FIELD_LEN || !parseHash(passwordHash)) return null;
+    return { user, passwordHash };
+  } catch {
+    return null;
+  }
+}
+
+/** 原子写入首次认领的管理员哈希，保留已有 sessionSecret；绝不保存明文密码。 */
+function saveClaimedAuth(file: string, secret: string, cfg: AuthConfig): void {
+  let existing: Record<string, unknown> = {};
+  try {
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    }
+  } catch {
+    existing = {};
+  }
+  const next = {
+    ...existing,
+    sessionSecret: typeof existing.sessionSecret === 'string' && existing.sessionSecret.length >= 32 ? existing.sessionSecret : secret,
+    user: cfg.user,
+    passwordHash: cfg.passwordHash,
+  };
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, file);
 }
 
 const b64url = (buf: Buffer | string) => Buffer.from(buf).toString('base64url');
@@ -299,29 +343,61 @@ export interface AuthOptions {
   failDelayMs?: number;
   /** 强制给 cookie 加 Secure（默认只在请求本身是 HTTPS 时加） */
   forceSecureCookie?: boolean;
+  /** 托管预览模式：环境变量未设凭据时允许一次性设置管理员账号并锁定 */
+  setupEnabled?: boolean;
+  /** 托管预览 iframe 下使用 SameSite=None; Secure; Partitioned cookie 并校验写请求 Origin */
+  crossSiteIframeCookie?: boolean;
+  /** 可选：首次认领持久化路径（默认 .agentpod_auth.json，测试隔离用） */
+  authFile?: string;
 }
 
 export interface Auth {
-  /** 是否启用登录 */
+  /** 是否启用登录（包含等待首次设置） */
   enabled: boolean;
-  /** 挂在 /api/auth 下：login / me / logout */
+  /** 挂在 /api/auth 下：login / setup / me / logout */
   router: express.Router;
   /** 挂在 /api 下：未登录一律 401 */
   guard: express.RequestHandler;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const MIN_SETUP_PASSWORD_LEN = 10;
+
+function isAllowedMutationOrigin(req: express.Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  if (req.headers['x-requested-with']) return true;
+  let originHost = '';
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
+    ? req.headers['x-forwarded-host'].split(',')[0].trim().toLowerCase()
+    : '';
+  const directHost = (req.headers.host || '').trim().toLowerCase();
+  return Boolean(originHost && (originHost === forwardedHost || originHost === directHost));
+}
 
 export function createAuth(opts: AuthOptions): Auth {
-  const { config } = opts;
+  const authFile = opts.authFile ?? AUTH_FILE();
+  const setupAllowed = Boolean(opts.setupEnabled && !opts.config);
+  let activeConfig: AuthConfig | null = opts.config ?? (setupAllowed ? loadClaimedAuth(authFile) : null);
+  let activeKey: Buffer | null = activeConfig ? deriveKey(opts.secret, activeConfig.passwordHash) : null;
   const now = opts.now ?? Date.now;
   const limiter = opts.limiter ?? new LoginLimiter({ now });
   const failDelayMs = opts.failDelayMs ?? 300;
-  const key = config ? deriveKey(opts.secret, config.passwordHash) : null;
+  const crossSite = Boolean(opts.crossSiteIframeCookie);
 
-  const cookieAttrs = (req: express.Request, maxAgeSec: number) =>
-    `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}` +
-    (opts.forceSecureCookie || req.secure ? '; Secure' : '');
+  const cookieAttrs = (req: express.Request, maxAgeSec: number) => {
+    if (crossSite) {
+      return `Path=/; HttpOnly; SameSite=None; Secure; Partitioned; Max-Age=${maxAgeSec}`;
+    }
+    return `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}` +
+      (opts.forceSecureCookie || req.secure ? '; Secure' : '');
+  };
   const setSession = (req: express.Request, res: express.Response, token: string) =>
     res.append('Set-Cookie', `${COOKIE_NAME}=${token}; ${cookieAttrs(req, Math.floor(SESSION_TTL_MS / 1000))}`);
   const clearSession = (req: express.Request, res: express.Response) =>
@@ -329,25 +405,75 @@ export function createAuth(opts: AuthOptions): Auth {
 
   /** 读取并校验请求里的会话；有效则返回载荷 */
   const readSession = (req: express.Request) => {
-    if (!config || !key) return null;
+    if (!activeConfig || !activeKey) return null;
     const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
-    return token ? verifySession(key, token, config.user, now()) : null;
+    return token ? verifySession(activeKey, token, activeConfig.user, now()) : null;
   };
 
   const router = express.Router();
 
   router.get('/me', (req, res) => {
-    if (!config) {
+    if (!activeConfig) {
+      if (setupAllowed) {
+        res.json({ authRequired: true, needsSetup: true, authenticated: false, user: null });
+        return;
+      }
       res.json({ authRequired: false, authenticated: true, user: null });
       return;
     }
     const s = readSession(req);
-    res.json({ authRequired: true, authenticated: !!s, user: s ? s.u : null });
+    res.json({
+      authRequired: true,
+      ...(setupAllowed ? { needsSetup: false } : {}),
+      authenticated: !!s,
+      user: s ? s.u : null,
+    });
+  });
+
+  router.post('/setup', (req, res) => {
+    if (crossSite && !isAllowedMutationOrigin(req)) {
+      res.status(403).json({ error: '请求来源无效' });
+      return;
+    }
+    if (!setupAllowed || activeConfig) {
+      res.status(409).json({ error: '管理员凭据已配置，初始化入口已锁定' });
+      return;
+    }
+    const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
+    const cleanUser = typeof username === 'string' ? username.trim() : '';
+    if (!cleanUser || cleanUser.length > MAX_FIELD_LEN || /[\s'"]/.test(cleanUser)) {
+      res.status(400).json({ error: '请输入有效用户名（不含空格或引号）' });
+      return;
+    }
+    if (typeof password !== 'string' || password.length < MIN_SETUP_PASSWORD_LEN || password.length > MAX_FIELD_LEN) {
+      res.status(400).json({ error: `密码至少 ${MIN_SETUP_PASSWORD_LEN} 个字符` });
+      return;
+    }
+    const passwordHash = hashPassword(password);
+    // Double-check synchronously after scryptSync (single-threaded, no await gap)
+    if (activeConfig) {
+      res.status(409).json({ error: '管理员凭据已配置，初始化入口已锁定' });
+      return;
+    }
+    const nextConfig: AuthConfig = { user: cleanUser, passwordHash };
+    try {
+      saveClaimedAuth(authFile, opts.secret, nextConfig);
+    } catch {
+      console.warn('[auth] 无法写入首次认领凭据文件，当前仅保存在内存中');
+    }
+    activeConfig = nextConfig;
+    activeKey = deriveKey(opts.secret, nextConfig.passwordHash);
+    setSession(req, res, signSession(activeKey, nextConfig.user, now()));
+    res.json({ ok: true, user: nextConfig.user });
   });
 
   router.post('/login', async (req, res) => {
-    if (!config || !key) {
-      res.status(400).json({ error: '服务端未启用登录' });
+    if (crossSite && !isAllowedMutationOrigin(req)) {
+      res.status(403).json({ error: '请求来源无效' });
+      return;
+    }
+    if (!activeConfig || !activeKey) {
+      res.status(400).json({ error: setupAllowed ? '请先完成管理员密码初始化' : '服务端未启用登录' });
       return;
     }
     const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
@@ -365,9 +491,9 @@ export function createAuth(opts: AuthOptions): Auth {
       return;
     }
     // 不论用户名是否正确，都完整校验一次密码，避免从耗时差异探测用户名
-    const pwOk = verifyPassword(password, config.passwordHash);
+    const pwOk = verifyPassword(password, activeConfig.passwordHash);
     const a = Buffer.from(username);
-    const b = Buffer.from(config.user);
+    const b = Buffer.from(activeConfig.user);
     const userOk = a.length === b.length && crypto.timingSafeEqual(a, b);
     if (!(pwOk && userOk)) {
       limiter.fail(source);
@@ -376,17 +502,21 @@ export function createAuth(opts: AuthOptions): Auth {
       return;
     }
     limiter.success(source);
-    setSession(req, res, signSession(key, config.user, now()));
-    res.json({ ok: true, user: config.user });
+    setSession(req, res, signSession(activeKey, activeConfig.user, now()));
+    res.json({ ok: true, user: activeConfig.user });
   });
 
   router.post('/logout', (req, res) => {
+    if (crossSite && !isAllowedMutationOrigin(req)) {
+      res.status(403).json({ error: '请求来源无效' });
+      return;
+    }
     clearSession(req, res);
     res.json({ ok: true });
   });
 
   const guard: express.RequestHandler = (req, res, next) => {
-    if (!config || !key) {
+    if (!activeConfig && !setupAllowed) {
       next();
       return;
     }
@@ -395,15 +525,23 @@ export function createAuth(opts: AuthOptions): Auth {
       next();
       return;
     }
+    if (!activeConfig || !activeKey) {
+      res.status(401).json({ error: 'UNAUTHENTICATED', message: '请先设置管理员密码并登录' });
+      return;
+    }
     const s = readSession(req);
     if (!s) {
       res.status(401).json({ error: 'UNAUTHENTICATED', message: '请先登录' });
       return;
     }
+    if (crossSite && MUTATING_METHODS.has(req.method) && !isAllowedMutationOrigin(req)) {
+      res.status(403).json({ error: '请求来源无效' });
+      return;
+    }
     // 滑动续期：距上次签发超过 1 小时才重新签发，避免每个请求都写 cookie
-    if (now() - s.iat > REFRESH_AFTER_MS) setSession(req, res, signSession(key, config.user, now()));
+    if (now() - s.iat > REFRESH_AFTER_MS) setSession(req, res, signSession(activeKey, activeConfig.user, now()));
     next();
   };
 
-  return { enabled: !!config, router, guard };
+  return { enabled: Boolean(activeConfig || setupAllowed), router, guard };
 }

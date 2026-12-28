@@ -11,6 +11,7 @@ import { createContext, useContext, useCallback, useEffect, useRef, useState } f
 import type { ChatMessage } from '../shared/types';
 import type { DesktopSummary } from '../shared/desktopTypes';
 import type { CollectedSnapshot, ComponentDraft } from '../shared/componentDraft';
+import type { VerifiedComponentSeed } from '../shared/desktopEligibility';
 
 export function useComponentDraft(target: string, enabled = true, runtime = false, version?: string) {
   const [draft, setDraft] = useState<ComponentDraft>();
@@ -96,7 +97,7 @@ export function useComponentDraft(target: string, enabled = true, runtime = fals
 export const ComponentActions = createContext<{
   open: (messageId: string) => void;
   home: () => void;
-  design: (prompt: string) => void;
+  design: (prompt: string, seeds?: VerifiedComponentSeed[]) => void;
   save: (items: CollectedSnapshot[]) => void;
   busy: boolean;
   homeState: ReturnType<typeof useComponentDraft>;
@@ -401,19 +402,49 @@ export function Picker({
           <button
             className="ml-3 text-blue-700"
             disabled={!chosen.length}
-            onClick={() =>
-              actions.design(
-                '请设计工作桌面，先核实数据来源和统计口径。参考以下组件（仅提供名称、类型和口径，历史数值不能作为实时数据）：' +
-                  JSON.stringify(
-                    chosen.map(({ component: c }) => ({
-                      title: c.title,
-                      kind: c.kind,
-                      source: c.kind === 'chart' ? c.meta?.source : undefined,
-                      unit: c.kind === 'chart' ? c.meta?.unit : undefined,
-                    }))
-                  )
-              )
-            }
+            onClick={async () => {
+              const prompt =
+                '请设计工作桌面，先核实数据来源和统计口径。参考以下候选组件（仅提供名称、类型、操作引用与口径，历史数值不能作为实时数据）：' +
+                chosen.map((o) => o.component.title || o.component.kind).join('、');
+              const fallbackSeeds: VerifiedComponentSeed[] = chosen.map((o) => ({
+                sourceSessionId: sessionId,
+                sourceMessageId: o.messageId,
+                suggestedTitle: o.component.title || '未命名指标',
+                componentKind:
+                  o.component.kind === 'metric_grid' ||
+                  o.component.kind === 'chart' ||
+                  o.component.kind === 'table' ||
+                  o.component.kind === 'insight' ||
+                  o.component.kind === 'scenario'
+                    ? o.component.kind
+                    : 'chart',
+                metadataOnly: {
+                  sourceLabel: o.component.kind === 'chart' ? o.component.meta?.source : undefined,
+                  unit: o.component.kind === 'chart' ? o.component.meta?.unit : undefined,
+                },
+              }));
+              let seeds = fallbackSeeds;
+              if (chosen.some((o) => !!o.binding)) {
+                try {
+                  const res = await fetch('/api/desktops/resolve-seed-refs', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      items: chosen.map((o, i) => ({
+                        ...fallbackSeeds[i],
+                        binding: o.binding,
+                        component: o.binding ? o.component : undefined,
+                      })),
+                    }),
+                  });
+                  const data = await res.json().catch(() => null);
+                  if (res.ok && Array.isArray(data?.seeds)) seeds = data.seeds as VerifiedComponentSeed[];
+                } catch {
+                  // 网络失败时回退为仅保留口径元信息的种子，绝不带入历史数值
+                }
+              }
+              actions.design(prompt, seeds);
+            }}
           >
             以选中指标发起设计
           </button>
