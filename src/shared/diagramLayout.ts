@@ -20,7 +20,14 @@ export type DiagramEdgeKind = 'main' | 'optional' | 'feedback' | 'support';
 interface NodeSpec { id: string; title: string; detail: string }
 interface ZoneSpec { id: string; title: string; beside: boolean; nodes: NodeSpec[] }
 interface EdgeSpec { from: string; to: string; label: string; kind: DiagramEdgeKind }
-export interface DiagramSpec { title: string; subtitle: string; zones: ZoneSpec[]; edges: EdgeSpec[] }
+export interface DiagramView {
+  title: string;
+  note: string;
+  focusNodes: string[];
+  /** 归一化后与当前 spec.edges 一一对应，可安全序列化后重读。 */
+  focusEdges: number[];
+}
+export interface DiagramSpec { views?: DiagramView[]; title: string; subtitle: string; zones: ZoneSpec[]; edges: EdgeSpec[] }
 
 // ─────────────────────────── 尺寸与配色 ───────────────────────────
 
@@ -77,6 +84,28 @@ export function clip(text: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
 }
 
+/** 视图是可选的阅读辅助。坏引用整步丢弃，绝不把焦点转移到另一条边。 */
+function parseViews(raw: unknown, nodes: Map<string, string>, edgeIndices: Map<number, number>): DiagramView[] {
+  if (!Array.isArray(raw)) return [];
+  const views: DiagramView[] = [];
+  for (const entry of raw.slice(0, 6)) {
+    const v = obj(entry);
+    const title = clip(str(v.title), 20);
+    const ids = v.focusNodes ?? [];
+    const indices = v.focusEdges ?? [];
+    if (!title || title === '全貌' || views.some(view => view.title === title)) continue;
+    if (!Array.isArray(ids) || !Array.isArray(indices) || !(ids.length + indices.length)) continue;
+    if (ids.length > LIMITS.nodes || indices.length > LIMITS.edges ||
+        ids.some(id => !nodes.has(id)) || indices.some(i => !edgeIndices.has(i))) continue;
+    views.push({
+      title, note: clip(str(v.note), 100),
+      focusNodes: [...new Set<string>(ids)],
+      focusEdges: [...new Set(indices.map(i => edgeIndices.get(i)!))],
+    });
+  }
+  return views;
+}
+
 /**
  * 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串。
  * trim：超长文字截断而不是报错，用于没有机会让模型重写的地方（聊天里显示）。
@@ -109,6 +138,7 @@ export function parseDiagramSpec(raw: unknown, label = '', trim = false): Diagra
     const o = obj(z);
     const where = `第 ${i + 1} 个分区`;
     const nodes = Array.isArray(o.nodes) ? o.nodes : [];
+    if (Array.isArray(o.edges) && o.edges.length) errors.push(`${where}的 edges 应与 zones 同级`);
     if (nodes.length === 0) errors.push(`${where} 没有节点`);
     return {
       id: takeId(o.id, where),
@@ -117,6 +147,8 @@ export function parseDiagramSpec(raw: unknown, label = '', trim = false): Diagra
       nodes: nodes.map((n, j) => {
         const p = obj(n);
         const at = `${where}第 ${j + 1} 个节点`;
+        if (Array.isArray(p.edges) && p.edges.length) errors.push(`${at}的 edges 应与 zones 同级`);
+        if (Array.isArray(p.nodes) && p.nodes.length) errors.push(`${at} 包含子节点，请平铺到分区的 nodes 中`);
         const title = limit(str(p.title), LIMITS.nodeTitle, `${at}的标题`);
         if (!title) errors.push(`${at} 缺少 title`);
         return { id: takeId(p.id, at), title, detail: limit(str(p.detail), LIMITS.detail, `${at}的说明`) };
@@ -134,6 +166,11 @@ export function parseDiagramSpec(raw: unknown, label = '', trim = false): Diagra
   for (const z of zones) for (const n of z.nodes) zoneOf.set(n.id, z.id);
   const rawEdges = Array.isArray(root.edges) ? root.edges : [];
   if (rawEdges.length > LIMITS.edges) errors.push(`关系最多 ${LIMITS.edges} 条；多个节点共用的关系可以直接连到分区 id`);
+  const edgeIndices = new Map<number, number>();
+  const kinds = new Set(rawEdges.slice(0, LIMITS.edges).map(e => {
+    const kind = str(obj(e).kind);
+    return Object.hasOwn(KINDS, kind) ? kind : 'main';
+  }));
   const seen = new Set<string>();
   const edges: EdgeSpec[] = [];
   rawEdges.slice(0, LIMITS.edges).forEach((e, i) => {
@@ -146,20 +183,20 @@ export function parseDiagramSpec(raw: unknown, label = '', trim = false): Diagra
     if (from === to) { errors.push(`${where}起点和终点相同`); return; }
     if (zoneOf.get(from) === to || zoneOf.get(to) === from) { errors.push(`${where}连接了分区和它自己的节点`); return; }
     const kind = (Object.keys(KINDS) as DiagramEdgeKind[]).find((k) => k === str(o.kind)) ?? 'main';
-    const text = limit(str(o.label), LIMITS.label, `${where}的文字`);
+    const labelText = limit(str(o.label), LIMITS.label, `${where}的文字`);
+    // 图例已说明的线型先去掉重复文字，再去重，确保看板二次解析时边号不漂移。
+    const text = kinds.size > 1 && labelText === KINDS[kind].name ? '' : labelText;
     // 完全相同的关系只画一次
     const key = JSON.stringify([from, to, kind, text]);
     if (seen.has(key)) return;
+    edgeIndices.set(i, edges.length);
     seen.add(key);
     edges.push({ from, to, label: text, kind });
   });
 
-  // 有图例时，和线型名称一样的文字（如支撑线上写“支撑”）是重复信息，去掉后还能成束
-  if (new Set(edges.map((e) => e.kind)).size > 1) {
-    for (const e of edges) if (e.label === KINDS[e.kind].name) e.label = '';
-  }
-
+  const views = parseViews(root.views, zoneOf, edgeIndices);
   const spec: DiagramSpec = {
+    ...(views.length ? { views } : {}),
     title: limit(str(root.title), LIMITS.title, '图名'),
     subtitle: limit(str(root.subtitle), LIMITS.subtitle, '副标题'),
     zones,
@@ -237,6 +274,12 @@ function planBands(zones: ZoneSpec[]): Array<{ zones: number[]; rows: number; co
 
 /** 排版并输出 SVG 源码（未净化）；调用方应接着走 sanitizeSvg */
 export function layoutDiagram(spec: DiagramSpec): string {
+  return prepareDiagram(spec, true)();
+}
+
+/** 布局时固定路径、标签、换行和画布。交互切换只改变已有元素的绘制属性。
+ * 静态交付的步骤说明排在图例后，交互版由 React 在图外显示当前一步。 */
+export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: DiagramView) => string {
   const bands = planBands(spec.zones);
 
   // —— 行内相邻节点之间的线：短标签直接放在间隙里，间隙按最长的那个加宽 ——
@@ -619,7 +662,9 @@ export function layoutDiagram(spec: DiagramSpec): string {
     `<text x="${f(x)}" y="${f(ty)}" font-size="${size}" fill="${fill}"${extra}>${esc(s)}</text>`;
   const middle = ' text-anchor="middle"';
   const bold = ' font-weight="600"';
-  const out: string[] = [];
+  type Focus = { nodes: Set<string>; edges: Set<number> };
+  const out: Array<string | ((focus?: Focus) => string)> = [];
+  const dim = (svg: string, opacity: number) => `<g opacity="${opacity}">${svg}</g>`;
 
   let ty = 0;
   for (const l of titleLines) { ty += 26; out.push(text(width / 2, ty, l, 24, '#0f172a', middle + bold)); ty += 6; }
@@ -627,7 +672,7 @@ export function layoutDiagram(spec: DiagramSpec): string {
 
   for (const z of zones) {
     const c = PALETTE[z.zone % PALETTE.length];
-    out.push(`<rect x="${f(z.x0)}" y="${f(z.y0)}" width="${f(z.x1 - z.x0)}" height="${f(z.y1 - z.y0)}" rx="12" fill="${c.fill}" stroke="${c.stroke}" stroke-opacity="0.45"/>`);
+    out.push(focus => `<rect x="${f(z.x0)}" y="${f(z.y0)}" width="${f(z.x1 - z.x0)}" height="${f(z.y1 - z.y0)}" rx="12" fill="${c.fill}" stroke="${c.stroke}" ${focus?.nodes.has(z.id) ? 'stroke-width="3"' : 'stroke-opacity="0.45"'}/>`);
   }
 
   // 线：转角用小圆弧
@@ -659,7 +704,13 @@ export function layoutDiagram(spec: DiagramSpec): string {
       if (net.needsLane) pts.push([from.x, ly], [to.x, ly]);
       if (to.box) pts.push([to.x, attach(to)]);
     });
-    out.push(`<path d="${path(pts)}" fill="none" stroke="${k.color}" stroke-width="${k.width}"${k.dash ? ` stroke-dasharray="${k.dash}"` : ''} marker-end="url(#arrow-${e.kind})"/>`);
+    const d = path(pts);
+    out.push(focus => {
+      const selected = focus?.edges.has(i);
+      const stroke = selected ? k.width + 1.5 : k.width;
+      const line = `<path d="${d}" fill="none" stroke="${k.color}" stroke-width="${stroke}"${k.dash ? ` stroke-dasharray="${k.dash}"` : ''} marker-end="url(#arrow-${e.kind})"/>`;
+      return focus && !selected ? dim(line, 0.32) : line;
+    });
   });
 
   for (const z of zones) {
@@ -669,7 +720,11 @@ export function layoutDiagram(spec: DiagramSpec): string {
   }
   for (const n of nodes) {
     const c = PALETTE[n.zone % PALETTE.length];
-    out.push(`<rect x="${f(n.x0)}" y="${f(n.y0)}" width="${f(nodeW)}" height="${f(n.y1 - n.y0)}" rx="8" fill="#ffffff" stroke="${c.stroke}" stroke-width="1.5"/>`);
+    out.push(focus => {
+      const selected = focus?.nodes.has(n.id);
+      const box = `<rect x="${f(n.x0)}" y="${f(n.y0)}" width="${f(nodeW)}" height="${f(n.y1 - n.y0)}" rx="8" fill="#ffffff" stroke="${selected ? '#1d4ed8' : c.stroke}" stroke-width="${selected ? 3 : 1.5}"/>`;
+      return focus && !selected ? dim(box, 0.42) : box;
+    });
     const h = n.titleLines.length * 21 + (n.detailLines.length > 0 ? 4 + n.detailLines.length * 18 : 0);
     let ny = (n.y0 + n.y1) / 2 - h / 2;
     for (const l of n.titleLines) { out.push(text(center(n), ny + 16, l, 16, '#0f172a', middle + bold)); ny += 21; }
@@ -678,8 +733,9 @@ export function layoutDiagram(spec: DiagramSpec): string {
   }
   for (const l of labels) {
     const k = KINDS[spec.edges[l.edge].kind];
-    out.push(`<rect x="${f(l.x - l.w / 2)}" y="${f(l.y - LABEL_H / 2)}" width="${f(l.w)}" height="${LABEL_H}" rx="10" fill="#ffffff" stroke="${k.color}" stroke-opacity="0.5"/>`);
-    out.push(text(l.x, l.y + 4.5, l.text, 13, k.color === '#94a3b8' ? '#475569' : k.color, middle));
+    const badge = `<rect x="${f(l.x - l.w / 2)}" y="${f(l.y - LABEL_H / 2)}" width="${f(l.w)}" height="${LABEL_H}" rx="10" fill="#ffffff" stroke="${k.color}" stroke-opacity="0.5"/>` +
+      text(l.x, l.y + 4.5, l.text, 13, k.color === '#94a3b8' ? '#475569' : k.color, middle);
+    out.push(focus => focus && !focus.edges.has(l.edge) ? dim(badge, 0.7) : badge);
   }
 
   // 图下：编号说明，然后是图例（只列用到的线型，且多于一种时才列）
@@ -712,10 +768,29 @@ export function layoutDiagram(spec: DiagramSpec): string {
   const pad = 28;
   const left = Math.floor(Math.min(...xs) - pad);
   const w = Math.ceil(Math.max(...xs) + pad) - left;
+  if (staticNotes) {
+    spec.views?.forEach((view, i) => {
+      const caption = `${i + 1}. ${view.title}${view.note ? ' · ' + view.note : ''}`;
+      bottom += 8;
+      for (const line of wrap(caption, 14, w - pad * 2)) {
+        bottom += 21;
+        out.push(text(left + pad, bottom, line, 14, '#334155'));
+      }
+    });
+  }
   const h = Math.ceil(bottom + pad * 2);
   const markers = kinds.map((k) =>
     `<marker id="arrow-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${KINDS[k].color}"/></marker>`).join('');
-  return `<svg viewBox="${left} ${-pad} ${w} ${h}" font-family="${FONT}">` +
+  const header = `<svg viewBox="${left} ${-pad} ${w} ${h}" font-family="${FONT}">` +
     (spec.title ? `<title>${esc(spec.title)}</title>` : '') + (markers ? `<defs>${markers}</defs>` : '') +
-    `<rect x="${left}" y="${-pad}" width="${w}" height="${h}" fill="#ffffff"/>${out.join('')}</svg>`;
+    `<rect x="${left}" y="${-pad}" width="${w}" height="${h}" fill="#ffffff"/>`;
+  return view => {
+    const focus = view && { nodes: new Set(view.focusNodes), edges: new Set(view.focusEdges) };
+    if (focus) for (const index of focus.edges) {
+      const edge = spec.edges[index];
+      focus.nodes.add(edge.from);
+      focus.nodes.add(edge.to);
+    }
+    return header + out.map(part => typeof part === 'string' ? part : part(focus)).join('') + '</svg>';
+  };
 }

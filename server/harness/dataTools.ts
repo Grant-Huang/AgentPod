@@ -90,6 +90,8 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
     return;
   }
   const toolName = call.name as WorldToolName;
+  // 先去掉首尾空格再执行和登记，否则取证记录、续问复用按另一个编号存，后面对不上
+  if (typeof call.args.world_id === 'string') call.args = { ...call.args, world_id: call.args.world_id.trim() };
   const t0 = Date.now();
   const toolTraceId = `trace_world_${run.stepCount}_${Date.now()}_${Math.random()}`;
   const worldId = String(call.args.world_id || '');
@@ -108,13 +110,7 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
             : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
   });
   run.worldToolCalled = true;
-  const worldRes = await runWorldTool(toolName, call.args, {
-    refs: run.worldRefs,
-    onComponentRead: (read) => run.componentReads.push(read),
-    snapshots: run.worldSnapshots,
-    timeSlices: run.worldTimeSlices,
-    calendarStops: run.calendarStops,
-  });
+  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, onComponentRead: read=>run.componentReads.push(read), routeSimulation: ctx.routeSimulation, acceptRoute: spec => { run.routeDiagram = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
   run.gapEvidence.observe(toolName, call.args, worldRes);
   const reusable = worldRecord(toolName, call.args, worldRes);
   if (reusable) recordQuery(params.queryLog, reusable);

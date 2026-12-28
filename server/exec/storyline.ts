@@ -21,6 +21,10 @@ export interface SourceAnalysis {
   gist: string;
   cards: unknown[];
   relations?: string[];
+  /** 最终说法清单；缺省表示还没找过 */
+  settled?: unknown[];
+  /** 是否已带着全文补提过要点 */
+  rescanned?: boolean;
   readDone: number;
   failedBlocks: number;
 }

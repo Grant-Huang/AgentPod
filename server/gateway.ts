@@ -589,6 +589,8 @@ const REASONING_PASSBACK_PROVIDERS: Readonly<Record<string, { required: boolean 
 };
 
 export interface GatewayTurnMessage {
+  /** 仅由服务端渲染的 PDF 原页，base64 PNG。 */
+  pagePng?: string;
   role: 'user' | 'assistant' | 'tool';
   text?: string;
   toolCallId?: string;
@@ -1194,7 +1196,7 @@ function buildGeminiContents(messages: GatewayTurnMessage[]): Content[] {
     if (msg.role === 'user') {
       contents.push({
         role: 'user',
-        parts: [{ text: msg.text || '' }],
+        parts: [{ text: msg.text || '' }, ...(msg.pagePng ? [{ inlineData: { mimeType: 'image/png', data: msg.pagePng } }] : [])],
       });
     } else if (msg.role === 'assistant') {
       if (msg.geminiRawContent) {
@@ -1275,7 +1277,10 @@ function buildOpenAiMessages(
 
   for (const msg of messages) {
     if (msg.role === 'user') {
-      out.push({ role: 'user', content: msg.text || '' });
+      out.push({ role: 'user', content: msg.pagePng ? [
+        { type: 'text', text: msg.text || '' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,' + msg.pagePng } },
+      ] : msg.text || '' });
     } else if (msg.role === 'assistant') {
       const entry: Record<string, unknown> = {
         role: 'assistant',
@@ -1470,6 +1475,14 @@ export function invokeGatewayModel(params: GatewayInvokeParams): Promise<Gateway
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
 }
 
+export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number) {
+  return fixedBrand
+    ? [fixedBrandPptxTool(fixedBrand)]
+    : enabledTools
+        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
+        .filter(Boolean);
+}
+
 async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const signal = params.signal;
   const {
@@ -1482,11 +1495,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     jsonMode = false,
   } = params;
   const fixedBrand = enabledTools.includes('create_artifact') ? params.fixedBrandBodyCount : undefined;
-  const declarations = fixedBrand
-    ? [fixedBrandPptxTool(fixedBrand)]
-    : enabledTools
-        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
-        .filter(Boolean);
+  const declarations = gatewayDeclarations(enabledTools, fixedBrand);
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();
@@ -1495,6 +1504,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
 
     const config: Record<string, unknown> = {
       systemInstruction,
+      ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
     };
 
     if (jsonMode) {

@@ -170,7 +170,7 @@ describe('time_context 分列（#244）', () => {
         version: 1, kind: 'run', legacy_as_of: 'business_cutoff',
         business_as_of: cutoff, captured_at: '2026-12-18T20:18:11.002Z',
         timeline_version: 'opaque-run', committed_minute: 20,
-        coverage: { kind: 'requested_window', from_minute: 0, requested_to_minute: 25, covered_to_minute: 20,
+        coverage: { kind: 'requested_window', from: '2026-11-01T01:40:00-08:00', requested_to: '2026-11-01T02:05:00-08:00', covered_to: cutoff,
           endpoint_policy: 'half_open_exclusive_end', consistency_token: 'opaque-run:8:2:20' },
         watermark: { kind: 'run_commit', event_position: 8, business_position: 2 },
         anchor: { start_utc: '2026-11-01T09:40:00Z', anchor_source: 'configured',
@@ -343,9 +343,7 @@ describe('相对日期与跨源对账（#246）', () => {
       },
     });
     assert.deepEqual(anchored.today, { kind: 'site_date', date: '2026-01-15', basis: 'source_site_projection' });
-    assert.equal(anchored.last24h.kind, 'run_minutes');
-    assert.equal(anchored.last24h.kind === 'run_minutes' ? anchored.last24h.minutes : 0, 1440);
-    assert.equal(anchored.last24h.kind === 'run_minutes' ? anchored.last24h.coveredMinutes : 0, 20);
+    assert.deepEqual(anchored.last24h, { kind: 'window', from: '2026-01-14T08:20:00-08:00', to: '2026-01-15T08:20:00-08:00', coveredMinutes: 20 });
     assert.equal(anchored.previousShift.kind, 'unavailable');
     assert.match(anchored.coverageNote ?? '', /起点之前未覆盖/);
 
@@ -355,6 +353,12 @@ describe('相对日期与跨源对账（#246）', () => {
       clock: 20,
     });
     assert.deepEqual(noAnchor.today, { kind: 'minutes_only', minute: 20 });
+    assert.equal(noAnchor.last24h.kind, 'unavailable');
+    // 实时来源没有业务截止：终点取采集时刻；仿真的采集时刻与业务时间无关，不能代替
+    const captured = { capturedAt: '2026-01-15T16:20:00Z' };
+    assert.deepEqual(resolveWorldRelativeWindow({ bindingMode: 'per_request', timeContext: { kind: 'live_source', ...captured } }).last24h,
+      { kind: 'window', from: '2026-01-14T16:20:00Z', to: '2026-01-15T16:20:00Z' });
+    assert.equal(resolveWorldRelativeWindow({ timeContext: { kind: 'run', ...captured } }).last24h.kind, 'unavailable');
     assert.equal(noAnchor.previousShift.kind, 'unavailable');
   });
 
@@ -366,14 +370,14 @@ describe('相对日期与跨源对账（#246）', () => {
     assert.equal(readCoverageComplete({
       timeContext: {
         businessAsOf: '2026-01-15T16:20:00Z',
-        coverage: { kind: 'requested_window', requested_to_minute: 25, covered_to_minute: 20 },
+        coverage: { kind: 'requested_window', requested_to: '2026-01-15T08:25:00-08:00', covered_to: '2026-01-15T16:20:00Z' },
       },
     }), false);
     assert.equal(readCoverageComplete({
       timeContext: {
         businessAsOf: '2026-01-15T16:20:00Z',
         watermark: { kind: 'run_commit', event_position: 8, business_position: 2 },
-        coverage: { kind: 'requested_window', requested_to_minute: 20, covered_to_minute: 20, consistency_token: 'tok' },
+        coverage: { kind: 'requested_window', requested_to: '2026-01-15T08:20:00-08:00', covered_to: '2026-01-15T16:20:00Z', consistency_token: 'tok' },
       },
     }), true);
     const slice = sliceFromTimeRead({

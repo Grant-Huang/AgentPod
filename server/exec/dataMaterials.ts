@@ -21,6 +21,8 @@ import { isWriteBlockedInCompare } from '../compareGuard.ts';
 import { capQueryData, GapEvidenceCollector, getWorldRegistry, hasConfiguredWorlds, isKnowledgeOperation, parseQueryArguments, ReferenceLedger, runRecordGap, runWorldTool, worldReadDetail, WORLD_TOOL_NAMES, type WorldToolName } from '../world/index.ts';
 import { SnapshotLedger } from '../world/snapshotLedger.ts';
 import { TimeSliceLedger } from '../world/timeSliceLedger.ts';
+import { absentObjects, digestData, type Compared } from './dataDigest.ts';
+import { digestData as worldDigest, fitFacts } from './worldDigest.ts';
 import { throwIfAborted } from './abort.ts';
 import { MATERIAL_CAPS } from './documentPlan.ts';
 import { digestOf, emptyColumns, emptyFields } from './evidenceManifest.ts';
@@ -106,8 +108,8 @@ export function dataTables(value: unknown, name: string, cut = ''): DataTables {
 /** 查询成功但一行都没有 */
 export const NO_ROWS = '没有返回数据';
 const CUT_MARK = '注意：内容过长';
-/** 按整行截断，并写明截断，避免后文把部分当全部 */
-function fit(head: string[], body: string[], limit: number): string {
+/** 按整行截断，并写明截断，避免后文把部分当全部。note 说明截断后还能依据什么 */
+function fit(head: string[], body: string[], limit: number, note = ''): string {
   let size = head.join('\n').length + 40;
   const kept: string[] = [];
   for (const line of body) {
@@ -115,7 +117,20 @@ function fit(head: string[], body: string[], limit: number): string {
     kept.push(line);
   }
   const cut = body.length - kept.length;
-  return [...head, ...(cut ? [CUT_MARK + '，只保留前 ' + kept.length + ' 行，另有 ' + cut + ' 行未列出，不能当作全部'] : []), ...kept].join('\n');
+  return [...head, ...(cut ? [CUT_MARK + '，只保留前 ' + kept.length + ' 行，另有 ' + cut + ' 行未列出，不能当作全部' + note] : []), ...kept].join('\n');
+}
+
+/**
+ * 数据清单前面总是先写代码汇总，模型不必自己数；明细整份放得下就原样列出，放不下时压缩并写明截断。
+ * 汇总最多占一半篇幅，不能为了汇总把放得下的明细挤掉。
+ */
+function withDigest(head: string[], data: unknown, limit: number, units?: Record<string, string>, body = dataLines(data)): string {
+  const whole = fit(head, body, limit);
+  const cut = whole.includes(CUT_MARK);
+  const room = Math.floor(cut ? limit / 2 : Math.min(limit / 2, limit - whole.length - 100));
+  const digest = room < 200 ? undefined : digestData(data, room, units);
+  if (!digest) return whole;
+  return cut ? fit([...head, ...digest.summary], digest.rows, limit, digest.summary.length ? '；上面的“代码汇总”按读回的全部行计算' : '') : fit([...head, ...digest.summary], body, limit);
 }
 
 function material(kind: NonNullable<UploadedDocumentContext['data']>['kind'], n: number, title: string, about: string, text: string, trace: EvidenceTrace, tables?: DataTables): UploadedDocumentContext {
@@ -186,13 +201,13 @@ export async function gatherSql(c: DataContext): Promise<SourceResult> {
       recordQuery(c.queryLog, { kind: 'sql', at: Date.now(), workbookId, sql: q.sql, purpose: q.purpose });
       const book = c.workbookName ?? '已载入的工作簿';
       const more = res.rows.length > SQL_ROWS;
-      const text = fit([
+      const text = withDigest([
         '来源：工作簿「' + book + '」，只读 SQL 查询',
         '查询内容：' + q.purpose,
         '语句：' + q.sql.replace(/\s+/g, ' '),
         // 沙箱给没写 LIMIT 的语句自动加 200 行上限，所以达到上限时不能说成总数
         '返回行数：' + res.rowCount + (res.rowCount >= 200 ? '（可能受查询行数上限限制，不能当作总数）' : '') + (more ? '，下面只列前 ' + SQL_ROWS + ' 行' : ''),
-      ], res.rows.length ? dataLines(res.rows.slice(0, SQL_ROWS), '结果') : ['结果：没有符合条件的记录'], Math.floor(chars / items));
+      ], { 结果: res.rows }, Math.floor(chars / items), undefined, res.rows.length ? dataLines(res.rows.slice(0, SQL_ROWS), '结果') : ['结果：没有符合条件的记录']);
       const queriedAt = '查询于 ' + new Date().toISOString();
       const empty = emptyColumns(res.rows);
       const trace: EvidenceTrace = {
@@ -229,25 +244,53 @@ const WORLD_RULES =
   '有的查询会返回 listed：它已记入取数清单，等你说完成后一次取齐，数据不会显示给你，不需要分页，也不要再查。' +
   '清单里有内容时，最后不回复“完成”，改为只回复单个 JSON 对象 {"required":["R1"]}，列出缺了就无法回答写作要求的编号；其余是有更好、没有也能写的。';
 
-/** 一次读取写进素材的篇幅 */
-const PER_READ_CHARS = Math.floor(MATERIAL_CAPS.world.chars / MATERIAL_CAPS.world.items);
+/** 业务知识写进素材的篇幅 */
+const KNOWLEDGE_CHARS = 4000;
+/** 写进素材的数据先取这么多再精简；给规划模型看的和留给追问复用的仍按工具层的默认上限 */
+const FULL_RESULT_CHARS = 80_000;
+
+/**
+ * 几份素材分篇幅：先满足短的，省下的留给长的。平均分会让十几台设备的明细被截断，同时别的素材还空着一大半。
+ */
+export function shareRoom(wanted: number[], total: number): number[] {
+  const out = wanted.map(() => 0);
+  let left = total;
+  wanted.map((_, i) => i).sort((a, b) => wanted[a] - wanted[b]).forEach((i, k) => {
+    out[i] = Math.min(wanted[i], Math.floor(left / (wanted.length - k)));
+    left -= out[i];
+  });
+  return out;
+}
 
 /** 素材里写明单位、含义和空值含义，写作时不必猜字段 */
-async function fieldNotes(tool: string, args: Record<string, unknown>): Promise<{ label?: string; fields: string }> {
+async function fieldNotes(tool: string, args: Record<string, unknown>): Promise<{ label?: string; fields: string; units?: Record<string, string> }> {
   try {
     const { operations } = await getWorldRegistry().visibleOperations(String(args.world_id ?? ''));
     const op = operations.find((o) => (tool === 'world_query' ? o.kind === 'query' && o.id === args.operation
       : o.kind === 'observe' && o.objectType === args.object_type && o.mode === (args.object_id ? 'get' : 'list')));
-    return { label: op?.label, fields: (op?.fields ?? []).map((f) =>
+    return { label: op?.label, units: Object.fromEntries((op?.fields ?? []).flatMap((f) => (f.unit ? [[f.name, f.unit]] : []))), fields: (op?.fields ?? []).map((f) =>
       f.name + '：' + f.meaning + (f.unit ? '（单位 ' + f.unit + '）' : '') + (f.nullMeans ? '，空值表示' + f.nullMeans : '')).join('；').slice(0, 1500) };
   } catch {
     return { fields: '' };
   }
 }
 
+/** 按工具层的默认上限裁一份，写法与工具层一致 */
+function capForModel(r: Record<string, unknown>): Record<string, unknown> {
+  if (r.ok !== true || !isRecord(r.data)) return r;
+  const { data, truncated, omitted } = capQueryData(r.data);
+  return truncated ? { ...r, data, truncated: true, note: omitted ? '结果太大，这里不显示；完整内容已存为素材。' : '这里只显示前面部分；完整内容已存为素材，不需要再查。' } : r;
+}
+
+function partialResult(r: Record<string, unknown>): boolean {
+  const next = r.data as { next_offset?: unknown; next_cursor?: unknown } | undefined;
+  return Boolean(r.truncated || r.page_limit || next?.next_offset || next?.next_cursor);
+}
+
+/** 先备好内容，等各份素材都读完、篇幅分好后再截断成文 */
 async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>, r: Record<string, unknown>, n: number,
-  pack?: PackRead['trace'], limit = PER_READ_CHARS, use = ''): Promise<UploadedDocumentContext> {
-  const { label, fields } = await fieldNotes(tool, args);
+  pack?: PackRead['trace'], use = ''): Promise<(limit: number, comparison?: string) => UploadedDocumentContext> {
+  const { label, fields, units } = await fieldNotes(tool, args);
   const source = String(r.source ?? '业务系统') + ' [' + r.world_id + ']';
   const what = label ?? String(args.operation ?? args.object_type ?? '读取');
   const params = tool === 'world_query' ? String(args.arguments_json ?? '') || JSON.stringify(args.arguments ?? {}) : JSON.stringify({ ...args, world_id: undefined });
@@ -258,7 +301,7 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
   });
   const scope = describeScope(r.scope as PublicScope | null);
   const reconcile = r.reconcile as { status?: string; reason?: string } | undefined;
-  const text = fit([
+  const head = [
     '来源：' + source + '，只读读取 ' + what,
     '参数：' + params.slice(0, 500),
     '时间：' + [time.business, time.site, time.captured, time.received].filter(Boolean).join('；') + (r.time_base ? '；时间基 ' + r.time_base : ''),
@@ -269,7 +312,10 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
     ...(pack?.checks.length ? ['数据检查：' + pack.checks.join('；')] : []),
     ...(pack?.alignments?.length ? ['口径核对：' + pack.alignments.map(alignmentText).join('；')] : []),
     ...(fields ? ['字段说明：' + fields] : []),
-  ], dataLines(r.data ?? r.objects), limit);
+  ];
+  // 业务知识是文字，没有可算的内容；其余由代码精简并算好合计
+  const { facts, rankings, lines } = use ? { facts: [], rankings: [], lines: dataLines(r.data ?? r.objects) }
+    : worldDigest(r.data ?? r.objects, { partial: partialResult(r), units });
   const about = [source, what, time.business, time.site, time.received, scope === '范围未声明' ? scope : '范围：' + scope, r.truncated && '已截断', r.maturity_note && '未经来源侧验收'].filter(Boolean).join(' · ');
   const cut = [r.truncated && '结果已截断', r.page_limit && '本页最多 ' + r.page_limit + ' 条'].filter(Boolean).join('；');
   const data = r.data ?? r.objects;
@@ -286,7 +332,11 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
       reconcile?.reason && '与其他来源对账：' + reconcile.status + '，' + reconcile.reason].filter((x): x is string => typeof x === 'string' && x !== ''),
     ...(pack ? { pack: pack.pack, digest: pack.digest, alignments: pack.alignments, mappingVersion: pack.mappingVersion } : {}),
   };
-  return material('world', n, '业务系统：' + what, about, text, trace, dataTables(r.data ?? r.objects, what, cut));
+  const tables = dataTables(r.data ?? r.objects, what, cut);
+  return (limit, comparison) => {
+    const summary = [...(comparison ? [comparison] : []), ...facts, ...rankings];
+    return material('world', n, '业务系统：' + what, about, fit([...head, ...fitFacts(summary, limit / 2)], lines, limit, summary.length ? '；上面“合计”开头的行按读回的全部行计算' : ''), trace, tables);
+  };
 }
 
 /** 模型标出的必需项；没有说清楚时全部按必需处理，宁可多问一次 */
@@ -328,7 +378,7 @@ async function confirmedKnowledge(worldId: string, prompt: string, n: number, ro
   const sorted = { ...result, data: { items: items.map((x) => ({ x, s: score(x) })).sort((a, b) => b.s - a.s).map(({ x }) => x) } };
   const read = worldRecord('world_query', args, sorted);
   if (!read) return {};
-  return { read, doc: await worldMaterial('world_query', args, sorted, n, undefined, Math.max(MIN_KNOWLEDGE_CHARS, Math.min(PER_READ_CHARS, room)), KNOWLEDGE_USE) };
+  return { read, doc: (await worldMaterial('world_query', args, sorted, n, undefined, KNOWLEDGE_USE))(Math.max(MIN_KNOWLEDGE_CHARS, Math.min(KNOWLEDGE_CHARS, room))) };
 }
 
 export async function gatherWorld(c: DataContext): Promise<SourceResult> {
@@ -345,14 +395,17 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
   if (!usable.size) return { docs: [], problems: ['业务系统当前不可用'] };
 
   const ledgers = { refs: new ReferenceLedger(), snapshots: new SnapshotLedger(), timeSlices: new TimeSliceLedger(), calendarStops: new Set<string>() };
-  const docs: UploadedDocumentContext[] = [];
+  /** 读到的素材；篇幅等全部读完再分 */
+  const drafts: ((limit: number, comparison?: string) => UploadedDocumentContext)[] = [];
   const reads: WorldQueryRecord[] = [];
+  /** 与 drafts 一一对应，取齐后互相比对有没有缺记录的对象 */
+  const compared: Compared[] = [];
   const errors: string[] = [];
   const seen = new Set<string>();
   /** 取数清单：来源支持证据包的查询先登记，规划完再一次取齐 */
   let listed: ListedRead[] = [];
   let serial = 0;
-  /** 证据包里已经取到的条数，与 docs 一起受同一个上限约束 */
+  /** 证据包里已经取到的条数，与 drafts 一起受同一个上限约束 */
   let taken = 0;
   const list = async (args: Record<string, unknown>): Promise<ListedRead | undefined> => {
     const worldId = String(args.world_id);
@@ -384,52 +437,61 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
         throwIfAborted(signal);
         emit({ type: 'step_done', traceId, ok: false, durationMs: Date.now() - start, detail: '模型调用失败' });
         errors.push('取证规划失败：' + (error instanceof Error ? error.message : String(error)));
-        break;
+        return;
       }
       c.record(r.usage, c.toolEndpoint, 'lightweight');
       emit({ type: 'step_done', traceId, ok: true, usage: r.usage, durationMs: Date.now() - start, detail: r.toolCalls.length ? '计划读取 ' + r.toolCalls.length + ' 次' : '取证结束' });
-      if (!r.toolCalls.length) { answered = r.text; break; }
+      if (!r.toolCalls.length) { answered = r.text; return; }
       messages.push({ role: 'assistant', text: r.text, assistantToolCalls: r.toolCalls, geminiRawContent: r.geminiRawContent, assistantReasoning: r.reasoning });
       for (const call of r.toolCalls) {
         throwIfAborted(signal);
         const tool = call.name as WorldToolName;
+        // 模型常漏填 world_id。只有一个业务系统时没有歧义，由代码补上；有多个时让模型写明
+        const args = !call.args.world_id && usable.size === 1 ? { ...call.args, world_id: [...usable][0] } : call.args;
         const answer = (toolResult: unknown) => messages.push({ role: 'tool', toolCallId: call.id, toolName: call.name, toolResult });
-        const key = tool + JSON.stringify(call.args);
+        const key = tool + JSON.stringify(args);
         if (stopped || !tools.includes(tool)) { answer({ ok: false, error: stopped || '不能使用这个工具' }); continue; }
-        if (!usable.has(String(call.args.world_id ?? ''))) { answer({ ok: false, code: 'ACCESS_DENIED', error: 'world_id 不在可用的业务系统里' }); continue; }
+        if (!args.world_id) { answer({ ok: false, code: 'INVALID_ARGUMENT', error: '缺少 world_id，请从这些里选一个填上再查：' + [...usable].join('、') }); continue; }
+        if (!usable.has(String(args.world_id))) { answer({ ok: false, code: 'ACCESS_DENIED', error: 'world_id 不在可用的业务系统里' }); continue; }
         if (seen.has(key)) { answer({ ok: false, error: '已经读取过，不要重复' }); continue; }
         seen.add(key);
-        if (tool === 'world_query' && (await getWorldRegistry().card(String(call.args.world_id)).catch(() => undefined))?.operations.some((o) => o.id === call.args.operation && isKnowledgeOperation(o))) {
+        if (tool === 'world_query' && (await getWorldRegistry().card(String(args.world_id)).catch(() => undefined))?.operations.some((o) => o.id === args.operation && isKnowledgeOperation(o))) {
           answer({ ok: true, note: '已确认的业务知识会自动附在素材里，不需要读取' });
           continue;
         }
         calls++;
-        const item = tool === 'world_query' ? await list(call.args) : undefined;
+        const item = tool === 'world_query' ? await list(args) : undefined;
         if (item) {
           listed.push(item);
           answer({ ok: true, listed: item.key, note: '已记入取数清单，稍后一次取齐' });
-          if (docs.length + taken + listed.length >= MATERIAL_CAPS.world.items || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
+          if (drafts.length + taken + listed.length >= MATERIAL_CAPS.world.items || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
           continue;
         }
         const callId = 'world_material_' + Date.now() + '_' + calls;
         const t0 = Date.now();
-        emit({ type: 'tool_call', step: 0, traceId: callId, tool, purpose: '业务系统取证「' + call.args.world_id + '」' + String(call.args.operation ?? call.args.object_type ?? '').slice(0, 60) });
-        const res = await runWorldTool(tool, call.args, ledgers);
+        emit({ type: 'tool_call', step: 0, traceId: callId, tool, purpose: '业务系统取证「' + args.world_id + '」' + String(args.operation ?? args.object_type ?? '').slice(0, 60) });
+        const whole = await runWorldTool(tool, args, { ...ledgers, maxResultChars: FULL_RESULT_CHARS });
+        // 素材用完整结果；交给规划模型的和留给追问复用的不放宽
+        const res = capForModel(whole);
         const ok = res.ok === true;
         emit({ type: 'tool_result', step: 0, traceId: callId, tool, ok, durationMs: Date.now() - t0,
           detail: ok ? (tool === 'world_describe' ? res.count + ' 项操作' : worldReadDetail(tool, res)) : undefined, error: ok ? undefined : res.code + '：' + res.error });
         answer(res);
         if (!ok) errors.push(String(res.error));
         // 试算快照只给引用、不给内容，不能当素材
-        const read = worldRecord(tool, call.args, res);
+        const read = worldRecord(tool, args, res);
         if (read && (res.data || res.objects)) {
           recordQuery(c.queryLog, read);
           reads.push(read);
-          docs.push(await worldMaterial(tool, call.args, res, docs.length + 1));
+          const draft = await worldMaterial(tool, args, whole, drafts.length + 1);
+          drafts.push(draft);
+          compared.push({ title: draft(Infinity).fileName, source: args.world_id + String(args.operation ?? args.object_type), value: whole.data ?? whole.objects, cut: partialResult(whole) });
         }
-        if (docs.length + taken + listed.length >= MATERIAL_CAPS.world.items || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
+        if (drafts.length + taken + listed.length >= MATERIAL_CAPS.world.items || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
       }
     }
+    // 模型还没说完成，轮数就用完了：同样是没有取全
+    stopped ||= '已达到规划轮数上限';
   };
   await plan(MAX_WORLD_TURNS);
 
@@ -477,8 +539,6 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
         failures = failures.filter((f) => !solved(f)).map((f) => again.find((x) => x.listed === f.listed) ?? f);
       }
     }
-    // 篇幅按实际条数分：条数少时每条能多给一些
-    const room = Math.max(PER_READ_CHARS, Math.floor((MATERIAL_CAPS.world.chars - docs.length * PER_READ_CHARS) / Math.max(1, got.length)));
     for (const { listed: x, result, trace } of got) {
       const args = { world_id: x.worldId, operation: x.operation, arguments_json: JSON.stringify(x.arguments) };
       const { data, truncated } = capQueryData(result.data as Record<string, unknown>);
@@ -486,7 +546,9 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
       if (!read) continue;
       recordQuery(c.queryLog, read);
       reads.push(read);
-      docs.push(await worldMaterial('world_query', args, result, docs.length + 1, trace, room));
+      const draft = await worldMaterial('world_query', args, result, drafts.length + 1, trace);
+      drafts.push(draft);
+      compared.push({ title: draft(Infinity).fileName, source: x.worldId + x.operation, value: result.data, cut: partialResult(result) });
       for (const a of required.has(x.key) ? openAlignments(trace.alignments) : []) held.push('口径需要确认：' + x.label + '，' + alignmentText(a));
     }
     for (const f of failures) {
@@ -496,6 +558,10 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
       } else errors.push(f.listed.label + '：' + f.reason);
     }
   }
+  const comparisons = compared.map((x) => absentObjects(x, compared));
+  // 40：截断说明占的字数
+  const rooms = shareRoom(drafts.map((d, i) => d(Infinity, comparisons[i]).charCount + 40), MATERIAL_CAPS.world.chars);
+  const docs = drafts.map((d, i) => d(rooms[i], comparisons[i]));
   // 只在有业务数据时附上：只有知识、没有数据，不能算取到了材料
   const missed: string[] = [];
   for (const worldId of new Set(reads.map((x) => String(x.args.world_id)))) {

@@ -1,7 +1,7 @@
 import type { DesktopInvokeResult } from './desktopTypes.ts';
 
 // 信封、站点与分页信息不能单独证明有业务数据。0 和 false 是有效业务值。
-const metadata = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|committed_minute|from_minute|to_minute|bucket_minutes|.*offset|limit|page|source|scope)$/;
+const metadata = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|snapshot_time|from|to|bucket_minutes|.*offset|limit|page|source|scope)$/;
 
 export function businessFields(rows: unknown[]): string[] {
   const fields = new Set<string>();
@@ -12,7 +12,8 @@ export function businessFields(rows: unknown[]): string[] {
       for (const child of value.slice(0, 10)) visit(child, path, depth + 1);
     } else if (typeof value === 'object') {
       for (const [k, v] of Object.entries(value)) {
-        if (!metadata.test(k)) visit(v, path ? path + '.' + k : k, depth + 1);
+        // 嵌套的 operation 明细数组是业务数据（layers.operation 即“按工序分层”），与 desktopBlockCore 同一口径
+        if (!metadata.test(k) || (k === 'operation' && path && Array.isArray(v) && v.some((x) => x && typeof x === 'object'))) visit(v, path ? path + '.' + k : k, depth + 1);
       }
     } else if (path && (typeof value === 'boolean' || Number.isFinite(value) || (typeof value === 'string' && value.trim()))) {
       fields.add(path.slice(0, 160));

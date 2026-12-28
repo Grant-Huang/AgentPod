@@ -11,7 +11,7 @@ import { CITATION_RULES, citationIndex, DATA_RULES, docLabel, normalizeCitations
 import { wantedSources, type MaterialKind } from './documentPlan.ts';
 import { digestOf } from './evidenceManifest.ts';
 import { recheckEvidence } from './evidencePack.ts';
-import { asksAboutPlantEntities } from './router.ts';
+import { asksAboutPlantEntities } from '../world/planAnswer.ts';
 
 const CAUSE = /为什么|为何|怎么回事|根因|归因|诊断|影响因素|(?:导致|造成|引起)|原因(?!代码|编码|编号|分类|类别|字段)/;
 const ADVICE = /建议|对策|改进|改善|怎么办|(?:如何|怎么|怎样)(?:解决|提升|提高|降低|减少|优化|避免)/;
@@ -31,9 +31,9 @@ export function asksAnalysis(prompt: string): boolean {
 }
 
 /** 这次分析要读哪些来源；没有表格也没有业务系统可读，或要求联网时返回空，由原流程处理 */
-export function analysisSources(p: { prompt: string; tables: number; worlds: boolean; desktop: boolean }): MaterialKind[] {
+export function analysisSources(p: { prompt: string; tables: number; docs?: number; worlds: boolean; desktop: boolean }): MaterialKind[] {
   const named = wantedSources(p.prompt);
-  const world = p.worlds && (p.desktop || named.includes('world') || asksAboutPlantEntities(p.prompt));
+  const world = p.worlds && (p.desktop || named.includes('world') || asksAboutPlantEntities(p.prompt, p.tables + (p.docs ?? 0) > 0));
   // 联网来源有自己的编号和链接，与这里按引用重排的编号会冲突
   if ((!p.tables && !world) || named.includes('web')) return [];
   return (['sql', 'world', 'knowledge'] as const).filter((k) => (k === 'sql' ? p.tables > 0 : k === 'world' ? world : named.includes(k)));

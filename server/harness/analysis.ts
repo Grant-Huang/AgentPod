@@ -28,7 +28,7 @@ export async function runSplitAnalysis(
   if (!settings.splitAnalysis || enterpriseAssets === 'none' || ctx.deviceList || params.checkpoint || !asksAnalysis(asked)) return false;
   if (!['excel_sql_analysis', 'document_qa', 'general_qa'].includes(routeDecision.workflow) || matchedSkills.some((s) => !s.builtIn)) return false;
   if (docs.reduce((n, d) => n + d.fullText.length, 0) > MAX_DOC_CHARS) return false;
-  const kinds = analysisSources({ prompt: asked, tables: tables.length, worlds: hasConfiguredWorlds(), desktop: contextConfig?.desktopWorldIds !== undefined });
+  const kinds = analysisSources({ prompt: asked, tables: tables.length, docs: docs.length, worlds: hasConfiguredWorlds(), desktop: contextConfig?.desktopWorldIds !== undefined });
   if (!kinds.length) return false;
 
   const canvas = canvasMaterial(contextConfig);
@@ -104,6 +104,6 @@ export async function runSplitAnalysis(
   }
   run.sqlExecutions = sql.length;
   run.finalAnswerText = text;
-  await finishRun(ctx, run);
+  await finishRun(ctx, run, history);
   return true;
 }

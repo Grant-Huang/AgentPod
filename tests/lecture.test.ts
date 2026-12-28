@@ -148,20 +148,20 @@ it('关系图：正文定稿后逐章绘制并自动排版进 HTML，同页多�
   assert.match(JSON.stringify(run.drawings[0].messages), /甲章正文/);
   assert.equal(run.html.match(/<figure class="diagram"><svg/g)?.length, 2);
   assert.ok(run.html.includes('id="fig1-arrow-main"') && run.html.includes('url(#fig2-arrow-feedback)'));
-  assert.ok(!run.html.includes('<ol class="flow">'));
-  assert.doesNotMatch(run.text, /步骤图示|未能生成图示/);
+  assert.doesNotMatch(run.text, /简单步骤图|未能生成图示/);
 });
-it('关系图不合格时带原因修复一次；仍不合格退回步骤图示并说明；模型说不画时不算失败', async () => {
+it('关系图不合格时带原因修复一次；仍不合格由代码画步骤图并说明；模型说不画时不算失败', async () => {
   const run = await runChapters(chapterReplies, undefined, [figure('甲图', '占 80%'), figure('甲图'), '{"zones":[]}', '不是 JSON']);
   assert.equal(run.drawings.length, 4);
   assert.match(JSON.stringify(run.drawings[1].messages), /正文中找不到：80%/);
-  assert.equal(run.html.match(/<figure class="diagram">/g)?.length, 1);
-  assert.ok(run.html.includes('<li>乙一</li>'));
-  assert.match(run.text, /第 2 章未能画出关系图，改用步骤图示/);
+  // 画不成的那章也有 SVG：由代码画步骤图
+  assert.equal(run.html.match(/<figure class="diagram"><svg/g)?.length, 2);
+  assert.match(run.html, /<text[^>]*>乙一<\/text>/);
+  assert.match(run.text, /第 2 章未能画出关系图，改用简单步骤图/);
   const skipped = await runChapters(chapterReplies);
   assert.equal(skipped.drawings.length, 2);
-  assert.ok(skipped.html.includes('<li>甲一</li>'));
-  assert.doesNotMatch(skipped.text, /步骤图示/);
+  assert.match(skipped.html, /<text[^>]*>甲一<\/text>/);
+  assert.doesNotMatch(skipped.text, /简单步骤图/);
 });
 it('图插在模型指定的段落后面，一章可有两张；重复段落去掉后位置不错位；Markdown 同样穿插', async () => {
   const replies = [outlineReply, { content: '甲一段\n\n甲二段\n\n甲三段\n\n图示：甲一 → 甲二' }, { content: '甲一段\n\n乙二段\n\n乙三段\n\n图示：乙一 → 乙二' }];
@@ -173,7 +173,7 @@ it('图插在模型指定的段落后面，一章可有两张；重复段落去�
   order(run.html, marks);
   assert.match(JSON.stringify(run.drawings[0].messages), /\[2\] 甲二段/);
   assert.ok(run.html.includes('id="fig1-arrow-main"') && run.html.includes('id="fig1-2-arrow-main"'));
-  assert.ok(!run.html.includes('class="flow">'));
+  assert.ok(!run.html.includes('→'), '有关系图就不再画步骤图');
   order((await runChapters(replies, undefined, figures, { format: 'markdown' })).html, marks);
 });
 it('连续第三章同一种图型：请模型重选一次；换了就用新图，坚持不换则沿用原图，不算失败', async () => {
@@ -191,7 +191,7 @@ it('连续第三章同一种图型：请模型重选一次；换了就用新图�
   for (const last of ['{"skip":true}', '不是 JSON']) {
     const kept = await runChapters(replies, size, [...three, last]);
     assert.ok(kept.html.includes('丙图'));
-    assert.doesNotMatch(kept.text, /步骤图示/);
+    assert.doesNotMatch(kept.text, /简单步骤图/);
   }
 });
 it('Markdown 成品内嵌 diagram 代码块；Word 不请求关系图；断点里画好的图不重画', async () => {
@@ -356,13 +356,12 @@ it('要求配图时：提示词禁止正文写 SVG，成品里没有源码，字
   assert.match(run.text, /全文约 8 字/);
 });
 const twoLectures = { count: 2, name: '讲座', words: 1000, chapters: 1 };
-it('按章名前缀归篇；认不出或缺篇时不硬分，并要求修改大纲', () => {
+it('按章名前缀归篇；缺篇时那一组为空，并要求修改大纲', () => {
   const h = (...xs: string[]) => xs.map((heading) => ({ heading, focus: '', cards: [], claim: 'x', because: 'x' }));
   assert.deepEqual(pieceGroups(twoLectures, h('讲座一：甲', '讲座 1：乙', '第二讲座：丙')), [[0, 1], [2]]);
-  assert.equal(pieceGroups(twoLectures, h('讲座一：甲', '总结')), undefined);
-  assert.equal(pieceGroups(twoLectures, h('讲座一：甲', '讲座三：乙')), undefined);
-  assert.equal(pieceGroups(twoLectures, h('讲座一：甲', '讲座一：乙')), undefined);
-  assert.match(contractProblems({ outline: h('讲座一：甲', '总结') }, twoLectures).join(), /讲座一：/);
+  assert.deepEqual(pieceGroups(twoLectures, h('讲座一：甲', '总结')), [[0], []]);
+  assert.deepEqual(pieceGroups(twoLectures, h('讲座一：甲', '讲座一：乙')), [[0, 1], []]);
+  assert.match(contractProblems({ outline: h('讲座一：甲', '总结') }, twoLectures).join(), /讲座2只有 0 章/);
   assert.deepEqual(contractProblems({ outline: h('讲座一：甲', '讲座二：乙') }, twoLectures), []);
 });
 it('规划字数逐篇折算：一篇写得多不能抵另一篇的不足', () => {
@@ -386,13 +385,17 @@ it('某一篇不足时只扩写那一篇；扩写没变长就保留原稿并如�
   const size = { words: 2000, minChapters: 2, maxChapters: 3, wordRange: [1, 1.25] as const, pieces: twoLectures };
   const ok = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 1100)], size);
   assert.equal(ok.requests.length, 4);
-  assert.match(JSON.stringify(ok.requests[3].messages), /讲座1正文目前约 600 字，要求不少于 1000 字.*扩写到约 1050 字/);
+  assert.match(JSON.stringify(ok.requests[3].messages), /讲座1正文目前约 600 字，要求不少于 1000 字.*扩写到约 1100 字/);
   assert.ok(ok.html.includes('丙丙') && !ok.html.includes('甲甲') && ok.html.includes('乙乙'));
   assert.match(ok.text, /讲座1约 1100 字、讲座2约 1200 字/);
   assert.doesNotMatch(ok.text, /低于要求/);
+  // 一次扩写还不够时接着扩
+  const twice = await runChapters([lectures, chapter('甲', 400), chapter('乙', 1200), chapter('丙', 700), chapter('丁', 1100)], size);
+  assert.equal(twice.requests.length, 5);
+  assert.ok(twice.html.includes('丁丁') && !twice.html.includes('丙丙'));
   const bad = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 300)], size);
   assert.ok(bad.html.includes('甲甲'));
-  assert.match(bad.text, /讲座1正文约 600 字，低于要求的 1000 字/);
+  assert.match(bad.text, /讲座1正文约 600 字（扩写后仍没写够），低于要求的 1000 字/);
 });
 
 it('点名事项：只认动作后并列的一串，材料、格式和报告的定语不算', () => {

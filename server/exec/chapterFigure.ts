@@ -20,7 +20,7 @@ export const FIGURE_GUIDE =
   '先判断本章最值得画的内容是什么结构，再选对应的图型，不要把什么都画成方框连线：\n' +
   '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点，gate 不超过 25 字\n' +
   '- compare：同一组维度下比较 2–4 个对象、做法或前后状态。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
-  '- checks：依次过关的检查、排查或拦截，多数关有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理（没有就留空），不要写成缺陷描述。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–8 项\n' +
+  '- checks：依次过关的检查、排查或拦截，多数关有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理（没有就留空），不要写成缺陷描述。同一个对象要逐关通过、前一关不过就到不了后一关，才用它；范围内外的清单、待办和已定未定的事项、并列的要求都不是过关，用 compare 或 relation，或者不画。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–8 项\n' +
   '- cycle：最后一步的结果确实回到第一步、反复进行。{"type":"cycle","title":"","subtitle":"","steps":[{"title":"","detail":""}],"center":"循环的作用"}，3–6 步\n' +
   '- relation：以上都不合适的分流汇合、层级依赖。{"type":"relation","title":"","subtitle":"","zones":[{"id":"a","title":"","beside":false,"nodes":[{"id":"n1","title":"","detail":""}]}],"edges":[{"from":"n1","to":"n2","label":"","kind":"main"}]}；' +
   'zones 从上到下排，2–4 个，同级的给后一个写 beside: true；共 5–12 个节点；kind 默认用 main，确有需要才用 optional（可选）、feedback（结果回到前面的环节）、support（支撑）；对整个分区的关系直接连分区 id，每个节点至少有一条关系\n' +
@@ -33,14 +33,14 @@ export type DrawnFigure = { chapter: number; spec: FigureSpec };
 export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = ''): string {
   return (
     '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
-    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，全章 0–' + MAX_FIGURES + ' 张。多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。' +
+    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，全章 1–' + MAX_FIGURES + ' 张。用户要求每章配图，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。' +
     'after 是正文里方括号中的段落编号，图会紧跟在那一段后面：选图所解释的内容刚讲完的那一段，不要一律放到章末；概括全章的图可以写 0，放在正文之前作导读。每张图只画它附近那部分内容。\n' +
     FIGURE_GUIDE + '\n' +
     (drawn.length
       ? '前面各章已经画过：' + drawn.map((d) => '第 ' + d.chapter + ' 章 ' + figureType(d.spec) + '「' + d.spec.title + '」').join('；') +
         '。不要重复同样的内容；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型。\n'
       : '') +
-    '只用本章正文里的内容和数字，不补充新事实，也不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。文字已经足够清楚、画图不会更好懂时返回 {"figures":[]}。\n' +
+    '只用本章正文里的内容和数字，不补充新事实，也不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
     '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
@@ -162,6 +162,37 @@ export function figureSvg(spec: FigureSpec, idPrefix: string): string {
 /** HTML 成品里的图；id 在同一页面里不能重复 */
 export function figureHtml(spec: FigureSpec, id: string): string {
   return '<figure class="diagram">' + figureSvg(spec, 'fig' + id + '-') + '</figure>';
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** 按显示宽度折行：汉字算 1，西文约 0.55 */
+function wrapText(s: string, limit: number): string[] {
+  const lines = [''];
+  let used = 0;
+  for (const part of s.match(/[A-Za-z0-9.%/_-]+|[^]/g) ?? []) {
+    const width = [...part].reduce((n, c) => n + (c.charCodeAt(0) < 256 ? 0.55 : 1), 0);
+    if (used && used + width > limit) { lines.push(''); used = 0; }
+    lines[lines.length - 1] += part;
+    used += width;
+  }
+  return lines.map((x) => x.trim()).filter(Boolean);
+}
+/** 关系图没画成时由代码画的简单图：竖排方框；parallel 为真表示各项并列，不连箭头 */
+export function stepsHtml(items: string[], id: string, parallel = false): string {
+  // 带说明的各项靠左排，读起来像对照卡片；只有短语时居中
+  const wordy = items.some((x) => x.length > 32);
+  const out: string[] = [];
+  let y = 16;
+  items.forEach((item, i) => {
+    const lines = wrapText(item, 32);
+    const height = lines.length * 26 + 22;
+    if (i && !parallel) out.push('<path d="M340 ' + (y - 24) + 'V' + (y - 8) + '" stroke="#096962" stroke-width="2"/><polygon points="334,' + (y - 9) + ' 346,' + (y - 9) + ' 340,' + (y - 1) + '" fill="#096962"/>');
+    out.push('<rect x="50" y="' + y + '" width="580" height="' + height + '" rx="8" fill="#dcf2ec" stroke="#096962"/>');
+    lines.forEach((l, k) => out.push('<text x="' + (wordy ? 68 : 340) + '" y="' + (y + 29 + k * 26) + '" text-anchor="' + (wordy ? 'start' : 'middle') + '" font-size="17" fill="#163348">' + esc(l) + '</text>'));
+    y += height + (parallel ? 12 : 26);
+  });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 ' + y + '" width="100%" style="max-width:680px" aria-label="' + esc(items.join(parallel ? '、' : ' → ')) + '" font-family="system-ui,sans-serif">' + out.join('') + '</svg>';
+  return '<figure class="diagram">' + sanitizeSvg(svg, { idPrefix: 'steps' + id + '-' }).svg + '</figure>';
 }
 
 /** Markdown 成品里的图：本平台预览会自动排版显示 */

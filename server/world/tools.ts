@@ -1,3 +1,4 @@
+import { APPROVED_ROUTE, SIM_ROUTE, matchesRoute, processRoute } from './approvedRoute.ts';
 import { createHash } from 'node:crypto';
 import {
   bindingToWire,
@@ -34,12 +35,16 @@ export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe'
 export interface WorldToolContext {
   onComponentRead?: (read:import('../componentBinding.ts').ComponentRead)=>void;
   refs?: ReferenceLedger;
-  /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@1 的查询，其返回值只存这里，不整份交给模型 */
+  /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@2 的查询，其返回值只存这里，不整份交给模型 */
   snapshots?: SnapshotLedger;
+  routeSimulation?: boolean;
+  acceptRoute?: (spec: NonNullable<ReturnType<typeof processRoute>>) => void;
   /** 本次分析里各世界最近读取截面；第二个世界读到后由服务端给出对账结论 */
   timeSlices?: TimeSliceLedger;
   /** 本轮已对某世界的班次快照做过一次读取。班历缺口不再重复查询 */
   calendarStops?: Set<string>;
+  /** world_query 的结果体积上限；缺省 MAX_RESULT_CHARS。只给不把结果直接交给模型的调用方放宽，例如先由代码精简的写作取材 */
+  maxResultChars?: number;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -89,7 +94,7 @@ export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
 export const WORLD_POLL_DECLARATION: FunctionDeclaration = {
   name: 'world_poll',
   description:
-    'Read events that happened in a world after a cursor (from world_observe or a previous world_poll). Read-only. Report event clock with the declared time_base and never infer occurred_at from it. Each event has a stable id: treat an event with an id you have already seen as a duplicate. Save `next_cursor` for the next poll; an empty page still returns a cursor. If the code is CURSOR_EXPIRED, call world_observe again to get a fresh cursor.',
+    'Read events that happened in a world after a cursor (from world_observe or a previous world_poll). Read-only. Events carry occurred_at when the source knows the instant; if only clock is present, report it with the declared time_base and never infer occurred_at from it. Each event has a stable id: treat an event with an id you have already seen as a duplicate. Save `next_cursor` for the next poll; an empty page still returns a cursor. If the code is CURSOR_EXPIRED, call world_observe again to get a fresh cursor.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -111,7 +116,8 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'For run evidence, verify matching timeline_version and coverage.consistency_token before exact reconciliation. Check actual coverage and endpoint_policy separately. Disclose separate reads or incomplete evidence when they cannot be verified. ' +
     'Relative dates for THIS world ("today", "previous shift", "last 24 hours") follow the server-resolved relative_window from the source binding time basis and site calendar — never the server news date alone, and never invent a previous-shift window when relative_window says it is unavailable. After this analysis has read a second world, follow reconcile: only treat worlds as exactly reconcilable when status is comparable; otherwise state the gap. ' +
     'If the result says maturity is not verified, say the data has not been verified by the source. ' +
-    'If the result or its `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone or reproject site local time with the client tzdb. ' +
+    'When `time_base` is "rfc3339", every moment is text with a UTC offset, and window parameters such as `from` / `to` take the same form (`to` is exclusive). Quote the source clock time as given; never reproject it with the client tzdb. A simulation and a live source look alike, so when time_context.kind is "run" you must say the data is simulated. ' +
+    'If `time_base` or a field unit states another basis (e.g. "run virtual minutes"), quote that basis verbatim next to those numbers and do not convert them into a calendar date or clock time. ' +
     'An error with code NOT_VISIBLE means the thing does not exist OR is not visible to this user — the two are deliberately indistinguishable; do not guess which, do not retry with guesses, and do not treat it as a data gap.',
   parameters: {
     type: Type.OBJECT,
@@ -246,19 +252,31 @@ export function capQueryData(
 ): { data: Record<string, unknown>; truncated: boolean; omitted: boolean } {
   const size = (o: unknown) => JSON.stringify(o).length;
   if (size(data) <= budget) return { data, truncated: false, omitted: false };
-  const copy: Record<string, unknown> = { ...data };
-  // 每轮至少让某个数组变短，所以必然收敛；64 轮是兜底
+  // 嵌套对象也可能包含很长的序列。只改副本，保留标量统计、限制与时间基。
+  const copy = structuredClone(data);
+  const arrays: unknown[][] = [];
+  function collect(value: unknown, depth: number) {
+    if (!value || typeof value !== 'object' || depth > 16) return;
+    if (Array.isArray(value) && value.length > 1) {
+      arrays.push(value);
+      return;
+    }
+    for (const child of Object.values(value)) collect(child, depth + 1);
+  }
   for (let i = 0; i < 64 && size(copy) > budget; i++) {
-    let target: string | null = null;
-    let targetSize = -1;
-    for (const [k, v] of Object.entries(copy)) {
-      if (Array.isArray(v) && v.length > 1) {
-        const sz = size(v);
-        if (sz > targetSize) (target = k), (targetSize = sz);
+    arrays.length = 0;
+    collect(copy, 0);
+    if (!arrays.length) break;
+    let largest = arrays[0];
+    let chars = size(largest);
+    for (const candidate of arrays.slice(1)) {
+      const length = size(candidate);
+      if (length > chars) {
+        largest = candidate;
+        chars = length;
       }
     }
-    if (!target) break;
-    copy[target] = (copy[target] as unknown[]).slice(0, Math.floor((copy[target] as unknown[]).length / 2));
+    largest.length = Math.floor(largest.length / 2);
   }
   if (size(copy) <= budget) return { data: copy, truncated: true, omitted: false };
   return { data: {}, truncated: true, omitted: true };
@@ -428,7 +446,9 @@ export async function runWorldTool(
         ),
       };
     }
-    const worldId = String(args.world_id ?? '');
+    const worldId = String(args.world_id ?? '').trim();
+    // 漏填和无权访问是两回事：说清楚，模型才会补上再查，而不是当成没有权限
+    if (!worldId) return { ok: false, code: 'INVALID_ARGUMENT', error: '缺少 world_id，请先用 world_list 查可用的业务系统，填上后再查；这不是权限问题' };
     if (name === 'world_describe') {
       const { caps, operations } = await reg.visibleOperations(worldId);
       return describeForModel(worldId, caps, operations, {
@@ -442,7 +462,8 @@ export async function runWorldTool(
       const operation = String(args.operation ?? '');
       const parsed = parseQueryArguments(args);
       if (!parsed.ok) return { ok: false, code: 'INVALID_ARGUMENT', error: 'arguments_json 必须是 JSON 对象字符串（例如 {"order_number":"WO-1"}），且不能过长' };
-      const cardBefore = await reg.card(worldId);
+      const caps = await reg.capabilities(worldId);
+      const cardBefore = caps.card;
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const calendar = lookupCalendarForWorld(worldId);
       // Flat scalar arguments: key order must not change the stop decision.
@@ -464,12 +485,27 @@ export async function runWorldTool(
           return stopped;
         }
       }
+      const simulation = ctx.routeSimulation === true;
+      const virtual = caps.binding?.timeBasis.mode === 'run_virtual_minute';
+      if ((ctx.routeSimulation !== undefined || opBefore?.produces === SIM_ROUTE || opBefore?.produces === APPROVED_ROUTE)
+          && (!opBefore || !matchesRoute(opBefore, virtual, simulation))) {
+        return { ok: false, code: 'UNSUPPORTED_CAPABILITY', error: '路线来源与请求类型不符' };
+      }
       const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
       const card = cardBefore ?? await reg.card(worldId);
       const op = opBefore ?? card?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const sourceLabel = card ? sourceLabelOf(card) : null;
       // 各类查询共用的"出处与可信度"字段
       const head = queryHead(worldId, op, sourceLabel, r, ctx);
+      if (op?.produces === APPROVED_ROUTE || op?.produces === SIM_ROUTE) {
+        const spec = processRoute(worldId, r, simulation);
+        if (!spec || parsed.value.route_id !== r.data.route_id ||
+            parsed.value.revision !== r.data.revision) return { ok: false, code: 'INVALID_SOURCE_RESPONSE', error: '无法核实路线类型、版本或完整工序关系' };
+        ctx.acceptRoute?.(spec);
+        const names = new Map(spec.zones[0].nodes.map(n => [n.id, n.title]));
+        return { ...head, route: spec.title, revision: r.data.revision,
+          edges: spec.edges.map(({ from, to, label }, index) => ({ index, from: names.get(from), to: names.get(to), label })) };
+      }
       // 产出试算快照的查询：完整内容只进服务端账本，模型只拿到引用和摘要（不让它有机会抄错、编造或烧 token）
       if (op?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
         if (!ctx.snapshots) return { ok: false, code: 'INVALID_ARGUMENT', error: 'world_query 缺少会话上下文，无法保存试算快照' };
@@ -498,7 +534,7 @@ export async function runWorldTool(
         }
         return snapshotResult;
       }
-      const { data, truncated, omitted } = capQueryData(r.data);
+      const { data, truncated, omitted } = capQueryData(r.data, ctx.maxResultChars);
       if (op && !truncated && !omitted && !r.truncated)
         ctx.onComponentRead?.({worldId,request:{operation,arguments:parsed.value},result:r,op});
       const sessionTime = await sessionTimeFields(worldId, {

@@ -111,14 +111,14 @@ it('识别：更正和替换走局部修改；改结构、写新文稿、询问�
 });
 
 it('替换：只动点名的文字；找不到、有歧义、图文不一致都报出来', () => {
-  const source = saved() as never;
+  const source = saved() as unknown as Extract<Parameters<typeof applyEdits>[0], { sections: unknown }>;
   const both = applyEdits(source, [
     { id: 'c1.p1', old: '并发18', new: '并发25' }, { id: 'c1.end', old: '18', new: '25' }, { id: 'c1.g1.7', old: '18', new: '25' },
   ]);
   assert.deepEqual(both.problems, []);
   assert.equal(both.applied.length, 3);
   assert.deepEqual((both.draft.sections[1]), (saved().sections[1]), '没点名的章节不变');
-  assert.equal((source as ReturnType<typeof saved>).sections[0].takeaway, '按并发18做容量设计', '不改动原稿');
+  assert.equal(source.sections[0].takeaway, '按并发18做容量设计', '不改动原稿');
   // 只改正文、忘了改图：图里的 18 在正文里已经没有了
   assert.match(applyEdits(source, [{ id: 'c1.p1', old: '并发18', new: '并发25' }, { id: 'c1.end', old: '18', new: '25' }]).problems.join(), /第 1 章的图没有和正文改成一致.*18/);
   assert.match(applyEdits(source, [{ id: 'c1.p1', old: '40', new: '45' }]).problems.join(), /有多处/);
@@ -151,7 +151,7 @@ it('更正后重新导出同一份文件：图文同步，其余不动，不重�
   assert.ok(done.calls[0].includes('那就先定40、18吧') && done.calls[0].includes('[c1.g1.7] 18'), '核实时带上资料全文和图里的文字');
   assert.ok(!done.calls[1].includes('标签打印') && done.calls[1].includes('核实结论'), '列修改时只给核实结论，不再带资料');
   assert.deepEqual(done.files.map((f) => [f.format, f.title]), [['html', '平台报告']]);
-  assert.match(done.text(), /最终定为注册40、并发25[\s\S]*标签按现有流程打印[\s\S]*<ol class="flow"><li>下单/);
+  assert.match(done.text(), /最终定为注册40、并发25[\s\S]*标签按现有流程打印[\s\S]*<text[^>]*>下单<\/text>/);
   assert.doesNotMatch(done.text(), />18<|并发18/);
   assert.match(done.said, /直接修改 3 处，其余内容没有动[\s\S]*第 1 章的图：「18」→「25」/);
   const md = await send('把刚才的报告导出 markdown');
@@ -211,6 +211,6 @@ it('追问成品时带上图里的文字和审核记录；交付说明写出真�
   const asked1 = await send('为什么你的图里是40/18？审核为什么没有发现？');
   assert.ok(asked1.calls.some((c) => c.includes('本章的图：用户口径') && c.includes('第 1 章按审核意见重写一次') && c.includes('不要顺着质疑编造')));
   assert.doesNotMatch(finalText(loadFinal(saveFinal({ prompt: 'p', checkpoint: { docs: [], draft: 'chapters-v1\n' + JSON.stringify(saved()) } } as never)!)!), /审核记录/);
-  const note = factNote({ chapter: 5, type: 'conflict', evidence: '', fix: '数据库选型没有前后不一致', text: '凡是最终版与中间口头版本不一致的（尤其平台用户规模以注册40/并发18为准、数据库选型），一律以最终版为准' });
+  const note = factNote({ chapter: 5, type: 'conflict', evidence: '', next: '', fix: '数据库选型没有前后不一致', text: '凡是最终版与中间口头版本不一致的（尤其平台用户规模以注册40/并发18为准、数据库选型），一律以最终版为准' });
   assert.match(note, /数据库选型），一律以最终版为准」（问题在于：数据库选型没有前后不一致）/);
 });

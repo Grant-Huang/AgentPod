@@ -2,7 +2,7 @@
  * 原文写作 DAG：依据资料写讲稿、报告时（不论附件长短），按节点配置执行“通读 → 要点 → 关系 → 大纲（审核）→ 分章（审核）”。
  *
  * 节点只负责配置（模型档位、思考强度、是否审核、附加要求），执行复用分章写作器
- * （chapterWriter.ts），因此断点续写、预算和返工逻辑只有一份。
+ * （chapterWriter.ts），因此断点续写、预算和核对逻辑只有一份。
  */
 import type { DagNodeSpec, DagWorkflowDefinition, GatewaySettings, ModelEndpointConfig, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { getEnabledDags } from '../dagEngine.ts';

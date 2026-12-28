@@ -120,7 +120,7 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
       const ext = path.extname(safeName).toLowerCase();
       const textName = TEXT_EXTS.has(ext) ? safeName : `${path.parse(safeName).name}.txt`;
       if (doc.fullText && doc.fullText.trim()) {
-        const { text, truncated } = truncateUtf8(doc.fullText, MAX_TEXT_BYTES);
+        const { text, truncated } = truncateUtf8((doc.web ? '来源：' + doc.web.url + '\n' : '') + doc.fullText, MAX_TEXT_BYTES);
         writeFile(
           textName,
           truncated ? `${text}\n\n[注：原文超过 5MB，已截断]` : text,

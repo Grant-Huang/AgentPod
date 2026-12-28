@@ -38,6 +38,7 @@ export class HarnessRun {
   private readonly breakdownMap = new Map<string, ModelTokenRecord>();
 
   // ── 步数与对话 ──
+  readingCalls = 0;
   stepCount = 0;
   conversation: GatewayTurnMessage[] = [];
   finalAnswerText = '';
@@ -70,6 +71,7 @@ export class HarnessRun {
   readonly componentReads:import('../componentBinding.ts').ComponentRead[]=[];
   readonly worldRefs = new ReferenceLedger();
   /** 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md） */
+  routeDiagram?: import('../../src/shared/diagramLayout.ts').DiagramSpec;
   readonly worldSnapshots = new SnapshotLedger();
   readonly worldTimeSlices = new TimeSliceLedger();
   readonly calendarStops = new Set<string>();
@@ -159,7 +161,7 @@ export class HarnessRun {
   }
 
   /** 发出收尾事件 */
-  emitDone(totalSteps = this.stepCount): void {
+  emitDone(totalSteps = this.stepCount + this.readingCalls): void {
     this.emit({
       type: 'done',
       totalSteps,

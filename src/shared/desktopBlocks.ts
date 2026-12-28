@@ -5,7 +5,7 @@
 import { createDesktopBlockEngine } from './desktopBlockCore.js';
 
 export type DesktopBlockType = 'list' | 'number' | 'string' | 'boolean';
-export type DesktopBlockAgg = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'ratio';
+export type DesktopBlockAgg = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'ratio' | 'sd_ratio' | 'sum_ratio';
 
 export interface DesktopBlockDerived {
   agg: DesktopBlockAgg;
@@ -13,12 +13,20 @@ export interface DesktopBlockDerived {
   field?: string;
   /** 比率分母字段 */
   denominator?: string;
+  /** sd_ratio、sum_ratio：分子与分母各含哪些分量（相对 path 指向的对象），以及倍数和是否向下取整 */
+  parts?: string[];
+  whole?: string[];
+  scale?: number;
+  floor?: boolean;
   unit?: string;
   /** 时间范围说明，原样展示 */
   window?: string;
   /** 聚合粒度说明，原样展示 */
   grain?: string;
 }
+
+/** list 区块的一列。values 把来源代码换成说明文字，没列出的代码照原样显示 */
+export interface DesktopBlockColumn { key: string; label?: string; values?: Record<string, string> }
 
 export type DesktopBlockChartKind = 'timeline' | 'andon' | 'pareto' | 'trend' | 'vsm';
 
@@ -35,6 +43,8 @@ export interface DesktopBlockChart {
   order?: string;
   /** 帕累托：求和字段；省略则按行数统计 */
   value?: string;
+  /** 帕累托：类别的细分字段，有值时与 label 合成一类，如“待机 · 没有可派工单” */
+  detail?: string;
   /** 趋势：一条或多条折线 */
   series?: Array<{ key: string; label?: string }>;
   /** 价值流：每道工序的加工时间、等待时间（必填），运入本工序的搬运时间、在制数、经过数量（可选） */
@@ -65,7 +75,9 @@ export interface DesktopRequiredBlock {
   path: string;
   /** 读取时使用的实参：由服务端按已确认的绑定写入，页面和模型给的值一律忽略 */
   arguments?: Record<string, string | number | boolean | string[]>;
-  columns?: Array<{ key: string; label?: string }>;
+  /** list：把每行里的这个嵌套数组逐项展开成一行；列与图表字段仍写从父行开始的完整子路径 */
+  expand?: string;
+  columns?: DesktopBlockColumn[];
   derived?: DesktopBlockDerived;
   chart?: DesktopBlockChart;
   /** 仅经用户明确确认的可选区块允许空状态，须写明原因 */
@@ -118,6 +130,19 @@ export const BLOCK_LIMITS = { blocks: 12, text: 80, columns: 12, series: 4, aler
 
 const text = (v: unknown, max: number = BLOCK_LIMITS.text): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
+/** 字段名列表：去掉空项，最多 6 个；一个都没有时返回 undefined */
+const fieldList = (v: unknown): string[] | undefined => {
+  const out = Array.isArray(v) ? v.slice(0, 6).map((x) => text(x, 120)).filter(Boolean) : [];
+  return out.length ? out : undefined;
+};
+
+/** 代码对照表：最多 20 项，空项去掉；一项都没有时返回 undefined */
+const codeTexts = (v: unknown): Record<string, string> | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out = Object.entries(v).slice(0, 20).flatMap(([code, label]) => (code && text(label) ? [[code, text(label)]] : []));
+  return out.length ? Object.fromEntries(out) : undefined;
+};
+
 /** 区块状态的固定中文说明（给界面与阻止原因用） */
 export const BLOCK_STATE_LABELS: Record<DesktopBlockState, string> = {
   ok: '已显示真实数据',
@@ -146,12 +171,13 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
     const d = o.derived && typeof o.derived === 'object' ? (o.derived as Record<string, unknown>) : undefined;
     const ae = o.allowEmpty && typeof o.allowEmpty === 'object' ? (o.allowEmpty as Record<string, unknown>) : undefined;
     const cols = Array.isArray(o.columns)
-      ? o.columns.slice(0, BLOCK_LIMITS.columns).flatMap((c): Array<{ key: string; label?: string }> => {
+      ? o.columns.slice(0, BLOCK_LIMITS.columns).flatMap((c): DesktopBlockColumn[] => {
           if (typeof c === 'string') return c.trim() ? [{ key: c.trim().slice(0, 120) }] : [];
           if (!c || typeof c !== 'object') return [];
           const key = text((c as Record<string, unknown>).key, 120);
           const label = text((c as Record<string, unknown>).label);
-          return key ? [label ? { key, label } : { key }] : [];
+          const values = codeTexts((c as Record<string, unknown>).values);
+          return key ? [{ key, ...(label ? { label } : {}), ...(values ? { values } : {}) }] : [];
         })
       : undefined;
     const chart = normalizeChart(o.chart, cols);
@@ -162,12 +188,17 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
       operationId: text(o.operationId, 160),
       type: o.type as DesktopBlockType,
       path: text(o.path, 160),
+      ...(text(o.expand, 120) ? { expand: text(o.expand, 120) } : {}),
       ...(cols?.length ? { columns: cols } : {}),
       ...(d ? {
         derived: {
           agg: d.agg as DesktopBlockAgg,
           ...(text(d.field, 120) ? { field: text(d.field, 120) } : {}),
           ...(text(d.denominator, 120) ? { denominator: text(d.denominator, 120) } : {}),
+          ...(fieldList(d.parts) ? { parts: fieldList(d.parts) } : {}),
+          ...(fieldList(d.whole) ? { whole: fieldList(d.whole) } : {}),
+          ...(typeof d.scale === 'number' && Number.isFinite(d.scale) ? { scale: d.scale } : {}),
+          ...(d.floor === true ? { floor: true } : {}),
           ...(text(d.unit, 24) ? { unit: text(d.unit, 24) } : {}),
           ...(text(d.window) ? { window: text(d.window) } : {}),
           ...(text(d.grain) ? { grain: text(d.grain) } : {}),
@@ -189,7 +220,7 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
 }
 
 /** 除 label 外，相对每一行的单字段声明 */
-const CHART_KEYS = ['state', 'start', 'end', 'order', 'value', 'process', 'wait', 'move', 'wip', 'count'] as const;
+const CHART_KEYS = ['state', 'start', 'end', 'order', 'value', 'detail', 'process', 'wait', 'move', 'wip', 'count'] as const;
 
 /** 图表声明只留认识的字段；类型不认识或缺字段由内核的 checkShape 报出，不在这里悄悄丢弃 */
 function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?: string }>): DesktopBlockChart | undefined {

@@ -37,7 +37,7 @@
 
 ## 3. 会话报告通道的细节
 
-1. 世界的卡片里有一项 `query` 操作声明 `produces: "shift_capacity_snapshot@1"`（可选字段，见 [WORLD_CARD_V1_2.md](WORLD_CARD_V1_2.md) §4.1 的 `produces`）。
+1. 世界的卡片里有一项 `query` 操作声明 `produces: "shift_capacity_snapshot@2"`（可选字段，见 [WORLD_CARD_V1_2.md](WORLD_CARD_V1_2.md) §4.1 的 `produces`）。
 2. 模型用 `world_query` 调它。服务端：
    - 来源返回被截断 → **不登记**，告诉模型「被截断，请缩小范围」；
    - 用内核验一遍快照自身（缺工序、单位不对、日历坏等）→ 有输入错误就**不登记**，只回固定短句错误（最多 5 条）；
@@ -58,7 +58,7 @@
 
 桌面里的数据是**页面代码通过桥接读取**的：
 
-1. 页面代码调用卡片里声明了 `produces: "shift_capacity_snapshot@1"` 的操作（`invoke`），拿到快照。
+1. 页面代码调用卡片里声明了 `produces: "shift_capacity_snapshot@2"` 的操作（`invoke`），拿到快照。
 2. 页面代码**原样**把它交给 `window.AgentPodDesktop.renderWidget(el, { kind: 'scenario', scenarioType: 'shift_capacity', snapshot, title?, source? })`（`widgetsVersion` 1.1 起）。
    - **不接受页面传入的 `baseline`**（传了就拒绝并说明原因）。基线只取快照里的 `currentAllocation`；没有就不渲染试算，显示「快照没有当前实际分配」。这与会话通道一致。
    - 页面代码**不得**写死快照数据，也不得对快照字段做「补全」「估算」。映射只允许是结构转换（字段改名、单位原样保留）。设计器提示词里写了这条。
@@ -66,7 +66,7 @@
 3. 计算与会话报告**用同一份内核**（`createShiftCapacityEngine`）和**同一份展示构造器**（`createShiftCapacityViews`），经 `toString()` 注入沙箱 iframe：同一快照、同一参数，数字逐位一致。
 4. 交互在 iframe 内完成：改人数 / 设备数 / 加班 / 需求目标只会打上「已过期」，点「重算」才出新结果；「恢复基线」回到来源给出的当前分配。没有写任何系统的动作。
 5. 数据读取走桥接，受已有的限制：只读、刷新频率下限、`as_of` 随结果返回。设计态预览读的是真数据，写操作只出 Dry-run 横幅。
-6. 设计器会看到每个操作的 `produces`，提示词规定：只有绑定了声明 `shift_capacity_snapshot@1` 的操作才可使用 `scenario`，没有就如实说明缺口。
+6. 设计器会看到每个操作的 `produces`，提示词规定：只有绑定了声明 `shift_capacity_snapshot@2` 的操作才可使用 `scenario`，没有就如实说明缺口。
 
 **已知限制（如实）**：桌面通道**无法核验页面代码是否改过快照**——页面和渲染器在同一个 iframe 里，页面可以不经桥接直接构造一份快照。这与桌面里任何组件的数据都由页面传入是同一个信任边界；防护靠设计器提示词、预览时的人工检查，以及界面上那句「不核验来源」。会话通道没有这个缺口，因为快照存服务端账本、模型只拿引用。
 
@@ -100,7 +100,7 @@
 
 ## 7. 世界一侧（MOM-MCP 等适配器）要做什么
 
-1. 在卡片里声明一项 `kind: "query"` 的操作，带 `produces: "shift_capacity_snapshot@1"`；参数按产线和班次限定范围。
+1. 在卡片里声明一项 `kind: "query"` 的操作，带 `produces: "shift_capacity_snapshot@2"`；参数按产线和班次限定范围。
 2. 返回快照对象，形状见 §5；返回 `as_of`；超限就按范围缩小，不要截断（截断的快照会被拒收）。
 3. 取不到的事实**不要估算或填默认值**——缺什么就缺什么，由内核标「无法计算」或「无法核验」。
 4. 人员数据只给去标识的班组汇总。

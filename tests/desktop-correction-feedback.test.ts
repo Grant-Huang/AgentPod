@@ -6,9 +6,9 @@ import { verifiedTargets } from './desktopReviewFixture.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { turnsToModelMessages } from '../src/shared/desktopConversation.ts';
-import { buildDesignFeedback } from '../src/shared/desktopCorrection.ts';
+import { buildDesignFeedback, formatDesignFeedback } from '../src/shared/desktopCorrection.ts';
 import { emptySpec, type DesktopDesignSpec } from '../src/shared/desktopSpec.ts';
-import { runDesignTurn } from '../server/desktopDesigner.ts';
+import { runDesignTurn } from './design-turn.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 
@@ -102,7 +102,7 @@ describe('#293 规划纠错反馈', () => {
     const secondPlan = planningRequests.at(-1) ?? '';
     assert.match(secondPlan, /真实回包里没有路径「items」/);
     assert.match(secondPlan, /orders/);
-    assert.match(secondPlan, /"path": "items"|path.: .items/);
+    assert.match(secondPlan, /"path": ?"items"|path.: .items/);
     assert.match(secondPlan, /status/);
     assert.doesNotMatch(secondPlan, /running/);
     assert.equal(second.readiness.state, 'blocked');
@@ -190,9 +190,9 @@ describe('#293 规划纠错反馈', () => {
         return { text: JSON.stringify(verifiedTargets(req.messages[0].text!)), toolCalls: [] };
       },
     });
-    assert.match(seen, /"id": "orders"/);
-    assert.match(seen, /"ok": true/);
-    assert.match(seen, /"id": "bad"/);
+    assert.match(seen, /"id": ?"orders"/);
+    assert.match(seen, /"ok": ?true/);
+    assert.match(seen, /"id": ?"bad"/);
     assert.match(seen, /真实回包里没有路径「items」/);
     assert.match(seen, /试读成功/);
   });
@@ -286,7 +286,7 @@ describe('#293 规划纠错反馈', () => {
         return { text: JSON.stringify({ ...verifiedTargets(req.messages[0].text!), reply: '可以确认' }), toolCalls: [] };
       },
     });
-    assert.match(seen, new RegExp('"specRevision": ' + fixed.specRevision));
+    assert.match(seen, new RegExp('"specRevision": ?' + fixed.specRevision));
     assert.doesNotMatch(seen, /STALE_REASON/);
     assert.doesNotMatch(seen, /真实回包里没有路径「items」/);
     assert.equal(again.readiness.state, 'ready');
@@ -425,7 +425,7 @@ describe('#293 规划纠错反馈', () => {
     assert.match(stale.seen, /当前规格的服务端核验反馈/);
     assert.equal(stale.reads, 2, '失效反馈只补读一次');
 
-    const longFields = Array.from({ length: 30 }, (_, i) => 'field_' + i + '_' + 'x'.repeat(90));
+    const longFields = Array.from({ length: 70 }, (_, i) => 'field_' + i + '_' + 'x'.repeat(90));
     const clipped = buildDesignFeedback(spec(), {
       state: 'blocked', blockers: [], dataGaps: [],
       checks: [{ worldId: 'mes', operationId: 'wo_list', source: '仿真 MES', fields: longFields }],
@@ -434,10 +434,16 @@ describe('#293 规划纠错反馈', () => {
       worldId: 'mes', label: '仿真 MES', source: '仿真 MES',
       operations: [{ id: 'wo_list', label: '工单列表', capability: 'production', kind: 'observe', status: 'enabled', fields: longFields.map((name) => ({ name, type: 'string', meaning: name })) }],
     }], 1);
-    assert.equal(clipped.interfaces[0]?.readFields.length, 24);
-    assert.equal(clipped.interfaces[0]?.cardFields.length, 24);
+    assert.equal(clipped.interfaces[0]?.readFields.length, 64);
+    assert.equal(clipped.interfaces[0]?.cardFields.length, 64);
     assert.ok(clipped.interfaces[0]?.readFields.every((name) => name.length <= 80));
-    assert.equal(clipped.blocks[0]?.readFields.length, 24);
+    assert.equal(clipped.blocks[0]?.readFields.length, 64);
+    const unread = { ...clipped, interfaces: clipped.interfaces.map((x) => ({ ...x, readOk: false, readFields: [], undeclaredRead: [] })) };
+    assert.match(formatDesignFeedback(unread), /"field_63_/, '试读失败时仍给出卡片声明的字段');
+    const wide = { ...clipped, interfaces: Array.from({ length: 4 }, () => clipped.interfaces[0]!) };
+    assert.ok(Buffer.byteLength(formatDesignFeedback(wide)) < 24_000 && !formatDesignFeedback(wide).includes('field_40_'), '太长时减少字段数');
+    const text = formatDesignFeedback(clipped);
+    assert.equal(text.split('"field_3_').length - 1, 1, '同一字段清单只写一次，不占满输入预算');
   });
 
   it('规范化丢掉的区块记入诊断；截断与候选未改分开记录', async () => {

@@ -11,13 +11,14 @@
  */
 import type { DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
+import { WorldError } from './world/errors.ts';
 
 export const MAX_PAGES = 20;
 export const MAX_ROWS = 1000;
 /** 续页总时长。桌面桥接 30 秒超时，留出首页读取和渲染的余量。 */
 export const PAGE_BUDGET_MS = 15_000;
 
-type Args = Record<string, string | number | boolean | string[]>;
+export type Args = Record<string, string | number | boolean | string[]>;
 interface Page {
   data: Record<string, unknown>;
   truncated?: boolean;
@@ -39,14 +40,14 @@ export const manifestListKey = (m: DesktopManifest, worldId: string, operationId
   pagedListKey(m.blocks, worldId, operationId, args);
 
 /** 来源用来说明“还有没有更多”的字段，与 desktopBlockCore.js 的 moreInfo 一致；合并各页时必须整组跟随最后一页 */
-const MORE_FIELD = /^(?:next_(?:cursor|offset|after_\w+)|has_more|truncated)$/;
+const MORE_FIELD = /^(?:next_(?:cursor|offset|after(?:_\w+)?)|has_more|truncated)$/;
 const dropMore = (data: Record<string, unknown>) => {
   for (const k of Object.keys(data)) if (MORE_FIELD.test(k)) delete data[k];
 };
 
-/** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的运行与提交位置。 */
+/** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的截面时刻与事件位置。 */
 const watermark = (p: Page) =>
-  JSON.stringify([p.readSession, p.sourceFingerprint, p.data.run_id, p.data.committed_minute, p.data.event_cursor]);
+  JSON.stringify([p.readSession, p.sourceFingerprint, p.data.snapshot_time, p.data.event_cursor]);
 
 /**
  * 按偏移续页时要回传的水位锚点。来源声明了 `at_<字段>` 参数、首页又给出同名字段时，续页原样带上，
@@ -59,6 +60,12 @@ export function pageAnchors(first: Page, args: Args, parameters: Array<{ name: s
   }));
 }
 
+/** 续页中断的原因。failed：读取失败或限频，稍后可能恢复，error 是当时的错误；changed：翻页期间来源换了水位，可能是偶然，也可能每次都这样 */
+export type PageInterruption = { reason: 'failed'; error: unknown } | { reason: 'changed' };
+
+/** 来源明确不接受这种续页，重试也不会好，不算临时中断。其余错误（断开、游标过期、时间线变更）重新读取可能就好 */
+const refusesPaging = (e: unknown) => e instanceof WorldError && (e.code === 'INVALID_ARGUMENT' || e.code === 'UNSUPPORTED_CAPABILITY');
+
 export async function readRemainingPages<T extends Page>(
   first: T,
   args: Args,
@@ -66,6 +73,8 @@ export async function readRemainingPages<T extends Page>(
   read: (args: Args) => Promise<T>,
   now: () => number = Date.now,
   parameters?: Array<{ name: string }>,
+  /** 续页可能因临时原因中断时调用；触顶、来源不给游标或明确拒绝续页不算 */
+  onInterrupted?: (interruption: PageInterruption) => void,
 ): Promise<T> {
   const head = first.data[listKey];
   if (first.truncated || !Array.isArray(head) || args.cursor !== undefined || args.offset !== undefined) return first;
@@ -85,8 +94,9 @@ export async function readRemainingPages<T extends Page>(
     seen.add(token);
     let more: T;
     // 续页失败（限流、来源断开、时间线变更）不抹掉已读到的部分，由保留的游标标明没读完
-    try { more = await read({ ...args, ...next }); } catch { break; }
+    try { more = await read({ ...args, ...next }); } catch (e) { if (!refusesPaging(e)) onInterrupted?.({ reason: 'failed', error: e }); break; }
     const list = more.data[listKey];
+    if (watermark(more) !== stamp) onInterrupted?.({ reason: 'changed' });
     if (more.truncated || watermark(more) !== stamp || !Array.isArray(list)) break;
     // 续页与首页完全相同：游标翻的是回包里另一张列表，本列表首页就已完整。拼接会造出重复行。
     if (page === 1 && JSON.stringify(list) === JSON.stringify(head)) {

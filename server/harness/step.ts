@@ -85,6 +85,11 @@ async function documentBudget({ routeDecision, docs, params }: HarnessContext, r
 /** 安排下一步 */
 export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<StepPlan> {
   const { prompt, contextConfig, enterpriseAssets, tables, docs, enabledSkills, promptSkills, routeDecision, outputs, pptxRequest, fixedBrand, cognitiveBlocks, deviceList, longDelivery, params } = ctx;
+  if (ctx.routeSources) {
+    return run.routeDiagram
+      ? { phase: 'prepare', stepTools: ['create_artifact'], systemInstruction: '生成 SVG。仅用 diagram.views[0].focusEdges 选择需要强调的关系序号，留空展示全图。' }
+      : { phase: 'prepare', stepTools: ['world_query'], systemInstruction: '按用户指定对象查询一条工艺路线。可用查询 ' + JSON.stringify(ctx.routeSources) };
+  }
   const allSkillsSummary =
     routeDecision.workflow === 'custom_skill'
       ? [
@@ -104,7 +109,8 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
   const stepTools = stepToolsFor(ctx, run, phase);
 
   const systemInstruction = buildHarnessSystemPrompt({
-    docBudget: await documentBudget(ctx, run),
+    reading: ctx.reading,
+    docBudget: ctx.reading ? undefined : await documentBudget(ctx, run),
     tools: stepTools,
     tables,
     docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs),
@@ -124,7 +130,7 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
     cognitiveStableHeader: cognitiveBlocks.stableHeader,
     cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
     rollingSummary: enterpriseAssets === 'none' ? undefined : params.rollingSummary,
-  }) + (deviceList ? '\n当前只做设备明细。先列出来源，再确认可用操作，然后只读查询。已有结果就用 emit_report_ui 输出 table，说明来源、时间和覆盖范围。缺失字段标明未提供，无数据则说明原因，不编造。用户可选「加入工作桌面」，不要声称已创建或启用桌面。' : '') + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
+  }) + (ctx.pageEvidence ? '\n' + ctx.pageEvidence : '') + (deviceList ? '\n当前只做设备明细。先列出来源，再确认可用操作，然后只读查询。已有结果就用 emit_report_ui 输出 table，说明来源、时间和覆盖范围。缺失字段标明未提供，无数据则说明原因，不编造。用户可选「加入工作桌面」，不要声称已创建或启用桌面。' : '') + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
     + (outputs.length > 1 ? `\n用户要多种格式：${outputs.filter((k) => k !== 'xlsx').map((k) => FILE_FORMAT[k]).join('、')}。每种各调用一次 create_artifact，内容保持一致。${outputs.includes('xlsx') ? '这个流程不能生成 Excel 文件，请在回复里如实说明。' : ''}` : '')
     + (run.componentReads.length ? '\n如果用户需要持续跟踪，使用 emit_report_ui 展示只读查询时，请保持原始字段键、行序和数值。指标组的 label 使用对应字段键。不要自行生成绑定凭据或承诺已绑定。' : '')
     + (run.boardStep ? '\n查询步数已用完。现在用 emit_report_ui 一次写全看板，或直接用文字回答；数字只用上面已查到的结果，没查到的写明“未查到”。' : '')

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { GatewaySettings } from '../shared/types';
+import { formatInstant } from '../shared/instant';
 import {
   COVERAGE_LABEL,
   formatFactValue,
@@ -247,7 +248,7 @@ export function AttainmentReportView({ report }: { report: AttainmentReport }) {
         <ul className="mt-1 space-y-0.5 font-mono">
           {report.evidence.map((item) => (
             <li key={item.id}>
-              {item.id} · {item.contract} · 已提交分钟 {item.committedMinute ?? '未声明'}
+              {item.id} · {item.contract} · 数据截至 {item.snapshotTime ? formatInstant(item.snapshotTime) : '未声明'}
               {item.pages > 1 ? ` · ${item.pages} 页` : ''}{item.truncated ? ' · 不完整' : ''}
             </li>
           ))}

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, beforeEach, it } from 'node:test';
 import type { KnowledgeRule } from '../src/shared/knowledgeRules.ts';
 import type { ModelEndpointConfig, StreamEvent } from '../src/shared/types.ts';
+import { groundingReply } from './grounding-fake.ts';
 
 const FIND = 'mes.work_order.find';
 const DELAY = 'mes.work_order.read_delay';
@@ -32,6 +33,8 @@ const { createSampleWorkbook } = await import('../server/excelToSql.ts');
 const { getStoredArtifact } = await import('../server/artifacts.ts');
 const { getWorldRegistry } = await import('../server/world/index.ts');
 const { resetWorldRegistryForTests } = await import('../server/world/config.ts');
+const { parseAnswerCheck } = await import('../server/exec/directAnswer.ts');
+const { normalizeCitations } = await import('../server/exec/citations.ts');
 const { DEFAULT_GATEWAY_SETTINGS } = await import('../src/shared/types.ts');
 
 const book = await createSampleWorkbook('ecommerce');
@@ -49,6 +52,9 @@ let calls: { text: string; system: string; messages: Message[] }[] = [];
 let searches: string[] = [];
 let sql: string[] = [];
 let failAt = '';
+/** 模型写出的直接回答，以及对它的核对 */
+let answer = '';
+let answerCheck = '';
 let endpoint: (id: string) => ModelEndpointConfig;
 const listen = (s: Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as { port: number }).port)));
 const readBody = async (req: AsyncIterable<unknown>) => { let raw = ''; for await (const c of req) raw += c; return JSON.parse(raw); };
@@ -77,7 +83,7 @@ before(async () => {
     // 引文取自本段“来源”行，四种素材都能对上原文
     const line = text.split('\n').find((l) => l.startsWith('来源：'))?.slice(0, 50) ?? '网页正文一句';
     send({ content:
-      text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: (text.includes('执行失败') ? sql.slice(-1) : sql).map((q, i) => ({ purpose: '汇总' + i, sql: q })) })
+      text.includes('把提问拆成一个个小问题') ? answer : text.includes('下面几句是对提问的直接回答') ? answerCheck : groundingReply(text) ?? (text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: (text.includes('执行失败') ? sql.slice(-1) : sql).map((q, i) => ({ purpose: '汇总' + i, sql: q })) })
       : text.includes('{"queries"') ? '{"queries":["行业停机水平"]}'
       : text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"先治停机","thread":"","alternatives":[]}'
       : text.includes('通读以上全文') ? '{"gist":"先治停机"}'
@@ -86,9 +92,8 @@ before(async () => {
       : text.includes('{"problems"') ? '{"problems":[]}'
       : text.includes('{"seams"') ? '{"seams":[]}'
       : text.includes('{"cuts"') ? '{"cuts":[]}'
-      : text.includes('这一章实际得出的结论') ? '{"chapters":[{"n":1,"claim":"a","from":"无","points":["x"]},{"n":2,"claim":"b","from":"无","points":["y"]}]}'
       : text.includes('只列大纲') ? '{"title":"停机报告","outline":[{"heading":"现状","focus":"数据","claim":"已停机","doc":1,"line":1,"cards":[1]},{"heading":"要求","focus":"条款","claim":"有要求","because":"已停机","doc":1,"line":1,"cards":[1]}]}'
-      : (text.includes('只写第 1 章') ? '现状' : '要求') + '数据如此[资料1][资料2][资料3][资料4][资料5]。\n\n> 结论：如此[资料1]。' });
+      : (text.includes('只写第 1 章') ? '现状' : '要求') + '数据如此[资料1][资料2][资料3][资料4][资料5]。\n\n> 结论：如此[资料1]。') });
   });
   tavily = createServer(async (req, res) => {
     const body = await readBody(req);
@@ -111,7 +116,7 @@ after(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 beforeEach(() => {
-  calls = []; searches = []; failAt = '';
+  calls = []; searches = []; failAt = ''; answer = '{"answer":[],"cannot":"没有停机数据"}'; answerCheck = '{}';
   sql = ['SELECT COUNT(*) AS 条数 FROM "' + table + '"'];
   saveRules([rule('R1')]);
 });
@@ -166,7 +171,7 @@ it('有表格时：长文、深度或混合来源进评审流程；普通短报�
 it('四种来源混用：同一套两道审核，素材写明出处、时间和范围', async () => {
   const r = await run('从MES、知识库和网上搜集资料，结合表格写一份报告，html格式，约2000字', { workbookId: book.workbookId });
   assert.equal(r.task.state, 'completed', r.task.error);
-  for (const name of ['审核大纲', '审核第 1 章', '审核全篇衔接']) assert.ok(r.steps.some((s) => s.startsWith(name)), '缺少：' + name);
+  for (const name of ['审核大纲', '核对大纲依据', '核对第 1 章依据']) assert.ok(r.steps.some((s) => s.startsWith(name)), '缺少：' + name);
   assert.match(r.said, /依据 1 份网页素材、1 份表格查询结果、2 份业务系统数据和 1 份知识库条款整理/);
   // 编造的引用被拒，如实写进交付说明
   assert.match(r.said, /业务系统有 1 次读取失败/);
@@ -181,7 +186,7 @@ it('四种来源混用：同一套两道审核，素材写明出处、时间和�
   assert.match(read.find((t) => t.includes('本机知识库'))!, /条款 R1 第1版/);
   const chapter = calls.find((c) => c.text.includes('只写第 1 章'))!;
   assert.match(chapter.system, /不得说成全部、全厂或总数/);
-  assert.match(calls.find((c) => c.text.includes('对照原文检查这一章'))!.text, /没有现场数据却下合规结论/);
+  assert.match(calls.find((c) => c.text.includes('逐句核对下面稿件'))!.text, /没有现场数据却下合规结论/);
   // 内部来源没有链接，只写出处
   assert.match(r.file, /<li id="ref-1"><a href="https:\/\/site\.com/);
   assert.match(r.file, /表格查询：汇总0 · 工作簿「/);
@@ -209,6 +214,39 @@ it('四种来源混用：同一套两道审核，素材写明出处、时间和�
   // 内部数据不进检索词规划和搜索
   const planning = calls.find((c) => c.text.includes('{"queries":["检索词"]}'))!.text;
   assert.doesNotMatch(planning + searches.join(), /条款R1|late_seconds|条数/);
+});
+
+it('直接回答：核对过的答案写在第一章开头，确认矛盾的句子才去掉，答不了的写在交付说明；没有提问时不做', async () => {
+  const ask = '从MES读取工单，写一份报告，html格式，约2000字。';
+  answer = JSON.stringify({
+    answer: ['工单 WO-1 的停机原因没有记录[资料1]', '共 987654 张工单[资料1]', '工单 WO-404 停机最久[资料1]', '工单 WO-1 停机最久[资料1]'],
+    conflicts: [{ n: 2, text: '要求数据如此' }, { n: 2, text: '成稿里没有的一句话' }], cannot: '没有停机时长',
+  });
+  answerCheck = JSON.stringify({ checks: [{ n: 1, result: 'ok' }, { n: 2, result: 'none' }], contradicted: ['A'] });
+  const r = await run(ask + '哪些工单停机最久？');
+  assert.equal(r.task.state, 'completed', r.task.error);
+  assert.match(r.file, /直接回答：工单 WO-1 的停机原因没有记录/);
+  assert.doesNotMatch(r.file, /987654|WO-404/, '资料里没有的数字和编号不采用');
+  assert.doesNotMatch(r.file, /停机最久/, '核对没有依据的不采用');
+  assert.match(r.said, /使用前请核对\*\*\n- 回答提问[^\n]*提问只回答了一部分：没有停机时长/);
+
+  // 没有一句通过核对：不补，如实说明
+  answerCheck = JSON.stringify({ checks: [{ n: 1, result: 'none' }, { n: 2, result: 'none' }] });
+  const none = await run(ask + '哪些工单停机最久？');
+  assert.doesNotMatch(none.file, /直接回答：/);
+  assert.match(none.said, /这份报告没有直接回答提问：没有停机时长/);
+
+  const plain = await run(ask);
+  assert.ok(!plain.steps.some((s) => s.startsWith('写出直接回答')));
+});
+
+it('直接回答的核对：改正后的句子同样查数字和编号，只去掉确认矛盾的原句', () => {
+  const docs = [{ fileName: 'a', fullText: '工单 WO-1 停机 30 分钟' }] as any;
+  const found = { sentences: ['WO-1 停机 20 分钟', 'WO-1 停机 30 分钟', 'WO-1 有记录'], conflicts: [{ chapter: 0, text: '甲' }, { chapter: 1, text: '乙' }], cannot: '' };
+  const r = parseAnswerCheck({ checks: [{ n: 1, result: 'wrong', new: '「WO-1 停机 30 分钟」' }, { n: 2, result: 'ok' }, { n: 3, result: 'wrong', new: 'WO-9 有记录' }], contradicted: ['成稿B'] }, found, docs);
+  assert.deepEqual(r.sentences, ['WO-1 停机 30 分钟。', 'WO-1 停机 30 分钟。']);
+  assert.deepEqual(r.conflicts, [{ chapter: 1, text: '乙' }]);
+  assert.equal(normalizeCitations('甲[资料1 L5]乙[资料1资料]丙[资料2 L5-7、L9]丁[资料1、资料2]', 2), '甲[资料1]乙[资料1]丙[资料2]丁[资料1][资料2]');
 });
 
 it('SQL：写错的语句修一次；停用的表和写语句都不执行', async () => {

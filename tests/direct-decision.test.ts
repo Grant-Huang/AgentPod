@@ -57,6 +57,16 @@ it('同类历史高消耗达到水位才增加预留，普通错误不增加', (
   assert.equal(plan(10, 100).ceiling, 30000);
   assert.equal(planBudget({ ...ctx, prompt: '生成 HTML 报告' }, 'native', 'document', []).band, 'L');
 });
+it('查外部世界按 L 档预留，未配置世界或与现场无关的仍按 M 档（#271 第 4 项）', () => {
+  const band = (prompt: string, rule: string, worldsConfigured: boolean) =>
+    planBudget({ ...ctx, prompt, worldsConfigured }, 'native', rule, []).band;
+  assert.equal(band('上一班的产量达成率是多少？', 'plant_entities', true), 'L');
+  assert.equal(band('今天有什么新闻？我们工厂今天做了多少件', 'web_search', true), 'L');
+  assert.equal(band('LINE-A', 'direct_model', true), 'L');
+  assert.equal(band('LINE-A', 'direct_failure', true), 'L'); // Direct 网关异常后的降级，查的还是同一个世界
+  assert.equal(band('今天有什么新闻', 'web_search', true), 'M');
+  assert.equal(band('上一班的产量达成率是多少？', 'plant_entities', false), 'M');
+});
 it('发外部消息与写入均需审批，统计和起草不触发', () => {
   for (const prompt of ['给客户发邮件', '修改系统配置', '更新生产数据库', '生成报告并发送给客户'])
     assert.equal(assessRisk(prompt).level, 'write');

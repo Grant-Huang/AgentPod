@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ChatSession,
   SessionContextConfig,
   UploadedDocumentSummary,
   WorkbookSummary,
@@ -30,6 +31,8 @@ export const DEFAULT_CONTEXT_CONFIG: SessionContextConfig = {
 
 interface ContextDrawerProps {
   open: boolean;
+  reuseSources?: ChatSession[];
+  onReuseDocuments?: (id: string) => void;
   workbook: WorkbookSummary | null;
   documents: UploadedDocumentSummary[];
   contextConfig: SessionContextConfig;
@@ -47,6 +50,8 @@ interface ContextDrawerProps {
 
 export function ContextDrawer({
   open,
+  reuseSources,
+  onReuseDocuments,
   workbook,
   documents,
   contextConfig,
@@ -436,6 +441,25 @@ export function ContextDrawer({
                 <span>{manualOpen ? '取消添加' : '新增文本片段'}</span>
               </button>
             </div>
+
+            {!!reuseSources?.length && !documents.length && !manualOpen && (
+              <label className="block text-xs text-slate-600">
+                续读其他会话的文档
+                <select className="mt-1 block w-full rounded-md border border-slate-200 p-2 text-slate-800"
+                  value="" onChange={e => onReuseDocuments?.(e.target.value)}>
+                  <option value="" disabled>选择会话并沿用其文档</option>
+                  {reuseSources.map(s => <option key={s.id} value={s.id}>{s.title} · {s.documents.length} 份 · {s.documents[0].fileName}</option>)}
+                </select>
+                仅沿用文档，不复制对话。编辑共享文档会影响原会话并使阅读记录失效。
+              </label>
+            )}
+            {!!documents.length && onReuseDocuments && (
+              <div className="flex gap-3 text-xs text-blue-700">
+                {['查看阅读进度', '继续阅读'].map(prompt => (
+                  <button key={prompt} type="button" onClick={() => { onClose(); onQuickPrompt(prompt); }}>{prompt}</button>
+                ))}
+              </div>
+            )}
 
             {manualOpen && (
               <div className="rounded-lg border border-blue-200 bg-blue-50/30 p-3 space-y-2.5">

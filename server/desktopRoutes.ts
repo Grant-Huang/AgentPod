@@ -14,6 +14,7 @@ import {
   type DesktopDesignStreamEvent,
   type DesktopInvokeRequest,
   type DesktopInvokeResult,
+  type DesktopOperationBinding,
   type DesktopSolidifyPreviousBehavior,
 } from '../src/shared/desktopTypes.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type TokenUsage } from '../src/shared/types.ts';
@@ -41,7 +42,7 @@ import {
   toDesktopSummary,
   withAffectedWorlds,
 } from './desktops.ts';
-import { matchesDesktopScope } from './desktopDataCheck.ts';
+import { applyConfirmedSpec, matchesDesktopScope } from './desktopDataCheck.ts';
 import { normalizeBlocks } from '../src/shared/desktopBlocks.ts';
 import { assertCandidateMatchesBlocks, checkPreviewEvidence, issuePreviewEvidence, PreviewEvidenceError } from './desktopEvidence.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
@@ -395,6 +396,12 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         const args = declared.find((d: { id?: unknown } | null) => d?.id === b.id)?.arguments;
         return args && typeof args === 'object' && !Array.isArray(args) ? { ...b, arguments: args } : b;
       });
+      // 上游接口的已确认参数同样不在规整结果里；它只用于替下游接口取参数，接口本身仍须在白名单内，参数仍按卡片校验
+      const rawOps: Array<Partial<DesktopOperationBinding> | null> = Array.isArray(req.body.manifest.operations) ? req.body.manifest.operations : [];
+      for (const op of manifest.operations) {
+        const args = rawOps.find((o) => o?.worldId === op.worldId && (o?.id ?? o?.operationId) === op.id)?.confirmedArguments;
+        if (args && typeof args === 'object' && !Array.isArray(args)) op.confirmedArguments = args;
+      }
       const { status, body } = await invokeManifestOperation(
         manifest,
         reg(),
@@ -427,7 +434,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         return void res.status(409).json({ code: 'SCOPE_CHANGED', error: '接口范围已变，请重新核对后再核验' });
       }
       assertCandidateMatchesBlocks(html, req.body.manifest ?? {}, spec);
-      manifest.blocks = spec.blocks;
+      applyConfirmedSpec(manifest, spec);
       await validateComposition(req.body.targetDesktopId, req.body.baseActiveVersionId, manifest);
       const evidence = issuePreviewEvidence({ html, spec, manifest, readiness, clientChecks: req.body?.blockChecks });
       res.json({ previewEvidence: evidence.token, expiresAt: evidence.expiresAt, blocks: readiness.blocks });
@@ -473,7 +480,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         return void res.status(409).json({ code: 'SCOPE_CHANGED', error: '接口范围已变，请重新核对后再固化' });
       }
       assertCandidateMatchesBlocks(html, req.body.manifest ?? {}, spec);
-      manifest.blocks = spec.blocks;
+      applyConfirmedSpec(manifest, spec);
       checkPreviewEvidence(req.body?.previewEvidence, { html, spec, manifest, readiness });
 
       const composition = await validateComposition(targetDesktopId, req.body.baseActiveVersionId, manifest, true);

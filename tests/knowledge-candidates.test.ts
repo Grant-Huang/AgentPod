@@ -169,7 +169,8 @@ describe('知识候选', () => {
     const exported = await (await fetch(`${base}/api/knowledge/candidates/export`)).json();
     assert.equal(exported.items.length, 1);
     assert.deepEqual(Object.keys(exported.items[0]).sort(), ['confirmedAt', 'content', 'id', 'kind', 'scope', 'title']);
-    assert.doesNotMatch(JSON.stringify(exported), /会话a|a-0/);
+    // 带引号比对：随机 UUID 里可能恰好含有 a-0（例如 838a-0515）
+    assert.doesNotMatch(JSON.stringify(exported), /会话a|"a-0"/);
   });
 
   it('候选文件损坏时报错并保留原件', async () => {

@@ -6,6 +6,7 @@
  *  4. 端到端：假世界 → world_query → 摘要 → emit_report_ui → 组件带出处；编造的引用被拒并告诉模型原因。
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -232,6 +233,15 @@ describe('parseScenarioComponent：快照只认引用', () => {
 
 // ───────────────────────── 4. 端到端 ─────────────────────────
 
+const route = {
+  route_id: 'RT-72', revision: 'V5', status: 'approved', complete: true, effective: true, start: 'a',
+  nodes: [{ id: 'b', title: '气密检验' }, { id: 'a', title: '装配' }, { id: 'c', title: '包装' }],
+  edges: [
+    { from: 'a', to: 'b', kind: 'main', label: '送检' },
+    { from: 'b', to: 'a', kind: 'feedback', label: '不合格返修' },
+    { from: 'b', to: 'c', kind: 'main', label: '合格放行' },
+  ],
+};
 const origCwd = process.cwd();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snapcontract-'));
 process.chdir(dir);
@@ -241,7 +251,7 @@ fs.writeFileSync(
     worlds: [
       {
         id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE],
-        env: { CARD: 'on', QUERY: 'on', SNAPSHOT: 'on', SNAPSHOT_JSON: JSON.stringify(fullSnapshot()), INSTANCE: 'plant-a' },
+        env: { ROUTE_JSON: JSON.stringify(route), CARD: 'on', QUERY: 'on', SNAPSHOT: 'on', SNAPSHOT_JSON: JSON.stringify(fullSnapshot()), INSTANCE: 'plant-a' },
       },
     ],
   }),
@@ -276,12 +286,13 @@ async function scriptedModel(script: Call[]) {
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, bodies, close: () => { server.closeAllConnections?.(); server.close(); } };
 }
 
-async function one(script: Call[]) {
+async function one(script: Call[], prompt?: string, enterpriseAssets?: 'none') {
   const ep = await scriptedModel(script);
   const events: StreamEvent[] = [];
   try {
     await runHarnessSession({
-      prompt: '把装配加一个人、包装减一个人，产能会怎样？外部系统工单数据请直接查。',
+      enterpriseAssets,
+      prompt: prompt ?? '把装配加一个人、包装减一个人，产能会怎样？外部系统工单数据请直接查。',
       history: [],
       settings: {
         lightweight: { provider: 'local', modelId: 'light-m', baseUrl: ep.url },
@@ -310,6 +321,152 @@ describe('端到端：世界 → 摘要 → 试算组件', () => {
     resetWorldRegistryForTests();
     process.chdir(origCwd);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const draw = '为 RT-72 V5 生成 SVG 工艺路线图，突出返修';
+  const readRoute = { name: 'world_query', args: { world_id: 'mes', operation: 'mes.route.read', arguments_json: '{"route_id":"RT-72","revision":"V5"}' } };
+  const fakeDrawing = { name: 'create_artifact', args: { format: 'svg', title: '直接包装', content: '<svg>直接包装</svg>',
+    diagram: { edges: [{ from: 'a', to: 'c' }], views: [{ focusEdges: [1], note: '直接包装' }] } } };
+
+  it('已批准路线只接受高亮，保留返修和放行，丢弃模型伪造的捷径和文字', async () => {
+    const { events, bodies } = await one([readRoute, fakeDrawing], draw);
+    const svg = events.find(e => e.type === 'artifact')?.artifact.previewContent;
+    assert.ok(svg, JSON.stringify(events));
+    assert.match(JSON.stringify(bodies[1]), /不合格返修/);
+    for (const word of ['RT-72', 'V5', '气密检验', '不合格返修', '合格放行', 'opacity="0.32"']) assert.ok(svg.includes(word), word);
+    assert.doesNotMatch(svg, /直接包装/);
+  });
+
+  it('线束仿真仅接受显式演示请求，禁止正式回退和跳过复检', async () => {
+    const config = path.join(dir, '.agentpod_worlds.json');
+    const original = fs.readFileSync(config);
+    const fixture = path.join(origCwd, 'tests/fixtures/wire-harness-route.json');
+    const demo = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+    const worlds = JSON.parse(original.toString()).worlds;
+    Object.assign(worlds[0].env, { BINDING: 'run_virtual_minute', SIM_ROUTE: 'on', ROUTE_JSON: JSON.stringify(demo) });
+    const read = { name: 'world_query', args: { ...readRoute.args, arguments_json: '{"route_id":"wire-harness","revision":"1"}' } };
+    const ask = '为 wire-harness 版本 1 画线束工艺路线图';
+    const reset = async () => { await getWorldRegistry().close(); resetWorldRegistryForTests(); };
+    await reset();
+    try {
+      fs.writeFileSync(config, JSON.stringify({ worlds }));
+      const { events } = await one([read, fakeDrawing], '仿真演示，' + ask);
+      const file = events.find(e => e.type === 'artifact')?.artifact;
+      assert.ok(file?.previewContent, JSON.stringify(events));
+      assert.match(file.fileName, /仿真/);
+      for (const label of ['仿真工艺', '禁止用于生产', '必须复检', '合格且无质量冻结', '合格后抽样不合格', '复检前抽样不合格', '放行后抽样不合格'])
+        assert.ok(file.previewContent.includes(label), label);
+      assert.doesNotMatch(file.previewContent, /已批准|直接包装/);
+      for (const prefix of ['', '不要仿真，', '正式工艺，不用模拟，']) {
+        const formal = await one([read, fakeDrawing], prefix + ask);
+        assert.equal(formal.bodies.length, 0);
+        assert.ok(!formal.events.some(e => e.type === 'artifact'));
+      }
+      const { processRoute } = await import('../server/world/approvedRoute.ts');
+      const reply = { operation: 'mes.route.read', truncated: false, data: demo };
+      assert.equal(processRoute('mes', reply), undefined);
+      assert.equal(processRoute('mes', { ...reply, data: route }, true), undefined);
+      assert.equal(processRoute('mes', { ...reply, data: route, timeBase: 'run_virtual_minute' }), undefined);
+      const cli = path.join(origCwd, 'scripts/check-process-route.ts');
+      const args = ['mes', 'mes.route.read', fixture];
+      assert.equal(spawnSync(process.execPath, [cli, ...args], { cwd: dir }).status, 1);
+      const result = spawnSync(process.execPath, [cli, '--simulation', ...args], { cwd: dir, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /仿真演示/);
+    } finally {
+      await reset();
+      fs.writeFileSync(config, original);
+    }
+  });
+
+  it('现场核验使用独立样本，不依赖排列顺序，漏返修、绕检、换条件和起点变化都失败', () => {
+    const cli = path.join(origCwd, 'scripts/check-process-route.ts');
+    const sample = path.join(dir, 'approved.json');
+    const preview = path.join(dir, 'approved.svg');
+    const check = (change: Record<string, unknown>) => {
+      fs.writeFileSync(sample, JSON.stringify({ ...route, ...change }));
+      return spawnSync(process.execPath, [cli, 'mes', 'mes.route.read', sample, preview], { cwd: dir, encoding: 'utf8' });
+    };
+    const [send, repair, release] = route.edges;
+    for (const change of [{ start: 'b' }, { edges: [send, release] },
+      { edges: [...route.edges, { ...send, to: 'c' }] }, { edges: [send, repair, { ...release, label: '直接放行' }] }]) {
+      const result = check(change);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /不一致/);
+      assert.equal(fs.existsSync(preview), false);
+    }
+    const result = check({ edges: [repair, send, release], nodes: [...route.nodes].reverse() });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(fs.readFileSync(preview, 'utf8'), /不合格返修/);
+  });
+
+  it('样本不变、来源返回错误路线时，现场核验失败且不出图', () => {
+    const cli = path.join(origCwd, 'scripts/check-process-route.ts');
+    const sample = path.join(dir, 'baseline.json');
+    const worlds = path.join(dir, 'tampered-worlds.json');
+    const preview = path.join(dir, 'tampered.svg');
+    fs.writeFileSync(sample, JSON.stringify(route));
+    const [send, repair, release] = route.edges;
+    // 只改来源。前三项（漏返修、绕检捷径、条件对调）由样本对比发现，
+    // 后三项（版本不符、未批准、已失效）在查询校验时就被拒绝。
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ edges: [send, release] }, /不一致/],
+      [{ edges: [...route.edges, { ...send, to: 'c' }] }, /不一致/],
+      [{ edges: [send, { ...repair, label: release.label }, { ...release, label: repair.label }] }, /不一致/],
+      [{ revision: 'V4' }, /校验未通过/],
+      [{ status: 'draft' }, /校验未通过/],
+      [{ effective: false }, /校验未通过/],
+    ];
+    for (const [change, reason] of cases) {
+      fs.writeFileSync(worlds, JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE],
+        env: { ROUTE_JSON: JSON.stringify({ ...route, ...change }), CARD: 'on', QUERY: 'on' } }] }));
+      const result = spawnSync(process.execPath, [cli, 'mes', 'mes.route.read', sample, preview],
+        { cwd: dir, encoding: 'utf8', env: { ...process.env, AGENTPOD_WORLDS_FILE: worlds } });
+      assert.equal(result.status, 1, JSON.stringify(change));
+      assert.match(result.stderr, reason, JSON.stringify(change));
+      assert.equal(fs.existsSync(preview), false);
+    }
+  });
+
+  it('隔离模式没有可靠来源，不调用模型或查询，也不降级为手绘', async () => {
+    const { events, bodies } = await one([readRoute, fakeDrawing], draw, 'none');
+    assert.equal(bodies.length, 0);
+    assert.ok(!events.some(e => e.type === 'artifact' || e.type === 'tool_call'));
+    assert.match(JSON.stringify(events), /未生成工艺图/);
+  });
+
+  it('不借用上轮路线，不接收其他契约、错误版本或模型自行指定的版本', async () => {
+    for (const script of [[fakeDrawing], [getSnap, fakeDrawing], [readRoute, fakeDrawing]]) {
+      const { events } = await one(script, draw.replace('V5', 'V50'));
+      assert.ok(!events.some(e => e.type === 'artifact'));
+      assert.match(JSON.stringify(events), /未生成工艺图/);
+    }
+  });
+
+  it('查询回显版本不符时不交付，普通流程图、否定和说明请求不进入工艺绘图', async () => {
+    const other = { ...readRoute, args: { ...readRoute.args, arguments_json: readRoute.args.arguments_json.replace('V5', 'V6') } };
+    const { events } = await one([other, fakeDrawing], draw.replace('V5', 'V6'));
+    assert.ok(events.some(e => e.type === 'tool_result' && !e.ok));
+    assert.ok(!events.some(e => e.type === 'artifact'));
+    const { isProcessRouteDrawing } = await import('../server/exec/router.ts');
+    for (const prompt of ['画采购流程图', '不要画工艺路线图', '解释这张工艺图', '工艺路线图不用画', '用 Mermaid 画工艺流程图'])
+      assert.equal(isProcessRouteDrawing(prompt), false, prompt);
+    assert.ok(isProcessRouteDrawing('不要表格，请画工序关系图'));
+  });
+
+  it('拒绝截断、未生效、孤立工序和被通用布局静默修正的关系', async () => {
+    const { processRoute, routeArtifact } = await import('../server/world/approvedRoute.ts');
+    const check = (change: Record<string, unknown>, truncated = false) =>
+      processRoute('mes', { operation: 'mes.route.read', truncated, data: { ...route, ...change } });
+    const valid = check({});
+    assert.ok(valid);
+    assert.deepEqual(valid.edges, route.edges);
+    assert.equal(routeArtifact(valid, { views: [{ focusEdges: [1, 99] }] }).content, routeArtifact(valid, {}).content);
+    assert.equal(check({}, true), undefined);
+    for (const change of [{ status: 'draft' }, { effective: false }, { complete: false }, { start: 'c' }, { revision: '' },
+      { edges: [] }, { edges: route.edges.slice(0, 2) }, { edges: [...route.edges, route.edges[0]] },
+      ...[{ kind: 'invalid' }, { to: 'missing' }, { label: '' }].map(extra => ({ edges: [{ ...route.edges[0], ...extra }, ...route.edges.slice(1)] }))])
+      assert.equal(check(change), undefined);
   });
 
   it('模型只拿到摘要和 snapshot_id；用引用出的组件带事实基线和来源，方案由服务端推出', async () => {

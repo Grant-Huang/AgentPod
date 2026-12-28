@@ -18,6 +18,48 @@
  */
 export const WORLD_PROMPT_RE = /(工单|世界|外部系统|MES|MOM|设备|产线|车间|事件|停机|报警|world)/i;
 
+/** 工厂现场的业务词：产线、班次、班组、工位、工序、节拍、产能、人手、排班……单独出现就算 */
+const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍|产能|人手|排班|人员配置|在制|换型|停机)/;
+/** 工厂指标：上传的表格和文档里也常有，所以已有附件时不能单凭它去查外部系统 */
+const PLANT_METRICS = /不良(?:数(?!据)|件|率|品(?![牌行]))|(?:产量|产出|生产)(?:计划)?的?达成/;
+/** 口语说法：“上一班”“当班”“我们工厂”。日常话里也常见（上一班火车、当班长），所以要与下面的产出类词同现才算 */
+const PLANT_SPOKEN = /(?:上一个?|上个|当)班(?![级车机飞长])|(?:我们|咱们|(?<!日)本)的?(?:工厂|厂)(?![商家牌长房区])/;
+const PLANT_OUTPUT = /产量|产出|达成(?!共识|协议|一致|合作)|不良|合格|报废|返工|交付|多少件|几件|完工|计划量/;
+/** 具体到某个对象：形如 LINE-A / WA-VMC-A 的编号、ISO 日期、带量词的数量（115 件） */
+const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|\d+\s*(?:件|台|个|套|人|pcs)/i;
+/** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
+const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
+
+/** 对象编号或 ISO 日期 */
+const CODE_OR_DATE = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}/;
+/** 只处理给出的文字；“概括”不算，它常用来要现场数据的小结 */
+const TEXT_ONLY = /^(?:请|帮忙|帮我|麻烦|你)*(?:把.{0,16}?)?(?:翻译|润色|改写)/;
+/** 文字确实给在提问里；“把上一班各工序的产量翻译成英文”仍要先查数据 */
+const TEXT_GIVEN = /[：:]|[这那]句|[这那]段|下面|以下/;
+/** 银行业也说“不良率” */
+const FINANCE = /银行|贷款|信贷|资产质量|不良资产/;
+
+/** 问指标的概念（“次品和不良品的区别”）；提到时间或班次时是在比现场数值（“今天和昨天的不良率区别”），不算 */
+const CONCEPT = /^(?!.*(?:今|昨|前)[天日]|.*[本上这]个?[周月班]|.*近期|.*最近).*(?:区别|含义|定义|概念|公式|什么意思)/;
+
+/** hasFiles：本轮已有上传的表格或文档，指标词多半在问附件 */
+export function asksAboutPlantEntities(text: string, hasFiles = false): boolean {
+  // 要翻译、润色的文字已给在提问里：只有同时出现现场词和具体对象才算在问现场，口语说法和指标词不算
+  if (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text) && !(PLANT_TERMS.test(text) && CONCRETE_ENTITY.test(text))) return false;
+  // “为什么上一班产量没达成”问的是具体班次，不是概念解释
+  if (PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text)) return true;
+  if (!PLANT_TERMS.test(text) && !(!hasFiles && PLANT_METRICS.test(text) && !FINANCE.test(text) && !CONCEPT.test(text))) return false;
+  const concrete = CONCRETE_ENTITY.test(text);
+  return concrete || !EXPLAIN_LEAD.test(text);
+}
+
+/** 提问是否需要外部系统的数据：外部系统词或工厂现场词，任一命中即算。工具暴露、预算与“该查没查”识别共用 */
+export function asksAboutWorld(text: string, hasFiles = false): boolean {
+  if (WORLD_PROMPT_RE.test(text)) return true;
+  // 班次、工序等也是表格里常见的列名：有附件时，还要提到具体编号、日期，或“上一班”“我们工厂”（“取前 5 个”不算）
+  return asksAboutPlantEntities(text, hasFiles) && (!hasFiles || CODE_OR_DATE.test(text) || PLANT_SPOKEN.test(text));
+}
+
 /** 回答里出现世界工具名：模型在"讲"工具而不是"用"工具 */
 const TOOL_NAME = /\bworld_(?:list|describe|observe|poll|query)\b/i;
 

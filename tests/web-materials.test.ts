@@ -21,6 +21,7 @@ import { getStoredArtifact } from '../server/artifacts.ts';
 import { selectToolsForWorkflow } from '../server/harness/toolSelection.ts';
 import { FOLLOW_UP_MARK } from '../src/shared/followUpMerge.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent, type UploadedDocumentContext } from '../src/shared/types.ts';
+import { groundingReply } from './grounding-fake.ts';
 
 const prompt = '在网上搜集固态电池的材料，汇集到素材源，然后写一份报告，html格式，约2000字';
 
@@ -44,7 +45,7 @@ before(async () => {
     calls.push({ model: body.model, text });
     const chapter = /只写第 (\d+) 章/.exec(text)?.[1];
     const reply =
-      text.includes('{"queries"') ? '{"queries":["固态电池 量产 进展","固态电池 成本 争议"]}'
+      groundingReply(text) ?? (text.includes('{"queries"') ? '{"queries":["固态电池 量产 进展","固态电池 成本 争议"]}'
       : text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"量产取决于成本","thread":"","alternatives":[]}'
       : text.includes('通读以上全文') ? '{"gist":"量产取决于成本"}'
       : text.includes('通读下面这一段原文') ? JSON.stringify({ cards: [{ claim: '量产时间', quote: '试产线已经启动', caveat: '' }] })
@@ -52,10 +53,9 @@ before(async () => {
       : text.includes('{"problems"') ? '{"problems":[]}'
       : text.includes('{"seams"') ? '{"seams":[]}'
       : text.includes('{"cuts"') ? '{"cuts":[]}'
-      : text.includes('这一章实际得出的结论') ? '{"chapters":[{"n":1,"claim":"a","from":"无","points":["x"]},{"n":2,"claim":"b","from":"无","points":["y"]}]}'
       : text.includes('只列大纲') ? '{"title":"固态电池报告","outline":[{"heading":"进展","focus":"到哪一步","claim":"已试产","doc":1,"line":1,"cards":[1]},{"heading":"成本","focus":"贵在哪","claim":"成本是关键","because":"已试产","doc":2,"line":1,"cards":[2]}]}'
       : chapter === '1' ? '试产线在去年启动【资料 2】，另有说法不可考[资料99]。\n\n> 结论：已经试产。'
-      : '成本仍然偏高[资料1、资料2]。\n\n> 结论：成本是关键[资料1]。';
+      : '成本仍然偏高[资料1、资料2]。\n\n> 结论：成本是关键[资料1]。');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
   });
@@ -135,12 +135,12 @@ it('从任务入口：取材 → 大纲审核 → 分章审核 → 带来源的�
   // 去重、丢掉非 http 链接，正文缺失时用片段
   const sources = r.events.flatMap((e) => (e.type === 'sources' ? [e.items] : [])).at(-1)!;
   assert.deepEqual(sources.map((s) => [s.index, s.domain]), [[1, 'site-1.com'], [2, 'site-2.com'], [3, 'site-3.com']]);
-  for (const name of ['规划检索方向', '规划创作大纲', '审核大纲', '撰写第 1 章', '审核第 1 章', '审核全篇衔接'])
+  for (const name of ['规划检索方向', '规划创作大纲', '审核大纲', '撰写第 1 章', '核对大纲依据', '核对第 1 章依据'])
     assert.ok(r.steps.some((s) => s.startsWith(name)), '缺少：' + name + '\n' + r.steps.join('\n'));
   assert.ok(calls.some((c) => c.model === 'strong' && c.text.includes('对照原文检查大纲')));
   assert.match(calls.find((c) => c.text.includes('通读下面这一段原文'))!.text, /外文不要翻译/);
-  const review = calls.find((c) => c.text.includes('对照原文检查这一章'))!.text;
-  assert.match(review, /核对 \[资料N\] 标注/);
+  const review = calls.find((c) => c.text.includes('逐句核对下面稿件'))!.text;
+  assert.match(review, /\[资料N\] 与依据不符/);
   assert.match(review, /资料 1 网页1（网页，site-1\.com，发布 2026-11-01）/);
   // 编号按首次出现重排，不存在的编号去掉，链接指向原网页
   assert.match(r.file, /去年启动<a class="cite" href="#ref-1">\[1\]<\/a>，另有说法不可考。/);

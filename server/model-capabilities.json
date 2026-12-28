@@ -128,12 +128,12 @@
     {
       "id": "zhipu-glm-auto",
       "providers": ["zhipu"],
-      "match": "^glm-(5|5\\.1|5-turbo|5v-turbo|4\\.6v?|4\\.5)$",
+      "match": "^glm-(5|5\\.1|5-turbo|5v-turbo|4\\.6v?|4\\.5(-air)?)$",
       "levels": {
         "off": { "thinking": { "type": "disabled" } },
         "high": { "thinking": { "type": "enabled" } }
       },
-      "note": "这些型号 enabled 下由模型自动判断是否思考，可 disabled；没有强度参数（reasoning_effort 仅 GLM-5.2 及以上支持），因此只有开/关两档。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+      "note": "这些型号 enabled 下由模型自动判断是否思考，可 disabled；没有强度参数（reasoning_effort 仅 GLM-5.2 及以上支持），因此只有开/关两档。GLM-4.5-Air 不在上述文档的型号清单里，按 2026-12-26 用真实服务的调用结果收录：不发参数时会思考，并占用输出额度；disabled 有效。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
     },
     {
       "id": "minimax-m4-m3.1",

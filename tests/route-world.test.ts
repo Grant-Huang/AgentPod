@@ -10,7 +10,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { GatewaySettings, StreamEvent } from '../src/shared/types.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
-import { asksAboutPlantEntities, fastRoute } from '../server/exec/router.ts';
+import { fastRoute } from '../server/exec/router.ts';
+import { asksAboutPlantEntities } from '../server/world/planAnswer.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 
 process.env.AGENTPOD_TASKS_FILE = ''; // 测试不读写持久化文件
@@ -34,6 +35,15 @@ describe('fastRoute：已配置外部世界 + 业务实体 → native', () => {
   it('不含具体对象的现场问法也走 native（"宁可慢不可错"）', () => {
     for (const p of ['今天一线的人手够不够', '这个班次的产能能不能满足计划', '哪条产线今天停机最多', '明天怎么排班']) {
       assert.equal(fastRoute({ prompt: p, tables: [], docs: [], worldsConfigured: true })?.target, 'native', p);
+    }
+  });
+
+  it('“上一班”“我们工厂”是现场问题，同形的日常说法不算（#271 第 4 项）', () => {
+    for (const p of ['今天和昨天的不良率有什么区别', '昨天不良率最高的是什么', '把今天各产线的停机情况查出来，再翻译成英文', '帮我把上一班各工序的产量翻译成英文表格', '帮我概括一下各产线今天的停机情况', '请帮我概括上一班的产量达成', '上一班的产量是多少，结果用英文怎么说', '为什么上一班的产量没有达成？', '为什么我们工厂上一班不良这么多？', '上一班的产量达成率是多少？', '上个班做了多少件', '过去24小时和今天的不良数量能对上吗', '当班不良有多少', '我们工厂今天做了多少件', '本厂昨天交付如何']) {
+      assert.equal(fastRoute({ prompt: p, tables: [], docs: [], worldsConfigured: true })?.target, 'native', p);
+    }
+    for (const p of ['上一班车几点开', '这个药有什么不良反应', '上班路上听什么好', '上一班飞机晚点了', '本厂商的保修政策怎么写', '上个班级的同学聚会', '上一班火车几点', '上一班航班', '当班长要做什么', '当班主任累吗', '上个班主任是谁', '我的工厂模式代码怎么写', '日本厂有哪些', '不良品牌曝光', '翻译成英文：我们工厂上个月按时交付', '请翻译成英文：上一班产量 160 件', '次品和不良品的区别', '不良率的定义是什么', '请把下面这句话翻译成英文：上一班产量达成 95%', '我们厂长说要尽快达成共识，怎么回复他', '我们厂房租约什么时候交付', '银行业不良率为什么上升', '怎么清洗不良数据', '孩子的不良品行怎么纠正', '分析一下销售达成率为什么下降']) {
+      assert.equal(asksAboutPlantEntities(p), false, p);
     }
   });
 

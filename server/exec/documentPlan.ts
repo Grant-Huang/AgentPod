@@ -1,7 +1,7 @@
 import { withoutContinue } from './heldMaterials.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import type { DeliveryIntent } from '../../src/shared/types.ts';
-import { MAX_READ_BLOCKS, readBlocks } from './sourceFidelity.ts';
+import { MAX_READ_BLOCKS, readBlocks, readingBlocks, SHORT_SOURCE_CHARS } from './sourceFidelity.ts';
 
 const NEGATED_LEAD = /(?:不需要|不要|无需|不必|不用|禁止|如何|怎么|为什么|解释|能否介绍)[^，,]*$/;
 export type OutputFormat = 'presentation' | 'word' | 'html' | 'markdown' | 'xlsx';
@@ -130,10 +130,12 @@ export type MaterialKind = 'web' | 'sql' | 'world' | 'knowledge';
 export const MATERIAL_CAPS: Record<MaterialKind, { items: number; chars: number }> = {
   web: { items: 12, chars: 48_000 },
   sql: { items: 6, chars: 18_000 },
-  world: { items: 6, chars: 24_000 },
+  world: { items: 6, chars: 48_000 },
   knowledge: { items: 1, chars: 8_000 },
 };
 export const MATERIAL_LABEL: Record<MaterialKind, string> = { web: '联网', sql: '表格', world: '业务系统', knowledge: '知识库' };
+/** 估默认篇幅时按多少资料算：业务数据多是数字，明细给得全不等于该写得更长 */
+const proseChars = (kinds: readonly MaterialKind[]) => kinds.reduce((n, k) => n + (k === 'world' ? 36_000 : MATERIAL_CAPS[k].chars), 0);
 export const materialChars = (kinds: readonly MaterialKind[] = []) => kinds.reduce((n, k) => n + MATERIAL_CAPS[k].chars, 0);
 
 const SEARCH_VERB = '搜|查|检索|收集|搜集|找|获取|调研|了解|核实|取材|研究';
@@ -349,8 +351,13 @@ function writingLength(prompt: string, sourceChars: number) {
 /** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
 export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number; visual?: boolean; slides?: boolean }) {
   const blocks = plan.blocks ?? 0;
-  // audit 为附件字符数：原文写作 DAG 另有全文通读、两次全文核对（各带一遍全文）、关系、两道审核和按意见重写
-  const audit = plan.audit ? { tokens: Math.round(plan.audit * 2.1) + 210_000 + plan.maxChapters * 42_000, ms: 1_200_000 + plan.maxChapters * 240_000 } : { tokens: 0, ms: 0 };
+  // audit 为附件字符数：原文写作 DAG 另有全文通读、原文存疑检查、全文核对（各带一遍全文，核对可能重试一次）、关系、大纲审核与依据核对；每章逐句核对至多两次
+  // 提取必讲清单另带一遍全文
+  // 长资料另带两遍全文补提要点、查找最终说法，再安排一次没用到的要点
+  const rescan = (plan.audit ?? 0) > SHORT_SOURCE_CHARS;
+  const audit = plan.audit ? { tokens: Math.round(plan.audit * (rescan ? 5 : 3.5)) + (rescan ? 245_000 : 185_000) + 100_000 + plan.maxChapters * 73_000, ms: (rescan ? 1_800_000 : 1_500_000) + plan.maxChapters * 210_000 } : { tokens: 0, ms: 0 };
+  // 读者验收另通读成稿至多两次
+  // 交付前验收：通读成稿至多三次，补写并核对的章节算进每章的份额
   // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
@@ -375,9 +382,9 @@ export function estimateWriting(
   const perRequest = (excerpt: number) => 1500 + Math.min(excerpt, docChars) * 0.7;
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
-  // 原文写作 DAG：全文通读、全文核对、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
-  const audit = plan.audit ? plan.audit * 1.4 + 58_000 + plan.words * 3.3 + chapters * 3000 + chapters * perRequest(9000) : 0;
-  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
+  // 原文写作 DAG：全文通读、必讲清单、原文存疑检查、全文核对、关系、大纲审核与依据核对各带一次长输入，每章逐句核对一次
+  const audit = plan.audit ? plan.audit * 2.8 + (plan.audit > SHORT_SOURCE_CHARS ? plan.audit * 1.4 + 22_000 : 0) + 16_000 + plan.words * 2.6 + chapters * perRequest(9000) : 0;
+  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 9_000 + chapters * 1200 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
   const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
@@ -398,7 +405,7 @@ export function estimateWriting(
 /** 带两道审核的写作计划：先提取要点（审核靠要点定位原文），再把审核算进预算和预估 */
 export const auditedPlan = (plan: NonNullable<ReturnType<typeof writingPlan>>, docs: UploadedDocumentContext[]) => ({
   ...plan,
-  blocks: Math.max(plan.blocks, Math.min(MAX_READ_BLOCKS, readBlocks(docs).length)),
+  blocks: Math.max(plan.blocks, Math.min(MAX_READ_BLOCKS, readingBlocks(docs).length)),
   audit: docs.reduce((n, d) => n + d.fullText.length, 0) + materialChars(plan.gather),
 });
 
@@ -443,7 +450,7 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
     format,
     ...(extras.length ? { extras } : {}),
     ...(formats.includes('presentation') ? { slides: true } : {}),
-    ...writingLength(prompt, docs.reduce((n, d) => n + d.fullText.length, 0) + materialChars(gather)),
+    ...writingLength(prompt, docs.reduce((n, d) => n + d.fullText.length, 0) + proseChars(gather)),
     visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
     // 需要取材的任务开写前还不知道有多少素材，按上限估

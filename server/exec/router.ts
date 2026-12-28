@@ -1,3 +1,4 @@
+import { requestedOutputs } from '../../src/shared/a2uiPresentation.ts';
 import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
 import { auditedPlan, documentOutput, estimateWriting, FORMAT_NAME, MATERIAL_LABEL, wantsWebSources, writingPlan } from './documentPlan.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
@@ -12,6 +13,7 @@ import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
  */
 import type { RouteTarget, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { MEMORY_SAVE_INTENT_RE, SOUL_UPDATE_INTENT_RE } from '../cognitionIntent.ts';
+import { asksAboutPlantEntities } from '../world/planAnswer.ts';
 
 export interface FastRouteContext {
   hasHistory?: boolean;
@@ -62,19 +64,6 @@ const NATIVE_HINTS: { re: RegExp; reason: string; ruleId: RoutingRuleId }[] = [
 // ── 已配置外部世界时：提问涉及具体的产线 / 班次 / 工序等业务实体，必须查世界才能如实回答 ──
 // Direct 是单次调用、没有工具面：这类问题交给它，小模型只能凭空编出 SQL 表与字段（issue #122），
 // 比慢更糟。所以由确定性规则直接升到 Native，不靠 Direct 自己判断。
-/** 工厂现场的业务词：产线、班次、班组、工位、工序、节拍、产能、人手、排班…… */
-const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍|产能|人手|排班|人员配置|在制|换型|停机)/;
-/** 具体到某个对象：形如 LINE-A / WA-VMC-A 的编号、ISO 日期、带量词的数量（115 件） */
-const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|\d+\s*(?:件|台|个|套|人|pcs)/i;
-/** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
-const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
-
-export function asksAboutPlantEntities(text: string): boolean {
-  if (!PLANT_TERMS.test(text)) return false;
-  const concrete = CONCRETE_ENTITY.test(text);
-  return concrete || !EXPLAIN_LEAD.test(text);
-}
-
 /** Direct 层允许处理的最大输入字数；超过该长度（即使是翻译/摘要）一律升级 */
 export const DIRECT_MAX_PROMPT_CHARS = 1000;
 
@@ -134,6 +123,13 @@ export function isPresentationRequest(prompt: string): boolean {
   return documentOutput(prompt) === 'presentation';
 }
 
+/** 独立工艺图。沿用图表请求的分句和否定处理，普通业务流程图不受影响。 */
+export function isProcessRouteDrawing(prompt: string): boolean {
+  if (!/工艺(?:路线|流程|路径|图|关系)|工序(?:关系|流程|路线|图)|返[工修](?:路径|流程)/.test(prompt) ||
+      /mermaid|(?:解释|什么是|如何看懂).{0,10}图/i.test(prompt) || documentOutput(prompt)) return false;
+  return requestedOutputs(prompt, /svg|图(?!表|纸)|(?:画|绘制).*(?:工序|工艺|返修)/i).chart === true;
+}
+
 /**
  * 是否是「设计一张信息图 / 流程图 / 示意图 / 海报 / 图标」这类矢量图设计请求（走 SVG 产物）。
  * 刻意收窄：
@@ -144,6 +140,7 @@ export function isPresentationRequest(prompt: string): boolean {
 export function isSvgDesignRequest(prompt: string): boolean {
   if (/mermaid/i.test(prompt)) return false;
   if (/(?:不要|无需|怎么|如何|解释|什么是).{0,15}(?:svg|流程图|信息图)/i.test(prompt)) return false;
+  if (isProcessRouteDrawing(prompt)) return true;
   if (/(画|绘制|设计|生成|制作|输出|创建|导出).{0,24}\bsvg\b/i.test(prompt)) return true;
   return (
     new RegExp(`(?:画|绘制|设计|生成|制作|做|创建|输出|来|出).{0,16}(?:${SVG_OBJECTS})`, 'i').test(prompt) ||
@@ -160,6 +157,7 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   const question=missingQuestion(ctx);
   if(question)return {target:'complete',ruleId:'clarify',reason:'缺少必要的业务对象或材料'};
   const output = documentOutput(text);
+  if (isProcessRouteDrawing(text)) return { target: 'native', reason: '核实工艺路线后生成 SVG', ruleId: 'svg' };
   const signals=collectSignals(ctx);
   if(signals.explore && !signals.reuse)
     return {target:'pi',reason:'需要动态探索或执行验证',ruleId:'complex'};
@@ -179,7 +177,7 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
     if (re.test(text)) return { target: 'native', reason, ruleId };
   }
 
-  if (ctx.worldsConfigured && asksAboutPlantEntities(text)) {
+  if (ctx.worldsConfigured && asksAboutPlantEntities(text, hasContext)) {
     return { target: 'native', reason: '已配置外部世界，且提问涉及具体产线 / 班次 / 工序等业务实体，需查询世界后作答', ruleId: 'plant_entities' };
   }
 

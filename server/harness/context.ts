@@ -17,6 +17,7 @@ import type { SmallModelRoutingResult } from './route.ts';
 
 /** runHarnessSession 的入参 */
 export interface HarnessParams {
+  suggestFollowUps?: boolean;
   tokenLimit?: number;
   feedback?: (progress?: string) => string;
   checkpoint?: import('../exec/runner.ts').ChatInput['checkpoint'];
@@ -32,6 +33,8 @@ export interface HarnessParams {
   queryLog?: QueryRecord[];
   workbookId?: string;
   docIds?: string[];
+  publicDocIds?: string[];
+  siteReview?: import('../exec/runner.ts').ChatInput['siteReview'];
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;
@@ -58,11 +61,15 @@ export interface HarnessContext {
   workbookId?: string;
   session: ReturnType<typeof getWorkbookSession> | null;
   tables: TableProfile[];
+  reading?: string;
+  pageEvidence?: string;
   docs: UploadedDocumentContext[];
   enabledSkills: SkillDefinition[];
   /** 把指令注入提示词的技能；A/B 对照关闭技能指令时为空 */
   promptSkills: SkillDefinition[];
   routeDecision: SmallModelRoutingResult;
+  routeSimulation?: boolean;
+  routeSources?: Awaited<ReturnType<typeof import('../world/approvedRoute.ts').routeSources>>;
   enabledTools: SkillToolId[];
   output: ReturnType<typeof documentOutput>;
   outputs: ReturnType<typeof documentOutputs>;
