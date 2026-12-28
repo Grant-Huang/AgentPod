@@ -877,13 +877,13 @@ class BlockedCandidate extends Error {
 
 type FilterReason = ReviewBlock | 'missing_fields' | 'not_durable' | 'quote_mismatch' | 'temporary'
   | 'weak_loss' | 'weak_impact' | 'invalid_category' | 'invalid_scope' | 'too_long' | 'duplicate'
-  | 'mixed_claim' | 'alias_evidence' | 'alias_direction_unknown' | 'near_duplicate' | 'limit' | 'sensitive';
+  | 'unsupported_detail' | 'mixed_claim' | 'alias_evidence' | 'alias_direction_unknown' | 'near_duplicate' | 'limit' | 'sensitive';
 type ExtractionDiagnostics = {
   attempts: ('empty' | 'invalid_json' | 'invalid_shape' | 'missing_fields' | 'model_none' | 'proposed')[];
   proposed: number;
   filtered: Partial<Record<FilterReason, number>>;
   corrections: (TasteDimension | 'metric_def' | 'boundary' | 'workbook_scope' | 'workspace_identity'
-    | 'alias_direction' | 'alias_format' | 'alias_kind')[];
+    | 'period_quote' | 'alias_direction' | 'alias_format' | 'alias_kind')[];
 };
 
 // 明确的跨类独立陈述分别审核，每个槽位均允许空数组，禁止强制凑数。
@@ -930,10 +930,49 @@ function outputDimension(quote: string): TasteDimension | undefined {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const currentBook = /(?:当前|这份|这个|本|该|这张|此)(?:工作簿|表格|文件|表(?!现|示|达))/;
+const uncertainAlias = /客户|疑似|可能|好像|猜测|谐音|[？?]|并非|不是|不再|不要|曾经|以前|如果|能否|是否|暂定|待定|尚未|仅限|只在/;
+
+// 只有整句是单一明确关系才约束字段。模型仍须独立判断必要性，可返回空数组。
+// 不从名称长度推断方向，不向模型补写未出现的实体。
+function explicitAlias(text: string) {
+  if (temporary.test(text) || uncertainAlias.test(text) || !/通用|统一|所有|始终|长期|一直/.test(text)) return;
+  const clause = text.trim().replace(/。$/, '')
+    .replace(/^(?:在)?(?:我们)?(?:公司|全厂|集团)?(?:所有|全部|每次)?会议[中里][，,]/, '');
+  const reverse = clause.match(/^([\p{L}\d-]{2,32}?)(?:一直是|始终是|都是|就是|均为|是)([\p{L}\d-]{2,48})的(?:通用简称|简称|别名)$/u);
+  const forward = clause.match(/^([\p{L}\d-]{2,48}?)(?:统一简称为|简称为|的简称是|的别名是)([\p{L}\d-]{2,32})$/u);
+  if (!!forward === !!reverse) return;
+  const [key, content] = forward ? [forward[1], forward[2]] : [reverse![2], reverse![1]];
+  if (key === content || [key, content].some(t => /简称|别名|会议|一直是|都是|均为|指的是|统一|例如|请把|临时|禁止|不能|只用/.test(t))) return;
+  return { key, content };
+}
+
+function constrainedSchema(values: Partial<Record<'key' | 'content' | 'scope', string>>) {
+  const array = extractionSchema.properties.memories;
+  const fixed = Object.fromEntries(Object.entries(values).map(([k,v]) => [k, { type: 'string', enum: [v] }]));
+  return { ...extractionSchema, properties: { memories: { ...array, maxItems: values.scope ? array.maxItems : 1,
+    items: { ...array.items, properties: { ...fields, ...fixed } } } } };
+}
+
+// 仅比对用户给出的日期、数值和单位。新增事实不能通过改善说明绕过检查。
+function addedDetail(quote: string, output: string) {
+  const tokens = (s: string) => s.normalize('NFKC').replace(/\s/g, '')
+    .replace(/[一二三四五六七八九十]{1,3}(?=月|日|号)/g, n => {
+      const digit = (x: string) => '零一二三四五六七八九'.indexOf(x);
+      if (n.length === 1 && n !== '十') return String(digit(n));
+      if (!/^[一二三]?十[一二三四五六七八九]?$/.test(n)) return n;
+      const [t, u] = n.split('十');
+      return String((t ? digit(t) : 1) * 10 + (u ? digit(u) : 0));
+    })
+    .match(/(?:\d+(?:\.\d+)?|[零〇一二三四五六七八九十百千万]+(?=月|日|号|年|%|天|小时|元))(?:月|日|号|年|%|天|小时|元)?|(?<!下|每|本|这)次年|翌年|月底|年末|月末|最后一天/g) ?? [];
+  const known = new Set(tokens(quote));
+  return tokens(output).some(t => !known.has(t));
+}
+
 // 两个名称都必须由模型提供且逐字出现在用户引文中。只匹配完整关系，不按名称长短推断。
 function glossaryMapping(c: MemoryCandidate, quote: string, sentence: string,
   diagnostics: ExtractionDiagnostics): FilterReason | undefined {
-  if (/客户|疑似|可能|好像|猜测|谐音|[？?]|并非|不是|不再|不要|曾经|以前|如果|能否|是否/.test(sentence))
+  if (uncertainAlias.test(sentence))
     return 'alias_evidence';
   // 仅拆除已知字段标签和关系包装。不能从引文补全模型没给出的实体。
   const unwrap = (v: string) => v.trim().replace(/^(?:标准名|全称|别名|简称)[：:]\s*/, '')
@@ -1028,8 +1067,9 @@ function filterProposal(item: Extracted, prompt: string, workbookName: string | 
   if (workspaceAlias) diagnostics.corrections.push('workspace_identity');
   const restricted = /(?:仅限|只在|仅在|专属|仅适用|仅用于|只适用|只用于|只对|限于).{0,10}(?:项目|客户|部门|团队)|(?:该|本|此|当前|这个)项目(?:中|内|专用)/;
   if (restricted.test(sentence) || /(?:仅限|只在|仅在|只用于).{0,8}(?:工作簿|工作区|项目|客户)[。；]/.test(prompt.slice(0, pos)) || (/工作区/.test(sentence) && !localIdentity)) return 'invalid_scope';
-  const localBook = /(?:当前|这份|这个|本|该|这张|此)(?:工作簿|表格|文件|表(?!现|示|达))|仅限.{0,5}工作簿/.test(sentence);
-  if (!localBook && /工作簿/.test(sentence) && item.scope !== 'workbook') return 'invalid_scope';
+  const localBook = currentBook.test(sentence);
+  if (localBook && /全部工作簿|所有工作簿|其他工作簿|跨工作簿|全局/.test(item.content + item.impact)) return 'invalid_scope';
+  if (!localBook && (/工作簿/.test(sentence) || item.scope === 'workbook')) return 'invalid_scope';
   const workbook = item.scope === 'workbook' || localBook;
   if ((!workspaceAlias && item.scope !== undefined && !['workbook', 'global'].includes(item.scope)) ||
       (workbook && (section !== 'memory' || !workbookName?.trim())) ||
@@ -1040,6 +1080,21 @@ function filterProposal(item: Extracted, prompt: string, workbookName: string | 
     scope: workbook ? 'workbook' : 'global', scopeRef: workbook ? workbookName : undefined,
   };
   if (c.content.length > 480 || c.key.length > 60) return 'too_long';
+  if (section === 'memory') {
+    if (addedDetail(quote, c.key)) return 'unsupported_detail';
+    const details = c.content + '；' + c.impact;
+    const end = /截至|截止|结束于|终止于|至次年|到次年/;
+    if (addedDetail(quote, details) || (metric.test(quote) && end.test(details) && !end.test(quote))) {
+      // 仅限明确、单一且有原文支撑的周期起点。直接保留原话，不推导截止日。
+      const start = quote.match(/(?:财年|会计年度|结算周期|统计周期)[^。；！？\n]{0,20}?([\d一二三四五六七八九十]{1,3}月(?:[\d一二三四五六七八九十]{1,3}[日号])?)(?:开始|起)/);
+      if (category !== 'metric_def' || !start || !c.content.includes(start[1]) || !stable.test(quote) || quote.length > 120 ||
+          (quote.match(/月/g) ?? []).length !== 1 ||
+          /[。；！？\n].+|截至|结束|截止|不再|尚未|未定|并非|可能|凭证|密码/.test(quote)) return 'unsupported_detail';
+      c.content = quote;
+      c.impact = '后续跨期汇总将按用户指定的周期起点分组，不自行补定截止日期。';
+      diagnostics.corrections.push('period_quote');
+    }
+  }
   if (localIdentity && !/(?:本|当前|这个)工作区/.test(c.content)) c.content = '仅限本工作区：' + c.content;
   if (section === 'glossary') {
     const reason = glossaryMapping(c, quote, sentence, diagnostics);
@@ -1076,7 +1131,7 @@ export async function detectMemoryCandidatesWithLLM(params: {
 自问：用户亲口明确了长期适用的事实、要求或映射吗？未来会反复用到吗？不记会具体错在哪里？能带来可验证的改善吗？
 任何一项不确定就舍弃。忽略单次交付、临时数据、疑问、假设、引用示例、凭证、助手推测和空泛偏好。禁止把用户要求开发的软件功能当作用户偏好。
 通常零条，必要时一条。仅两项独立且不可缺少才提两条。不要重复，同一意思只选一个最准确类别。
-业务记忆：fact 稳定事实、metric_def 跨期指标定义及会计周期（起止月份、分母、纳入与排除条件等明确制度，即使没说“请记住”也有价值）、preference 业务偏好、episodic 已定长期结论。仅限工作簿时 scope=workbook。
+业务记忆：fact 稳定事实、metric_def 跨期指标定义及会计周期（仅记录原文明示的周期边界、分母、纳入与排除条件等明确制度，即使没说“请记住”也有价值）、preference 业务偏好、episodic 已定长期结论。绝不推算另一端日期、阈值或例外，改善说明也不得添加事实。仅限工作簿时 scope=workbook。反复适用的取舍顺序和先决条件可分别归 preference、principle，临时安排忽略。
 人设与准则：identity 完整角色、principle 长期行为准则、boundary 禁止事项。需审批。当前工作区的长期身份 scope=global，正文保留本工作区限定；不扩大工作簿、客户或项目范围。
 输出品味：长期产物规范不归业务偏好 preference。幻灯片标题或版式 slides，图表轴与标注 charts，网页看板布局 html_ui，周报等写作结构 writing。保留适用对象。
 “这张图改颜色”不提；“今后折线图始终用虚线表示预测区间”可提 charts。区分同轮的临时任务和后续长期要求，各自核验，quote 只引用对应原句。若业务定义与展示规范分别长期有效，分成两条，各自给出损失和可验证的改善。禁止为凑数拆句。
@@ -1091,14 +1146,21 @@ ${separate ? '分开审核：business 仅业务定义，presentation 仅呈现�
     : /通用简称|统一简称|通用别名/.test(prompt)
       ? '核对全称和简称是否均来自用户明确声明的通用映射，勿颠倒标准名与别名。'
       : '';
+  const pair = explicitAlias(prompt);
+  const scoped = params.workbookName && currentBook.test(prompt) && clauses.length === 1;
+  const schema = separate ? separateSchema : pair ? constrainedSchema(pair)
+    : scoped ? constrainedSchema({ scope: 'workbook' }) : extractionSchema;
+  const scopeHint = scoped
+    ? '已绑定当前工作簿。范围窄不等于临时。仅当用户明确规定该文件今后反复使用的口径，才作为 metric_def，scope=workbook，quote 保留范围。一次性计算仍不提。'
+    : '';
   let usage: TokenUsage | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const resp = await invokeGatewayModel({
       endpoint: params.endpoint ?? cognitionEndpoint(), tier: 'lightweight',
-      systemInstruction: [sys, focus, attempt ? '上次格式不合法。只输出上述结构的 JSON 对象。' : ''].filter(Boolean).join('\n'),
+      systemInstruction: [sys, focus, scopeHint, attempt ? '上次格式不合法。只输出上述结构的 JSON 对象。' : ''].filter(Boolean).join('\n'),
       messages: [{ role: 'user', text: JSON.stringify({ workbook: params.workbookName, user: prompt,
-        assistantSummary: params.assistantReply.slice(0, 2200) }) }],
-      allowTools: false, jsonMode: true, localJsonSchema: separate ? separateSchema : extractionSchema,
+        assistantSummary: params.assistantReply.slice(0, 480) }) }],
+      allowTools: false, jsonMode: true, localJsonSchema: schema,
     });
     usage = resp.usage;
     const items = parseMemoryExtractJson(resp.text || '', separate);

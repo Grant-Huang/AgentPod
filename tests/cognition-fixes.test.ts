@@ -535,6 +535,51 @@ describe('#468 第三轮：只校正有证据的候选', () => {
     } finally { f.close(); }
   });
 
+  it('周期起点不补终点，其他虚构数值在标题、正文和改善说明中均拦截', async () => {
+    const q = '公司会计年度固定从每年8月6日起算。';
+    const r = await replay(q, [make(q, 'metric_def', '会计周期', '会计年度从8月6日至次年8月5日')]);
+    assert.equal(r.candidates[0].content, q);
+    assert.deepEqual(r.diagnostics.corrections, ['period_quote']);
+    assert.ok(!JSON.stringify(r.candidates).includes('8月5日'));
+    const period = '会计年度固定从五月开始';
+    const ok = await replay(period, [{ ...make(period, 'metric_def', '会计周期'), impact: '下次年度汇总按5月分段。' }]);
+    assert.equal(ok.candidates.length, 1);
+    assert.deepEqual(ok.diagnostics.corrections, []);
+    const rule = '以后缺料率统一以有效订单为分母。';
+    for (const field of ['key', 'content', 'impact']) {
+      const item = { ...make(rule, 'metric_def', '缺料率'), [field]: '超过12%即报警' };
+      assert.equal((await replay(rule, [item])).diagnostics.filtered.unsupported_detail, 1);
+    }
+    assert.equal((await replay(q, [])).candidates.length, 0);
+  });
+
+  it('独立简称和当前文件只约束可选字段，临时、歧义与无依据扩写不放行', async () => {
+    for (const [q, key, alias] of [
+      ['集团所有会议里，灰仓都是北岸备件中心的通用简称。', '北岸备件中心', '灰仓'],
+      ['仓储服务部统一简称为仓服。', '仓储服务部', '仓服'],
+      ['有人猜测仓储服务部统一简称为仓服。', '', ''],
+      ['仅限当前工作簿，长期用发货件数作为分母。', '', ''],
+    ]) {
+      const f = await fakeModel(['{"memories":[]}']);
+      try {
+        const r = await cognition.detectMemoryCandidatesWithLLM({ userPrompt: q, assistantReply: '答'.repeat(2000),
+          workbookName: '局部.xlsx', endpoint: { ...f.endpoint, provider: 'local' } });
+        assert.equal(r.candidates.length, 0);
+        assert.equal(f.bodies.length, 1);
+        const array = f.bodies[0].response_format.schema.properties.memories;
+        assert.ok(!array.minItems);
+        const props = array.items.properties;
+        assert.deepEqual(props.key.enum, key ? [key] : undefined);
+        assert.deepEqual(props.content.enum, alias ? [alias] : undefined);
+        if (q.includes('工作簿')) assert.deepEqual(props.scope.enum, ['workbook']);
+        assert.ok(!JSON.stringify(f.bodies[0].messages).includes('答'.repeat(481)));
+      } finally { f.close(); }
+    }
+    const q = '本工作簿今后统计迟交量按明细行计算';
+    const r = await replay(q, [make(q, 'metric_def', '迟交量', '所有工作簿都按明细行计算')]);
+    assert.equal(r.diagnostics.filtered.invalid_scope, 1);
+  });
+
   it('C43 分区各自允许空，拒绝合并陈述，不对空结果补提', async () => {
     const a = make('公司财年固定从七月开始', 'metric_def', '财年起点');
     const b = make('以后所有柱状图都必须从零刻度起画', 'charts', '柱状图');
