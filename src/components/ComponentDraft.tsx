@@ -97,6 +97,7 @@ export function useComponentDraft(target: string, enabled = true, runtime = fals
 export const ComponentActions = createContext<{
   open: (messageId: string) => void;
   home: () => void;
+  layout?: () => void;
   design: (prompt: string, seeds?: VerifiedComponentSeed[]) => void;
   save: (items: CollectedSnapshot[]) => void;
   busy: boolean;
@@ -223,7 +224,7 @@ export function Picker({
   );
   const fixed = bound.some((o) => o.dateWindow === 'fixed');
   const single = bound.some((o) => o.dateWindow === 'single');
-  const live = !!target && wantLive && eligible > 0;
+  const live = wantLive && eligible > 0;
   const [object, setObject] = useState('');
   const [windowLabel, setWindow] = useState('');
   const [grain, setGrain] = useState('');
@@ -310,7 +311,7 @@ export function Picker({
           ))}
           {can.compose && <option value="">新桌面 · 组件草稿</option>}
         </select>
-        {!!target && eligible > 0 && (
+        {eligible > 0 && (
           <label className="block text-blue-800">
             <input
               type="checkbox"
@@ -463,6 +464,11 @@ export function Picker({
                   ? '已收进桌面草稿'
                   : '已在草稿中'}{' '}
             · 共 {draft?.items.length} 项
+            {!target && live && actions?.layout && (
+              <button className="ml-2 text-blue-700" onClick={() => { close(); actions.layout?.(); }}>
+                自动布局并创建桌面
+              </button>
+            )}
             {home && actions && (
               <button className="ml-2 text-blue-700" onClick={actions.home}>
                 查看首页

@@ -31,17 +31,17 @@ export function LayoutPreview({
 }: {
   draft: ComponentDraft;
   desk: DesktopStore;
-  close: () => void;
+  close: (desktopId?: string, cleanupFailed?: boolean) => void;
   manage: () => void;
   command?: LayoutCommand;
 }) {
   const composable =
-    !!draft.base &&
+    (!!draft.base || !draft.target) &&
     !!(draft.items.some((i) => i.binding) || draft.layout || draft.blocks?.length);
   const [split, setSplit] = useState(!!draft.layout?.split);
   const [compose, setCompose] = useState(composable);
   useEffect(() => {
-    if (compose && desk.desktopDetails[draft.target]?.activeVersionId !== draft.base)
+    if (compose && draft.target && desk.desktopDetails[draft.target]?.activeVersionId !== draft.base)
       void desk.loadDesktopDetail(draft.target);
   }, [compose, draft.target, draft.base, desk.loadDesktopDetail]);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -114,7 +114,7 @@ function Canvas({
   toggleSplit: () => void;
   compose: boolean;
   toggle?: () => void;
-  close: () => void;
+  close: (desktopId?: string, cleanupFailed?: boolean) => void;
   manage: () => void;
   command?: LayoutCommand;
 }) {
@@ -128,7 +128,10 @@ function Canvas({
     draft.base,
     cols,
   ]);
-  const input = compose
+  const creating = !draft.target;
+  const componentsOnly = creating || !!draft.layout?.componentQueries;
+  const [name, setName] = useState(() => (draft.items[0]?.title || "我的桌面").slice(0, 64));
+  const input = compose && !componentsOnly
     ? compositionSpecs(draft.items, split ? draft.blocks : undefined)
     : specs(draft.items);
   const desktop = desk.desktopDetails[draft.target];
@@ -156,6 +159,7 @@ function Canvas({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             layoutAction,
+            name: creating ? name.trim() : undefined,
             split,
             windows,
             base: draft.base,
@@ -169,10 +173,10 @@ function Canvas({
       const data = await res.json();
       if (!res.ok) throw Error(data.error || "核验失败");
       if (layoutAction === "verify")
-        setPreview({ ...data, key: JSON.stringify([tiles, windows]) });
+        setPreview({ ...data, key: JSON.stringify([tiles, windows, name]) });
       else {
-        await Promise.all([desk.refreshDesktops(), desk.loadDesktopDetail(draft.target)]);
-        close();
+        await Promise.all([desk.refreshDesktops(), desk.loadDesktopDetail(data.desktopId || draft.target)]);
+        close(data.desktopId, data.cleanupFailed);
       }
     } catch (e) {
       setPreview(undefined);
@@ -228,7 +232,7 @@ function Canvas({
   );
   const [future, setFuture] = useState<Tile[][]>([]);
   const [error, setError] = useState(requested.error);
-  const verified = preview?.key === JSON.stringify([tiles, windows]) && !pageError;
+  const verified = preview?.key === JSON.stringify([tiles, windows, name]) && !pageError;
   function edit(fn: () => Tile[]) {
     try {
       const next = fn();
@@ -303,7 +307,11 @@ function Canvas({
           {toggle && (
             <button onClick={toggle}>{compose ? "仅预览草稿" : "设计运行布局"}</button>
           )}
-          {compose && !draft.blocks?.length && (
+          {compose && creating && (
+            <label>桌面名称 <input className="rounded border p-1" maxLength={64} value={name}
+              onChange={e => setName(e.target.value)} /></label>
+          )}
+          {compose && !componentsOnly && !draft.blocks?.length && (
             <span className="text-xs text-slate-500">
               缺少一一对应的只读区块，保留原页面
             </span>
@@ -316,13 +324,13 @@ function Canvas({
                 (!split && !draft.items.length && !draft.layout) ||
                 !!error ||
                 !!pageError ||
-                !version ||
+                (creating ? !name.trim() : !version) ||
                 draft.stale ||
                 !tiles.length
               }
               onClick={() => void submit(verified ? "publish" : "verify")}
             >
-              {busy ? "处理中…" : verified ? "固化为新版本并归档原版" : "验证当前布局"}
+              {busy ? "处理中…" : verified ? (creating ? "创建并固化桌面" : "固化为新版本并归档原版") : "验证当前布局"}
             </button>
           )}
           <button onClick={manage}>管理组件</button>
@@ -351,7 +359,7 @@ function Canvas({
           >
             重做
           </button>
-          <button onClick={close}>取消</button>
+          <button onClick={() => close()}>取消</button>
           <button
             disabled={!!error || !tiles.length || draft.stale}
             className="rounded-lg bg-blue-700 px-3 py-2 text-white"
@@ -379,9 +387,12 @@ function Canvas({
             )}
             {verified
               ? "已核验，固化时将再次试读。"
-              : "调整原页面和动态组件的位置与宽度，验证后查看最新数据。"}{" "}
+              : "调整布局，验证后查看最新数据。"}{" "}
             仅发布当前 {cols} 列布局，窄屏按顺序堆叠。静态快照不发布。
           </p>
+        )}
+        {creating && !draft.items.some(i => i.binding) && (
+          <p className="p-4">静态快照仅供预览。请回到会话「选择组件」，选择新桌面并勾选「验证并绑定只读查询」后加入。</p>
         )}
         {!compose && draft.target && (
           <p className="p-4">原桌面整页保留，以下仅预览待加入组件。</p>

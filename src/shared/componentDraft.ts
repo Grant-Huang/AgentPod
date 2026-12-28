@@ -48,12 +48,14 @@ export interface Composition {
   columns: import('./componentLayout.ts').Columns;
   tiles: import('./componentLayout.ts').Tile[];
   revision: number;
-  base: string;
-  draftBase: string;
+  base: string | null;
+  draftBase: string | null;
+  /** 纯组件桌面的读取范围。仅用于核对绑定凭据，不授权页面直接调用。 */
+  componentQueries?: { worldId: string; operationId: string }[];
 }
 export interface ComponentDraft {
   blocks?: BusinessTile[];
-  layout?: Pick<Composition, 'columns' | 'tiles' | 'split' | 'windows'>;
+  layout?: Pick<Composition, 'columns' | 'tiles' | 'split' | 'windows' | 'componentQueries'>;
   target: string;
   base: string | null;
   revision: number;

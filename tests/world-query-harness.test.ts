@@ -669,8 +669,9 @@ describe('会话组件动态绑定', () => {
 
     const { DesktopStore } = await import('../server/desktops.ts');
     const desktopFile = path.join(root, 'desktops.json');
+    const existingFile = path.join(root, 'existing.json');
     let store = new DesktopStore(desktopFile);
-    const original = store.createActive({
+    const createOriginal = () => store.createActive({
       name: '集成测试',
       description: '',
       category: 'custom',
@@ -680,7 +681,10 @@ describe('会话组件动态绑定', () => {
       prompt: '',
     });
     const app = express();
+    app.get('/browser', (_req, res) => res.send('<!doctype html><main></main>'));
+    app.get('/desktop/:id', (req, res) => res.json(store.get(req.params.id)));
     app.use(
+      '/api/desktops/component-draft',
       express.json(),
       componentDraftRouter(
         () => store,
@@ -691,7 +695,7 @@ describe('会话组件动态绑定', () => {
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const post = async (target: string, body: unknown) => {
       const res = await fetch(
-        'http://127.0.0.1:' + (server.address() as import('node:net').AddressInfo).port + '/?target=' + target,
+        'http://127.0.0.1:' + (server.address() as import('node:net').AddressInfo).port + '/api/desktops/component-draft?target=' + target,
         { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
       );
       return { status: res.status, ...(await res.json()) };
@@ -738,6 +742,117 @@ describe('会话组件动态绑定', () => {
         window: '',
         grain: '',
       }));
+      await t.test('零桌面首次固化：验证不写入，名称、来源和草稿修订绑定，重载可刷新', async () => {
+        const { arrange, specs } = await import('../src/shared/componentLayout.ts');
+        const snapshot = { ...add[0], binding: undefined };
+        const draft = await post('', { revision: 0, base: null, add: [add[0], snapshot] });
+        assert.equal(draft.status, 200);
+        const layout = { name: '单线产量', columns: 12, tiles: arrange(specs([draft.items[0]]), 12),
+          revision: draft.revision, base: null, layoutAction: 'verify' };
+        const checked = await post('', layout);
+        assert.ok(checked.proof, JSON.stringify(checked));
+        const publish = { ...layout, proof: checked.proof, layoutAction: 'publish' };
+        assert.equal((await post('', { ...publish, name: '改名' })).status, 400);
+        truncated = true;
+        assert.equal((await post('', publish)).status, 400);
+        truncated = false;
+        assert.equal(store.list().length, 0);
+        const saved = await post('', publish);
+        assert.equal(saved.status, 200, JSON.stringify(saved));
+        assert.equal((await post('', publish)).status, 409);
+        const remaining = await post('', { refresh: true });
+        assert.equal(remaining.items.length, 1);
+        assert.equal(remaining.items[0].binding, undefined);
+        assert.equal((await post('', { ...layout, revision: remaining.revision })).status, 400);
+        store = new DesktopStore(desktopFile);
+        assert.equal(store.list().length, 1);
+        const desk = store.get(saved.desktopId)!;
+        assert.equal(desk.name, layout.name);
+        assert.equal(desk.activeVersionId, saved.version);
+        assert.equal(desk.versions[0].versionNumber, 1);
+        assert.deepEqual(desk.versions[0].manifest.operations, []);
+        assert.deepEqual(desk.versions[0].composition?.tiles, layout.tiles);
+        qty = 17;
+        const refreshed = await post(desk.id, { refresh: true, version: saved.version });
+        assert.equal(refreshed.items[0].live.snapshot.rows[0].qty, 17);
+        const next = await post(desk.id, { refresh: true });
+        const edit = { ...layout, base: saved.version, revision: next.revision };
+        const verify = await post(desk.id, edit);
+        assert.ok(verify.proof);
+        const updated = await post(desk.id, { ...edit, layoutAction: 'publish', proof: verify.proof });
+        assert.equal(updated.status, 200);
+        assert.equal(store.listArchived().length, 1);
+        qty = 12;
+      });
+
+      await t.test('Chromium 零桌面从会话选取、绑定、验证、首次固化到打开运行版', async (browserTest) => {
+        const { createRequire } = await import('node:module');
+        const require = createRequire(import.meta.url);
+        try { require.resolve('playwright'); } catch { return browserTest.skip('未安装 Playwright'); }
+        const { chromium } = require('playwright');
+        const executablePath = [chromium.executablePath(), '/usr/bin/chromium'].find(fs.existsSync);
+        if (!executablePath) return browserTest.skip('未安装 Chromium');
+        store = new DesktopStore(path.join(root, 'browser.json'));
+        const browser = await chromium.launch({ executablePath });
+        browserTest.after(() => browser.close());
+        const page = await browser.newPage();
+        page.setDefaultTimeout(10000);
+        const { build } = await import('esbuild');
+        const bundle = await build({
+          stdin: { loader: 'tsx', resolveDir: origCwd, contents: `
+            import { createRoot } from 'react-dom/client';
+            import { ComponentActions, Picker, useComponentDraft } from './src/components/ComponentDraft';
+            import { LayoutPreview, RuntimeGrid } from './src/components/LayoutPreview';
+            const root = createRoot(document.querySelector('main'));
+            const noop = () => {};
+            const desk = { desktopDetails: {}, refreshDesktops: noop, loadDesktopDetail: noop };
+            function Live({desktop}) {
+              const state = useComponentDraft(desktop.id, true, true, desktop.activeVersionId);
+              return <RuntimeGrid state={state} version={desktop.versions[0]}>不应出现原页</RuntimeGrid>;
+            }
+            function App({surface}) {
+              const draft = useComponentDraft('', false);
+              const actions = { homeState: {}, layout: async () => {
+                const data = await draft.reload();
+                root.render(<LayoutPreview desk={desk} draft={data} manage={noop} close={async id => {
+                  const desktop = await (await fetch('/desktop/' + id)).json();
+                  root.render(<Live desktop={desktop}/>);
+                }}/>);
+              }};
+              return <ComponentActions.Provider value={actions}>
+                <Picker desktops={[]} messages={[{id:'m',role:'assistant',surfaces:[surface]}]}
+                  messageId="m" sessionId="s" close={noop}/>
+              </ComponentActions.Provider>;
+            }
+            window.start = surface => root.render(<App surface={surface}/>);
+          ` },
+          bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+        });
+        await page.goto('http://127.0.0.1:' + (server.address() as import('node:net').AddressInfo).port + '/browser');
+        await page.addScriptTag({ content: bundle.outputFiles[0].text });
+        await page.evaluate((data: unknown) => (window as any).start(data),
+          { ...surface, components: [surface!.components[0]] });
+        await page.getByLabel('目标桌面').selectOption('');
+        await page.getByLabel(/验证并绑定只读查询/).check();
+        await page.getByRole('button', { name: /验证并加入/ }).click();
+        await page.getByText('自动布局并创建桌面').click();
+        await page.getByLabel('桌面名称').fill('浏览器首版');
+        await page.getByText('验证当前布局').click();
+        await page.getByText('创建并固化桌面').waitFor();
+        assert.equal(store.list().length, 0);
+        await page.getByLabel('桌面名称').fill('新名称');
+        await page.getByText('验证当前布局').click();
+        qty = 27;
+        await page.getByText('创建并固化桌面').click();
+        await page.getByText('立即刷新').waitFor();
+        await page.getByText('27', { exact: true }).first().waitFor();
+        assert.equal(store.list().length, 1);
+        assert.equal(store.list()[0].name, '新名称');
+        assert.equal(await page.getByText('不应出现原页').count(), 0);
+        qty = 12;
+      });
+      store = new DesktopStore(existingFile);
+      const original = createOriginal();
       const before = calls;
       assert.equal(
         (await post(HOME_ID, { revision: 0, base: null, add: [{ ...add[0], binding: 'bad' }] })).status,
@@ -845,7 +960,7 @@ describe('会话组件动态绑定', () => {
         revision: 1, base: original.activeVersionId, remove: [second.items[0].id],
       });
       assert.equal(staleRemoval.status, 409);
-      store = new DesktopStore(desktopFile);
+      store = new DesktopStore(existingFile);
       assert.deepEqual(store.get(original.id)?.versions[0].composition?.tiles, tiles);
       const change = await post(original.id, { revision: 1, base: saved.version, remove: [second.items[0].id] });
       assert.equal(change.items.length, 2);
@@ -868,7 +983,7 @@ describe('会话组件动态绑定', () => {
       assert.ok(preview.proof, JSON.stringify(preview));
       const restored = await post(original.id, { ...whole, layoutAction: 'publish', proof: preview.proof });
       assert.equal(restored.status, 200, JSON.stringify(restored));
-      store = new DesktopStore(desktopFile);
+      store = new DesktopStore(existingFile);
       const page = store.get(original.id)!.versions[0];
       assert.equal(page.html, active.html);
       assert.equal(page.composition?.split, false);

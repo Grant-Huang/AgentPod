@@ -523,7 +523,7 @@ function PanelBody({ round, allDesktops, targetDesktop, blueprint, fullscreen, o
                   : undefined
               }
             >
-              <RuntimeGrid state={components} version={priorVersion?.composition?.split?null:priorVersion}>
+              <RuntimeGrid state={components} version={priorVersion?.composition?.split || priorVersion?.composition?.componentQueries ? null : priorVersion}>
               <DeclarativeLiveDesktop
                 desktop={bundle.canvasDesktop}
                 tabState={bundle.tabState}

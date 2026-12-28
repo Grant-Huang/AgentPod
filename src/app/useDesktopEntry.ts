@@ -147,6 +147,10 @@ export function useDesktopEntry({
   };
 
   return {
+    openCreatedDesktop: (id: string, cleanupFailed?: boolean) => {
+      handleOpenDesktopTab(id);
+      if (cleanupFailed) setBannerError('桌面已创建，原草稿未清理，请勿重复创建。');
+    },
     changeSidebarMode,
     desktopEntryDecision,
     suggestions,

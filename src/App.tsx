@@ -387,6 +387,10 @@ export default function App({ boot }: { boot: SessionBoot }) {
             saveSelection: artifact.saveSelection,
             busy: quickHome.busy || !quickHome.draft,
             home: () => handleOpenDesktopTab(HOME_ID),
+            layout: async () => {
+              if (await entry.draftState.reload()) entry.setPreviewLayout(true);
+              else setBannerError('新桌面草稿读取失败，请重试');
+            },
             design: (prompt, seeds) => design.handleStartDesignSession(undefined, prompt, seeds),
             save: async (add) => {
               const updated = await quickHome.change({ add });

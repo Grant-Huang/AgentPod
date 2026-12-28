@@ -1,3 +1,4 @@
+import { arrange, compositionSpecs } from '../src/shared/componentLayout.ts';
 import { SuggestionInputError } from './desktopSuggestions.ts';
 import { getDesktopInvokeThrottle } from './desktopThrottle.ts';
 import { bindingReader, BindingError, openBinding } from './componentBinding.ts';
@@ -224,6 +225,11 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
             (e instanceof BindingError ? e.message : '')
         );
       }
+    }
+    // 首次为纯组件桌面设计页面时，为新页面分配网格位置。
+    if (composition.componentQueries) {
+      const tiles = arrange(compositionSpecs(composition.items), composition.columns, composition.tiles);
+      return { ...composition, componentQueries: undefined, tiles };
     }
     return composition;
   }

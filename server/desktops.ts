@@ -243,6 +243,7 @@ export class DesktopStore {
   }
 
   private buildActive(input: {
+    composition?: DesktopVersion['composition'];
     activation?: DesktopVersion['activation'];
     name: string;
     description: string;
@@ -259,6 +260,7 @@ export class DesktopStore {
   }): OperationsDesktop {
     const now = new Date().toISOString();
     const version: DesktopVersion = {
+      ...(input.composition ? { composition: structuredClone(input.composition) } : {}),
       id: makeId('ver'),
       versionNumber: Math.max(1, sanitizeRequestedVersion(input.versionNumber)),
       status: 'solidified',

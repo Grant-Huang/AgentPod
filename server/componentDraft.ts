@@ -1,4 +1,4 @@
-import { arrange, compositionSpecs, type Tile } from '../src/shared/componentLayout.ts';
+import { arrange, compositionSpecs, specs, type Tile } from '../src/shared/componentLayout.ts';
 import { HOME_ID, workspaceCapabilities as can } from '../src/shared/componentDraft.ts';
 import type { DesktopInvokeThrottle } from './desktopThrottle.ts';
 import { parseTimeContextWire } from '../src/shared/worldTime.ts';
@@ -132,6 +132,7 @@ export class DraftStore {
     if (draft && published) {
       if (draft.base === published.draftBase && draft.revision === published.revision) draft.base = base;
       draft.layout = {
+        componentQueries: published.componentQueries,
         windows: published.windows,
         split: published.split,
         tiles: published.tiles,
@@ -178,7 +179,7 @@ export class DraftStore {
       for (const value of add) {
         const item = collect(value);
         if (item.binding) {
-          if (!target) throw Error('动态组件需要已存在的目标桌面');
+          if (!target && !can.compose) throw Error('桌面设计不可用');
           const recipe = openBinding(item.binding, value.component);
           item.id = createHash('sha256')
             .update(
@@ -232,7 +233,7 @@ export class DraftStore {
     } finally {
       if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
     }
-    return draft;
+    return target && target !== HOME_ID ? this.read(target, base) : draft;
   }
 }
 
@@ -403,18 +404,23 @@ export function componentDraftRouter(
       const refreshing = req.method === 'POST' && req.body.refresh === true;
       const additions: CollectedSnapshot[] =
         req.method === 'POST' && Array.isArray(req.body.add) ? req.body.add : [];
-      const manifest = desktop?.versions.find((v) => v.id === base)?.manifest;
+      const version = desktop?.versions.find((v) => v.id === base);
+      const manifest = version?.manifest;
+      const scope = version?.composition?.componentQueries;
       if (desktop && !manifest) throw Error('无法核对桌面读取权限');
       const read = bindingReader(
         registry(),
-        manifest,
+        scope && manifest ? {
+          ...manifest,
+          operations: scope.map((q, i) => ({ ...q, id: String(i), label: q.operationId, mode: 'query', access: 'read' })),
+        } : manifest,
         throttle,
         req.method === 'POST' && req.body.layoutAction === 'publish'
       );
       const current = () =>
         !desktop || (store().get(target)?.activeVersionId === base && !store().get(target)?.archived);
       if (additions.some((i) => i?.binding)) {
-        if (!target || additions.length > 50 || refreshing || req.body.remove || req.body.order)
+        if ((!target && !can.compose) || additions.length > 50 || refreshing || req.body.remove || req.body.order)
           throw Error('请选择有效的动态组件和目标桌面');
         const prior = drafts.read(target, base);
         if (prior.stale || prior.revision !== req.body.revision || req.body.base !== base)
@@ -429,32 +435,34 @@ export function componentDraftRouter(
           }
         if (!current()) return res.status(409).json({ error: '桌面已变更，请重新选择' });
       }
-      const version = desktop?.versions.find((v) => v.id === base);
       const published = refreshing && req.body.version !== undefined;
       if (published && (!version?.composition || version.id !== req.body.version))
         return res.status(409).json({ error: '桌面版本已变化，请重新打开' });
       const action = req.method === 'POST' ? req.body.layoutAction : undefined;
       if (action !== undefined) {
-        if (!desktop || !version || !manifest || !base || !can.compose || !['verify', 'publish'].includes(action))
-          throw Error('请选择已固化的工作桌面');
+        if (!can.compose || (target && !version) || !['verify', 'publish'].includes(action))
+          throw Error('请选择工作桌面');
+        const name = target ? undefined : text(req.body.name);
+        if (name && name.length > 64) throw Error('桌面名称不能超过 64 个字符');
+        const componentsOnly = !target || !!scope;
         const draft = drafts.read(target, base);
         if (draft.stale || req.body.base !== base || req.body.revision !== draft.revision)
           return res.status(409).json({ error: '草稿或桌面已变化，请重新预览' });
         const items = draft.items.filter((i) => i.binding);
         const split = req.body.split === true;
-        const blocks = split ? businessTiles(version) : [];
+        const blocks = split && version && !componentsOnly ? businessTiles(version) : [];
         if (split && !blocks.length) throw Error('当前页面没有可拆分的只读业务区块');
-        if (!split && !items.length && !version.composition) throw Error('没有可固化的动态组件');
+        if (!split && !items.length && (componentsOnly || !version?.composition)) throw Error('没有可固化的动态组件');
         const { columns, tiles } = req.body;
         if (
           ![4, 8, 12].includes(columns) ||
           !Array.isArray(tiles) ||
-          tiles.length !== items.length + (blocks.length || 1) ||
+          tiles.length !== items.length + (componentsOnly ? 0 : blocks.length || 1) ||
           tiles.some((t) => !t || typeof t.fixed !== 'boolean')
         )
           throw Error('布局不完整');
         const normalized = tiles.map(({ id, x, y, w, h, fixed }: Tile) => ({ id, x, y, w, h, fixed }));
-        const ordered = arrange(compositionSpecs(items, blocks), columns, normalized);
+        const ordered = arrange(componentsOnly ? specs(items) : compositionSpecs(items, blocks), columns, normalized);
         if (!isDeepStrictEqual(ordered, normalized)) throw Error('布局顺序或组件已变化');
         const windows = req.body.windows ?? {};
         if (
@@ -463,7 +471,13 @@ export function componentDraftRouter(
           Object.keys(windows).some((id) => !blocks.find((b) => b.id === id)?.modes?.includes(windows[id]))
         )
           throw Error('业务区块日期窗口不适用');
+        // 从已签发的同轮查询凭据提取最小范围，绝不接受客户端传入的清单。
+        const componentQueries = componentsOnly ? items.map(item => {
+          const { worldId, request } = openBinding(item.binding!, item.snapshot!);
+          return { worldId, operationId: request.operation };
+        }) : undefined;
         const candidate = {
+          componentQueries,
           split,
           windows,
           items,
@@ -474,12 +488,12 @@ export function componentDraftRouter(
           revision: draft.revision,
         };
         const hash = createHash('sha256')
-          .update(JSON.stringify([target, candidate, manifest, version.html]))
+          .update(JSON.stringify([target, name, candidate, manifest, version?.html]))
           .digest('hex');
         const proof = proofs.get(req.body.proof);
         if (action === 'publish' && (!proof || proof.expires <= Date.now() || proof.hash !== hash))
           throw Error('请先验证当前布局，验证结果五分钟内有效');
-        const results = split
+        const results = split && version
           ? await readBusinessTiles({ ...version, composition: candidate }, registry(), action === 'publish', true)
           : [];
         const signatures = JSON.stringify(results.map((t) => [t.id, t.result?.signature]));
@@ -502,6 +516,25 @@ export function componentDraftRouter(
           return res.json({ proof: token, items: preview, blocks: results });
         }
         if (!proof || proof.expires <= Date.now() || !proofs.delete(req.body.proof)) throw Error('请重新验证布局');
+        if (!target && name && componentQueries) {
+          const created = store().createActive({
+            name, category: 'custom', description: '', html: '', prompt: '',
+            summary: '会话组件 · ' + items.length + ' 个动态组件',
+            manifest: {
+              worldIds: [...new Set(componentQueries.map(q => q.worldId))],
+              operations: [], intents: [], acceptsParams: [],
+            },
+            composition: candidate,
+          });
+          // 桌面已原子落盘。只移除本次发布的动态组件，保留静态素材。
+          try {
+            drafts.change('', null, draft.revision, undefined, items.map(i => i.id));
+          } catch {
+            return res.json({ desktopId: created.id, version: created.activeVersionId, cleanupFailed: true });
+          }
+          return res.json({ desktopId: created.id, version: created.activeVersionId });
+        }
+        if (!version || !manifest) throw Error('目标版本已失效');
         const saved = store().replaceActive(
           target,
           {

@@ -303,7 +303,11 @@ export function DesktopDraftOverlays({ desk,store, showDraftButton, entry }: { d
             setShowDraft(true);
           }}
           draft={draftState.draft}
-          close={() => {setPreviewLayout(false);void draftState.reload()}}
+          close={(id, cleanupFailed) => {
+            setPreviewLayout(false);
+            if (id) entry.openCreatedDesktop(id, cleanupFailed);
+            else void draftState.reload();
+          }}
         />
       )}
       {showDraft && (
