@@ -73,8 +73,10 @@ import {
   deleteTasteRule,
   distillTasteFromCompareWithLLM,
   reviewTasteCandidate, getWritingStyleProfile, saveWritingStyleProfile, changeWritingStyle, WritingConflict,
+  cognitionEndpoint,
   detectMemoryCandidatesWithLLM,
   saveMemoryCandidates,
+  previewMemory,
   getCognitionSnapshot,
   resolveMemoryConflict,
   toggleOrUpdateTasteRule,
@@ -708,7 +710,7 @@ export function registerApiRoutes(app: express.Router): void {
       const assistantReply = String(req.body?.assistantReply || '').trim();
       const workbookName =
         typeof req.body?.workbookName === 'string' ? req.body.workbookName : undefined;
-      const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+      const endpoint = cognitionEndpoint(req.body?.settings?.lightweight);
       if (!userPrompt || !assistantReply) {
         res.status(400).json({ error: '缺少对话内容，无法识别记忆。' });
         return;
@@ -722,9 +724,19 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
+  app.post('/api/cognition/memories/preview', async (req, res) => {
+    try {
+      res.json(await previewMemory(req.body?.candidates, req.body?.merge === true,
+        cognitionEndpoint(req.body?.settings?.lightweight)));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '预览失败' });
+    }
+  });
+
   app.post('/api/cognition/memories/commit', (req, res) => {
     try {
-      const results = saveMemoryCandidates(req.body?.candidates);
+      if (req.body?.confirmed !== true || !req.body.decision) throw new Error('请先确认保存。');
+      const results = saveMemoryCandidates(req.body.candidates, req.body.decision);
       res.json({ results, snapshot: getCognitionSnapshot() });
     } catch (err) {
       const message = err instanceof Error ? err.message : '记忆保存失败';
