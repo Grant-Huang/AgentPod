@@ -1,3 +1,4 @@
+import { reviewDelivery } from './factDelivery.ts';
 import { planContext } from './contextBudget.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
 import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
@@ -189,6 +190,12 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<v
     } else {
       run.finalAnswerText = await synthesizeAnswer(ctx, run);
     }
+  }
+
+  if (docs.length && !run.emittedArtifact && !run.emittedSurface && !run.lastSqlRows.length &&
+      !ctx.pageEvidence && !hasInlineVisual(run.finalAnswerText) &&
+      ['document_qa', 'general_qa', 'artifact_creation'].includes(routeDecision.workflow)) {
+    run.finalAnswerText = await reviewDelivery(ctx, run)(run.finalAnswerText);
   }
 
   if (!run.emittedSurface && !hasInlineVisual(run.finalAnswerText) && run.lastSqlRows.length > 0) {
