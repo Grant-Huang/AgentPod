@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { DEFAULT_GATEWAY_SETTINGS as settings } from '../src/shared/types.ts';
 import { getDocumentContexts } from '../server/docParser.ts';
-import { documentLink, sitePages, siteRequest, siteServices } from '../server/exec/documentSite.ts';
+import { documentCommand, documentLink, sitePages, siteRequest, siteServices } from '../server/exec/documentSite.ts';
 import { publicAddress, scoped, UnsafeAddress } from '../server/exec/publicDocs.ts';
 import { handleUserMessage, taskManager } from '../server/exec/orchestrator.ts';
 
@@ -297,4 +297,49 @@ it('写作补读跨块续到同页句末，保留限定条件和准确行号', a
   assert.match(text, /L1-3 /);
   assert.match(text, /parent of\nException, with specific exclusions\./);
   assert.doesNotMatch(text, /Unrelated/);
+});
+
+it('中文提问与 Markdown 自动链接不污染文档路径，保留中文子页和查询限制', () => {
+  const prompt = root.href + '公开文档，帮我制作指南';
+  for (const text of ['根据' + prompt, '[' + prompt + '](' + prompt + ')', root.href + '为什么你访问不到？'])
+    assert.equal(documentLink(text)?.href, root.href);
+  assert.equal(documentCommand(root.href + '为什么你访问不到？'), '为什么你访问不到？');
+  assert.equal(decodeURI(documentLink(root.href + '/公开文档')!.pathname), '/docs/公开文档');
+  assert.ok(documentLink(root.href + '?q=为什么')?.search);
+});
+
+it('普通读取失败不残留磁盘入口，报告正文 HTTP 而非索引错误', async t => {
+  const { initAttachmentStore } = await import('../server/attachmentStore.ts');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = mkdtempSync(join(tmpdir(), 'site-failed-'));
+  initAttachmentStore(tmp);
+  t.after(() => {
+    initAttachmentStore('');
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  t.mock.method(siteServices, 'read', async (url: URL) => {
+    throw Object.assign(Error('secret'), { status: url.href === root.href ? 403 : 404 });
+  });
+  t.mock.method(siteServices, 'search', async () => ({ pages: [] }));
+  let output = '';
+  await handleUserMessage({
+    conversationId: 'failed-doc', messageId: 'one', prompt: root.href + '公开文档，帮我做指南',
+    settings, history: [], detach: true,
+    emit(e) { if (e.type === 'text_delta') output += e.delta; },
+  });
+  assert.match(output, /HTTP 403/);
+  assert.doesNotMatch(output, /secret|404/);
+  assert.equal(siteRequest(JSON.stringify(['failed-doc', false, false]), '你有网页 skill？', true), undefined);
+});
+
+it('首批全失败时仅允许模型补选未读目录页', async t => {
+  t.mock.method(siteServices, 'read', async (url: URL) =>
+    url.pathname.endsWith('llms.txt') ? index : url.pathname === '/docs/9' ? content : '');
+  let calls = 0;
+  t.mock.method(siteServices, 'choose', async () => ({ text: ++calls === 1 ? '{"ids":[0,1,2,3,4]}' : '{"ids":[9,99]}' }));
+  const result = await sitePages('retry-empty', root, '登录', settings);
+  assert.equal(calls, 2);
+  assert.equal(result?.docs[0].url, root.href + '/9');
 });
