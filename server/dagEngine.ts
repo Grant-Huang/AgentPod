@@ -1,3 +1,4 @@
+import { readingGaps } from './exec/readingPlan.ts';
 import { reviewContext, stateEvidence } from './stateReview.ts';
 import { startDagBudget, currentDagBudget, estimateDagInput } from './exec/dagBudget.ts';
 import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
@@ -31,7 +32,7 @@ import { pptxToolInput } from './pptxRequest.ts';
 import { runPool } from './concurrency.ts';
 import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
-import { buildCognitivePromptBlocks } from './cognition.ts';
+import { writingForCall, buildCognitivePromptBlocks } from './cognition.ts';
 import { checkData } from './dataCheck.ts';
 import { DagEvidence, DATA_TOOLS, EVIDENCE_RULES, nodeSources } from './exec/dagMaterials.ts';
 import { buildManifest } from './exec/evidenceManifest.ts';
@@ -1213,6 +1214,10 @@ export async function executeDagWorkflow(params: {
 }) {
   const { dag, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit, signal } = params;
   startDagBudget();
+  if (dag.id === LONG_DOC_DIGEST_DAG_ID) {
+    const gaps = readingGaps(docs);
+    if (!docs.length || gaps.length) throw Error('全文审查未完成。' + (gaps.join('；') || '没有可读文档'));
+  }
   // 同意“按现有数据继续写”的那一行只影响取数时停不停，不是写作内容
   const prompt = withoutContinue(params.prompt);
 
@@ -1400,6 +1405,9 @@ export async function executeDagWorkflow(params: {
             });
             recordUsage(endpoint, node.tier, resp.usage);
             if (resp.usage) mapUsage = sumUsage(mapUsage, resp.usage);
+            if (dag.id === LONG_DOC_DIGEST_DAG_ID && (!resp.text?.trim() || resp.finishReason === 'length')) {
+              throw Error('分段摘要为空或被截断');
+            }
             if (dag.id === LONG_DOC_DIGEST_DAG_ID && resp.text) budget?.progress(resp.text, item.id);
             finished++;
             return { ok: true as const, text: (resp.text || '').trim() || '（模型返回空内容）' };
@@ -1430,6 +1438,13 @@ export async function executeDagWorkflow(params: {
         detail: `完成 ${finished}/${items.length} 个条目${failed ? ` · 失败 ${failed} 个` : ''}${!paramNoteShown && paramNote ? ` · ${paramNote}` : ''}`,
         durationMs: Date.now() - t0,
       });
+      if (dag.id === LONG_DOC_DIGEST_DAG_ID && failed) {
+        const missing = items.filter((_, i) => !results[i].ok).map(it => it.title);
+        const message = '全文审查未完成，已读 ' + (items.length - failed) + '/' + items.length + ' 段，缺少 ' + missing.join('、');
+        emit({ type: 'text_delta', delta: message + '\n\n阶段性摘要（未汇总）\n' +
+          results.flatMap((r, i) => r.ok ? [items[i].title + ' ' + r.text] : []).join('\n').slice(0, 12000) });
+        throw Error(message);
+      }
       paramNoteShown = true;
       continue;
     }
@@ -1578,6 +1593,7 @@ ${evidence.gathered.length ? EVIDENCE_RULES : ''}要求：只输出这一节的�
         const secResp = await invokeGatewayModel({
           endpoint,
           tier: node.tier,
+          writing: writingForCall(prompt, 'dag'),
           systemInstruction: sectionSys,
           messages: [
             {
@@ -1901,6 +1917,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
     const resp = await invokeGatewayModel({
       endpoint,
       tier: node.tier,
+      writing: isFinalNode ? writingForCall(prompt, node.role === 'reviewer' ? 'review' : 'dag') : undefined,
       systemInstruction: sysPrompt,
       messages: messagesForNode as never,
       signal,
@@ -1931,6 +1948,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
           }, { format });
           const artifact = await traceStage('artifact.create', () => createArtifactFile({
             format,
+            factSource: { prompt, docs: evidence.docs, external: !!collectedSources.length },
             title: String(call.args.title || dag.name),
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : allPriorText,

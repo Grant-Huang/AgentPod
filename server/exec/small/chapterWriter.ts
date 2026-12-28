@@ -1,5 +1,6 @@
+import { chapterEvidence } from '../chapterEvidence.ts';
 import { reviewVersion, verifySections } from '../factReview.ts';
-import { chapterReading } from '../chapterReading.ts';
+import { chapterReading, readingLayout, canResumeReading, readingAllowance } from '../chapterReading.ts';
 /**
  * 小模型写作流程的分章写作器。改自 server/exec/chapterWriter.ts，原文件不变；两者共用计划、大纲契约、引用、图示和导出模块。
  * 主要差别：写作和审核都看全部素材；按意见只改有问题的句子；预算不足时停审并交付；定稿与图示由代码逐项核对。
@@ -614,6 +615,7 @@ export async function writeChapters(p: {
   docs: UploadedDocumentContext[];
   /** 取材阶段的问题，写进交付说明 */
   sourceNotes?: string[];
+  cacheEvidence?: boolean;
   /** draft 已是定稿，只按 plan 里的格式导出，不改正文也不再审核 */
   exportOnly?: boolean;
   /** 导出前改过定稿：交付时显示这份改动清单，并且不补画原来没有的图 */
@@ -700,7 +702,9 @@ export async function writeChapters(p: {
       recover && '本步只返回上面要求的单个 JSON 对象，不要写讲稿正文或 HTML。',
     ].filter(Boolean).join('\n');
     const headroom = !thought || thought === 'off' ? 0 : thought === 'high' || thought === 'max' ? 12_000 : 8_000;
-    const wanted = Math.min(cap + headroom, p.remaining());
+    const wanted = stage === stages.cards || stage === stages.gist
+      ? readingAllowance(system + user, cap + headroom, p.remaining)
+      : Math.min(cap + headroom, p.remaining());
     // 知道窗口时，输出上限不超过窗口里剩下的部分
     const maxOutputTokens = window ? Math.max(256, Math.min(wanted, window - tokensOf(system.length + user.length) - 500)) : wanted;
     try {
@@ -824,11 +828,20 @@ export async function writeChapters(p: {
   // 换主线：复用同一批附件上次的通读、要点和关系
   const wanted = requestedStoryline(prompt);
   const recalled = !checkpoint.cards && wanted ? recallAnalysis(docs) : undefined;
-  const saved = { ...recalled, ...checkpoint };
+  // A legacy checkpoint may have skipped a block and still contain a draft.
+  const totalChars = docs.reduce((n, d) => n + d.fullText.length, 0);
+  // 长资料先分段通读再规划，避免只凭抽样节选断章取义；窗口小时分段跟着调小
+  const readWindow = await resolveContextWindow(stages.cards.endpoint, stages.cards.tier);
+  const blockChars = readWindow ? Math.max(2000, Math.min(READ_BLOCK_CHARS, Math.floor((readWindow - 5000) / 0.7))) : READ_BLOCK_CHARS;
+  // 要审核或标引用时，资料再少也要提取要点：大纲审核和引用都靠要点定位
+  const blocks = totalChars > 7500 || citing || stages.outline.review || stages.sections.review ? readBlocks(docs, blockChars) : [];
+  const priorReading = { ...recalled, ...checkpoint };
+  const saved = !p.exportOnly && !canResumeReading(priorReading, blocks) ? {} : priorReading;
   const state = {
     factVersion: saved.factVersion as string | undefined,
     gist: text(saved.gist, 2000),
     cards: (saved.cards ?? []) as Card[],
+    layout: readingLayout(blocks),
     readDone: Number(saved.readDone) || 0,
     failedBlocks: Number(saved.failedBlocks) || 0,
     relations: saved.relations as string[] | undefined,
@@ -853,19 +866,17 @@ export async function writeChapters(p: {
   }
   const save = () => p.save?.('chapters-v1\n' + JSON.stringify({ ...state, ...draft, cards: state.cards, plan }));
   const extra = (stage: Stage) => (stage.instruction ? '附加要求：' + stage.instruction.slice(0, 600) + '\n' : '');
-  const totalChars = docs.reduce((n, d) => n + d.fullText.length, 0);
-  // 长资料先分段通读再规划，避免只凭抽样节选断章取义；窗口小时分段跟着调小
-  const readWindow = await resolveContextWindow(stages.cards.endpoint, stages.cards.tier);
-  const blockChars = readWindow ? Math.max(2000, Math.min(READ_BLOCK_CHARS, Math.floor((readWindow - 5000) / 0.7))) : READ_BLOCK_CHARS;
-  // 要审核或标引用时，资料再少也要提取要点：大纲审核和引用都靠要点定位
-  const blocks = totalChars > 7500 || citing || stages.outline.review || stages.sections.review ? readBlocks(docs, blockChars) : [];
   const gistWindow = stages.gist && (await resolveContextWindow(stages.gist.endpoint, stages.gist.tier));
   // 窗口已知且放不下全文时直接走要点归纳，不去试一次必然失败的调用
   const gistFits = gistWindow ? tokensOf(totalChars) + 4000 <= gistWindow : totalChars <= GIST_CHARS;
   // 复核时能带多少原文，按窗口缩放
   // 小模型版：窗口在 10 万以上时放宽到 5 倍，紧凑后的业务素材可以整份给出，不必按要点摘段落
   const scale = (window?: number) => (window ? (window >= 100_000 ? 5 : Math.max(0.3, Math.min(1, window / 16_000))) : 1);
-  const { read, supplement } = chapterReading(docs, blocks, prompt);
+  const evidenceLog = chapterEvidence(docs, p.exportOnly ? [] : blocks, state.readDone, emit,
+    p.cacheEvidence && !/重新(?:通读|阅读|分析|精读)|从头读/.test(prompt)
+      ? JSON.stringify(['small', stages.cards.endpoint.provider, stages.cards.endpoint.modelId, stages.cards.tier]) : undefined);
+  const { read, supplement } = chapterReading(docs, blocks, prompt, p.exportOnly ? undefined : evidenceLog.focus);
+  if (!p.exportOnly && draft && state.readDone < read.length) draft = undefined;
   /** 资料全文不超过 limit 时整份给出（带行号），写作和审核都不必猜没看到的部分 */
   const wholeText = (limit: number) => totalChars > limit ? '' : docs.map((d, i) =>
     docLabel(docs, i) + '\n' + d.fullText.split('\n').flatMap((line, k) => (line.trim() ? ['L' + (k + 1) + ' ' + line] : [])).join('\n')).join('\n\n');
@@ -934,10 +945,11 @@ export async function writeChapters(p: {
       docs.forEach((d, k) => { for (const x of tableCards(d.fullText)) state.cards.push({ id: state.cards.length + 1, doc: k + 1, caveat: '', ...x }); });
       if (state.cards.length) { state.readDone = read.length; save(); }
     }
+    let firstGap = -1;
     let readStreak = 0;
     for (let i = state.readDone; i < read.length; i++) {
       const block = read[i];
-      const found: Omit<Card, 'id'>[] | null = await ask(
+      const found: Omit<Card, 'id'>[] | null = evidenceLog.cached.get(i) ?? await ask(
         stages.cards,
         '通读资料 ' + (i + 1) + '/' + read.length,
         '返回单个 JSON 对象。通读下面这一段原文，提取最多 12 条要点，包括用户提出的问题、主张、限定条件、反例和对前文的修正。' +
@@ -952,19 +964,20 @@ export async function writeChapters(p: {
         (o) => blockCards(o, block),
         () => null,
       );
-      if (!found) state.failedBlocks++;
+      evidenceLog.check(i, found);
+      if (!found && firstGap < 0) firstGap = i;
       for (const c of found ?? []) state.cards.push({ ...c, id: state.cards.length + 1 });
       state.readDone = i + 1;
       readStreak = found ? 0 : readStreak + 1;
+      // Keep the persisted checkpoint at the last contiguous successful block.
       if (readStreak >= MAX_READ_FAILURES) {
-        // 断点退回到这串失败之前，换好模型后重试会重读这几段
-        state.readDone = i + 1 - readStreak;
-        state.failedBlocks -= readStreak;
-        save();
         throw Error('通读连续 ' + readStreak + ' 段失败，已停止。请检查所用模型后重试，已读部分会保留');
       }
-      save();
+      if (firstGap < 0) save();
+      else if (found) break;
     }
+    if (firstGap < 0) evidenceLog.save();
+    if (firstGap >= 0) throw Error('全文审查未完成，已读 ' + firstGap + '/' + read.length + ' 段，已停止成稿。请重试补读。');
     if (stages.gist && !state.gist && state.cards.length && read.length > 1) {
       state.gist = await ask(stages.gist, '归纳全文主线', '根据以下要点归纳全文。' + gistShape + '\n' + cardList(state.cards), 1500, parseGist, () => '');
       save();
@@ -984,7 +997,7 @@ export async function writeChapters(p: {
       save();
     }
     // 只缓存通读成果；主线、大纲和审核记录每次重新生成
-    rememberAnalysis(docs, { gist: state.gist, cards: state.cards, relations: state.relations, readDone: state.readDone, failedBlocks: state.failedBlocks });
+    rememberAnalysis(docs, { gist: state.gist, cards: state.cards, relations: state.relations, readDone: state.readDone, layout: state.layout, failedBlocks: state.failedBlocks });
     const cards = state.cards;
     if (stages.storyline && !state.storyline && cards.length) {
       state.storyline = await optional(ask(
@@ -1166,6 +1179,7 @@ export async function writeChapters(p: {
     return {
       sources: [...new Set([...fixes.map((f) => f.newer), ...own])],
       points: (points ? '本章要点与原文引文\n' + points + '\n' : '') +
+        evidenceLog.reminder + '\n' +
         supplement(current.outline[i].heading + ' ' + (current.outline[i].focus ?? '')),
       fixes: fixes.length
         ? '后文修正了前文，一律以后文为准，不要再当作现行说法\n' +
@@ -1846,6 +1860,7 @@ export async function writeChapters(p: {
   const start = Date.now();
   emit({ type: 'tool_call', traceId, step, tool: 'create_artifact', purpose: '检查章节、去重并组装文件' });
   try {
+    evidenceLog.audit(current.sections.map(s => [...s.paragraphs, s.takeaway].join('\n')).join('\n'));
     const artifact = await produce(plan.format);
     throwIfAborted(signal);
     emit({ type: 'artifact', artifact });

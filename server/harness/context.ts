@@ -33,6 +33,7 @@ export interface HarnessParams {
   queryLog?: QueryRecord[];
   workbookId?: string;
   docIds?: string[];
+  videoDocId?: string;
   publicDocIds?: string[];
   siteReview?: import('../exec/runner.ts').ChatInput['siteReview'];
   prompt: string;
@@ -62,6 +63,7 @@ export interface HarnessContext {
   session: ReturnType<typeof getWorkbookSession> | null;
   tables: TableProfile[];
   reading?: string;
+  auditReading?: (draft: string) => string[];
   pageEvidence?: string;
   docs: UploadedDocumentContext[];
   enabledSkills: SkillDefinition[];

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { DEFAULT_GATEWAY_SETTINGS as settings } from '../src/shared/types.ts';
-import { videoSource, youtubeId } from '../server/exec/youtube.ts';
+import { videoSource, videoPrompt, youtubeId } from '../server/exec/youtube.ts';
 import { handleUserMessage, taskManager } from '../server/exec/orchestrator.ts';
 import { getDocumentContexts } from '../server/docParser.ts';
 
@@ -86,4 +86,35 @@ it('紧接的追问沿用视频文档，不重新请求 YouTube', async t => {
   });
   await assert.rejects(handleUserMessage({ conversationId: 'yt-follow', messageId: id, settings,
     prompt: '总结刚才的视频', history: [], detach: true, emit() {} }), stop);
+});
+
+it('视频全文进入用户消息，保留长字幕末尾且不混入其他附件', () => {
+  const fullText = '[00:00:00] 开头\n' + '字幕'.repeat(12000) + '\n[01:30:00] 结尾';
+  const docs = [{ docId: 'other', fullText: '其他附件' }, { docId: id, fullText }];
+  const prompt = videoPrompt(watch, docs, id);
+  assert.equal(JSON.parse(prompt.split('\n\n')[2]).youtube, fullText);
+  assert.ok(prompt.startsWith(watch));
+  assert.ok(!prompt.includes('其他附件'));
+  assert.equal(videoPrompt(watch, docs), watch);
+  assert.throws(() => videoPrompt(watch, [], id), /失效/);
+});
+
+it('深入分析和分章报告追问复用同一份完整字幕', async t => {
+  const { createManualDocumentContext } = await import('../server/docParser.ts');
+  const { writingPlan } = await import('../server/exec/documentPlan.ts');
+  const text = '[00:00:01] 生产成本与质量分析。\n'.repeat(1800) + '[01:00:00] 结论';
+  const doc = createManualDocumentContext('YouTube', text);
+  t.mock.method(taskManager, 'latestVideo', () => doc.docId);
+  const stop = new Error('captured');
+  t.mock.method(taskManager, 'create', (p: Parameters<typeof taskManager.create>[0]) => {
+    const docs = getDocumentContexts(p.input.docIds);
+    assert.equal(p.input.videoDocId, doc.docId);
+    assert.equal(docs[0].fullText, text);
+    if (p.input.prompt.includes('分章')) assert.ok(writingPlan(p.input.prompt, docs, 0));
+    throw stop;
+  });
+  for (const prompt of ['深入分析成本变化的原因', '根据附件分章写一份5000字报告，html格式']) {
+    await assert.rejects(handleUserMessage({ conversationId: 'yt-analysis', messageId: id, settings,
+      prompt, history: [], detach: true, emit() {} }), stop);
+  }
 });

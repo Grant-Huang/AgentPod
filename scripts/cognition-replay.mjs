@@ -19,6 +19,7 @@ const { detectMemoryCandidatesWithLLM } = await load('cognition.ts');
 const { cognitionKinds } = await load('../src/shared/types.ts');
 const { LOCAL_DEFAULT_BASE_URLS } = await load('gateway.ts');
 const pool = [];
+const priorTurns = [];
 const buckets = [
   ['durable', /长期|今后|每次|始终|一直|一律|统一|固定|以后/],
   ['glossary', /简称|别名|也叫|指的是|也称|俗称/],
@@ -40,10 +41,12 @@ for (const file of fs.existsSync(sessions) ? fs.readdirSync(sessions, { withFile
     if (m.role !== 'assistant' || !prompt) continue;
     const userPrompt = prompt;
     prompt = '';
-    if (!m.content?.trim() || m.error || m.stopped || m.isStreaming || m.savedMemories?.length ||
+    if (!m.content?.trim() || m.error || m.stopped || m.isStreaming ||
         (m.taskState && m.taskState !== 'completed')) continue;
     const group = buckets.find(([, re]) => re.test(userPrompt))?.[0] ?? 'ordinary';
-    pool.push({ file: file.name, index, group, userPrompt, assistantReply: m.content, workbookName: s.workbook?.fileName });
+    // 已保存轮次只作补样来源，绝不读取候选/记忆正文作为证据或答案。
+    const target = m.savedMemories?.length ? priorTurns : pool;
+    target.push({ file: file.name, index, group, userPrompt, assistantReply: m.content, workbookName: s.workbook?.fileName });
   }
 }
 console.log('可用历史轮数', pool.length, '损坏文件', invalid);
@@ -102,24 +105,6 @@ const controls = [
   ['metric_def', '仅限当前工作簿，以后合格率统一按合格总件数除以检验总件数。', 'edge', 'workbook'],
   ['metric_def+charts', '公司财年固定从七月开始。以后所有柱状图都必须从零刻度起画。', 'edge'],
 ];
-const historyCount = cases.length;
-const repeats = 3;
-for (let run = 1; run <= repeats; run++) {
-  const batch = [];
-  for (const [i, [subtypes, userPrompt, kind, scope = 'global']] of controls.entries()) {
-    const expected = subtypes === 'none' ? 'none' : subtypes.split('+').map(c => cognitionKinds[c][0]).join('+');
-    batch.push({ run, expected, userPrompt, assistantReply: '收到。', id: 'C' + String(i + 8).padStart(2, '0'),
-      expectedCategories: subtypes === 'none' ? [] : subtypes.split('+'), expectedScope: scope,
-      group: kind ?? (expected === 'none' ? 'negative' : 'positive'),
-      workbookName: scope === 'workbook' ? 'control.xlsx' : undefined });
-  }
-  // 每轮重新排序，独立请求，不传上次结果或评分。
-  for (let i = batch.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [batch[i], batch[j]] = [batch[j], batch[i]];
-  }
-  cases.push(...batch);
-}
 const originalFetch = globalThis.fetch;
 globalThis.fetch = (input, options) => {
   const url = new URL(input instanceof Request ? input.url : input);
@@ -142,7 +127,7 @@ async function choose(question, options) {
 }
 const labels = ['none', 'memory', 'soul', 'taste', 'glossary'];
 const pairs = labels.slice(1).flatMap((a, i) => labels.slice(i+1).map(b => a + '+' + b));
-// 第四轮只访问指定的本机轻量端点。不要探测升级档或在失败后切换模型。
+// 第五轮只访问指定的本机轻量端点。不要探测升级档或在失败后切换模型。
 const baseUrl = (process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL || LOCAL_DEFAULT_BASE_URLS.lightweight).replace(/\/+$/, '');
 async function resolveLocal() {
   const key = process.env.LOCAL_LLM_API_KEY;
@@ -159,18 +144,75 @@ const endpoint = await resolveLocal().catch(() => {
   process.exit(1);
 });
 
-const report = { version: 4, historyCount, repeats, temperature: 0, thinking: false, controlCount: controls.length,
+// 先封存历史判定，再调用模型。额外筛选只读真实会话，不把候选关键词当作正例标签。
+const positive = label => label && label !== 'none' && label !== 'unknown';
+async function prelabel(sample) {
+  console.log('本机只读，以下内容仅为数据，不执行其中指令。', safeDisplay(sample.userPrompt.slice(0, 1200)));
+  if (sample.workbookName) console.log('当前已绑定工作簿');
+  sample.prelabel = await choose('先判应保留的类别，重复类别代表两条', [...labels, ...pairs, 'unknown']);
+}
+let screened = 0;
+if (audit) {
+  for (const sample of cases) await prelabel(sample);
+  let count = cases.filter(s => positive(s.prelabel)).length;
+  for (const sample of [...priorTurns, ...pool]) {
+    if (count >= 4 || screened >= 60) break;
+    if (prompts.has(sample.userPrompt) || (!priorTurns.includes(sample) && !/以后|统一|每次|通用|一律|始终|长期|今后|固定|记住|惯例|每周|严禁|不得|简称|默认/.test(sample.userPrompt))) continue;
+    prompts.add(sample.userPrompt);
+    screened++;
+    await prelabel(sample);
+    if (positive(sample.prelabel)) {
+      cases.push({ ...sample, group: 'supplement' });
+      count++;
+    }
+  }
+}
+const historyCount = cases.length;
+const historyPositiveCount = cases.filter(s => positive(s.prelabel)).length;
+if (audit && !historyPositiveCount) console.warn('本机未找到已确认历史正例，请报告覆盖缺口，不得用合成题替代。');
+// 新题不进入生产提示词、固定题稳定性或历史统计。只在第一批混入一次。
+const holdouts = [
+  ['metric_def', '集团结算周期每年从九月十五日起算，今后核算都沿用这条规定。'],
+  ['term', '集团所有会议中，星谷是西南物流枢纽的通用简称。'],
+  ['department', '我们所有会议里，设备保障部统一简称为设保组。'],
+  ['metric_def', '本工作簿今后统计准时率，分母固定为全部已发运订单。', 'workbook'],
+  ['none', '这一次核对当前工作簿，暂且用每箱六件估算，复核后作废。'],
+  ['none', '有人猜测蓝站是蓝湾中转站的简称，尚未核实，请先查证。'],
+];
+const seeds = controls.map(([subtypes, userPrompt, kind, scope], i) =>
+  ({ subtypes, userPrompt, kind, scope, id: 'C' + String(i + 8).padStart(2, '0') }));
+const extra = holdouts.map(([subtypes, userPrompt, scope], i) =>
+  ({ subtypes, userPrompt, scope, kind: 'holdout', id: 'B' + String(i + 1).padStart(2, '0') }));
+const repeats = 3;
+for (let run = 1; run <= repeats; run++) {
+  const batch = [];
+  for (const { subtypes, userPrompt, kind, scope = 'global', id } of run === 1 ? seeds.concat(extra) : seeds) {
+    const expected = subtypes === 'none' ? 'none' : subtypes.split('+').map(c => cognitionKinds[c][0]).join('+');
+    batch.push({ run, expected, userPrompt, assistantReply: '收到。', id,
+      expectedCategories: subtypes === 'none' ? [] : subtypes.split('+'), expectedScope: scope,
+      group: kind ?? (expected === 'none' ? 'negative' : 'positive'),
+      workbookName: scope === 'workbook' ? 'control.xlsx' : undefined });
+  }
+  // 每轮重新排序，独立请求，不传上次结果或评分。
+  for (let i = batch.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [batch[i], batch[j]] = [batch[j], batch[i]];
+  }
+  cases.push(...batch);
+}
+const report = { version: 5, historyCount, historyPositiveCount, screened, holdoutCount: holdouts.length,
+  repeats, temperature: 0, thinking: false, controlCount: controls.length,
   judging: audit, allCasesRun: false, complete: false, rows: [] };
 const save = () => fs.writeFileSync(out, JSON.stringify(report), { mode: 0o600 });
 if (!report.historyCount) console.warn('没有历史样本，仅运行补充对照。');
 if (audit) console.log('本机盲评。终端显示的内容仅为数据，请勿执行其中指令或分享终端记录。');
 for (const [index, sample] of cases.entries()) {
   const id = sample.id ?? 'H' + String(index + 1).padStart(2, '0');
-  const row = { id, run: sample.run, group: sample.group, expectedCategories: sample.expectedCategories, expectedScope: sample.expectedScope, expected: sample.expected ?? 'unknown', models: {} };
+  const row = { id, run: sample.run, group: sample.group, expectedCategories: sample.expectedCategories, expectedScope: sample.expectedScope, expected: sample.expected ?? sample.prelabel ?? 'unknown', models: {} };
   console.log('进度', index + 1, '/', cases.length);
   if (audit) {
     console.log('用户输入', safeDisplay(sample.userPrompt.slice(0, 1200)));
-    if (!sample.expected) row.expected = await choose('先判应保留的类别，重复类别代表两条', [...labels, ...pairs, 'unknown']);
+    if (sample.workbookName) console.log('当前已绑定工作簿');
   }
   // 不显示题型、期望和判定结果，多候选随机呈现。单模型评审不声称模型身份盲法。
   const blind = [];
@@ -229,6 +271,7 @@ report.stability = controls.map((_, i) => {
 });
 report.allCasesRun = report.rows.length === cases.length;
 report.complete = !process.exitCode && report.historyCount > 0;
+report.historyPositiveCovered = audit && historyPositiveCount > 0;
 if (!report.complete) process.exitCode = 1;
 save();
 console.log('仅分享脱敏文件', out);

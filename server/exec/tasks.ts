@@ -596,7 +596,9 @@ export class TaskManager {
         if (ctrl.signal.aborted && ctrl.signal.reason instanceof TaskAbortedError) err = ctrl.signal.reason;
         if (err instanceof TaskAbortedError) {
           if (task.tier === 'native' && (err.reason === 'budget' || err.reason === 'timeout')) {
-            const draft = input.checkpoint?.draft;
+            const savedDraft = input.checkpoint?.draft;
+            // Internal chapter checkpoints contain JSON, not user-facing prose.
+            const draft = savedDraft?.startsWith('chapters-v1\n') ? undefined : savedDraft;
             const content = task.outputs.some(p => p.kind === 'text' && p.text.trim()) ? ''
               : draft?.slice(0, 12000) || [...partial].sort().map(([id, text]) => id + ' · ' + text).join('\n\n').slice(0, 12000);
             const delta = '\n\n> ' + (err.reason === 'budget' ? '预算不足' : '任务超时') +

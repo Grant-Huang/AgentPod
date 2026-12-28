@@ -110,6 +110,7 @@ export class NativeRunner implements AgentRunner {
         workbookId: ctx.input.workbookId,
         docIds: ctx.input.docIds,
         siteReview: ctx.input.siteReview,
+        videoDocId: ctx.input.videoDocId,
         publicDocIds: ctx.input.videoDocId ? [ctx.input.videoDocId] : ctx.input.siteDocIds,
         feedback: ctx.task.budget ? budgetFeedback(ctx) : undefined,
         get tokenLimit() { return ctx.task.budget ? ctx.task.budget.maxTokens - initialTokens : undefined; },

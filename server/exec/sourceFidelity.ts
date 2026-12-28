@@ -36,7 +36,7 @@ export const SOURCE_FIDELITY_RULES = [
   '8. 原文没有标明说话人时，不写“客户说”“客户原话”，写“讨论中提出”；靠上下文推断的，用“应该是”这类说法写进句子，不要在正文里加“原文未标注说话人”这类备注。',
 ].join('\n');
 
-/** 通读时每段的字符数与最多段数：超出部分不读，并在交付说明里写明 */
+/** 通读每段字符数及额外检索索引的启用阈值，通读不截段 */
 export const READ_BLOCK_CHARS = 8000;
 export const MAX_READ_BLOCKS = 24;
 
@@ -178,6 +178,11 @@ const subscript = (before: string) => /(?<![A-Z])[A-Z][a-z]?$/.test(before) && !
  */
 export function unsourcedNumbers(output: string, docs: UploadedDocumentContext[], prompt = ''): string[] {
   if (!docs.length) return [];
+  return numbersOutsideSources(output, docs, prompt);
+}
+
+/** 普通会话可直接用提问和服务端计算值作依据，附件路径仍按原有范围检查。 */
+export function numbersOutsideSources(output: string, docs: UploadedDocumentContext[], prompt: string): string[] {
   const known = [...docs.map((d) => d.fullText), ...docs.map((d) => d.fileName), prompt].flatMap((t) => {
     const s = wholeSeconds(t);
     // 资料写“百分之三十”“三十元”，成稿写成 30%、30 元，也算对得上；后面没有单位或量词的“一”“十分”不算数字
@@ -207,7 +212,7 @@ export function unsourcedNumbers(output: string, docs: UploadedDocumentContext[]
     if ((n < 10 && !m[2] && (!unit || unit === '时长') && !raw.includes('.')) || found.has(m[0].trim())) continue;
     // 资料没写单位（例如表格单元格）时不能排除，算对得上
     const usable = known.filter((k) => !unit || !k.unit || k.unit === unit);
-    const digits = raw.split('.')[1]?.length ?? 0;
+    const digits = Math.min(100, raw.split('.')[1]?.length ?? 0);
     if (usable.some((k) => k.value === n || SCALES[(m[2] ?? '').replace('％', '%')].some((s) => (k.value / s).toFixed(digits) === n.toFixed(digits)))) continue;
     // 从所在分句的开头截起，太长时取最近的 24 字
     const before = text.slice(Math.max(0, m.index - 24), m.index).split(/[，。；：、\n]/).at(-1)!;

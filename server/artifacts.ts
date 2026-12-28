@@ -1,3 +1,4 @@
+import { checkArtifactFacts, type ArtifactSource } from './exec/artifactFacts.ts';
 import { currentTraceId, traceStage } from './observability.ts';
 import crypto from 'crypto';
 import path from 'path';
@@ -13,7 +14,7 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
+import { buildEditorialDeck, type CompositionBar, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
 import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../src/shared/svgSanitize.ts';
@@ -277,6 +278,8 @@ export async function createArtifactFile(params: {
   diagram?: unknown;
   sectionsJson?: string;
   slidesJson?: unknown;
+  factSource?: ArtifactSource;
+  bar?: CompositionBar;
   pptxRequest?: PptxRequest;
 }): Promise<GeneratedArtifact> {
   const artifactId = crypto.randomUUID();
@@ -332,19 +335,27 @@ export async function createArtifactFile(params: {
     finalFileName = `${baseName}.docx`;
     mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     let sections: DocxSectionInput[] = [];
+    let invalidSections = false;
     if (params.sectionsJson) {
       try {
         const parsed = JSON.parse(params.sectionsJson);
         if (Array.isArray(parsed)) sections = parsed;
+        else invalidSections = true;
       } catch {
-        sections = [];
+        invalidSections = true;
       }
     }
     if (sections.length === 0) {
-      sections = markdownToDocxBlocks(content || params.title);
+      sections = markdownToDocxBlocks(content);
       // 正文开头重复的总标题去掉，文档标题已经写过
       if (sections[0]?.heading === params.title) sections.shift();
-      if (sections.length === 0) sections = [{ paragraphs: [params.title] }];
+    }
+    // 检查实际送入渲染器的段落、列表和表格，自动标题和时间不能充当正文。
+    const distinct = (s: string) => s.trim() && s.trim() !== params.title.trim();
+    if (!sections.some(s => s.paragraphs?.some(distinct) || s.bullets?.some(distinct) ||
+        (s.table?.headers.length && s.table.rows?.some(row => s.table!.headers.some((_, i) => distinct(String(row[i] ?? ''))))))) {
+      if (invalidSections) throw Error('DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。');
+      throw Error('DOCX 缺少有效正文，请补充段落、列表或表格数据后重试。');
     }
     const built = await buildDocxBuffer(params.title, sections);
     buffer = built.buffer;
@@ -353,11 +364,15 @@ export async function createArtifactFile(params: {
     finalFileName = `${baseName}.pptx`;
     mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     const deck = parsePptxInput(params.slidesJson, content, params.pptxRequest);
-    const built = await buildEditorialDeck(params.title, deck, markdownToSlides(params.title, content || params.title), params.pptxRequest);
+    const built = await buildEditorialDeck(params.title, deck, markdownToSlides(params.title, content || params.title), params.pptxRequest, params.bar);
     buffer = built.buffer;
     previewContent = built.previewText;
   }
 
+  if (params.factSource && params.format !== 'svg') {
+    const notes = checkArtifactFacts(params.factSource, params.title + '\n' + previewContent, params.format === 'html');
+    if (notes.length) warnings = [...notes, ...(warnings ?? [])];
+  }
   const meta: GeneratedArtifact = {
     artifactId,
     traceId: currentTraceId(),

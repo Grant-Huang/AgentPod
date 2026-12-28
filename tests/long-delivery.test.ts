@@ -147,6 +147,14 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       let raw = '';
       for await (const c of req) raw += c;
       const body = JSON.parse(raw);
+      if (mode === 'single' && JSON.stringify(body.messages).includes('审阅整批原文')) {
+        reads.push(body);
+        const content = JSON.stringify({ summary: '讨论', quote: '双循环讨论' });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 } }));
+        return;
+      }
       // Native 长资料先分段通读：单独记录，不占用下面按序号编排的脚本
       if (tier === 'native' && JSON.stringify(body.messages).includes('通读下面这一段原文')) {
         reads.push(body);
@@ -405,6 +413,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       }
     }
     if (mode === 'single') {
+      assert.ok(reads.some(r => JSON.stringify(r.messages).includes('知识资产终章')));
       assert.equal(requests.length, 2);
       assert.deepEqual(
         requests[1].tools.map((t: any) => t.function.name),

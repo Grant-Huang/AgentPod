@@ -305,6 +305,12 @@ export function ArtifactCard({
         </div>
       </div>
 
+      {!!artifact.warnings?.length && (
+        <div role="status" className="max-h-28 overflow-auto bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {artifact.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+        </div>
+      )}
+
       {windowBlocked && (
         <div className="px-4 py-1.5 text-xs text-amber-800 bg-amber-50 border-t border-amber-100">浏览器拦截了新窗口，请允许本站弹出窗口后重试。</div>
       )}

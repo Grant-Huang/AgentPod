@@ -79,6 +79,6 @@ export function reusableDraft(
         reviewed: written.flatMap((i, k) => (saved.reviewed?.includes('s' + i) ? [k] : [])),
       }
     : saved.previous; // 上一次合并后还没来得及写章节：继续沿用更早那一版
-  const { gist, cards, readDone, failedBlocks, relations } = saved;
-  return CHAPTERS + JSON.stringify({ gist, cards, readDone, failedBlocks, relations, previous });
+  const { gist, cards, readDone, layout, failedBlocks, relations } = saved;
+  return CHAPTERS + JSON.stringify({ gist, cards, readDone, layout, failedBlocks, relations, previous });
 }

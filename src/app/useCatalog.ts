@@ -58,7 +58,8 @@ export function useCatalog() {
     }
   }, []);
 
-  const refreshCognition = useCallback(async () => {
+  const refreshCognition = useCallback(async (snapshot?: CognitionSnapshotView) => {
+    if (snapshot?.soul && Array.isArray(snapshot.memories)) { setCognition(snapshot); return; }
     try {
       const res = await fetch('/api/cognition');
       const data = await res.json();
