@@ -36,21 +36,42 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
       const lead = field('lead'), action = field('action');
       if (!lead || !action) throw Error('brief 需要 lead 和 action，或改用完整正文');
       const given = [lead, field('limit'), action].join('。').replace(/\s/g, '');
-      const limit = [field('limit'), ...limits.filter(s => !given.includes(s.replace(/\s/g, '')))].filter(Boolean).join('。');
+      const limit = [field('limit').replace(/。$/, ''), ...limits.filter(s => !given.includes(s.replace(/\s/g, '')))].filter(Boolean).join('。');
       const detail = figure?.detail && !given.includes(figure.detail.replace(/\s/g, '')) ? figure.detail : '';
       const context = [caption, limit, format === 'pptx' ? '' : detail].filter(Boolean).join('　');
       if (format === 'docx') return { sectionsJson: JSON.stringify([
         { paragraphs: [lead, context, data].filter(Boolean) }, { heading: '下一步', bullets: [action] },
       ]) };
       if (!figure) throw Error('缺少构图数据，请使用完整正文');
-      if (format === 'pptx') return {
-        slidesJson: { slides: [{ title: lead, subtitle: context, layout: 'stats', items: rows, quote: action }] },
-        bar: { shares: figure.parts.map(([, value]) => value / total), caption: figure.detail },
-      };
+      if (format === 'pptx') {
+        // 投影页只放完整短句。长说明沿用正文页，保留原文及顺序，不截断条件。
+        const overflow: string[] = [];
+        const fit = (text: string, size: number, fallback: string) => {
+          if (text.length <= size) return text;
+          const sentences = text.split(/(?<=[。；！？])/).filter(Boolean);
+          const first = sentences[0].length <= size ? sentences.shift()! : fallback;
+          overflow.push(...sentences);
+          return first;
+        };
+        const headline = fit(lead, 30, caption);
+        const subtitle = [headline === caption ? '' : caption, ...limits,
+          fit(field('limit'), 24, '')].filter((v, i, all) => v && all.indexOf(v) === i).join('　');
+        const quote = fit(action, 40, '行动建议见后页');
+        const slides = [{ title: headline, subtitle, layout: 'stats', items: rows, quote }];
+        const extra = [];
+        for (let i = 0; i < overflow.length; i += 5)
+          extra.push({ title: '判断依据与行动建议', layout: 'content', bullets: overflow.slice(i, i + 5) });
+        return {
+          slidesJson: { slides: [...slides, ...extra] },
+          bar: { shares: figure.parts.map(([, value]) => value / total), caption: figure.detail },
+        };
+      }
       if (format === 'markdown') return { content: [
         '# ' + title, '> ' + lead, context, data, '**下一步**　' + action, '计算依据　' + figure.basis,
       ].filter(Boolean).join('\n\n') };
-      return { content: briefHtml(title, lead, context, rows, action, figure.basis) };
+      const headline = lead.length > 42 ? [caption, detail].filter(Boolean).join('，') : lead;
+      return { content: briefHtml(title, headline, headline === lead ? context : [lead, limit].filter(Boolean).join('　'),
+        rows, action, figure.basis) };
     },
   };
 }

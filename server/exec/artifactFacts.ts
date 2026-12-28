@@ -185,7 +185,10 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
   // 一次扫描成稿，按指标和单位配对，按成稿精度比较。未绑定指标的数字只作来源提醒。
   for (const m of text.matchAll(/(\d+(?:\.\d+)?)(%|个百分点|分钟|件|单|台|套)/g)) {
     const before = text.slice(Math.max(0, m.index - 80), m.index).split('\n').at(-1)!
-      .replace(/(?:为|是|约)$/, '')
+      .replace(/(?:为|是|约|在)$/, '')
+      .replace(/合格率(?:区间|最低|最高)$/, '合格率')
+      // 同一分句内区间的另一端也必须使用相同的分母。不要跨过“占计划”等新指标。
+      .replace(/合格率(?:区间)?[为在]?(?:\d+[÷/]\d+[（(])?\d+(?:\.\d+)?%[）)]?(?:[~～—–至-]|到)(?:(?!计划|目标|已判|率)[^，。；、\d]){0,16}$/, '合格率')
       .replace(/合格率[（(](下限|最坏情形)[）)]$/, '合格率下限')
       .replace(/合格率[（(]上限[）)]$/, '合格率上限')
       // 同项两个相反情景共享一个指标和产线，不跨行补全省略的下限。
@@ -199,14 +202,21 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       if (unit !== m[2] || !before.endsWith(label)) continue;
       const prefix = before.slice(0, -label.length);
       if (otherBasis.test(prefix)) break;
+      // 区分差额和实绩。动词后的数量修饰任务对象时，不是产量。
+      if ((label === '按期' || label === '完成') && /(?<!至)[少多差]$/.test(prefix)) break;
+      if (label === '完成' &&
+          /^(?:待判品?|产品|物料)?(?:的)?(?:判定|复测|检验|复核|检测|检查)/.test(text.slice(m.index + m[0].length))) break;
       if (label === '合格率' && /已判(?:定)?(?:件|量)?$/.test(prefix)) break;
       // 未知分项或小计无法证明是整线总量。
       if (unit === '分钟' && totals.includes(label) &&
           !/(?:^|[，。；、-]|线)$/.test(prefix)) break;
       const precision = Math.min(100, m[1].split('.')[1]?.length ?? 0);
       const low = Number(value.toFixed(precision)), high = Number((upper ?? value).toFixed(precision));
-      if (+m[1] < low || +m[1] > high)
-        errors.add(label + '应为' + low + unit + (low === high ? '' : '～' + high + unit));
+      if (+m[1] < low || +m[1] > high) {
+        const excerpt = text.slice(Math.max(0, m.index - 24), m.index + m[0].length).split(/[。；\n]/).at(-1);
+        const basis = label === '合格率' && upper !== undefined ? '（按已完成量计算，使用计划量时请改称合格占计划）' : '';
+        errors.add('「' + excerpt + '」' + label + '应为' + low + unit + (low === high ? '' : '～' + high + unit) + basis);
+      }
       break;
     }
   }
@@ -237,10 +247,12 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   if (input.length > SHORT_SOURCE_CHARS) return warnings;
   // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
   if (input.includes('待判') || input.includes('暂缓')) {
-    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|进度风险(?:低|高)|已进入[^，。；\n]{1,10}(?:阶段|环节)/g);
+    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|进度风险(?:低|高)|(?:已完成试制|进入放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序)/g);
     const unverified = claims?.filter(c => !input.includes(c));
     if (unverified?.length) warnings.push('请核对判断依据：' + [...new Set(unverified)].slice(0, 3).join('、'));
   }
+  if (input.includes('未上报') && /全厂[^，。；\n]{0,12}被[低高]估/.test(output))
+    warnings.push('缺报不能确定全厂偏差方向，请核对判断依据');
   const derived = computedFacts(input, output, undefined, warnings);
   if (derived.length) {
     const extra = numbersOutsideSources(prose, [], [prompt, ...derived].join('\n'));
@@ -258,6 +270,11 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     if (input.includes('暂缓' + action) && output.split(/[，。；！？、\n]/)
         .some(s => s.replace(/^[->]*(?:本批次?|当前批次)?/, '') === '已' + action))
       throw Error('文件事实核对未通过：原文要求暂缓' + condition[2] + '，请保留前置条件');
+    if (input.includes('暂缓' + action) && prose.split('\n').some(row => {
+      if (!row.trim().startsWith('|')) return false;
+      const [task, owner] = row.slice(row.indexOf('|') + 1).split('|').map(s => s.trim());
+      return task?.endsWith(action) && owner && !input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
+    })) warnings.push('请核对' + action + '执行人的授权，前置条件不能代替授权');
     if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + condition[0].slice(0, 80));
   }
   return warnings.slice(0, 3);

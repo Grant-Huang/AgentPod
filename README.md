@@ -69,7 +69,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 普通会话生成文件时，DOCX 会检查实际段落、列表和表格数据。停机分项与整线总量分别核对。已完成数量能由合格和待判数量完整解释时，演示文稿各页沿用同一批次的合格率范围，计划占比单独计算。
 
-普通会话生成制造运营短简报时，系统核算交付、停机或班次构成，模型选择重点、限制和行动。首轮能覆盖输入数字的简单单份短稿优先使用精简的 `create_artifact`，HTML 用横条比较，PPTX 用可编辑的构成条，MD 和 DOCX 保留精简正文。指定结构、顺序、图型、表格、明细、品牌或页数时保留完整正文路径。详见[文件交付与回放](docs/TASTE_WRITING_CONTRACT.md#普通会话制造运营短简报)。
+普通会话生成制造运营短简报时，系统核算交付、停机或班次构成，模型选择重点、限制和行动。首轮能覆盖输入数字的简单单份短稿优先使用精简的 `create_artifact`，HTML 用横条比较，PPTX 用可编辑的构成条，长说明另页呈现，MD 和 DOCX 保留精简正文。指定结构、顺序、图型、表格、明细、品牌或页数时保留完整正文路径。详见[文件交付与回放](docs/TASTE_WRITING_CONTRACT.md#普通会话制造运营短简报)。
 
 普通会话按交付意图或成稿请求应用写作画像。指定 MD、HTML、DOCX、PPTX 格式保留结构偏好，明确要求列表、段落或模板时优先采用当次结构。
 
@@ -477,6 +477,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── DEPLOYMENT_STEPS.md                # 线上部署步骤：与 MOM-MCP 配套更新、备份、验证和回滚
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
+    ├── TASTE_451_R3_REVIEW.md          # 第三轮实模 24 次文件逐份复核
     ├── TASTE_SYSTEM_DESIGN.md          # Taste 系统设计
     ├── TASTE_WRITING_CONTRACT.md       # 写作画像对接与验收
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）

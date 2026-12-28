@@ -164,16 +164,19 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
 
   try {
     // 参数被截断或不是合法 JSON 时直接报错让模型重试，不能拿空参数去生成一份空白文件
+    const plan = ctx.brief;
+    const attempt = { format, step: stepCount, toolTraceId,
+      artifactPath: call.argsError ? 'unknown' : call.args.brief != null ? 'brief' : 'full' };
     const svgs = await traceStage('artifact.arguments', () => {
       if (call.argsError) throw new Error(call.argsError);
       if (output === 'html' && format !== 'html' && outputs.length < 2) throw new Error('请按要求使用 html 格式生成文件');
-      return parseInlineSvgsArg(call.args.svgs);
-    }, { format });
-    const plan = ctx.brief;
-    if (call.args.brief != null && (!plan || ctx.factSource.external || !output || FILE_FORMAT[output] !== format ||
-      call.args.content || call.args.sectionsJson || pptxToolInput(call.args) || svgs?.length)) {
-      throw Error('当前要求或正文与 brief 不兼容，请去掉 brief，按完整文件格式生成。');
-    }
+      const figures = parseInlineSvgsArg(call.args.svgs);
+      if (call.args.brief != null && (!plan || ctx.factSource.external || !output || FILE_FORMAT[output] !== format ||
+        call.args.content || call.args.sectionsJson || pptxToolInput(call.args) || figures?.length)) {
+        throw Error('当前要求或正文与 brief 不兼容，请去掉 brief，按完整文件格式生成。');
+      }
+      return figures;
+    }, attempt);
     const artifact = await traceStage('artifact.create', () => createArtifactFile({
       format,
       factSource: ctx.factSource,
@@ -187,7 +190,7 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
       slidesJson: pptxToolInput(call.args),
       pptxRequest,
       ...(call.args.brief != null ? plan?.render(call.args.brief, title) : {}),
-    }), { format, artifactPath: call.args.brief != null ? 'brief' : 'full' });
+    }), attempt);
 
     if (typeof call.args.content === 'string') params.saveDraft?.(call.args.content);
     emit({ type: 'artifact', artifact });

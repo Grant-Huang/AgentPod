@@ -404,3 +404,66 @@ test('同名停机不擅自配对，换线和并列最大项不沿用单一最�
   assert.match(plan.declaration.hint, /C线停机合计 30 分钟.*并列最大，各占40%.*D线未上报/);
   assert.match(plan.render({ lead: '检修和换型并列', action: '建议补报' }, '停机').content!, /并列最大，各占40%/);
 });
+
+// #451 @30c4910，首轮四份 PPTX 及公开的全部四份退回实参。补跑不替换首轮。
+const r3 = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451-r3.zip', import.meta.url)));
+for (const file of r3.file(/\.pptx$/)) {
+  test('#451 R3 合格率区间与计划占比 ' + file.name, async () => {
+    const zip = await JSZip.loadAsync(await file.async('nodebuffer'));
+    const xml = await zip.file('ppt/slides/slide1.xml')!.async('text');
+    const body = [...xml.matchAll(/<p:sp>.*?<\/p:sp>/gs)].map(m => m[0].replace(/<[^>]*>/g, '')).join('\n');
+    if (file.name.includes('off-r2')) assert.doesNotThrow(() => check(shift, body));
+    else assert.throws(() => check(shift, body), /76%.*合格率.*合格占计划/);
+  });
+}
+
+for (const file of r3.file(/\.json$/)) {
+  test('#451 R3 普通会话回放 ' + file.name, async () => {
+    const { operationsBrief } = await import('../server/operationsBrief.ts');
+    const factSource = { prompt: tasks.pptx, docs: [] };
+    const args = JSON.parse(await file.async('text'));
+    const conversation: GatewayTurnMessage[] = [], events: StreamEvent[] = [];
+    const result = await runCreateArtifactCall({
+      stepCount: 1, conversation, emit: e => events.push(e), params: {}, output: 'presentation', outputs: ['presentation'],
+      call: { id: file.name, name: 'create_artifact', args }, factSource, pptxRequest: undefined,
+      brief: operationsBrief(factSource, 'pptx'),
+    });
+    const feedback = JSON.stringify(conversation[0].toolResult);
+    assert.doesNotMatch(feedback, /完成应为800件/);
+    if (file.name.endsWith('1.json')) {
+      assert.match(feedback, /合格率/);
+      assert.equal(result.emittedArtifact, false);
+      return;
+    }
+    assert.ok(result.emittedArtifact, feedback);
+    if (args.brief) {
+      const artifact = events.find(e => e.type === 'artifact')!.artifact;
+      const zip = await JSZip.loadAsync(getStoredArtifact(artifact.artifactId)!.buffer);
+      const slides = zip.file(/^ppt\/slides\/slide\d+\.xml$/);
+      assert.ok(slides.length > 1);
+      const body = (await Promise.all(slides.map(f => f.async('text')))).join('').replace(/<[^>]+>/g, '');
+      assert.match(body, /班内优先完成40件待判品判定/);
+      assert.match(body, /班次尚未结束/);
+    }
+  });
+}
+
+test('行动、目标和差量不等同于实绩，推算也不能更换分母', () => {
+  const batch = '计划90台，完成60台，其中合格45台，待判15台。';
+  assert.doesNotThrow(() => check(batch, '先完成15台待判品判定，合格率区间75%～100%，合格占计划50%。'));
+  assert.throws(() => check(batch, '推算，合格率区间75%至50%'), /50%.*合格率/);
+  assert.throws(() => check(batch, '已完成15台'), /60台/);
+  assert.doesNotThrow(() => check(delivery, '相当于少按期10单，下月按期率目标≥95%。'));
+  assert.throws(() => check(delivery, '建议复核本月按期率95%'), /90%/);
+  assert.match(check(handover, handover + '\n| 批次放行 | 现场负责人 | 待定 |').join(), /授权/);
+});
+
+test('缺报不能证明全厂损失被低估，单线事实与限制须保持可见', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const source = { prompt: tasks.html, docs: [] };
+  const lead = '仅能确认已上报的生产线停机情况。设备故障是最大损失项，需要继续核对维修记录与原因，并请相关岗位补齐停机记录。';
+  const body = operationsBrief(source, 'html')!.render({ lead, action: '建议补报' }, '停机简报').content!;
+  assert.match(body, /<h1>A线停机合计 100 分钟，设备故障占60%<\/h1>/);
+  assert.ok(body.includes(lead) && body.indexOf('B线未上报') < body.indexOf('<details>'));
+  assert.match(check(loss, 'B线未上报，全厂停机损失被低估。').join(), /偏差方向/);
+});

@@ -883,14 +883,18 @@ function briefDeclaration({ hint, format, compact }: BriefDeclaration): Function
   const { title, fileName } = params.properties!;
   return {
     name: CREATE_ARTIFACT_DECLARATION.name,
-    description: '生成可下载的现场简报。按用户顺序用 brief 写重点、限制和行动，建议须标明。系统排入：' + hint +
+    description: '生成可下载的现场简报。按用户顺序用 brief 各写一句重点、限制和行动，建议须标明。勿复述系统已排入的内容：' + hint +
       (compact ? '' : '。需要自定义结构时改用完整正文，不与 brief 混用。'),
     parameters: {
       type: Type.OBJECT, required: compact ? ['format', 'title', 'brief'] : params.required,
       properties: {
         ...(!compact && params.properties),
         format: { type: Type.STRING, enum: [format] }, title, fileName,
-        brief: { type: Type.OBJECT, properties: { lead: PPTX_TEXT, limit: PPTX_TEXT, action: PPTX_TEXT }, required: ['lead', 'action'] },
+        brief: { type: Type.OBJECT, properties: {
+          lead: { ...PPTX_TEXT, description: '一句业务判断，用作标题' },
+          limit: { ...PPTX_TEXT, description: '仅补充影响判断的已知限制' },
+          action: { ...PPTX_TEXT, description: '最优先的一项行动' },
+        }, required: ['lead', 'action'] },
       },
     },
   };
