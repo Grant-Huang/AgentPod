@@ -1,3 +1,4 @@
+import { HOME_ID } from '../shared/componentDraft';
 /** 进入工作桌面：默认打开哪个桌面、待加入的组件草稿与布局预览、运行桌面的全屏。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useComponentDraft } from '../components/ComponentDraft';
@@ -11,34 +12,60 @@ import type { DesktopStore } from './useDesktopStore';
 
 export type DesktopEntry = ReturnType<typeof useDesktopEntry>;
 
-export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsableAssets, assetCenterOpen, handleOpenDesktopTab, setBannerError }: {
+export function useDesktopEntry({
+  sessions,
+  desk,
+  activeRuntimeDesktopId,
+  designTarget,
+  hasUsableAssets,
+  assetCenterOpen,
+  handleOpenDesktopTab,
+  setBannerError,
+}: {
   sessions: ChatSession[];
   desk: DesktopStore;
   activeRuntimeDesktopId: string | null;
+  designTarget?: string;
   hasUsableAssets: boolean;
   /** 资产中心盖在首页上；关闭后重新核对，刚接入或关闭的来源才会反映出来 */
   assetCenterOpen: boolean;
   handleOpenDesktopTab: (desktopId: string) => void;
   setBannerError: (text: string | null) => void;
 }) {
-  const { sidebarMode, setSidebarMode, desktops, desktopsLoaded, desktopListStatus, lastRuntimeDesktopId, activeDesktopTabId } = desk;
+  const {
+    sidebarMode,
+    setSidebarMode,
+    desktops,
+    desktopsLoaded,
+    desktopListStatus,
+    lastRuntimeDesktopId,
+    activeDesktopTabId,
+  } = desk;
   const pendingDesktopEntryRef = useRef(false);
-  const [previewLayout,setPreviewLayout]=useState<boolean | LayoutCommand>(false);
-  const [historyRequest,setHistoryRequest]=useState<string|null>(null);
-  const [historyOff,setHistoryOff]=useState(()=>{
-    try{return localStorage.getItem('desktop-history-off')==='1'}catch{return true}
+  const [previewLayout, setPreviewLayout] = useState<boolean | LayoutCommand>(false);
+  const [historyRequest, setHistoryRequest] = useState<string | null>(null);
+  const [historyOff, setHistoryOff] = useState(() => {
+    try {
+      return localStorage.getItem('desktop-history-off') === '1';
+    } catch {
+      return true;
+    }
   });
-  const historyAvailable=useMemo(()=>historySessions(sessions,historyOff).length>0,[sessions,historyOff]);
-  const draftState = useComponentDraft(sidebarMode==='desktop'?activeRuntimeDesktopId || '':'', sidebarMode === 'desktop'||historyRequest!==null||!!previewLayout);
-  const [showDraft,setShowDraft]=useState(false);
-  const draftCount=draftState.draft?.items.length??0;
-  useEffect(()=>{
+  const historyAvailable = useMemo(() => historySessions(sessions, historyOff).length > 0, [sessions, historyOff]);
+  const draftState = useComponentDraft(
+    sidebarMode === 'desktop' ? activeRuntimeDesktopId || designTarget || '' : '',
+    sidebarMode === 'desktop' || historyRequest !== null || !!previewLayout,
+    sidebarMode==='desktop' && activeRuntimeDesktopId===HOME_ID
+  );
+  const [showDraft, setShowDraft] = useState(false);
+  const draftCount = draftState.draft?.items.length ?? 0;
+  useEffect(() => {
     setShowDraft(false);
     setPreviewLayout(false);
-  }, [sidebarMode, activeRuntimeDesktopId]);
+  }, [sidebarMode, activeRuntimeDesktopId, designTarget]);
   // 只在没有桌面可打开的首页才核对，不为正常使用增加来源读取
   const suggestions = useDesktopSuggestions(
-    sidebarMode === 'desktop' && desktopListStatus === 'ready' && desktops.length === 0 && !assetCenterOpen,
+    sidebarMode === 'desktop' && desktopListStatus === 'ready' && desktops.length === 0 && !assetCenterOpen
   );
   const suggestionCount = typeof suggestions === 'string' ? 0 : pickSuggestions(suggestions).total;
   const desktopEntryDecision = useMemo(
@@ -48,22 +75,33 @@ export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsa
         desktops,
         lastRuntimeId: lastRuntimeDesktopId,
         drafts: {
-          historyAvailable, personalizationOff:historyOff,
-          componentCount:draftCount,
+          historyAvailable,
+          personalizationOff: historyOff,
+          componentCount: draftCount,
           usableAssets: hasUsableAssets,
           suggestionCount,
         },
       }),
-    [historyAvailable, historyOff, draftCount, desktopListStatus, desktops, lastRuntimeDesktopId, hasUsableAssets, suggestionCount],
+    [
+      historyAvailable,
+      historyOff,
+      draftCount,
+      desktopListStatus,
+      desktops,
+      lastRuntimeDesktopId,
+      hasUsableAssets,
+      suggestionCount,
+    ]
   );
 
   const enterDefaultDesktopOrCreate = useCallback(() => {
     if (activeDesktopTabId) return;
     if (desktopEntryDecision.kind === 'loading' || desktopEntryDecision.kind === 'failed') return;
-    if (desktopEntryDecision.kind === 'run') {
+    if (lastRuntimeDesktopId === HOME_ID) handleOpenDesktopTab(HOME_ID);
+    else if (desktopEntryDecision.kind === 'run') {
       handleOpenDesktopTab(desktopEntryDecision.desktopId);
     }
-  }, [activeDesktopTabId, desktopEntryDecision, handleOpenDesktopTab]);
+  }, [activeDesktopTabId, desktopEntryDecision, handleOpenDesktopTab, lastRuntimeDesktopId]);
 
   useEffect(() => {
     if (pendingDesktopEntryRef.current && desktopsLoaded && sidebarMode === 'desktop') {
@@ -109,8 +147,21 @@ export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsa
   };
 
   return {
-    changeSidebarMode, desktopEntryDecision, suggestions, suggestionCount, desktopFullscreen, setDesktopFullscreen,
-    historyOff, changeHistoryOff, historyRequest, setHistoryRequest,
-    draftState, draftCount, showDraft, setShowDraft, previewLayout, setPreviewLayout,
+    changeSidebarMode,
+    desktopEntryDecision,
+    suggestions,
+    suggestionCount,
+    desktopFullscreen,
+    setDesktopFullscreen,
+    historyOff,
+    changeHistoryOff,
+    historyRequest,
+    setHistoryRequest,
+    draftState,
+    draftCount,
+    showDraft,
+    setShowDraft,
+    previewLayout,
+    setPreviewLayout,
   };
 }

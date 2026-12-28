@@ -15,7 +15,7 @@ import { createDesktopBlockEngine } from './desktopBlockCore.js';
 
 const EMBEDDED_BLOCK_ENGINE = createDesktopBlockEngine.toString().replace(/<\/script/gi, '<\\/script');
 
-export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
+const blockRuntime =
   '(function(){\n' +
   '  var __blocks = (' + EMBEDDED_BLOCK_ENGINE + ')();\n' +
   String.raw`
@@ -324,6 +324,10 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
     }
   }
 
+  if (__AP_STANDALONE__) {
+    renderOk(list[0], document.getElementById('tile'), window.__AP_SINGLE_RESULT__);
+    return;
+  }
   sdk.onEvent(function (ev) {
     if (ev.type === 'refresh') mountAll();
     if (ev.type === 'block_probe') recheck();
@@ -332,3 +336,6 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
   else mountAll();
 ` +
   '})();';
+
+export const DESKTOP_BLOCK_RUNTIME_SCRIPT = blockRuntime.replace('__AP_STANDALONE__', 'false');
+export const STANDALONE_BLOCK_SCRIPT = blockRuntime.replace('__AP_STANDALONE__', 'true');

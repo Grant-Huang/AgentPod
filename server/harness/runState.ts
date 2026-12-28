@@ -73,6 +73,7 @@ export class HarnessRun {
   readonly inputFactors = new Map<ModelEndpointConfig, number>();
   readonly queryResolution = new QueryResolution();
   readonly series = new SeriesEvidence();
+  readonly componentReads:import('../componentBinding.ts').ComponentRead[]=[];
   readonly worldRefs = new ReferenceLedger();
   /** 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md） */
   routeDiagram?: import('../../src/shared/diagramLayout.ts').DiagramSpec;

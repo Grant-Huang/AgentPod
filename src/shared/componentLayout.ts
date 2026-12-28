@@ -1,4 +1,4 @@
-import type { DraftItem } from './componentDraft.ts';
+import type { BusinessTile, DraftItem } from './componentDraft.ts';
 export type Columns = 4 | 8 | 12;
 export type Tile = { id: string; x: number; y: number; w: number; h: number; fixed: boolean };
 export const widthOf = (pixels: number): Columns => (pixels >= 1100 ? 12 : pixels >= 700 ? 8 : 4);
@@ -10,9 +10,25 @@ export type LayoutSpec = {
   width: number;
   height: number;
 };
+export const pageTile='desktop-page';
+export function compositionSpecs(items: DraftItem[], blocks?: BusinessTile[]): LayoutSpec[] {
+  if (blocks?.length)
+    return [
+      ...blocks.map((b, i) => ({
+        id: b.id,
+        group: '',
+        priority: -20 + i,
+        min: 4,
+        width: b.detail ? 8 : 4,
+        height: b.detail ? 4 : 2,
+      })),
+      ...specs(items),
+    ];
+  return [{ id: pageTile, group: '', priority: -1, min: 4, width: 12, height: 6 }, ...specs(items)];
+}
 export function specs(items: DraftItem[]): LayoutSpec[] {
   return items.map((item) => {
-    const kind = item.snapshot?.kind;
+    const kind = item.snapshot?.kind??item.kind;
     const detail = kind === 'table' || kind === 'scenario' || kind === 'composite';
     const metric = kind === 'metric_grid';
     return {

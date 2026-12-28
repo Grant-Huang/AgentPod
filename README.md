@@ -1,5 +1,7 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+[用户分级与工作桌面规划](docs/USER_TIERS.md) · 用户能力对比、桌面数量限制建议、首页与设计桌面的区别
+
 Native 根据网站文档和附件作答、写作时，会在交付前检索本轮已取得的原文，核对关键陈述、数字、关系和出处。出现矛盾时会补查一次，能够定位证据时用原文修订。请留意未核实提示。阅读进度和事实核验分别记录。
 
 普通会话粘贴公开 HTTPS 文档入口（例如 https://orca.dev/docs ），可直接提问、追问或要求制作教程和 PPT。Native 和 Pi 共用网站文档来源。发送“刷新文档”重新取材，“清除文档源”停止沿用。开启附件落盘后，已取得的完整解析正文和会话目录（`<id>.site.json`）可在服务重启后恢复。可发送「通读全文」「查看阅读进度」「继续阅读」。覆盖率仅针对本次发现的目录快照。写作按章节主题回查原文并保留来源。进度查询与续读都会按快照复核批数和引文。覆盖率表示分批处理进度，摘要和结论仍需对照原文。
@@ -343,6 +345,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
 │   ├── boardCheck.ts          # 看板参数检查：键名写坏时不显示，改在正文里写
+│   ├── componentBinding.ts    # 会话只读查询凭据、字段校验和动态重读
 │   ├── componentDraft.ts      # 会话组件收集草稿的存储与接口
 │   ├── desktopAudit.ts        # 桌面规格复核项目与缺口代码
 │   ├── desktopDataCheck.ts    # 桌面规格试读核验与范围凭证
@@ -399,6 +402,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   └── components/
 │       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / EvaluationPlan / AdoptedBanner）
 │       ├── session/           # 会话工作区（SessionWorkspace / SessionTitle / HeaderActions / MessageList / WelcomePanel / ExperimentList / Composer / SendQueueChips / SessionContextDrawer）
+│       ├── HomeBoard.tsx      # 首页快照与拖动排序
 │       ├── DesktopPane.tsx    # 把桌面数据与操作接到 DesktopWorkspace；含草稿与布局预览浮层
 │       ├── SettingsSurfaces.tsx # 资产中心与设置弹窗的接线
 │       ├── FileDropZone.tsx   # 整页拖放上传
@@ -481,6 +485,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
     ├── SHIFT_ATTAINMENT_SCENARIO.md       # 场景设计：班次达成偏差分析（服务端已实现）
+    ├── USER_TIERS.md                      # 用户能力、桌面数量和首页规划
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 
@@ -601,11 +606,39 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 
 ### 收集会话组件
 
-在含结构化组件的回复下选择「加入工作桌面」，勾选本会话中的组件，填写对象、窗口或粒度，保存后可撤销。多桌面须选目标。工作桌面显示已收集数量或待加入提示。单用户草稿保存在本地 .agentpod_component_drafts.json，包含用户选择的静态数据，请按工作数据保护。历史快照不自动执行查询，不影响运行版本。
+在含结构化组件的回复下点「加入首页」，或点「选择组件」在成果右栏勾选本次回复或整个会话的组件。首页按顺序追加静态快照，支持拖动、前移、后移、移除与撤销。静态组件选择其他目标只写入组件草稿，可填写对象、窗口和粒度。设计器可查看目标草稿和预览布局，已固化页面不变。
 
-登录保护下的 GET /api/desktops/component-draft?target= 返回无目标草稿，已有桌面传入目标 ID。POST 同一路径，传 base、revision 与 add 或 remove。修订或基础版本冲突返回 409。每份草稿最多 50 项，单项最多 400000 字节。
+侧栏首行切换会话与工作桌面。「我的桌面」下按桌面展开历史会话，设计按钮可新建或继续设计，专注模式临时收起左栏。搜索（Ctrl/⌘ + K）按两个区域折叠，当前区域优先。桌面浮窗选项支持展开完整面板、把问题带到独立会话草稿，发送前可修改。
 
-工作桌面收集组件后，可选择「自动布局」。使用方向调整按钮、缩放和固定预览结果，取消放弃本次调整。「保留本机布局」按屏幕宽度保存，切换断点前请先保存，不影响运行桌面。
+需要自动更新时，在「选择组件」中勾选「验证并绑定只读查询」。仅同轮 world_query 完整返回、字段和值可唯一匹配的表格、图表或指标组支持绑定。服务端试读通过后，首页就地展示，已有工作桌面先保存为设计草稿，仅允许该版本已授权的读取操作，布局固化后随版本运行。未勾选、无匹配、历史文件、试算或尚未固化的目标保留快照。
+
+打开桌面时重读，页面可见时每次完成后等待一分钟再刷新，可暂停、恢复或立即刷新。核验时间与业务截止时间分开显示。默认保留原参数。选择滚动日期后，每次先用原查询获取来源的站点日期，再按站点今天、昨天、近 7 天或近 30 天重读。多日区间含当天和首日。自然日单日期参数支持今天或昨天。快照时间基或无法识别的参数不滚动。来源变化、字段不兼容、结果截断或权限失效时隐藏数值，修复后可重试，契约变化需要重新分析。
+
+POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{"refresh":true}` 仅读取和核验，不修改修订号。编辑时附带 refreshAfter 可在响应中返回核验结果 live 或问题 issue。GET 不重放动态查询。凭据密钥 `.agentpod_component_key` 首次签发时生成（权限 0600），请妥善保管、单独备份，遗失后需重新分析绑定。
+
+单用户草稿保存在本地 .agentpod_component_drafts.json，包含原始快照和可选的加密查询凭据，请按工作数据保护。历史快照不自动执行查询，不影响运行版本。
+
+登录保护下的 GET /api/desktops/component-draft?target= 返回无目标草稿，已有桌面传入目标 ID，个人首页使用保留目标 `personal:home`。POST 同一路径，传 base、revision 与 add 或 remove。首页还可单独传 order（完整、不重复的原组件 ID 排列），撤销移除可随单项 add 传 insertAt。修订或基础版本冲突返回 409。移除时也必须传入读取草稿时返回的 base，固化前打开的旧标签页需重新读取。每份草稿最多 50 项，单项最多 400000 字节。
+
+**按班历滚动**。在成果栏或拆分后的业务区块中选择兼容的窗口。当前班次和上一班次使用含偏移的起止时间戳，或班次编号加日期。夜班的 shift_date 取开班日期，production_date 按生产日起点归属。本生产日、上一生产日按连续生产日期切换。最近工作日包含当前生产日，前一工作日从昨天开始回溯。时间戳窗口含开始、不含结束。来源必须提供站点投影，或提供可按配置偏移换算的业务截止时间。缺失、配置冲突、跨窗口或来源换线时停止显示受影响的数值。
+
+在 `.agentpod_site_calendar.json` 的对应 sites 条目内配置可选的 workCalendar。周一至周日用 1 至 7 表示。holidays 停工，makeupDays 补班，不能重复指定同一天。未配置工作日历时按每日班表解析班次，不推测法定假期，也不提供工作日选项。
+
+```json
+{
+  "workCalendar": {
+    "weekdays": [1, 2, 3, 4, 5],
+    "holidays": ["2026-01-05"],
+    "makeupDays": ["2026-01-03"]
+  }
+}
+```
+
+**发布工作桌面布局**。在桌面设计右栏打开「组件 → 布局预览」，也可从运行版「组件布局 → 自动布局」进入。默认整页保留。对已有确认清单、只读绑定与 data-ap-block 占位一一对应的桌面，点「拆为 N 个业务组件」，可独立移动、缩放、固定区块，与会话组件混排。支持的查询可分别设置时间窗口。拆分只使用已确认的指标、表格和图表映射，原页面脚本、导航和筛选不执行。需要这些交互时点「恢复整页」并重新固化。无结构化映射或含写操作的旧桌面保留整页。调整后点「验证当前布局」，检查重读结果，再点「固化为新版本并归档原版」。当前 4、8 或 12 列布局随版本保存，窄屏依次堆叠。静态快照只供预览。移除动态组件同样需要重新固化，后续 HTML 迭代会保留已发布布局并按新权限复核。
+
+组件接口 POST 的 add 项可传 rolling（today、yesterday、7d、30d、currentShift、previousShift、productionDay、previousProductionDay、workday、previousWorkday）。拆分时传 split=true 和 windows（区块 ID 如 block:stat 到班历窗口的映射）。传 layoutAction=verify、base、revision、columns 和 tiles 获取五分钟有效的单次 proof，保持同一布局并改为 layoutAction=publish 携带 proof 再次核验和归档。refresh=true 配合 version 仅读取匹配的运行版本。桌面版本的 composition 保存布局、原始组件及加密绑定，按工作数据保护，刷新结果不写入版本。
+
+仅需保留本机草稿时，选择「自动布局」。使用方向调整按钮、缩放和固定预览结果，取消放弃本次调整。「保留本机布局」按屏幕宽度保存，切换断点前请先保存，不影响运行桌面。
 
 空桌面可用置顶和重复标题的本机会话建议整理。关闭“使用本机会话摘要建议桌面”后不再主动建议。在普通会话输入“帮我创建一个工作桌面”仅整理当前会话。
 

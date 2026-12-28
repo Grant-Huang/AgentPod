@@ -41,6 +41,11 @@ import { DesktopDesignIntro } from './DesktopDesignIntro';
 const WIDE_MIN_WIDTH = 900;
 
 interface DesktopDesignSessionViewProps {
+  promptDraft?: string;
+  setPromptDraft: (text: string) => void;
+  focusButton: React.ReactNode;
+  designComponents: React.ReactNode;
+  draftCount: number;
   session: ChatSession;
   allDesktops: DesktopSummary[];
   /** 若是针对现有桌面的重设计会话，传入其实体详情 */
@@ -60,16 +65,18 @@ interface DesktopDesignSessionViewProps {
   /** 失败的版本按它自己的规格重新生成 */
   onRegenerate: (round: DesktopDesignRound) => void;
   onAbortRound: () => void;
-  onSolidifyRound: (
-    round: DesktopDesignRound,
-    opts: DesktopSolidifyOptions,
-  ) => Promise<void>;
+  onSolidifyRound: (round: DesktopDesignRound, opts: DesktopSolidifyOptions) => Promise<void>;
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;
   onOpenDesktop: (desktopId: string) => void;
 }
 
 export function DesktopDesignSessionView({
+  promptDraft,
+  setPromptDraft,
+  focusButton,
+  designComponents,
+  draftCount,
   session,
   allDesktops,
   targetDesktop,
@@ -94,7 +101,8 @@ export function DesktopDesignSessionView({
   const anyGenerating = isRunning || rounds.some((r) => r.status === 'streaming');
   const config: DesktopDesignConfig = session.desktopDesignConfig ?? {};
 
-  const [promptInput, setPromptInput] = useState(() => turns.length ? '' : config.initialRequest ?? '');
+  const promptInput = promptDraft ?? (turns.length ? '' : (config.initialRequest ?? ''));
+  const setPromptInput = setPromptDraft;
   // 右侧预览面板：用户点选的版本（null=跟随最新）；窄屏下的分段；工作区够不够宽放下两栏
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [narrowTab, setNarrowTab] = useState<'chat' | 'preview'>('chat');
@@ -190,7 +198,11 @@ export function DesktopDesignSessionView({
     setPickedId(latestPreviewId ?? null);
     if (latestPreviewId) setHasNewPreview(true);
   }, [latestPreviewId]);
-  const hasPanel = rounds.length > 0;
+  const [componentsVisible, showComponents] = useState(false);
+  const hasPanel = rounds.length > 0 || componentsVisible;
+  useEffect(() => {
+    if (latestPreviewId) showComponents(false);
+  }, [latestPreviewId]);
   hasPanelRef.current = hasPanel;
   const showChat = !hasPanel || wide || narrowTab === 'chat';
   const showPanel = hasPanel && (wide || narrowTab === 'preview');
@@ -256,6 +268,16 @@ export function DesktopDesignSessionView({
         </div>
 
         <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
+          {focusButton}
+          <button
+            className="text-blue-700"
+            onClick={() => {
+              showComponents(!componentsVisible);
+              setNarrowTab('preview');
+            }}
+          >
+            {componentsVisible ? '返回预览' : '组件 · ' + draftCount}
+          </button>
           <span>{rounds.length} 个版本</span>
           {session.tokenUsage && session.tokenUsage.totalTokens > 0 && (
             <span>{session.tokenUsage.totalTokens.toLocaleString('zh-CN')} tok</span>
@@ -286,7 +308,10 @@ export function DesktopDesignSessionView({
             >
               预览
               {hasNewPreview && narrowTab !== 'preview' && (
-                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600" aria-label="有新版本" />
+                <span
+                  className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600"
+                  aria-label="有新版本"
+                />
               )}
             </button>
           </div>
@@ -294,232 +319,255 @@ export function DesktopDesignSessionView({
       )}
 
       <div className="flex-1 flex min-h-0">
-      {/* 左栏：对话流 + 输入栏（输入栏相对这一栏定位） */}
-      <div
-        className={`relative flex-col min-h-0 min-w-0 ${showChat ? 'flex' : 'hidden'} ${
-          hasPanel && wide ? 'w-[440px] shrink-0 border-r border-slate-200' : 'flex-1'
-        }`}
-      >
-      {/* 主滚动区：对话流 */}
-      <div
-        ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 pt-5"
-        style={{ paddingBottom: `${bottomSpacer}px` }}
-      >
-        <div className="mx-auto max-w-[1160px] space-y-5">
-          {timeline.map((item) => {
-            if (item.kind === 'round') {
-              const r = item.round;
-              return (
-                <div key={r.id} className="space-y-3">
-                <DesktopDesignRoundCard
-                  round={r}
-                  durationEstimate={r.status === 'streaming' ? estimateRoundDuration(historyRounds, r.model) : null}
-                  previewing={r.id === selectedId}
-                  onPreview={(picked) => {
-                    setPickedId(picked.id);
-                    setNarrowTab('preview');
-                    setHasNewPreview(false);
-                  }}
-                  onUseAsBase={(picked) => {
-                    onUpdateConfig({ ...config, baseRoundId: picked.id });
-                    requestAnimationFrame(() => textareaRef.current?.focus());
-                  }}
-                  onRegenerate={onRegenerate}
-                  onAbort={onAbortRound}
-                  onOpenDesktop={onOpenDesktop}
-                />
-                {r.status === 'done' && r.candidate?.followUps?.length && r.id === latestPreviewId ? (
-                  <div className="flex flex-col items-start gap-2" aria-label="建议续问">
-                    <span className="text-xs text-slate-500">{r.solidified ? '桌面已固化' : '原型已生成'} · 还可以问</span>
-                    {r.candidate.followUps.map((question, index) => (
-                      <button key={index} type="button" disabled={turnPending || anyGenerating}
-                        onClick={() => onSubmitMessage(question)}
-                        className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-left text-xs text-blue-800 hover:bg-blue-50 disabled:opacity-50">
-                        {question}
-                      </button>
-                    ))}
+        {/* 左栏：对话流 + 输入栏（输入栏相对这一栏定位） */}
+        <div
+          className={`relative flex-col min-h-0 min-w-0 ${showChat ? 'flex' : 'hidden'} ${
+            hasPanel && wide ? 'w-[440px] shrink-0 border-r border-slate-200' : 'flex-1'
+          }`}
+        >
+          {/* 主滚动区：对话流 */}
+          <div
+            ref={scrollRef}
+            className="flex-1 overflow-y-auto px-4 sm:px-6 pt-5"
+            style={{ paddingBottom: `${bottomSpacer}px` }}
+          >
+            <div className="mx-auto max-w-[1160px] space-y-5">
+              {timeline.map((item) => {
+                if (item.kind === 'round') {
+                  const r = item.round;
+                  return (
+                    <div key={r.id} className="space-y-3">
+                      <DesktopDesignRoundCard
+                        round={r}
+                        durationEstimate={
+                          r.status === 'streaming' ? estimateRoundDuration(historyRounds, r.model) : null
+                        }
+                        previewing={r.id === selectedId}
+                        onPreview={(picked) => {
+                          showComponents(false);
+                          setPickedId(picked.id);
+                          setNarrowTab('preview');
+                          setHasNewPreview(false);
+                        }}
+                        onUseAsBase={(picked) => {
+                          onUpdateConfig({ ...config, baseRoundId: picked.id });
+                          requestAnimationFrame(() => textareaRef.current?.focus());
+                        }}
+                        onRegenerate={onRegenerate}
+                        onAbort={onAbortRound}
+                        onOpenDesktop={onOpenDesktop}
+                      />
+                      {r.status === 'done' && r.candidate?.followUps?.length && r.id === latestPreviewId ? (
+                        <div className="flex flex-col items-start gap-2" aria-label="建议续问">
+                          <span className="text-xs text-slate-500">
+                            {r.solidified ? '桌面已固化' : '原型已生成'} · 还可以问
+                          </span>
+                          {r.candidate.followUps.map((question, index) => (
+                            <button
+                              key={index}
+                              type="button"
+                              disabled={turnPending || anyGenerating}
+                              onClick={() => onSubmitMessage(question)}
+                              className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-left text-xs text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+                            >
+                              {question}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                }
+                const t = item.turn;
+                if (t.role === 'user') {
+                  return (
+                    <div key={t.id} className="flex justify-end">
+                      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 text-white px-3.5 py-2 text-sm whitespace-pre-wrap leading-relaxed">
+                        {t.text}
+                      </div>
+                    </div>
+                  );
+                }
+                const view = offerViewForTurn(t, {
+                  latestAssistantTurnId: latestAssistant?.id,
+                  currentRevision,
+                  anyGenerating: anyGenerating || turnPending,
+                });
+                const isLatestCurrent = t.id === latestAssistant?.id && (t.specRevision ?? 0) === currentRevision;
+                return (
+                  <div key={t.id} className="space-y-2.5 max-w-[85%]">
+                    <div
+                      className={`rounded-2xl rounded-bl-md border px-3.5 py-2 text-sm whitespace-pre-wrap leading-relaxed ${
+                        t.isError
+                          ? 'border-red-200 bg-red-50 text-red-800'
+                          : 'border-slate-200 bg-white text-slate-800'
+                      }`}
+                    >
+                      {t.text}
+                    </div>
+                    {view.kind !== 'none' && t.spec && (
+                      <DesktopDesignOfferCard
+                        spec={t.spec}
+                        view={view}
+                        readiness={t.readiness!}
+                        chipsEnabled={isLatestCurrent && !turnPending}
+                        onPickOption={(text) => onSubmitMessage(text)}
+                        onGenerate={onGenerate}
+                      />
+                    )}
                   </div>
-                ) : null}
-                </div>
-              );
-            }
-            const t = item.turn;
-            if (t.role === 'user') {
-              return (
-                <div key={t.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 text-white px-3.5 py-2 text-sm whitespace-pre-wrap leading-relaxed">
-                    {t.text}
-                  </div>
-                </div>
-              );
-            }
-            const view = offerViewForTurn(t, {
-              latestAssistantTurnId: latestAssistant?.id,
-              currentRevision,
-              anyGenerating: anyGenerating || turnPending,
-            });
-            const isLatestCurrent = t.id === latestAssistant?.id && (t.specRevision ?? 0) === currentRevision;
-            return (
-              <div key={t.id} className="space-y-2.5 max-w-[85%]">
-                <div
-                  className={`rounded-2xl rounded-bl-md border px-3.5 py-2 text-sm whitespace-pre-wrap leading-relaxed ${
-                    t.isError ? 'border-red-200 bg-red-50 text-red-800' : 'border-slate-200 bg-white text-slate-800'
-                  }`}
-                >
-                  {t.text}
-                </div>
-                {view.kind !== 'none' && t.spec && (
-                  <DesktopDesignOfferCard
-                    spec={t.spec}
-                    view={view}
-                    readiness={t.readiness!}
-                    chipsEnabled={isLatestCurrent && !turnPending}
-                    onPickOption={(text) => onSubmitMessage(text)}
-                    onGenerate={onGenerate}
-                  />
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
 
-          {turnPending && (
-            <div className="flex items-center gap-2 text-xs text-slate-500" role="status">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-              <span>正在核对 MCP 接口、参数和可用数据…</span>
-            </div>
-          )}
-
-          {timeline.length === 0 && !turnPending && (
-            <DesktopDesignIntro
-              targetDesktopName={config.targetDesktopName}
-              worlds={worlds}
-              busy={turnPending || anyGenerating}
-              onStartSuggestion={onSubmitMessage}
-              onPickPrompt={(presetPrompt) => {
-                setPromptInput(presetPrompt);
-                requestAnimationFrame(() => textareaRef.current?.focus());
-              }}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* 底部悬浮设计指令输入栏 */}
-      <div
-        ref={composerRef}
-        className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-white via-white/95 to-transparent px-4 sm:px-6 pb-3 pt-6"
-      >
-        <div className="pointer-events-auto mx-auto max-w-[1160px]">
-          <div className="rounded-2xl border border-slate-300 bg-white shadow-sm px-3 py-2.5 space-y-2">
-            {/* 基线状态 + 已挂载参考文档条 */}
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              {baseRound ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 font-medium">
-                  <GitBranch className="w-3 h-3" />
-                  <span>下一版将基于 {versionLabel(baseRound.versionNumber)} 继续调整</span>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateConfig({ ...config, baseRoundId: undefined })}
-                    className="ml-0.5 text-blue-600 hover:text-blue-900"
-                    title="取消选定基线版本"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ) : targetDesktop ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-600">
-                  <GitBranch className="w-3 h-3 text-slate-400" />
-                  <span>基于桌面「{targetDesktop.name}」当前版本迭代</span>
-                </span>
-              ) : (
-                <span className="text-slate-400">全新桌面设计</span>
+              {turnPending && (
+                <div className="flex items-center gap-2 text-xs text-slate-500" role="status">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                  <span>正在核对 MCP 接口、参数和可用数据…</span>
+                </div>
               )}
 
-              {session.documents.map((doc) => (
-                <span
-                  key={doc.docId}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-700"
-                >
-                  <FileText className="w-3 h-3 text-slate-400" />
-                  <span className="max-w-[160px] truncate">{doc.fileName}</span>
-                  <button
-                    type="button"
-                    onClick={() => onRemoveDocument(session.id, doc.docId)}
-                    className="text-slate-400 hover:text-slate-700"
-                    title="移除参考文档"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-
-            {/* 输入框独占一整行，附件和发送放在下一行：窄窗口下文字区不会被两侧按钮挤占 */}
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={promptInput}
-              disabled={turnPending}
-              onChange={(e) => setPromptInput(e.target.value)}
-              onKeyDown={(e) => {
-                // 与普通会话一致：Enter 提交、Shift+Enter 换行；输入法组合中（确认拼音候选）的 Enter 不提交
-                if (isSubmitEnter(e)) {
-                  e.preventDefault();
-                  handleSubmit();
-                }
-              }}
-              placeholder={
-                timeline.length > 0
-                  ? '继续说：补充需求、回答上面的问题，或要求修改（例：顶部增加停机原因 Top5 柱状图）…'
-                  : '描述你想要的看板或表单：看什么指标、按什么维度、能做什么操作…'
-              }
-              className="block w-full min-w-0 resize-none border-0 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1.5 leading-relaxed"
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                title="上传 SOP / PDF / Markdown 作为设计参考上下文"
-                className="inline-flex shrink-0 items-center gap-1 h-8 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 shrink-0 whitespace-nowrap"
-              >
-                {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Paperclip className="w-3.5 h-3.5" />}
-                <span className="hidden sm:inline">SOP/文档</span>
-              </button>
-              <span className="hidden sm:inline text-[11px] text-slate-400 truncate min-w-0">Enter 发送 · Shift+Enter 换行</span>
-              <button
-                type="button"
-                disabled={!promptInput.trim() || turnPending}
-                onClick={handleSubmit}
-                aria-label="发送"
-                title="发送"
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed max-w-full min-w-0"
-              >
-                {turnPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                <span className="truncate">发送</span>
-              </button>
+              {timeline.length === 0 && !turnPending && (
+                <DesktopDesignIntro
+                  targetDesktopName={config.targetDesktopName}
+                  worlds={worlds}
+                  busy={turnPending || anyGenerating}
+                  onStartSuggestion={onSubmitMessage}
+                  onPickPrompt={(presetPrompt) => {
+                    setPromptInput(presetPrompt);
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                />
+              )}
             </div>
           </div>
 
-        </div>
-      </div>
-      </div>
+          {/* 底部悬浮设计指令输入栏 */}
+          <div
+            ref={composerRef}
+            className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-white via-white/95 to-transparent px-4 sm:px-6 pb-3 pt-6"
+          >
+            <div className="pointer-events-auto mx-auto max-w-[1160px]">
+              <div className="rounded-2xl border border-slate-300 bg-white shadow-sm px-3 py-2.5 space-y-2">
+                {/* 基线状态 + 已挂载参考文档条 */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {baseRound ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 font-medium">
+                      <GitBranch className="w-3 h-3" />
+                      <span>下一版将基于 {versionLabel(baseRound.versionNumber)} 继续调整</span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateConfig({ ...config, baseRoundId: undefined })}
+                        className="ml-0.5 text-blue-600 hover:text-blue-900"
+                        title="取消选定基线版本"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ) : targetDesktop ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-600">
+                      <GitBranch className="w-3 h-3 text-slate-400" />
+                      <span>基于桌面「{targetDesktop.name}」当前版本迭代</span>
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">全新桌面设计</span>
+                  )}
 
-      {/* 右栏：桌面预览面板（有了第一个版本才出现） */}
-      {showPanel && (
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-          <DesktopDesignPreviewPanel
-            rounds={rounds}
-            selectedId={selectedId}
-            onSelect={(id) => setPickedId(id)}
-            allDesktops={allDesktops}
-            targetDesktop={targetDesktop}
-            onSolidify={onSolidifyRound}
-          />
+                  {session.documents.map((doc) => (
+                    <span
+                      key={doc.docId}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-700"
+                    >
+                      <FileText className="w-3 h-3 text-slate-400" />
+                      <span className="max-w-[160px] truncate">{doc.fileName}</span>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveDocument(session.id, doc.docId)}
+                        className="text-slate-400 hover:text-slate-700"
+                        title="移除参考文档"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                {/* 输入框独占一整行，附件和发送放在下一行：窄窗口下文字区不会被两侧按钮挤占 */}
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={promptInput}
+                  disabled={turnPending}
+                  onChange={(e) => setPromptInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    // 与普通会话一致：Enter 提交、Shift+Enter 换行；输入法组合中（确认拼音候选）的 Enter 不提交
+                    if (isSubmitEnter(e)) {
+                      e.preventDefault();
+                      handleSubmit();
+                    }
+                  }}
+                  placeholder={
+                    timeline.length > 0
+                      ? '继续说：补充需求、回答上面的问题，或要求修改（例：顶部增加停机原因 Top5 柱状图）…'
+                      : '描述你想要的看板或表单：看什么指标、按什么维度、能做什么操作…'
+                  }
+                  className="block w-full min-w-0 resize-none border-0 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1.5 leading-relaxed"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="上传 SOP / PDF / Markdown 作为设计参考上下文"
+                    className="inline-flex shrink-0 items-center gap-1 h-8 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 shrink-0 whitespace-nowrap"
+                  >
+                    {uploading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Paperclip className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">SOP/文档</span>
+                  </button>
+                  <span className="hidden sm:inline text-[11px] text-slate-400 truncate min-w-0">
+                    Enter 发送 · Shift+Enter 换行
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!promptInput.trim() || turnPending}
+                    onClick={handleSubmit}
+                    aria-label="发送"
+                    title="发送"
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed max-w-full min-w-0"
+                  >
+                    {turnPending ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span className="truncate">发送</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-      )}
+
+        {/* 右栏：桌面预览面板（有了第一个版本才出现） */}
+        {showPanel && (
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+            {componentsVisible && designComponents}
+            <div className={componentsVisible ? 'hidden' : 'flex-1 min-h-0'}>
+              <DesktopDesignPreviewPanel
+                rounds={rounds}
+                selectedId={selectedId}
+                onSelect={(id) => setPickedId(id)}
+                allDesktops={allDesktops}
+                targetDesktop={targetDesktop}
+                onSolidify={onSolidifyRound}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

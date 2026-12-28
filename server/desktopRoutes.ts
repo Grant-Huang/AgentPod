@@ -1,5 +1,7 @@
 import { SuggestionInputError } from './desktopSuggestions.ts';
-import { componentDraftRouter } from './componentDraft.ts';
+import { getDesktopInvokeThrottle } from './desktopThrottle.ts';
+import { bindingReader, BindingError } from './componentBinding.ts';
+import { componentDraftRouter, businessTiles, readBusinessTiles } from './componentDraft.ts';
 import { desktopTelemetry, traceStage } from './observability.ts';
 /**
  * 制造运营工作桌面 Express 路由（挂载在 /api/desktops，位于 auth.guard 之后）。
@@ -72,9 +74,46 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   const store = () => deps.store ?? getDesktopStore();
   const reg = () => deps.registry ?? getDefaultWorldRegistry();
-  r.use('/component-draft', componentDraftRouter(store,reg));
+  async function validateComposition(
+    target: unknown,
+    base: unknown,
+    manifest: import('../src/shared/desktopTypes.ts').DesktopManifest,
+    previewHtml: string,
+    fresh = false
+  ) {
+    if (typeof target !== 'string' || !target) return;
+    const desk = store().get(target);
+    const composition = desk?.versions.find((v) => v.id === base && v.id === desk.activeVersionId)?.composition;
+    if (!composition || desk?.archived) return;
+    if (composition.split) {
+      const active = desk!.versions.find((v) => v.id === base)!;
+      const before = businessTiles(active);
+      const after = businessTiles({ ...active, manifest, html: previewHtml });
+      if (
+        !after.length ||
+        before.length !== after.length ||
+        before.some((b) => !after.some((a) => a.id === b.id && a.detail === b.detail))
+      )
+        throw new BindingError('新版业务区块变化，请先在组件布局切回整页并固化');
+      await readBusinessTiles({ ...active, manifest, html: previewHtml }, reg(), fresh, true);
+    }
+    const read = bindingReader(reg(), manifest, getDesktopInvokeThrottle(), fresh);
+    for (const item of composition.items) {
+      try {
+        await read(item.binding!, item.snapshot!, item.rolling);
+      } catch (e) {
+        throw new BindingError(
+          '已有组件核验失败，请检查新版读取权限或先从布局移除该组件。' +
+            (e instanceof BindingError ? e.message : '')
+        );
+      }
+    }
+    return composition;
+  }
+  r.use('/component-draft', componentDraftRouter(store, reg, getDesktopInvokeThrottle()));
 
   const handleErr = (res: express.Response, e: unknown, fallback: string) => {
+    if (e instanceof BindingError) return void res.status(409).json({ error: e.message });
     if (e instanceof SpecNotReadyError) {
       return void res.status(409).json({ code: 'SPEC_NOT_READY', error: e.message, readiness: e.readiness });
     }
@@ -145,6 +184,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     try {
       await assertSpecReady(rawSpec, reg());
     } catch (e) {
+      if (e instanceof BindingError) return void res.status(409).json({ error: e.message });
       if (e instanceof SpecNotReadyError) {
         return void res.status(409).json({ error: e.message, code: 'SPEC_NOT_READY', readiness: e.readiness });
       }
@@ -408,6 +448,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       }
       assertCandidateMatchesBlocks(html, req.body.manifest ?? {}, spec);
       applyConfirmedSpec(manifest, spec);
+      await validateComposition(req.body.targetDesktopId, req.body.baseActiveVersionId, manifest, html);
       const evidence = issuePreviewEvidence({ html, spec, manifest, readiness, clientChecks: req.body?.blockChecks });
       res.json({ previewEvidence: evidence.token, expiresAt: evidence.expiresAt, blocks: readiness.blocks });
     } catch (e) {
@@ -455,6 +496,13 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       applyConfirmedSpec(manifest, spec);
       checkPreviewEvidence(req.body?.previewEvidence, { html, spec, manifest, readiness });
 
+      const composition = await validateComposition(
+        targetDesktopId,
+        req.body.baseActiveVersionId,
+        manifest,
+        html,
+        true
+      );
       // All asynchronous checks precede this synchronous compare-and-commit section.
       const key = req.body.activationKey;
       if (key !== undefined && (typeof key !== 'string' || !key.trim() || key.length > 128)) {
@@ -493,7 +541,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
           : undefined;
         const { desktop, version, diff, archivedDesktop } = store().replaceActive(
           targetDesktopId,
-          { activation, html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt, versionNumber },
+          { activation, composition, html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt, versionNumber },
           { title, star, previousBehavior, metadata },
         );
         return void res.json({

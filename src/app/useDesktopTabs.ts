@@ -248,7 +248,7 @@ export function useDesktopTabs(deps: DesktopTabsDeps) {
     handleCloseDesktopTab(desktopId);
   };
 
-  const createDesktopSessionFor = (desktop: OperationsDesktop): ChatSession => {
+  const createDesktopSessionFor = (desktop: Pick<OperationsDesktop, 'id' | 'name'>): ChatSession => {
     const sess = createEmptySession(`${desktop.name} · 专属会话`, {
       scope: 'desktop',
       desktopId: desktop.id,

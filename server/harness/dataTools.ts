@@ -1,5 +1,6 @@
 import type { QueryAudit } from '../world/queryResolution.ts';
 /** 读数据与出看板的工具调用。它们会改变运行状态（查询结果、世界证据、看板），所以直接操作 HarnessRun。 */
+import { issueBindings } from '../componentBinding.ts';
 import type { A2UIComponent, A2UISurface } from '../../src/shared/types.ts';
 import { BOARD_IN_TEXT, findBrokenComponents } from '../boardCheck.ts';
 import { executeReadOnlySql } from '../excelToSql.ts';
@@ -117,7 +118,7 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
     canRetry: () => !ctx.signal?.aborted && (params.tokenLimit ?? 80000) - run.totalUsage.totalTokens >= 4096,
     discoveryText: regular ? ctx.prompt : undefined,
     projectSeries: regular ? (raw,args,source) => run.series.project(raw,args,source,draw) : undefined,
-    refs: run.worldRefs, routeSimulation: ctx.routeSimulation, acceptRoute: spec => { run.routeDiagram = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
+    refs: run.worldRefs, onComponentRead: read=>run.componentReads.push(read), routeSimulation: ctx.routeSimulation, acceptRoute: spec => { run.routeDiagram = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
   run.gapEvidence.observe(toolName, call.args, worldRes);
   const audit = worldRes.query_audit as QueryAudit | undefined;
   const reusable = worldRes.series_summary || audit?.empty || audit?.mapped || audit?.corrections ? undefined : worldRecord(toolName, call.args, worldRes);
@@ -210,6 +211,19 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
       surfaceId: `surface_${Date.now()}`,
       components: normalized,
     };
+    if (run.componentReads.length) {
+      try {
+        const windows: NonNullable<A2UISurface['dateWindows']> = {};
+        const factory: NonNullable<A2UISurface['factoryWindows']> = {};
+        const bindings = issueBindings(normalized, run.componentReads, windows, factory);
+        if (bindings) {
+          surface.bindings = bindings;
+          surface.dateWindows = windows;surface.factoryWindows=factory;
+        }
+      } catch {
+        /* 本机凭据文件不可用时仍交付原始分析 */
+      }
+    }
     emit({ type: 'a2ui_surface', surface });
     run.emittedSurface = true;
 

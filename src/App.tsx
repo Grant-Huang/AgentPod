@@ -1,3 +1,5 @@
+import { ComponentActions, useComponentDraft } from './components/ComponentDraft';
+import { HOME_ID, homeSummary } from './shared/componentDraft';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionBoot } from './app/SessionLoader';
 import { useActiveDesktop } from './app/useActiveDesktop';
@@ -56,7 +58,16 @@ function contextItemCount(session: ChatSession | undefined): number {
 export default function App({ boot }: { boot: SessionBoot }) {
   // ───────── 状态：每份数据只有一个持有者 ─────────
   const store = useSessionStore(boot);
-  const { sessions, setSessions, activeSessionId, setActiveSessionId, activeSession, updateSession, input, setInput } = store;
+  const {
+    sessions,
+    setSessions,
+    activeSessionId,
+    setActiveSessionId,
+    activeSession,
+    updateSession,
+    input,
+    setInput,
+  } = store;
   const prefs = usePreferences();
   const { settings, sidebarOpen, setSidebarOpen, sidebarWidth, setSidebarWidth, expandSidebar } = prefs;
   const { usageStats, resetUsage, recordUsageIntoStats } = useUsageStats(setSessions);
@@ -85,11 +96,33 @@ export default function App({ boot }: { boot: SessionBoot }) {
   const { openAssetCenter, openUnifiedSettings } = surfaces;
   const shiftLine = useShiftLine(sidebarMode === 'sessions');
   const artifact = useOpenArtifact(store);
+  const quickHome = useComponentDraft(
+    HOME_ID,
+    sidebarMode === 'sessions' && store.messages.some((m) => m.surfaces?.length)
+  );
+  const [addedHome, setAddedHome] = useState<string[]>();
+  useEffect(() => {
+    setAddedHome(undefined);
+  }, [activeSessionId, sidebarMode]);
   const draft = useExperimentDraft({ ...store, settings });
-  const { sessionAttachments, attachmentsReady, withoutStaleCopy } = useAttachments({ ...store, enterpriseAssets, setBannerError });
-  const { isUploading, handleUploadFiles } = useFileUpload({ activeSession, setBannerError, updateSession, withoutStaleCopy });
+  const { sessionAttachments, attachmentsReady, withoutStaleCopy } = useAttachments({
+    ...store,
+    enterpriseAssets,
+    setBannerError,
+  });
+  const { isUploading, handleUploadFiles } = useFileUpload({
+    activeSession,
+    setBannerError,
+    updateSession,
+    withoutStaleCopy,
+  });
   const { isLoadingSample, hydrateSampleIfNeeded } = useSampleSession({ updateSession, setBannerError });
-  const saveMemoryFromMessage = useReplyMemory({ sessions, setSessions, settings, onSnapshot: catalog.setCognition });
+  const saveMemoryFromMessage = useReplyMemory({
+    sessions,
+    setSessions,
+    settings,
+    onSnapshot: catalog.setCognition,
+  });
   const {
     createAndActivateNewSession,
     createAndActivateCompareSession,
@@ -110,10 +143,21 @@ export default function App({ boot }: { boot: SessionBoot }) {
   };
 
   // ───────── 发送、任务与对照实验 ─────────
-  const { handleTaskAction, ...tracking } = useTaskTracking({ ...store, ...catalog, recordUsageIntoStats, setBannerError });
+  const { handleTaskAction, ...tracking } = useTaskTracking({
+    ...store,
+    ...catalog,
+    recordUsageIntoStats,
+    setBannerError,
+  });
   /** 发一轮消息或实验都要用到的东西 */
   const runDeps = {
-    ...store, ...catalog, ...tracking, settings, enterpriseAssets, recordUsageIntoStats, setBannerError,
+    ...store,
+    ...catalog,
+    ...tracking,
+    settings,
+    enterpriseAssets,
+    recordUsageIntoStats,
+    setBannerError,
     userMemoryNote: prefs.userMemoryNote,
   };
   const { sendMessageToSession } = useSendMessage(runDeps);
@@ -121,24 +165,46 @@ export default function App({ boot }: { boot: SessionBoot }) {
 
   // ───────── 工作桌面 ─────────
   const active = useActiveDesktop(sessions, desk);
-  const { activeRuntimeDesktopId, activeDesignSessionId, activeDesktop, sidebarDesktopSessions, activeDesktopSession, activeDesignSessionObj } = active;
+  const { activeRuntimeDesktopId, activeDesignSessionId, activeDesktopSession, activeDesignSessionObj } = active;
   const tabs = useDesktopTabs({ ...desk, sessions, setSessions });
   const {
-    handleOpenDesktopTab, handleTogglePinDesktop, createDesktopSessionFor, handleOpenDesignSessionTab,
-    handleArchiveDesktop, handleDeleteDesktop, handleRestoreArchivedDesktop,
+    handleOpenDesktopTab,
+    handleTogglePinDesktop,
+    createDesktopSessionFor,
+    handleOpenDesignSessionTab,
+    handleArchiveDesktop,
+    handleDeleteDesktop,
+    handleRestoreArchivedDesktop,
   } = tabs;
   const design = useDesktopDesign({
-    ...store, ...desk, settings, recordUsageIntoStats, setBannerError, handleDesktopMutated: tabs.handleDesktopMutated,
+    ...store,
+    ...desk,
+    settings,
+    recordUsageIntoStats,
+    setBannerError,
+    handleDesktopMutated: tabs.handleDesktopMutated,
   });
   const entry = useDesktopEntry({
-    sessions, desk, activeRuntimeDesktopId, hasUsableAssets: catalog.hasUsableAssets,
-    assetCenterOpen: surfaces.assetCenterOpen, handleOpenDesktopTab, setBannerError,
+    sessions,
+    desk,
+    activeRuntimeDesktopId,
+    designTarget: activeDesignSessionObj?.desktopDesignConfig?.targetDesktopId,
+    hasUsableAssets: catalog.hasUsableAssets,
+    assetCenterOpen: surfaces.assetCenterOpen,
+    handleOpenDesktopTab,
+    setBannerError,
   });
   const { changeSidebarMode, desktopFullscreen } = entry;
 
   const composer = useComposer({
-    store, draft, setBannerError, attachmentsReady, sendMessageToSession, openDesktopHistory: entry.setHistoryRequest,
-    sendExperimentToSession: runs.sendExperimentToSession, planRequests: runs.planRequests,
+    store,
+    draft,
+    setBannerError,
+    attachmentsReady,
+    sendMessageToSession,
+    openDesktopHistory: entry.setHistoryRequest,
+    sendExperimentToSession: runs.sendExperimentToSession,
+    planRequests: runs.planRequests,
   });
 
   const handleHandoffToNewSession = (title: string, prompt: string) => {
@@ -151,9 +217,7 @@ export default function App({ boot }: { boot: SessionBoot }) {
   // ───────── 布局 ─────────
   /** 顶栏的用量、上下文针对谁：工作桌面里是当前设计会话或桌面会话 */
   const headerTargetSession =
-    sidebarMode === 'desktop'
-      ? (activeDesignSessionObj ?? activeDesktopSession ?? activeSession)
-      : activeSession;
+    sidebarMode === 'desktop' ? (activeDesignSessionObj ?? activeDesktopSession ?? activeSession) : activeSession;
   const headerActions = (
     <HeaderActions
       tokenCount={headerTargetSession?.tokenUsage?.totalTokens ?? 0}
@@ -177,21 +241,22 @@ export default function App({ boot }: { boot: SessionBoot }) {
     archivedDesktopCount,
     activeDesktopId: activeRuntimeDesktopId,
     activeDesignSessionId,
-    desktopSessions: sidebarDesktopSessions,
+
     activeDesktopSessionId: activeDesktopSession?.id || '',
     onSelectDesktop: (id: string) => handleOpenDesktopTab(id),
-    onCreateDesktop: undefined,
-    showCreateDesktop: false,
+    onCreateDesktop: () => design.handleStartDesignSession(),
     onOpenArchiveLibrary: () => setArchiveModalOpen(true),
     onTogglePinDesktop: handleTogglePinDesktop,
     onRequestRemoveDesktop: (d: DesktopSummary) => setRemoveTargetDesktop(d),
-    onCreateDesktopSession: () => {
-      if (activeDesktop) createDesktopSessionFor(activeDesktop);
+    onCreateDesktopSession: (id: string) => {
+      const desktop = id === HOME_ID ? homeSummary : desktops.find((d) => d.id === id);
+      if (!desktop) return;
+      handleOpenDesktopTab(id);
+      createDesktopSessionFor(desktop);
     },
-    onSelectDesktopSession: (sessionId: string) => {
-      if (activeRuntimeDesktopId) {
-        setActiveDesktopSessionMap((prev) => ({ ...prev, [activeRuntimeDesktopId]: sessionId }));
-      }
+    onSelectDesktopSession: (sessionId: string, id: string) => {
+      handleOpenDesktopTab(id);
+      setActiveDesktopSessionMap((prev) => ({ ...prev, [id]: sessionId }));
     },
     onSelectDesignSession: (sessionId: string) => handleOpenDesignSessionTab(sessionId),
     onCreateNewSession: () => {
@@ -214,7 +279,34 @@ export default function App({ boot }: { boot: SessionBoot }) {
     onOpenUserModal: () => setUserModalOpen(true),
   };
   /** 侧栏折叠后：悬停弹出默认宽度的预览，点击以默认宽度恢复侧栏 */
-  const sidebarPeek = sidebarOpen ? undefined : <CollapsedSidebarPeek sidebarProps={sidebarProps} onExpand={expandSidebar} />;
+  const [focusDesign, setFocusDesign] = useState(false);
+  const focused = focusDesign && sidebarMode === 'desktop' && !!activeDesignSessionId;
+  useEffect(() => {
+    if (!activeDesignSessionId || sidebarMode !== 'desktop') setFocusDesign(false);
+  }, [activeDesignSessionId, sidebarMode]);
+  useEffect(() => {
+    if ((sidebarOpen && !focused) || desktopFullscreen) return;
+    function reveal(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setFocusDesign(false);
+        expandSidebar();
+        requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-search-workspace]')?.click());
+      }
+    }
+    window.addEventListener('keydown', reveal);
+    return () => window.removeEventListener('keydown', reveal);
+  }, [sidebarOpen, focused, desktopFullscreen, expandSidebar]);
+  const sidebarPeek =
+    sidebarOpen && !focused ? undefined : (
+      <CollapsedSidebarPeek
+        sidebarProps={sidebarProps}
+        onExpand={() => {
+          setFocusDesign(false);
+          expandSidebar();
+        }}
+      />
+    );
 
   return (
     <FileDropZone onFiles={handleUploadFiles}>
@@ -235,7 +327,7 @@ export default function App({ boot }: { boot: SessionBoot }) {
       />
 
       {/* Left Column: AgentPod Session History Rail */}
-      {sidebarOpen && !desktopFullscreen && (
+      {sidebarOpen && !focused && !desktopFullscreen && (
         <ChatHistorySidebar
           {...sidebarProps}
           width={sidebarWidth}
@@ -243,7 +335,7 @@ export default function App({ boot }: { boot: SessionBoot }) {
         />
       )}
       {/* 侧栏与主会话区之间的分割线：拖拽调宽，点击折叠 / 展开 */}
-      {!desktopFullscreen && (
+      {!desktopFullscreen && !focused && (
         <SidebarResizer
           width={sidebarWidth}
           open={sidebarOpen}
@@ -252,11 +344,24 @@ export default function App({ boot }: { boot: SessionBoot }) {
         />
       )}
 
-      <DesktopDraftOverlays store={store} entry={entry} showDraftButton={sidebarMode === 'desktop' && Boolean(activeRuntimeDesktopId)} />
+      <DesktopDraftOverlays desk={desk}
+        store={store}
+        entry={entry}
+        showDraftButton={
+          sidebarMode === 'desktop' && activeRuntimeDesktopId !== HOME_ID && Boolean(activeRuntimeDesktopId)
+        }
+      />
 
       {/* Right Column: Full-height Operations Desktop OR Conversation Workspace */}
       {sidebarMode === 'desktop' ? (
         <DesktopPane
+          onContinue={(prompt) => {
+            const next = createAndActivateNewSession('继续分析 · ' + (active.activeDesktop?.name ?? '工作桌面'));
+            store.setDrafts((prev) => ({ ...prev, [next.id]: prompt }));
+            setSidebarMode('sessions');
+          }}
+          focused={focused}
+          toggleFocus={() => setFocusDesign((v) => !v)}
           store={store}
           desk={desk}
           active={active}
@@ -274,33 +379,94 @@ export default function App({ boot }: { boot: SessionBoot }) {
           stopSessionTasks={composer.stopSessionTasks}
         />
       ) : (
-        <SessionWorkspace
-          store={store}
-          prefs={prefs}
-          catalog={catalog}
-          surfaces={surfaces}
-          viewport={viewport}
-          composer={composer}
-          draft={draft}
-          runs={runs}
-          artifact={artifact}
-          desktops={desktops}
-          attachments={sessionAttachments}
-          enterpriseAssets={enterpriseAssets}
-          setEnterpriseAssets={setEnterpriseAssets}
-          isUploading={isUploading}
-          isLoadingSample={isLoadingSample}
-          shiftLine={shiftLine}
-          toast={headerToast}
-          setBannerError={setBannerError}
-          sidebarPeek={sidebarPeek}
-          headerActions={headerActions}
-          onPickFiles={() => fileInputRef.current?.click()}
-          onRenameSession={handleRenameSession}
-          onAdoptSide={handleAdoptSide}
-          onSaveMemory={saveMemoryFromMessage}
-          onTaskAction={handleTaskAction}
-        />
+        <ComponentActions.Provider
+          value={{
+            open: artifact.openComponents,
+            homeState: quickHome,
+            savedSelection: artifact.savedSelection,
+            saveSelection: artifact.saveSelection,
+            busy: quickHome.busy || !quickHome.draft,
+            home: () => handleOpenDesktopTab(HOME_ID),
+            design: (prompt) => design.handleStartDesignSession(undefined, prompt),
+            save: async (add) => {
+              const updated = await quickHome.change({ add });
+              if (updated)
+                setAddedHome(
+                  updated.items
+                    .filter((i) => !quickHome.draft?.items.some((old) => old.id === i.id))
+                    .map((i) => i.id)
+                );
+            },
+          }}
+        >
+          {(addedHome || quickHome.error) && (
+            <div
+              role="status"
+              className="fixed z-50 top-16 left-1/2 -translate-x-1/2 flex flex-wrap gap-3 bg-slate-900 text-white text-sm px-4 py-3 rounded-xl shadow-lg"
+            >
+              {quickHome.error ? (
+                <button onClick={quickHome.reload}>{quickHome.error} · 重新读取</button>
+              ) : (
+                <>
+                  {addedHome?.length ? '已作为快照加入首页，不会自动更新' : '已在首页'}
+                  <button
+                    onClick={() => {
+                      setAddedHome(undefined);
+                      handleOpenDesktopTab(HOME_ID);
+                    }}
+                  >
+                    查看首页
+                  </button>
+                  {!!addedHome?.length && (
+                    <button
+                      disabled={quickHome.busy}
+                      onClick={async () => {
+                        if (await quickHome.change({ remove: addedHome })) setAddedHome(undefined);
+                      }}
+                    >
+                      撤销
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                onClick={() => {
+                  quickHome.clearError();
+                  setAddedHome(undefined);
+                }}
+              >
+                关闭
+              </button>
+            </div>
+          )}
+          <SessionWorkspace
+            store={store}
+            prefs={prefs}
+            catalog={catalog}
+            surfaces={surfaces}
+            viewport={viewport}
+            composer={composer}
+            draft={draft}
+            runs={runs}
+            artifact={artifact}
+            desktops={desktops}
+            attachments={sessionAttachments}
+            enterpriseAssets={enterpriseAssets}
+            setEnterpriseAssets={setEnterpriseAssets}
+            isUploading={isUploading}
+            isLoadingSample={isLoadingSample}
+            shiftLine={shiftLine}
+            toast={headerToast}
+            setBannerError={setBannerError}
+            sidebarPeek={sidebarPeek}
+            headerActions={headerActions}
+            onPickFiles={() => fileInputRef.current?.click()}
+            onRenameSession={handleRenameSession}
+            onAdoptSide={handleAdoptSide}
+            onSaveMemory={saveMemoryFromMessage}
+            onTaskAction={handleTaskAction}
+          />
+        </ComponentActions.Provider>
       )}
 
       <SessionContextDrawer
@@ -329,12 +495,15 @@ export default function App({ boot }: { boot: SessionBoot }) {
           // 服务端已核对过的分析叙述，作为助手消息进入当前会话，后续追问可以接着用
           updateSession(activeSessionId, (s) => ({
             ...s,
-            messages: [...s.messages, {
-              id: `analysis_${Date.now()}`,
-              role: 'assistant',
-              createdAt: new Date().toISOString(),
-              content: markdown,
-            }],
+            messages: [
+              ...s.messages,
+              {
+                id: `analysis_${Date.now()}`,
+                role: 'assistant',
+                createdAt: new Date().toISOString(),
+                content: markdown,
+              },
+            ],
           }));
         }}
       />

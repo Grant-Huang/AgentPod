@@ -1,3 +1,7 @@
+import { HOME_ID, workspaceCapabilities } from '../shared/componentDraft';
+import {useComponentDraft} from './ComponentDraft';
+import {RuntimeGrid} from './LayoutPreview';
+import { HomeBoard } from './HomeBoard';
 import { describeTimeColumns, runProgressLabel } from '../shared/worldTime.ts';
 import type { SuggestionsState } from '../app/useDesktopSuggestions';
 import { DesktopSuggestionPicker, type SuggestionPick } from './DesktopSuggestionPicker';
@@ -42,6 +46,12 @@ import type { DesktopEntryDecision } from '../shared/desktopEntry';
 const HOME_SUGGESTION_LIMIT = 6;
 
 interface DesktopWorkspaceProps {
+  drafts: Record<string, string>;
+  setDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  onContinue: (prompt: string) => void;
+  focusButton: ReactNode;
+  designComponents: ReactNode;
+  homeState: ReturnType<typeof import('./ComponentDraft').useComponentDraft>;
   /** 完整全屏：不画顶部标签栏（左侧栏由 App 按同一状态隐藏） */
   fullscreen: boolean;
   onFullscreenChange: (next: boolean) => void;
@@ -63,8 +73,8 @@ interface DesktopWorkspaceProps {
   onRetryDesktopList: () => void;
   /** 顶部第一排右侧操作区（与普通会话一致：Token 数、资产与能力、上下文） */
   headerActions?: ReactNode;
-  historyOff?:boolean;
-  onHistoryOff?:(off:boolean)=>void;
+  historyOff?: boolean;
+  onHistoryOff?: (off: boolean) => void;
   onDesktopSuggestion: (suggestion: 'layout' | 'preview' | 'organize' | 'assets' | 'start_chat') => void;
   sessions: ChatSession[];
   loadingDesktop: boolean;
@@ -81,7 +91,7 @@ interface DesktopWorkspaceProps {
   onCloseTab: (tabKey: string) => void;
   onOpenDesktopTab: (
     desktopId: string,
-    opts?: { params?: Record<string, string | number | boolean>; sourceDesktop?: DesktopSummary },
+    opts?: { params?: Record<string, string | number | boolean>; sourceDesktop?: DesktopSummary }
   ) => void;
   onClearTabRefresh: (tabKey: string) => void;
   onStartDesignSession: (targetDesktop?: OperationsDesktop, request?: string) => void;
@@ -98,18 +108,18 @@ interface DesktopWorkspaceProps {
   onSolidifyDesignRound: (
     sessionId: string,
     round: DesktopDesignRound,
-    opts: DesktopSolidifyOptions,
+    opts: DesktopSolidifyOptions
   ) => Promise<void>;
   onUploadDesignDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDesignDocument: (sessionId: string, docId: string) => void;
   onSelectDesktopSession: (sessionId: string) => void;
-  onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
+  onCreateDesktopSession: (desktop: OperationsDesktop, keepInput?: boolean) => ChatSession;
   /** canvasContext：画布最近读取的数据（由宿主从服务端结果记录），随这一次提问附给 agent；没有读取记录时为空 */
   onSendDesktopChat: (
     desktop: OperationsDesktop,
     session: ChatSession,
     prompt: string,
-    canvasContext?: string,
+    canvasContext?: string
   ) => Promise<void>;
   onStopDesktopChat: (session: ChatSession) => void;
   onRetryDesktopTask: (session: ChatSession, message: ChatMessage) => void;
@@ -118,6 +128,12 @@ interface DesktopWorkspaceProps {
 }
 
 export function DesktopWorkspace({
+  onContinue,
+  drafts,
+  setDrafts,
+  focusButton,
+  designComponents,
+  homeState,
   fullscreen,
   onFullscreenChange,
   allDesktops,
@@ -131,7 +147,8 @@ export function DesktopWorkspace({
   entryDecision,
   onRetryDesktopList,
   headerActions,
-  historyOff, onHistoryOff,
+  historyOff,
+  onHistoryOff,
   onDesktopSuggestion,
   suggestions,
   onStartSuggestion,
@@ -175,23 +192,23 @@ export function DesktopWorkspace({
   const [quoteState, setQuoteState] = useState<{ desktopId: string; quote: DesktopQuote } | null>(null);
   const activeTab = useMemo(
     () => openTabs.find((t) => getDesktopTabKey(t) === activeTabId) ?? null,
-    [openTabs, activeTabId],
+    [openTabs, activeTabId]
   );
   // 所有设计会话的历史轮次：只用来估计"整轮通常要多久"（同模型、本机真实记录）
   const historyRounds = useMemo(
-    () => sessions.flatMap((s) => (s.mode === 'desktop_design' ? s.desktopDesignRounds ?? [] : [])),
-    [sessions],
+    () => sessions.flatMap((s) => (s.mode === 'desktop_design' ? (s.desktopDesignRounds ?? []) : [])),
+    [sessions]
   );
   const activeDesignSession = useMemo(
     () =>
       activeTab?.kind === 'design' && activeTab.designSessionId
-        ? sessions.find((s) => s.id === activeTab.designSessionId) ?? null
+        ? (sessions.find((s) => s.id === activeTab.designSessionId) ?? null)
         : null,
-    [activeTab, sessions],
+    [activeTab, sessions]
   );
   const designTargetDesktop = useMemo(() => {
     const tid = activeDesignSession?.desktopDesignConfig?.targetDesktopId;
-    return tid ? desktopDetails[tid] ?? null : null;
+    return tid ? (desktopDetails[tid] ?? null) : null;
   }, [activeDesignSession?.desktopDesignConfig?.targetDesktopId, desktopDetails]);
 
   const [refreshSeq, setRefreshSeq] = useState(0);
@@ -236,8 +253,15 @@ export function DesktopWorkspace({
   }, [activeTab, onClearTabRefresh]);
 
   const activeVersion = activeDesktop
-    ? activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null
+    ? (activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null)
     : null;
+  const composition=activeVersion?.composition;
+  const published = useComponentDraft(
+    activeDesktop?.id || '',
+    !!composition?.items.length || !!composition?.split,
+    true,
+    activeVersion?.id
+  );
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
   const progressLabel = runProgressLabel(liveStatus?.timeContext);
   const [shiftLine, setShiftLine] = useState('');
@@ -251,15 +275,31 @@ export function DesktopWorkspace({
     const load = () => {
       fetch(`/api/world/shift-window?world_id=${encodeURIComponent(boundWorldId)}`)
         .then((res) => res.json())
-        .then((body: { relative_window?: { current_shift?: { kind?: string; label?: string; shiftDate?: string; startLocal?: string; endLocal?: string; reason?: string }; time_base_note?: string; data_cutoff_note?: string } }) => {
-          if (cancelled) return;
-          const shift = body.relative_window?.current_shift;
-          const note = body.relative_window?.time_base_note || body.relative_window?.data_cutoff_note;
-          const line = shift?.kind === 'resolved'
-            ? `${shift.label} ${shift.shiftDate}（${shift.startLocal} ～ ${shift.endLocal}）`
-            : (shift?.reason || '班次不可用');
-          setShiftLine(note ? `${line} · ${note}` : line);
-        })
+        .then(
+          (body: {
+            relative_window?: {
+              current_shift?: {
+                kind?: string;
+                label?: string;
+                shiftDate?: string;
+                startLocal?: string;
+                endLocal?: string;
+                reason?: string;
+              };
+              time_base_note?: string;
+              data_cutoff_note?: string;
+            };
+          }) => {
+            if (cancelled) return;
+            const shift = body.relative_window?.current_shift;
+            const note = body.relative_window?.time_base_note || body.relative_window?.data_cutoff_note;
+            const line =
+              shift?.kind === 'resolved'
+                ? `${shift.label} ${shift.shiftDate}（${shift.startLocal} ～ ${shift.endLocal}）`
+                : shift?.reason || '班次不可用';
+            setShiftLine(note ? `${line} · ${note}` : line);
+          }
+        )
         .catch(() => {
           if (!cancelled) setShiftLine('班次窗口读取失败');
         });
@@ -278,11 +318,17 @@ export function DesktopWorkspace({
     liveStatus?.source,
     liveStatus ? describeTimeColumns(liveStatus).business : null,
     shiftLine,
-    !liveStatus?.source && activeVersion?.manifest.worldIds.length ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}` : null,
+    !liveStatus?.source && activeVersion?.manifest.worldIds.length
+      ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
+      : null,
     !liveStatus?.source && !activeVersion?.manifest.worldIds.length ? activeDesktop?.description : null,
-  ].filter(Boolean).join(' · ');
+  ]
+    .filter(Boolean)
+    .join(' · ');
   /** 绑定的世界当前不可用（来自桌面列表接口）：已固化桌面的面板会读不到数据，要把原因说清楚（issue #121） */
-  const affectedWorlds = activeDesktop ? allDesktops.find((d) => d.id === activeDesktop.id)?.affectedWorlds : undefined;
+  const affectedWorlds = activeDesktop
+    ? allDesktops.find((d) => d.id === activeDesktop.id)?.affectedWorlds
+    : undefined;
   const activeReadLog = activeDesktop ? (readLogsByDesktop[activeDesktop.id] ?? []) : [];
   const reconcileNote = describeDesktopReconcile(activeReadLog);
 
@@ -298,11 +344,26 @@ export function DesktopWorkspace({
     URL.revokeObjectURL(url);
   };
 
+  const chatKey = activeDesktopSession?.id ?? 'pending:' + activeDesktop?.id;
+  const writeDraft = (key: string, value: string) => setDrafts((prev) => ({ ...prev, [key]: value }));
+  const isHome = activeDesktop?.id === HOME_ID;
+  useEffect(() => {
+    setSourceInspectOpen(false);
+    setDesignToolsOpen(false);
+  }, [activeDesktop?.id]);
+  useEffect(() => {
+    setChatDockMode(activeDesktopSession?.id ? 'expanded' : 'compact');
+  }, [activeDesktopSession?.id, activeDesktop?.id]);
   const hideTabBar = fullscreen && Boolean(activeDesktop);
   const headerToast = (
     <HeaderToast
-      message={loadFailure ? { type: 'err', text: `${loadFailure.error}（追踪编号：${loadFailure.traceId}）` }
-        : bannerMsg ? { type: 'err', text: bannerMsg } : null}
+      message={
+        loadFailure
+          ? { type: 'err', text: `${loadFailure.error}（追踪编号：${loadFailure.traceId}）` }
+          : bannerMsg
+            ? { type: 'err', text: bannerMsg }
+            : null
+      }
       onClose={() => setBannerMsg(null)}
       testId="desktop-header-toast"
     />
@@ -315,67 +376,70 @@ export function DesktopWorkspace({
       {hideTabBar ? (
         <div className="relative h-0 shrink-0">{headerToast}</div>
       ) : (
-      <div className="relative h-12 shrink-0 px-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
-        {headerToast}
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
-          {collapsedSidebarPeek && (
-            <div className="flex items-center shrink-0 pr-2 border-r border-slate-200">
-              {collapsedSidebarPeek}
-            </div>
-          )}
-
-          {openTabs.map((tab) => {
-            const tabKey = getDesktopTabKey(tab);
-            const isDesign = tab.kind === 'design';
-            const designSess = isDesign ? sessions.find((s) => s.id === tab.designSessionId) : undefined;
-            const summary = !isDesign ? allDesktops.find((d) => d.id === tab.desktopId) : undefined;
-            const isActive = tabKey === activeTabId;
-            const tabTitle = isDesign ? designSess?.title || 'G-UI 设计会话' : summary?.name || '工作桌面';
-            const isStreamingDesign = isDesign && tab.designSessionId ? streamingSessionIds.includes(tab.designSessionId) : false;
-
-            return (
-              <div
-                key={tabKey}
-                className={`group inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs transition-colors shrink-0 max-w-[230px] ${
-                  isActive
-                    ? 'bg-white border-slate-300 text-slate-900 font-semibold shadow-2xs'
-                    : 'bg-transparent border-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectTab(tabKey)}
-                  className="inline-flex items-center gap-1.5 min-w-0 truncate text-left"
-                >
-                  {isStreamingDesign ? (
-                    <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse shrink-0" title="正在生成设计原型" />
-                  ) : isDesign ? (
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
-                  ) : (
-                    <LayoutDashboard className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
-                  )}
-                  <span className="truncate">{tabTitle}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onCloseTab(tabKey)}
-                  title="关闭标签页"
-                  aria-label={`关闭 ${tabTitle}`}
-                  className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 opacity-75 group-hover:opacity-100"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+        <div className="relative h-12 shrink-0 px-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+          {headerToast}
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+            {collapsedSidebarPeek && (
+              <div className="flex items-center shrink-0 pr-2 border-r border-slate-200">
+                {collapsedSidebarPeek}
               </div>
-            );
-          })}
+            )}
 
-        </div>
-        {headerActions && (
-          <div className="flex items-center gap-2 shrink-0">
-            {headerActions}
+            {openTabs.map((tab) => {
+              const tabKey = getDesktopTabKey(tab);
+              const isDesign = tab.kind === 'design';
+              const designSess = isDesign ? sessions.find((s) => s.id === tab.designSessionId) : undefined;
+              const summary = !isDesign ? allDesktops.find((d) => d.id === tab.desktopId) : undefined;
+              const isActive = tabKey === activeTabId;
+              const tabTitle = isDesign
+                ? designSess?.title || 'G-UI 设计会话'
+                : tab.desktopId === HOME_ID
+                  ? '首页'
+                  : summary?.name || '工作桌面';
+              const isStreamingDesign =
+                isDesign && tab.designSessionId ? streamingSessionIds.includes(tab.designSessionId) : false;
+
+              return (
+                <div
+                  key={tabKey}
+                  className={`group inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs transition-colors shrink-0 max-w-[230px] ${
+                    isActive
+                      ? 'bg-white border-slate-300 text-slate-900 font-semibold shadow-2xs'
+                      : 'bg-transparent border-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab(tabKey)}
+                    className="inline-flex items-center gap-1.5 min-w-0 truncate text-left"
+                  >
+                    {isStreamingDesign ? (
+                      <span
+                        className="w-2 h-2 rounded-full bg-blue-500 animate-pulse shrink-0"
+                        title="正在生成设计原型"
+                      />
+                    ) : isDesign ? (
+                      <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    ) : (
+                      <LayoutDashboard className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
+                    )}
+                    <span className="truncate">{tabTitle}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCloseTab(tabKey)}
+                    title="关闭标签页"
+                    aria-label={`关闭 ${tabTitle}`}
+                    className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 opacity-75 group-hover:opacity-100"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
-        )}
-      </div>
+          {headerActions && <div className="flex items-center gap-2 shrink-0">{headerActions}</div>}
+        </div>
       )}
 
       {/* 全屏后，标签栏里的全屏图标变为浮在右上角的收起图标。
@@ -396,6 +460,12 @@ export function DesktopWorkspace({
       {/* 主体：设计会话视图 / 无标签占位 / 加载 / 桌面画布 + 浮动桌面会话 */}
       {activeTab?.kind === 'design' && activeDesignSession ? (
         <DesktopDesignSessionView
+          key={activeDesignSession.id}
+          promptDraft={drafts[activeDesignSession.id]}
+          setPromptDraft={(value) => writeDraft(activeDesignSession.id, value)}
+          focusButton={focusButton}
+          designComponents={designComponents}
+          draftCount={homeState.draft?.items.length ?? 0}
           session={activeDesignSession}
           allDesktops={allDesktops}
           targetDesktop={designTargetDesktop}
@@ -413,12 +483,18 @@ export function DesktopWorkspace({
           onOpenDesktop={(deskId) => onOpenDesktopTab(deskId)}
         />
       ) : desktopListStatus === 'loading' || (loadingDesktop && !activeDesktop) ? (
-        <div className="flex-1 flex items-center justify-center gap-2 text-sm text-slate-500" data-testid="desktop-entry-loading">
+        <div
+          className="flex-1 flex items-center justify-center gap-2 text-sm text-slate-500"
+          data-testid="desktop-entry-loading"
+        >
           <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
           <span>{desktopListStatus === 'loading' ? '正在读取工作桌面清单…' : '正在加载工作桌面…'}</span>
         </div>
       ) : desktopListStatus === 'failed' && !activeDesktop ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-slate-50/40" data-testid="desktop-entry-failed">
+        <div
+          className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-slate-50/40"
+          data-testid="desktop-entry-failed"
+        >
           <p className="text-sm text-slate-700">{desktopListFailure?.error ?? '无法加载桌面列表'}</p>
           <button
             type="button"
@@ -429,15 +505,23 @@ export function DesktopWorkspace({
           </button>
         </div>
       ) : !activeDesktop ? (
-        <div className="flex-1 flex items-center justify-center p-6 bg-slate-50/40" data-testid="desktop-entry-suggest">
+        <div
+          className="flex-1 flex items-center justify-center p-6 bg-slate-50/40"
+          data-testid="desktop-entry-suggest"
+        >
           {entryDecision.kind === 'suggest' ? (
             <div className="max-w-md text-center space-y-3">
               <p className="text-base font-medium text-slate-900">{entryDecision.title}</p>
               <p className="text-sm text-slate-600">{entryDecision.detail}</p>
               {/* 已收集组件或预览草稿优先，不拿新建议打断 */}
-              {suggestions && (entryDecision.suggestion === 'assets' || entryDecision.suggestion === 'organize') && (
-                <DesktopSuggestionPicker data={suggestions} limit={HOME_SUGGESTION_LIMIT} onStart={onStartSuggestion} />
-              )}
+              {suggestions &&
+                (entryDecision.suggestion === 'assets' || entryDecision.suggestion === 'organize') && (
+                  <DesktopSuggestionPicker
+                    data={suggestions}
+                    limit={HOME_SUGGESTION_LIMIT}
+                    onStart={onStartSuggestion}
+                  />
+                )}
               <button
                 type="button"
                 onClick={() => onDesktopSuggestion(entryDecision.suggestion)}
@@ -445,7 +529,10 @@ export function DesktopWorkspace({
               >
                 {entryDecision.actionLabel}
               </button>
-              <label className="block text-xs text-slate-500"><input type="checkbox" checked={!historyOff} onChange={e=>onHistoryOff?.(!e.target.checked)}/> 使用本机会话摘要建议桌面</label>
+              <label className="block text-xs text-slate-500">
+                <input type="checkbox" checked={!historyOff} onChange={(e) => onHistoryOff?.(!e.target.checked)} />{' '}
+                使用本机会话摘要建议桌面
+              </label>
             </div>
           ) : (
             <div className="flex items-center gap-2 text-sm text-slate-500">
@@ -457,7 +544,9 @@ export function DesktopWorkspace({
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
           {/* 桌面副顶栏（一行）：来源、业务时间与数据证据标签在左，刷新、更多、会话开关在右 */}
-          <div className={`shrink-0 pl-4 ${hideTabBar ? 'pr-12' : 'pr-4'} relative py-1 border-b border-slate-200 bg-white flex flex-wrap md:flex-nowrap items-center justify-between gap-2 text-xs`}>
+          <div
+            className={`shrink-0 pl-4 ${hideTabBar ? 'pr-12' : 'pr-4'} relative py-1 border-b border-slate-200 bg-white flex flex-wrap md:flex-nowrap items-center justify-between gap-2 text-xs`}
+          >
             <div className="flex grow basis-full md:basis-0 flex-wrap items-center gap-1.5 min-w-0">
               {activeDesktop.builtInSample && (
                 <span className="shrink-0 px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-700 font-medium">
@@ -477,9 +566,14 @@ export function DesktopWorkspace({
               {activeTab?.params && Object.keys(activeTab.params).length > 0 && (
                 <span
                   className="shrink-0 max-w-[240px] truncate px-2 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 font-mono text-[11px]"
-                  title={Object.entries(activeTab.params).map(([k, v]) => `${k}=${v}`).join(', ')}
+                  title={Object.entries(activeTab.params)
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join(', ')}
                 >
-                  联动入参: {Object.entries(activeTab.params).map(([k, v]) => `${k}=${v}`).join(', ')}
+                  联动入参:{' '}
+                  {Object.entries(activeTab.params)
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join(', ')}
                 </span>
               )}
               {progressLabel && (
@@ -489,7 +583,9 @@ export function DesktopWorkspace({
               )}
               {/* 只放来源、业务时间和班次；采集、站点、本机接收等在「数据范围」里分列。
                   至少留 22rem：来源与业务时间必须看得到，宁可让标签换到第二行；手机宽度下整段换行，不截断 */}
-              <span className="min-w-0 grow basis-[min(22rem,100%)] text-slate-500 md:truncate" title={statusText}>{statusText}</span>
+              <span className="min-w-0 grow basis-[min(22rem,100%)] text-slate-500 md:truncate" title={statusText}>
+                {statusText}
+              </span>
               <DesktopEvidenceTags status={liveStatus} shiftLine={shiftLine}>
                 <button
                   type="button"
@@ -505,60 +601,65 @@ export function DesktopWorkspace({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setRefreshSeq((n) => n + 1)}
-                title="刷新当前桌面数据"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-              >
-                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span className="hidden sm:inline">刷新</span>
-              </button>
+              {!isHome && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {setRefreshSeq((n) => n + 1);if(composition&&!published.busy)void published.reload()}}
+                    title="刷新当前桌面数据"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span className="hidden sm:inline">刷新</span>
+                  </button>
 
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setDesignToolsOpen((v) => !v)}
-                  aria-expanded={designToolsOpen}
-                  data-testid="desktop-more-tools"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                >
-                  更多
-                </button>
-                {designToolsOpen && (
-                  <div className="absolute right-0 top-full mt-1 z-20 w-40 rounded-md border border-slate-200 bg-white shadow-lg py-1">
+                  <div className="relative">
                     <button
                       type="button"
-                      onClick={() => {
-                        setDesignToolsOpen(false);
-                        onStartDesignSession(activeDesktop);
-                      }}
-                      className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                      onClick={() => setDesignToolsOpen((v) => !v)}
+                      aria-expanded={designToolsOpen}
+                      data-testid="desktop-more-tools"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
                     >
-                      <Paintbrush className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      重新设计
+                      更多
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDesignToolsOpen(false);
-                        setSourceInspectOpen((v) => !v);
-                      }}
-                      className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
-                    >
-                      <Code2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      {sourceInspectOpen ? '返回画布' : '查看源码'}
-                    </button>
+                    {designToolsOpen && (
+                      <div className="absolute right-0 top-full mt-1 z-20 w-40 rounded-md border border-slate-200 bg-white shadow-lg py-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDesignToolsOpen(false);
+                            onStartDesignSession(activeDesktop);
+                          }}
+                          className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                        >
+                          <Paintbrush className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          重新设计
+                        </button>
+                        {workspaceCapabilities.inspectSource && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDesignToolsOpen(false);
+                              setSourceInspectOpen((v) => !v);
+                            }}
+                            className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                          >
+                            <Code2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            {sourceInspectOpen ? '返回画布' : '查看源码'}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-
+                </>
+              )}
               <button
                 type="button"
                 data-desktop-chat-toggle
                 onClick={() =>
                   setChatDockMode((prev) =>
-                    prev === 'minimized' ? 'compact' : prev === 'compact' ? 'expanded' : 'minimized',
+                    prev === 'minimized' ? 'compact' : prev === 'compact' ? 'expanded' : 'minimized'
                   )
                 }
                 title={
@@ -620,7 +721,7 @@ export function DesktopWorkspace({
                           activeVersionNumber: activeVersion?.versionNumber ?? null,
                           activeVersionStarred: Boolean(activeVersion?.starred),
                           hasWriteOps: Boolean(
-                            activeVersion?.manifest.operations.some((o) => o.access === 'write'),
+                            activeVersion?.manifest.operations.some((o) => o.access === 'write')
                           ),
                           worldIds: activeVersion?.manifest.worldIds ?? [],
                           intents: activeVersion?.manifest.intents ?? [],
@@ -664,7 +765,13 @@ export function DesktopWorkspace({
                   </div>
                 </div>
               )}
-              {sourceInspectOpen && activeVersion ? (
+              {isHome ? (
+                <HomeBoard
+                  state={homeState}
+                  onHistory={() => onDesktopSuggestion('organize')}
+                  onChat={() => onDesktopSuggestion('preview')}
+                />
+              ) : sourceInspectOpen && activeVersion ? (
                 <div className="flex-1 overflow-auto p-4 bg-slate-50 space-y-4 text-xs">
                   <div>
                     <div className="font-semibold text-slate-900 mb-1.5">Manifest 白名单与联动契约</div>
@@ -680,7 +787,8 @@ export function DesktopWorkspace({
                   </div>
                 </div>
               ) : (
-                <div className={`flex-1 min-h-0 ${chatDockDragging ? 'pointer-events-none' : ''}`}>
+                <RuntimeGrid version={activeVersion} state={published}>
+                <div className={`h-full flex-1 min-h-0 ${chatDockDragging ? 'pointer-events-none' : ''}`}>
                   <DesktopCanvas
                     desktop={activeDesktop}
                     traceId={desktopLoad?.traceId}
@@ -714,12 +822,17 @@ export function DesktopWorkspace({
                     onNavigateError={(msg) => setBannerMsg(msg)}
                   />
                 </div>
+                </RuntimeGrid>
               )}
 
-              {!sourceInspectOpen && (
+              {(isHome || !sourceInspectOpen) && (
                 <DesktopFloatingChat
+                  composerInput={drafts[chatKey] ?? ''}
+                  setComposerInput={(value) => writeDraft(chatKey, value)}
+                  onContinue={onContinue}
+                  allDesktops={allDesktops}
                   onDraftChanged={onDraftChanged}
-                  onLayoutRequest={onLayoutRequest}
+                  onLayoutRequest={isHome ? () => '首页仅支持拖动排序' : onLayoutRequest}
                   desktop={activeDesktop}
                   containerRef={canvasContainerRef}
                   desktopSessions={desktopSessions}
@@ -756,7 +869,7 @@ export function DesktopWorkspace({
                   onRetryDesktopTask={onRetryDesktopTask}
                   onUploadDocuments={onUploadDesktopDocuments}
                   onRemoveDocument={onRemoveDesktopDocument}
-                  onStartDesignSession={onStartDesignSession}
+                  onStartDesignSession={(d, request) => onStartDesignSession(isHome ? undefined : d, request)}
                 />
               )}
             </div>

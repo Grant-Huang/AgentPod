@@ -1,3 +1,4 @@
+import { Picker } from '../ComponentDraft';
 /** 会话工作区：顶栏、消息区、输入区和产物右侧栏。各块的状态由传入的分组对象提供。 */
 import { Loader2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -62,7 +63,8 @@ export function SessionWorkspace({
   const { activeSession, sessions, updateSession, setActiveSessionId, input, setInput, messages, isCompareSession } = store;
   const { settings, chatFontSize } = prefs;
   const { openUnifiedSettings } = surfaces;
-  const { openArtifact, setOpenArtifactId } = artifact;
+  const { openArtifact, setOpenArtifactId, selectedMessage, closeComponents, openComponents, sessionArtifacts } =
+    artifact;
   const { scrollContainerRef, messagesEndRef, textareaRef, focusComposer } = viewport;
   const [composerSpacerHeight, setComposerSpacerHeight] = useState(148);
 
@@ -103,7 +105,9 @@ export function SessionWorkspace({
             adopted={activeSession.adoptedFrom}
             overridden={Boolean(activeSession.settingsOverride)}
             canOpenSource={sessions.some((s) => s.id === activeSession.adoptedFrom?.sessionId)}
-            onUseGlobal={() => updateSession(activeSession.id, (s) => ({ ...s, settingsOverride: undefined }), false)}
+            onUseGlobal={() =>
+              updateSession(activeSession.id, (s) => ({ ...s, settingsOverride: undefined }), false)
+            }
             onOpenSource={() => {
               const src = activeSession.adoptedFrom?.sessionId;
               if (src) setActiveSessionId(src);
@@ -118,13 +122,7 @@ export function SessionWorkspace({
           // scrollPaddingBottom：scrollIntoView 要把底部浮动输入框占的高度算作不可见
           style={{ paddingBottom: `${composerSpacerHeight}px`, scrollPaddingBottom: `${composerSpacerHeight}px` }}
         >
-          <div
-            className={`mx-auto space-y-6 ${
-              isCompareSession
-                ? 'max-w-[1440px]'
-                : 'max-w-[900px]'
-            }`}
-          >
+          <div className={`mx-auto space-y-6 ${isCompareSession ? 'max-w-[1440px]' : 'max-w-[900px]'}`}>
             {isCompareSession ? (
               <ExperimentList
                 store={store}
@@ -151,7 +149,10 @@ export function SessionWorkspace({
                 chatFontSize={chatFontSize}
                 fallbackModelId={settings.lightweight.modelId}
                 openArtifactId={openArtifact?.artifactId}
-                onOpenArtifact={setOpenArtifactId}
+                onOpenArtifact={(id) => {
+                  closeComponents();
+                  setOpenArtifactId(id);
+                }}
                 openSettings={openUnifiedSettings}
                 onSend={composer.handleSendMessage}
                 onSaveMemory={onSaveMemory}
@@ -180,12 +181,70 @@ export function SessionWorkspace({
         />
       </main>
       {/* 产物右侧栏：窄屏改为覆盖显示 */}
-      {openArtifact && (
+      {(selectedMessage || openArtifact) && (
         <aside
-          aria-label="产物预览"
-          className="fixed inset-0 z-40 bg-white lg:static lg:z-auto lg:w-[46%] lg:max-w-[960px] lg:shrink-0 lg:border-l lg:border-slate-200"
+          aria-label="成果"
+          className="fixed inset-0 z-40 bg-white flex flex-col min-h-0 lg:static lg:z-auto lg:w-[46%] lg:max-w-[960px] lg:shrink-0 lg:border-l lg:border-slate-200"
         >
-          <ArtifactCard key={openArtifact.artifactId} artifact={openArtifact} onClose={() => setOpenArtifactId(undefined)} />
+          <div className="flex gap-4 p-3 text-sm text-slate-600 border-b border-slate-200">
+            <button
+              className={selectedMessage ? 'text-blue-700' : ''}
+              disabled={!!selectedMessage || !messages.some((m) => m.surfaces?.length && !m.isStreaming)}
+              onClick={() => {
+                const m = messages
+                  .slice()
+                  .reverse()
+                  .find(
+                    (m) => m.surfaces?.some((s) => s.components.some((c) => c.kind !== 'figure')) && !m.isStreaming
+                  );
+                if (m) openComponents(m.id);
+              }}
+            >
+              组件
+            </button>
+            <select
+              aria-label="文件产物"
+              className="min-w-0"
+              value={selectedMessage ? '' : openArtifact?.artifactId}
+              onChange={(e) => {
+                closeComponents();
+                setOpenArtifactId(e.target.value);
+              }}
+            >
+              <option value="" disabled>
+                文件 · {sessionArtifacts.length}
+              </option>
+              {sessionArtifacts.map((a) => (
+                <option key={a.artifactId} value={a.artifactId}>
+                  {a.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex-1 min-h-0 overflow-auto">
+            {selectedMessage && activeSession ? (
+              <Picker
+                key={selectedMessage}
+                desktops={desktops}
+                messages={messages}
+                messageId={selectedMessage}
+                sessionId={activeSession.id}
+                workbookId={activeSession.workbook?.workbookId}
+                close={() => {
+                  closeComponents();
+                  setOpenArtifactId(undefined);
+                }}
+              />
+            ) : (
+              openArtifact && (
+                <ArtifactCard
+                  key={openArtifact.artifactId}
+                  artifact={openArtifact}
+                  onClose={() => setOpenArtifactId(undefined)}
+                />
+              )
+            )}
+          </div>
         </aside>
       )}
     </>

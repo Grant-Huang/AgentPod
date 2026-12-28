@@ -304,7 +304,7 @@ export class DesktopStore {
    */
   replaceActive(
     desktopId: string,
-    input: { activation?: DesktopVersion['activation']; html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
+    input: { composition?:DesktopVersion['composition']; activation?: DesktopVersion['activation']; html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
     opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior; metadata?: DesktopPatch },
   ): {
     desktop: OperationsDesktop;
@@ -348,6 +348,7 @@ export class DesktopStore {
     }
 
     const solidified: DesktopVersion = {
+      ...(input.composition ? {composition:structuredClone(input.composition)} : {}),
       id: makeId('ver'),
       versionNumber: nextNumber,
       status: 'solidified',
@@ -515,6 +516,7 @@ export async function invokeManifestOperation(
   reg: WorldRegistry,
   req: DesktopInvokeRequest,
   ledgerScope = 'preview',
+  fresh = false,
 ): Promise<{ status: number; body: DesktopInvokeResult }> {
   const exact = manifest.operations.filter((o) => o.id === req.bindingId);
   const candidates = exact.length ? exact : manifest.operations.filter((o) => o.operationId === req.bindingId);
@@ -591,7 +593,7 @@ export async function invokeManifestOperation(
     try {
       return await run(async (source, call) => {
         try {
-          const read = await throttle.readSource(reg, JSON.stringify([source.worldId, source.operation]), source.key, call);
+          const read = await throttle.readSource(reg, JSON.stringify([source.worldId, source.operation]), source.key, call, fresh);
           receivedAt = read.receivedAt;
           return read.value;
         } catch (e) {

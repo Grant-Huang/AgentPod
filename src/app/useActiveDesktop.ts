@@ -1,3 +1,4 @@
+import { HOME_ID, homeDesktop } from '../shared/componentDraft';
 /** 当前标签对应的桌面、设计会话和桌面会话（全部由清单与会话推算，不另存状态）。 */
 import { useMemo } from 'react';
 import { getDesktopTabKey } from '../shared/desktopTypes';
@@ -23,7 +24,12 @@ export function useActiveDesktop(
   const activeDesignSessionId =
     activeDesktopTabObj?.kind === 'design' ? activeDesktopTabObj.designSessionId ?? null : null;
 
-  const activeDesktop = activeRuntimeDesktopId ? desktopDetails[activeRuntimeDesktopId] ?? null : null;
+  const activeDesktop =
+    activeRuntimeDesktopId === HOME_ID
+      ? homeDesktop
+      : activeRuntimeDesktopId
+        ? (desktopDetails[activeRuntimeDesktopId] ?? null)
+        : null;
 
   const activeDesktopSessions = useMemo(
     () =>
@@ -35,22 +41,11 @@ export function useActiveDesktop(
     [sessions, activeRuntimeDesktopId]
   );
 
-  const sidebarDesktopSessions = useMemo(
-    () =>
-      sessions.filter(
-        (s) =>
-          s.scope === 'desktop' &&
-          (s.mode === 'desktop_design' ||
-            (activeRuntimeDesktopId && s.desktopId === activeRuntimeDesktopId))
-      ),
-    [sessions, activeRuntimeDesktopId]
-  );
-
   const activeDesktopSession = useMemo(() => {
     if (!activeRuntimeDesktopId) return null;
     const mappedId = activeDesktopSessionMap[activeRuntimeDesktopId];
     return (
-      activeDesktopSessions.find((s) => s.id === mappedId) ||
+      activeDesktopSessions.find((s) => s.id === mappedId && !s.archived) ||
       activeDesktopSessions.find((s) => !s.archived) ||
       null
     );
@@ -62,6 +57,6 @@ export function useActiveDesktop(
 
   return {
     activeRuntimeDesktopId, activeDesignSessionId, activeDesktop, activeDesktopSessions,
-    sidebarDesktopSessions, activeDesktopSession, activeDesignSessionObj,
+    activeDesktopSession, activeDesignSessionObj,
   };
 }

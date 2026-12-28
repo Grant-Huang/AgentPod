@@ -505,3 +505,376 @@ describe('world_query 在主循环里的接线', () => {
     assert.equal((r[0] as any).blockedWrite, undefined);
   });
 });
+
+describe('会话组件动态绑定', () => {
+  it('真实工具链签发凭据，首页和已授权桌面重读，拒绝篡改、截断、换源和撤权', async () => {
+    const cwd = process.cwd();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'live-components-'));
+    process.chdir(root);
+    const { decodeDescribe } = await import('../server/world/wire.ts');
+    const { componentDraftRouter } = await import('../server/componentDraft.ts');
+    const { HOME_ID } = await import('../src/shared/componentDraft.ts');
+    const { default: express } = await import('express');
+    const registry = getWorldRegistry();
+    const oldCalendar = process.env.AGENTPOD_SITE_CALENDAR_FILE;
+    const { resetDesktopThrottleForTests } = await import('../server/desktopThrottle.ts');
+    let now = Date.now();
+    resetDesktopThrottleForTests(() => now);
+    const calendarFile = path.join(root, 'calendar.json');
+    process.env.AGENTPOD_SITE_CALENDAR_FILE = calendarFile;
+    fs.writeFileSync(
+      calendarFile,
+      JSON.stringify({
+        sites: [
+          {
+            siteId: 'plant',
+            offset: '+08:00',
+            worldIds: ['line'],
+            productionDayStart: '06:00',
+            shifts: [{ id: 'night', label: '夜班', start: '22:00', end: '06:00' }],
+            workCalendar: { weekdays: [1, 2, 3, 4, 5], holidays: ['2024-02-29'] },
+          },
+        ],
+      })
+    );
+    const op = 'line.current';
+    const caps = decodeDescribe({
+      ok: true,
+      protocol_version: 1,
+      capabilities: {
+        access_mode: 'read_only',
+        object_types: [],
+        event_kinds: [],
+        snapshot_consistency: 'per_source',
+        actions: [],
+        card_version: '1.2',
+        card_revision: 'r1',
+        domain: { id: 'fixtureline', label: '工厂' },
+        source: { system: 'source', label: 'MES', version: '1', mapping_version: '1', instance: 'test-1' },
+        identifiers: [],
+        operations: [
+          {
+            id: op,
+            label: '产量',
+            capability: 'line',
+            kind: 'query',
+            status: 'enabled',
+            tool: 'read_line',
+            parameters: [{ name: 'date', type: 'string' }],
+          },
+        ],
+      },
+    });
+    let day = '2024-02-29';
+    let queried: unknown;
+    let qty: number | string = 12,
+      calls = 0,
+      truncated = false;
+    registry.register({
+      worldId: 'line',
+      domain: 'fixtureline',
+      label: '工厂',
+      backend: {
+        async capabilities() {
+          return caps;
+        },
+        async observe() {
+          throw Error('unexpected');
+        },
+        async query({ operation, arguments: args }) {
+          queried = args.date;
+          calls++;
+          return {
+            operation,
+            truncated,
+            timeContext: {
+              businessAsOf: day + 'T03:00:00+08:00',
+              siteTime: { siteLocal: day + 'T03:00:00+08:00' },
+            },
+            data: { qty, items: [{ line: 'A', qty }] },
+          };
+        },
+        async close() {},
+      },
+    });
+    const manifest = {
+      worldIds: ['line'],
+      intents: [],
+      acceptsParams: [],
+      operations: [{ id: 'readQty', mode: 'query', access: 'read', worldId: 'line', operationId: op }],
+      blocks: [
+        {
+          id: 'stat',
+          arguments: { date: '2024-02-10' },
+          worldId: 'line',
+          operationId: op,
+          type: 'number',
+          label: '总量',
+          path: 'data.qty',
+        },
+        {
+          id: 'detail',
+          worldId: 'line',
+          operationId: op,
+          type: 'list',
+          label: '明细',
+          path: 'data.items',
+          columns: [{ key: 'qty' }],
+        },
+      ],
+    };
+
+    const { DesktopStore } = await import('../server/desktops.ts');
+    const desktopFile = path.join(root, 'desktops.json');
+    let store = new DesktopStore(desktopFile);
+    const original = store.createActive({
+      name: '集成测试',
+      description: '',
+      category: 'custom',
+      html: '<main><div data-ap-block="stat"></div><section data-ap-block="detail"></section></main>',
+      manifest: manifest as unknown as import('../src/shared/desktopTypes.ts').DesktopManifest,
+      summary: '',
+      prompt: '',
+    });
+    const app = express();
+    app.use(
+      express.json(),
+      componentDraftRouter(
+        () => store,
+        () => registry
+      )
+    );
+    const server = http.createServer(app);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const post = async (target: string, body: unknown) => {
+      const res = await fetch(
+        'http://127.0.0.1:' + (server.address() as import('node:net').AddressInfo).port + '/?target=' + target,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      );
+      return { status: res.status, ...(await res.json()) };
+    };
+    try {
+      const { events } = await one([
+        {
+          name: 'world_query',
+          args: { world_id: 'line', operation: op, arguments_json: JSON.stringify({ date: '2024-02-10' }) },
+        },
+        {
+          name: 'emit_report_ui',
+          args: {
+            components: [
+              { id: 'a', kind: 'table', title: '产量', columns: ['line', 'qty'], rows: [{ line: 'A', qty: 12 }] },
+              {
+                id: 'b',
+                kind: 'chart',
+                chartType: 'bar',
+                title: '产量',
+                xKey: 'line',
+                series: [{ dataKey: 'qty', name: '数量' }],
+                data: [{ line: 'A', qty: 12 }],
+              },
+              { id: 'bad', kind: 'table', title: '错误', columns: ['qty'], rows: [{ qty: 88 }] },
+              { id: 'metric', kind: 'metric_grid', title: '当前产量', items: [{ label: 'qty', value: '12' }] },
+            ],
+          },
+        },
+      ]);
+      const surface = events.find((e) => e.type === 'a2ui_surface')?.surface;
+      assert.ok(surface?.bindings?.[0] && surface.bindings[1], JSON.stringify(events).slice(-1800));
+      assert.equal(surface.bindings[2], undefined);
+      assert.ok(surface.bindings[3]);
+      assert.equal(surface.dateWindows?.[0], 'single');
+      assert.ok(surface.factoryWindows?.[0].includes('workday'));
+      assert.ok(!surface.factoryWindows?.[0].includes('currentShift'));
+      const add = [0, 1, 3].map((index) => ({
+        component: surface.components[index],
+        binding: surface.bindings![index],
+        sessionId: 's',
+        messageId: 'm',
+        object: '',
+        window: '',
+        grain: '',
+      }));
+      const before = calls;
+      assert.equal(
+        (await post(HOME_ID, { revision: 0, base: null, add: [{ ...add[0], binding: 'bad' }] })).status,
+        400
+      );
+      assert.equal(
+        (await post(HOME_ID, { revision: 0, base: null, add: [{ ...add[0], component: surface.components[2] }] }))
+          .status,
+        400
+      );
+      assert.equal(calls, before);
+      qty = 13;
+      const first = await post(HOME_ID, { revision: 0, base: null, add });
+      assert.equal(first.status, 200, JSON.stringify(first));
+      assert.equal(first.items[0].live.snapshot.rows[0].qty, 13);
+      assert.equal(calls, before + 1);
+      const second = await post(original.id, {
+        revision: 0,
+        base: original.activeVersionId,
+        add: add.map((i) => ({ ...i, rolling: 'productionDay' })),
+      });
+      assert.equal(second.status, 200, JSON.stringify(second));
+      qty = 19;
+      assert.equal(queried, '2024-02-28');
+      day = '2024-03-01';
+      for (const target of [HOME_ID, original.id]) {
+        const data = await post(target, { refresh: true });
+        assert.equal(data.items[1].live.snapshot.data[0].qty, 19);
+        assert.equal(data.items[2].live.snapshot.items[0].value, '19');
+        assert.equal(data.revision, 1);
+        assert.equal(queried, target === HOME_ID ? '2024-02-10' : '2024-02-29');
+      }
+      const blocked = async (target: string) => {
+        const data = await post(target, { refresh: true });
+        for (const i of data.items) {
+          assert.ok(i.issue);
+          assert.ok(!i.snapshot && !i.live);
+        }
+      };
+      truncated = true;
+      await blocked(HOME_ID);
+      truncated = false;
+      qty = '19';
+      await blocked(original.id);
+      qty = 20;
+      const recovered = await post(original.id, { refresh: true });
+      assert.equal(recovered.items[0].live.snapshot.rows[0].qty, 20);
+      assert.equal(recovered.revision, 1);
+      const { arrange, compositionSpecs } = await import('../src/shared/componentLayout.ts');
+      const { businessTiles } = await import('../server/componentDraft.ts');
+      assert.equal(second.blocks.length, 2);
+      assert.deepEqual(businessTiles({ ...original.versions[0], html: '<main>原页面</main>' }), []);
+      assert.deepEqual(
+        businessTiles({ ...original.versions[0], html: '<div data-ap-block="stat"></div>'.repeat(2) }),
+        []
+      );
+      const tiles = arrange(compositionSpecs(second.items, second.blocks), 12);
+      const payload = {
+        split: true,
+        windows: { 'block:stat': 'workday' },
+        columns: 12,
+        tiles,
+        base: original.activeVersionId,
+        revision: 1,
+      };
+      const verify = () => post(original.id, { ...payload, layoutAction: 'verify' });
+      const checked = await verify();
+      assert.ok(checked.proof, JSON.stringify(checked));
+      assert.match(checked.blocks[0].windowLabel, /2024-02-28T06:00/);
+      assert.equal(checked.blocks[0].result.visible[0], '20');
+      assert.equal(checked.blocks[1].result.shown[0].qty, 20);
+      const publish = { ...payload, layoutAction: 'publish', proof: checked.proof };
+      assert.equal(
+        (await post(original.id, { ...publish, tiles: tiles.map((t) => ({ ...t, fixed: true })) })).status,
+        400
+      );
+      truncated = true;
+      assert.equal((await post(original.id, publish)).status, 400);
+      assert.equal(store.get(original.id)?.activeVersionId, original.activeVersionId);
+      truncated = false;
+      assert.equal((await post(original.id, { ...publish, windows: {} })).status, 400);
+      const saved = await post(original.id, publish);
+      assert.equal(saved.status, 200, JSON.stringify(saved));
+      assert.equal((await post(original.id, publish)).status, 409);
+      const active = store.get(original.id)!.versions[0];
+      assert.equal(active.html, original.versions[0].html);
+      assert.deepEqual(active.composition?.tiles, tiles);
+      assert.equal(active.composition?.items[0].live, undefined);
+      // A tab opened before publication still has the same revision but an obsolete base.
+      const staleRemoval = await post(original.id, {
+        revision: 1, base: original.activeVersionId, remove: [second.items[0].id],
+      });
+      assert.equal(staleRemoval.status, 409);
+      store = new DesktopStore(desktopFile);
+      assert.deepEqual(store.get(original.id)?.versions[0].composition?.tiles, tiles);
+      const change = await post(original.id, { revision: 1, base: saved.version, remove: [second.items[0].id] });
+      assert.equal(change.items.length, 2);
+      qty = 42;
+      now += 60_000; // 下一轮定时刷新，越过跨页面共享读取的时间窗。
+      const runtime = await post(original.id, { refresh: true, version: saved.version });
+      assert.equal(runtime.items.length, 3);
+      assert.equal(runtime.blocks.length, 2);
+      assert.ok(runtime.blocks[0].result.ok);
+      assert.equal(runtime.blocks[0].result.visible[0], '42');
+      assert.equal(runtime.items[0].live.snapshot.rows[0].qty, 42);
+      const whole = {
+        base: saved.version, revision: change.revision, split: false, columns: 12,
+        tiles: arrange(compositionSpecs(change.items), 12),
+      };
+      const preview = await post(original.id, { ...whole, layoutAction: 'verify' });
+      assert.ok(preview.proof, JSON.stringify(preview));
+      const restored = await post(original.id, { ...whole, layoutAction: 'publish', proof: preview.proof });
+      assert.equal(restored.status, 200, JSON.stringify(restored));
+      store = new DesktopStore(desktopFile);
+      const page = store.get(original.id)!.versions[0];
+      assert.equal(page.html, active.html);
+      assert.equal(page.composition?.split, false);
+      assert.equal(page.composition?.items.length, 2);
+      const archive = store.listArchived().find((d) => store.get(d.id)?.versions[0].composition?.split)!;
+      const history = store.restoreDesktop(archive.id);
+      assert.deepEqual(history.versions[0].composition?.windows, payload.windows);
+      assert.deepEqual(history.versions[0].composition?.tiles, tiles);
+      const historyRefresh = { refresh: true, version: history.activeVersionId };
+      const historical = await post(history.id, historyRefresh);
+      assert.equal(historical.items.length, 3);
+      assert.equal(historical.blocks[0].result.visible[0], '42');
+      assert.equal(store.get(original.id)?.activeVersionId, restored.version);
+      fs.writeFileSync(calendarFile, '{"sites":[]}');
+      const stopped = await post(history.id, historyRefresh);
+      assert.ok(stopped.blocks[0].issue && !stopped.blocks[0].result);
+      assert.ok(stopped.blocks[1].result.ok);
+      assert.ok(stopped.items.every((i: { issue?: string }) => i.issue));
+      const count = calls;
+      manifest.operations = [];
+      store.replaceActive(original.id, {
+        manifest: manifest as unknown as import('../src/shared/desktopTypes.ts').DesktopManifest,
+        html: active.html,
+        prompt: '',
+        summary: '',
+      });
+      assert.equal((await post(original.id, { refresh: true, version: saved.version })).status, 409);
+      await blocked(original.id);
+      const denied = store.createActive({
+        name: '撤权',
+        description: '',
+        category: 'custom',
+        html: '',
+        manifest: manifest as unknown as import('../src/shared/desktopTypes.ts').DesktopManifest,
+        summary: '',
+        prompt: '',
+      });
+      assert.equal((await post(denied.id, { revision: 0, base: denied.activeVersionId, add })).status, 400);
+      caps.card!.cardRevision = 'r2';
+      await registry.refresh('line');
+      await blocked(HOME_ID);
+      assert.equal(calls, count);
+    } finally {
+      resetDesktopThrottleForTests();
+      if(oldCalendar===undefined)delete process.env.AGENTPOD_SITE_CALENDAR_FILE;
+      else process.env.AGENTPOD_SITE_CALENDAR_FILE=oldCalendar;
+      server.closeAllConnections();
+      server.close();
+      await registry.close();
+      resetWorldRegistryForTests();
+      process.chdir(cwd);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+it('滚动日期跨年、跨闰日，不改写无关参数或猜测范围', async () => {
+  const { rollDates } = await import('../server/componentBinding.ts');
+  const req = { operation: 'yield', arguments: { line: 'A', start_date: '2024-01-01', end_date: '2024-02-01' } };
+  assert.deepEqual(rollDates(req, '7d', '2025-01-02').request.arguments, {
+    line: 'A',
+    start_date: '2024-12-27',
+    end_date: '2025-01-02',
+  });
+  assert.equal(rollDates(req, '30d', '2024-03-01').label, '2024-02-01 至 2024-03-01');
+  assert.equal(req.arguments.start_date, '2024-01-01');
+  assert.throws(() => rollDates({ ...req, arguments: { date: '2024-01-01' } }, '7d', '2024-03-01'));
+  assert.throws(() => rollDates(req, 'today', '2025-02-29'));
+});

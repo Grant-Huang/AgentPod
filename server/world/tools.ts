@@ -34,6 +34,7 @@ export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe'
  * 由调用方（harness）每次分析创建一份；不持久化，下一次分析从头开始。
  */
 export interface WorldToolContext {
+  onComponentRead?: (read:import('../componentBinding.ts').ComponentRead)=>void;
   refs?: ReferenceLedger;
   /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@2 的查询，其返回值只存这里，不整份交给模型 */
   snapshots?: SnapshotLedger;
@@ -609,6 +610,8 @@ export async function runWorldTool(
         if (nested) data.chart = {...(data.chart as Record<string,unknown>),points:summary};
         else data.points = summary;
       }
+      if (op && !truncated && !omitted && !r.truncated && !r.sourceChanged)
+        ctx.onComponentRead?.({worldId,request:{operation,arguments:parsed.value},result:r,op});
       const sessionTime = await sessionTimeFields(worldId, {
         source: sourceLabel ?? undefined,
         truncated: Boolean(truncated || r.truncated),
