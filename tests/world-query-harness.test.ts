@@ -26,7 +26,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queryharness-'));
 process.chdir(dir);
 fs.writeFileSync(
   path.join(dir, '.agentpod_worlds.json'),
-  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a' } }] }),
+  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', SERIES_TEST: 'on', INSTANCE: 'plant-a' } }] }),
 );
 const { runHarnessSession } = await import('../server/harness.ts');
 const { withSharedRun } = await import('../server/sharedResults.ts');
@@ -100,6 +100,78 @@ describe('world_query 在主循环里的接线', () => {
     resetWorldRegistryForTests();
     process.chdir(origCwd);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('普通问答：中文过滤值经本地字典和空结果选项解析，双图对应不同编码', async () => {
+    const previous = process.env.AGENTPOD_QUERY_DICTIONARY_FILE;
+    const file = path.join(dir,'test-dictionary.json');
+    fs.writeFileSync(file,JSON.stringify([{world:'mes',system:'openmes',instance:'plant-a',revision:'r-1',
+      operation:'mes.work_order.read_summary',parameter:'dimension',label:'宽度',code:'width'}]));
+    process.env.AGENTPOD_QUERY_DICTIONARY_FILE = file;
+    try {
+      const ep = await scriptedModel(['宽度','直径'].map(dimension=>({name:'world_query',
+        args:{world_id:'mes',operation:'mes.work_order.read_summary',arguments_json:JSON.stringify({dimension})}})));
+      const events:StreamEvent[]=[];
+      try {
+        await run(ep.url,events,'按宽度/直径特性拉 SPC 控制图与 Cpk，判断是均值漂移还是波动变大',4,80000,true);
+        const reads=queryResults(events);
+        assert.deepEqual(reads.map(e=>e.queryAudit?.empty),[false,false]);
+        const finalRequest = JSON.stringify(ep.bodies.at(-1).messages);
+        assert.match(finalRequest,/禁止补算或估算受限指标/);
+        assert.match(finalRequest,/禁止用不兼容样本/);
+        assert.match(finalRequest,/不把未检出异常说成已证明稳定/);
+        assert.deepEqual(reads.map(e=>e.queryAudit?.mapped),[1,0]);
+        assert.deepEqual(reads.map(e=>e.queryAudit?.corrections),[0,1]);
+        const charts=events.filter(e=>e.type==='a2ui_surface').flatMap(e=>e.surface.components);
+        assert.equal(charts.length,2);
+        assert.match(charts[0].title ?? '',/width/);
+        assert.match(charts[1].title ?? '',/diameter/);
+        assert.ok(charts.every(c=>c.kind==='chart' && c.data.length===53));
+      } finally {ep.close();}
+    } finally {
+      if (previous===undefined) delete process.env.AGENTPOD_QUERY_DICTIONARY_FILE;
+      else process.env.AGENTPOD_QUERY_DICTIONARY_FILE=previous;
+    }
+  });
+
+  it('未知筛选值没有匹配候选时不纠错，阻止重复空查和误报缺口', async () => {
+    const operation = 'mes.work_order.read_summary';
+    const query = {name:'world_query',args:{world_id:'mes',operation,arguments_json:JSON.stringify({dimension:'未知特性'})}};
+    const {events,bodies} = await one([query,query,{name:'record_gap',args:{
+      kind:'availability',world_id:'mes',closest_operation_id:operation,need:'特性数据不足',question:'未知特性的控制图如何？'
+    }}]);
+    const reads = queryResults(events);
+    assert.equal(reads.length,2);
+    assert.deepEqual(reads[0].queryAudit,{mapped:0,corrections:0,empty:true,verified:false});
+    assert.match(JSON.stringify(bodies[1].messages),/筛选条件未核实/);
+    assert.match(String(reads[1].error),/相同条件已返回空结果/);
+    assert.ok(events.some(e=>e.type==='tool_result' && e.tool==='record_gap' && !e.ok));
+    assert.equal(getGapLedger().list().length,0);
+  });
+
+  it('原题双序列：超长嵌套数据裁剪前取证，真实工具循环发出两张完整图', async () => {
+    const ep = await scriptedModel(['summary','full'].map(detail=>({name:'world_query',
+      args:{world_id:'mes',operation:'mes.work_order.read_summary',arguments_json:JSON.stringify({detail})}})),
+      [7647,10646,13601]);
+    const events: StreamEvent[] = [];
+    try {
+      await run(ep.url,events,'按宽度/直径特性拉 SPC 控制图与 Cpk，判断是均值漂移还是波动变大',4,80000,true);
+      const charts = events.filter(e=>e.type==='a2ui_surface').flatMap(e=>e.surface.components);
+      assert.equal(charts.length,2);
+      for(const chart of charts) {
+        assert.ok(chart.kind==='chart' && chart.chartType==='spc_control');
+        assert.equal(chart.data.length,53);
+        assert.equal(chart.data[19].value,chart.thresholds!.target!+30);
+      }
+      const results = ep.bodies.at(-1).messages.filter((m:any)=>m.role==='tool').map((m:any)=>JSON.parse(m.content));
+      assert.equal(results.length,2);
+      for(const result of results) {
+        assert.deepEqual(result.data.chart.points.sourceFlagIndices,[20]);
+        assert.equal(result.data.capability.cpk,null);
+        assert.ok(!JSON.stringify(result).includes('xxxxx'));
+      }
+      assert.ok(events.some(e=>e.type==='step_done' && e.contextEstimate?.tools));
+    } finally { ep.close(); }
   });
 
   it('能力发现不提前触发强模型，80K 内第五步仍可直接回答', async () => {

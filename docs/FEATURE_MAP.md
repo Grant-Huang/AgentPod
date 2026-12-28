@@ -2,7 +2,7 @@
 
 **文档交付前事实核验**　见 `server/exec/factReview.ts`、`server/harness/factDelivery.ts`。Native 文本回答、分章写作、文件工具文本字段共用原文检索、疑点补读和引文校验。回归见 `tests/fact-review.test.ts`，本地模型联调见 `scripts/fact-review-live.mjs`。
 
-**网站文档来源**　普通会话按目录选页补读、保存完整解析正文和目录快照、续读时检查目录缺口和正文批次。两种章节写作路径通过 `server/exec/chapterReading.ts` 按主题回查原文。见 `server/exec/documentSite.ts`、`server/exec/publicDocs.ts` 和 `tests/document-site.test.ts`。Python 官方教程经代理取页、本地 Qwen2.5-1.5B 实测选批与断点恢复。模型动作、原文段号与进度复核回归见 `tests/doc-skill.test.ts`、`tests/pdf-reading.test.ts`。部署网络直连、线上模型及 Tavily 待验收。
+**网站文档来源**　普通会话识别紧接中文提问的文档链接、按目录选页补读、报告抓取错误并清除无正文的普通会话入口、保存完整解析正文和目录快照、续读时检查目录缺口和正文批次。两种章节写作路径通过 `server/exec/chapterReading.ts` 按主题回查原文。见 `server/exec/documentSite.ts`、`server/exec/publicDocs.ts` 和 `tests/document-site.test.ts`。Python 官方教程经代理取页、本地 Qwen2.5-1.5B 实测选批与断点恢复。模型动作、原文段号与进度复核回归见 `tests/doc-skill.test.ts`、`tests/pdf-reading.test.ts`。部署网络直连、线上模型及 Tavily 待验收。
 
 **YouTube 会话素材**　见 server/exec/youtube.ts 和 server/exec/orchestrator.ts。Native 与 Pi 共用字幕文档，回归见 tests/youtube.test.ts，真实外网待验收。
 **Native 普通问答上下文**　`server/harness/contextBudget.ts` 负责请求副本和预算预检。模拟回放见 `tests/context-budget.test.ts`，本地假模型与 stdio 假世界联测见 `tests/world-query-harness.test.ts`。真实 GLM 与 MOM-MCP 联调待验收。
@@ -319,3 +319,7 @@ W2 历史裁剪保留无法判定的用户原话，首次与重试都计入预�
 **附件混合检索**　`server/harness/documentSearch.ts` 按页标题定位，按标题、短语和 BM25 排序。单号、金额和跨批页码见 `tests/doc-skill.test.ts`。
 
 **PDF 财报与续读**　`server/pdfFinance.ts` 按坐标提取表格，`server/harness/pageCheck.ts` 独立读取原页并核对金额，`server/harness/readingJournal.ts` 记录全文进度。见 `tests/pdf-reading.test.ts`，真实 PDF 与回环模型，生产视觉模型待验证。
+
+**Native 序列与预算复核**　`server/harness/seriesEvidence.ts`、`server/harness/contextBudget.ts`、`scripts/verify-spc-live.mjs`。本地回归见 `tests/series-evidence.test.ts`、`tests/world-query-harness.test.ts` 和 `tests/live-spc-report.test.ts`，真实部署待 #469 复测。
+
+**普通问答参数核验、空结果纠错**　`server/world/queryResolution.ts`、`server/world/tools.ts`、`server/world/gapTool.ts`。回归见 `tests/query-resolution.test.ts`、`tests/world-query-harness.test.ts`、`tests/world-gaps.test.ts`，真实部署复核见 #469。

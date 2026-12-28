@@ -4,7 +4,7 @@
 
 Native 根据网站文档和附件作答、写作时，会在交付前检索本轮已取得的原文，核对关键陈述、数字、关系和出处。出现矛盾时会补查一次，能够定位证据时用原文修订。请留意未核实提示。阅读进度和事实核验分别记录。
 
-普通会话粘贴公开 HTTPS 文档入口（例如 https://orca.dev/docs ），可直接提问、追问或要求制作教程和 PPT。Native 和 Pi 共用网站文档来源。发送“刷新文档”重新取材，“清除文档源”停止沿用。开启附件落盘后，已取得的完整解析正文和会话目录（`<id>.site.json`）可在服务重启后恢复。可发送「通读全文」「查看阅读进度」「继续阅读」。覆盖率仅针对本次发现的目录快照。写作按章节主题回查原文并保留来源。进度查询与续读都会按快照复核批数和引文。覆盖率表示分批处理进度，摘要和结论仍需对照原文。
+普通会话粘贴公开 HTTPS 文档入口（例如 https://orca.dev/docs ），可直接提问、追问或要求制作教程和 PPT。支持 docs 后紧接“公开文档”“为什么”等常见表达，遇到歧义请用空格分隔网址和问题。读取失败会提示原因，首次普通读取未取得正文时不沿用该入口。Native 和 Pi 共用网站文档来源。发送“刷新文档”重新取材，“清除文档源”停止沿用。开启附件落盘后，已取得的完整解析正文和会话目录（`<id>.site.json`）可在服务重启后恢复。可发送「通读全文」「查看阅读进度」「继续阅读」。覆盖率仅针对本次发现的目录快照。写作按章节主题回查原文并保留来源。进度查询与续读都会按快照复核批数和引文。覆盖率表示分批处理进度，摘要和结论仍需对照原文。
 
 普通会话支持 YouTube 视频链接。Native 和 Pi 优先读取人工字幕，再尝试自动字幕。读取失败时，用 Tavily 搜索替代资料（需配置 TAVILY_API_KEY），未取得可核实资料时提示上传文字稿。
 Native 普通问答的单轮预算默认上限仍为 80,000 Token。工具结果按需精简，剩余额度不足时优先总结。详见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#native-普通问答上下文)。
@@ -293,6 +293,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSIONS_DIR` | 会话记录的存储目录（默认 `.agentpod_sessions`） | 环境变量 |
 | `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
 | `AGENTPOD_WORLDS_FILE` | 外部世界清单文件路径（未设时自动探测当前目录、`config/`、应用根目录及 `/data` 下的 `.agentpod_worlds.json`） | 环境变量 |
+| `AGENTPOD_QUERY_DICTIONARY_FILE` | 普通问答的可选只读参数字典 JSON 路径。按世界、来源实例、卡片修订、操作和字段隔离，格式见 [World 协议](docs/WORLD_PROTOCOL.md)。不设置时使用来源声明。 | 环境变量 |
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
 | `AGENTPOD_WORLD_POLICY_FILE` | 外部世界策略收窄与停用状态文件路径（默认跟随 `AGENTPOD_WORLDS_FILE` 或探测目录的 `.agentpod_world_policy.json`） | 环境变量 |
 | `AGENTPOD_SITE_CALENDAR_FILE` | 站点班次配置路径（默认跟随世界清单目录下的 `.agentpod_site_calendar.json`）。缺配置时停止班次判断 | 环境变量 |
@@ -658,3 +659,7 @@ POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{
 独立工艺图复用 World 只读查询和 SVG 关系布局，正式批准路线和线束仿真分别核验。见[接入验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验)及 scripts/check-process-route.ts。
 
 Native 长附件按需搜索使用本轮内存索引。页码匹配解析标题，其他查询结合标题、完整短语和 BM25 词项排序。结果仅用于选择阅读批次，全文审阅仍顺序遍历。
+
+普通问答对结构化序列保留完整点列用于图表，模型接收统计摘要。第二阶段验证脚本 `scripts/verify-spc-live.mjs` 的执行与隐私要求见 [部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md)。
+
+普通问答遇到混合规格或不可比样本时，要求模型说明指标限制并避免跨口径估算。完成前端构建后，安装可选测试依赖 `npm install --no-save --package-lock=false playwright-core@1.66.1`，可用 `node scripts/verify-series-render.mjs` 在本机 Chromium（默认 `/usr/bin/chromium`，其他位置用 `CHROME_BIN` 指定）验证双图、控制线和异常点。

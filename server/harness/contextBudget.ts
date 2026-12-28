@@ -1,3 +1,4 @@
+import type { ContextEstimate } from '../../src/shared/types.ts';
 import type { GatewayTurnMessage } from '../gateway.ts';
 
 type Fields = Record<string, unknown>;
@@ -25,6 +26,10 @@ function project(messages: GatewayTurnMessage[], tight: boolean) {
     const r = m.toolResult;
     if (m.role !== 'tool' || !object(r) || r.ok === false) return m;
     const old = index < latest;
+    if (old && m.toolName === 'world_list' && Array.isArray(r.matched_cards) &&
+        messages.slice(index+1).some(next => next.toolName === 'world_query' && object(next.toolResult) && next.toolResult.ok)) {
+      return {...m,toolResult:{...r,matched_cards:undefined,hint:'查询已执行，其他操作详情按需查卡。'}};
+    }
     if (m.toolName === 'world_describe' && Array.isArray(r.operations) && r.operations.every(object)
         && r.operations.length > 1 && JSON.stringify(r.operations).length > 3000) {
       const operations = r.operations.map(({id, label, kind, status, capability}) =>
@@ -36,9 +41,15 @@ function project(messages: GatewayTurnMessage[], tight: boolean) {
     const raw = JSON.stringify(r[key]);
     if (raw.length <= (tight ? 1200 : old ? 3000 : 6000)) return m;
     const reduced = preview(r[key], tight || old ? 2 : 5);
+    // Preserve computed statistics and anomaly indices when trimming unrelated arrays.
+    if (r.series_summary && object(reduced) && object(r[key])) {
+      const src = r[key];
+      if (object(src.chart) && object(reduced.chart)) reduced.chart.points = src.chart.points;
+      else reduced.points = src.points;
+    }
     if (JSON.stringify(reduced).length + 150 >= raw.length) return m;
     return {...m, toolResult: {...r, [key]: reduced, context_partial: true,
-      context_note: '长数组仅展示首尾样本，total 为本次返回条数。不可据样本推断整体、重算统计或绘制完整序列；缺少证据请说明。'}};
+      context_note: (r.series_summary ? '系列摘要基于裁剪前返回点列。其他' : '') + '长数组仅展示首尾样本，total 为本次返回条数。不可据样本推断整体、重算统计或绘制完整序列；缺少证据请说明。'}};
   });
 }
 
@@ -49,17 +60,34 @@ function estimate(text: string) {
   return Math.ceil(ascii * 0.4 + (text.length - ascii) * 1.25);
 }
 
+// Keep a safety margin above the last measured input. Never extrapolate across models.
+export function inputFactor(observed: number, predicted: number) {
+  if (!(observed > 0 && predicted > 0)) return 1;
+  return Math.max(0.9, Math.min(1.5, 1.15 * observed / predicted));
+}
+
 export function planContext(messages: GatewayTurnMessage[], system: string, declarations: unknown[],
-  remaining: number, reserveAnswer: boolean) {
-  const base = estimate(system) + estimate(JSON.stringify(declarations)) + 128 + messages.length * 12;
+  remaining: number, reserveAnswer: boolean,
+  summary?: {systemInstruction: string; messages: GatewayTurnMessage[]},
+  report?: (e: ContextEstimate) => void, factor = 1) {
+  const systemTokens = estimate(system);
+  const tools = estimate(JSON.stringify(declarations));
   for (const tight of [false, true]) {
     const projected = project(messages, tight);
-    const input = base + estimate(JSON.stringify(projected));
-    const reserve = reserveAnswer ? Math.max(4096, input + 2048) : 0;
+    const messageCost = 128 + messages.length * 12 + estimate(JSON.stringify(projected));
+    const input = Math.ceil((systemTokens + tools + messageCost) * factor);
+    // Estimate the actual no-tools synthesis request, including its own prompt.
+    const finalInput = !reserveAnswer ? 0 : summary
+      ? estimate(summary.systemInstruction) + estimate(JSON.stringify(project(summary.messages, tight)))
+        + 128 + summary.messages.length * 12
+      : input;
+    const reserve = reserveAnswer ? Math.max(4096, Math.ceil(finalInput * Math.max(1,factor)) + 2048) : 0;
     const available = Math.floor(remaining - input - reserve);
-    if (available >= 1024) return {
-      messages: projected, input, maxOutputTokens: Math.min(available, 8192),
-      compacted: projected.filter((m,i) => m !== messages[i]).length,
+    const compacted = projected.filter((m,i) => m !== messages[i]).length;
+    const cost = {factor, system:systemTokens, tools, messages:messageCost, remaining, reserve, compacted, gate:available < 1024};
+    report?.(cost);
+    if (!cost.gate) return {
+      messages: projected, input, maxOutputTokens: Math.min(available, 8192), compacted, estimate:cost,
     };
   }
   return undefined;

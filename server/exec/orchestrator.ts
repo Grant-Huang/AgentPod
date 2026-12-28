@@ -1,5 +1,5 @@
 import { isTavilyConfigured } from '../gateway.ts';
-import { documentLink, sitePages, siteRequest, storeSitePage } from './documentSite.ts';
+import { documentCommand, documentLink, sitePages, siteRequest, storeSitePage } from './documentSite.ts';
 import { sourcesOf } from './webMaterials.ts';
 import { videoSource, youtubeId } from './youtube.ts';
 import { generateFollowUps } from '../followUps.ts';
@@ -239,10 +239,15 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     let siteCalls = 0;
     if (root && !video) {
       emit({ type: 'step', phase: 'route', step: 0, maxSteps: 0, status: '正在检索文档目录并读取相关页面' });
-      const result = await sitePages(siteKey, root, p.prompt, p.settings, p.clientSignal);
+      let reason = '未提取到有效正文';
+      const result = await sitePages(siteKey, root, p.prompt, p.settings, p.clientSignal, failure => {
+        reason = failure.reason;
+        siteUsage = failure.usage;
+        siteCalls = failure.calls;
+      });
       if (!result) {
-        emit({ type: 'text_delta', delta: '未能取得可用的文档正文。请提供公开的 HTTPS 文档链接（不含查询参数），或上传相关页面。' });
-        emit(doneEvent(p.settings, undefined, 0));
+        emit({ type: 'text_delta', delta: '未能取得可用的文档正文。' + reason + '。可重新发送链接或上传相关页面。' });
+        emit(doneEvent(p.settings, siteUsage, siteCalls));
         return;
       }
       siteUsage = result.usage;
@@ -252,7 +257,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       emit({ type: 'text_delta', delta: result.notice + '\n\n' });
       docIds.push(...siteDocIds);
       if (result.review) {
-        const command = p.prompt.replace(/https?:\/\/[^\s，。！？）)]+/gi, '').trim();
+        const command = documentCommand(p.prompt);
         const status = readingStatus.test(command);
         const resume = resumeReading.test(command);
         if (!result.complete || getDocumentContexts(docIds).length !== docIds.length) {

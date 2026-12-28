@@ -67,7 +67,7 @@ export async function readPublic(url: URL, root: URL, signal: AbortSignal, redir
           !/^(text\/(plain|html|markdown|xml)|application\/(xml|xhtml\+xml))\b/i.test(res.headers['content-type'] ?? '')
         ) {
           res.destroy();
-          return reject(Error('no document'));
+          return reject(Object.assign(Error('no document'), { status }));
         }
         const chunks: Buffer[] = [];
         let bytes = 0;

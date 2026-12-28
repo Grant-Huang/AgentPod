@@ -161,7 +161,7 @@ function reduceMessageCore(
         t.id === event.traceId
           ? {
               ...t,
-              label: finishedTraceLabel(t.label, ok, event.detail),
+              label: event.contextEstimate?.gate ? '预算检查（未调用模型）' : finishedTraceLabel(t.label, ok, event.detail),
               status: ok ? 'done' as const : 'error' as const,
               ok,
               detail: event.detail || t.detail,
