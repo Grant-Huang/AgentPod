@@ -1,0 +1,124 @@
+{
+ "label": "DOCX-on-r2",
+ "sentAt": "2026-12-28T19:25:44.748Z",
+ "downloaded": "DOCX-on-r2.docx",
+ "genMs": 8018,
+ "taskId": "task_my7o3gdw1miqd9",
+ "traceId": "d8c36d5f-6059-4a6a-bf48-e33512696746",
+ "conversationId": "sess_1798485943308_25anr",
+ "state": "completed",
+ "events": [
+  {
+   "seq": 3,
+   "step": 0,
+   "phase": "route",
+   "modelId": "qwen4-35b-a3b"
+  },
+  {
+   "seq": 6,
+   "step": 1,
+   "phase": "model",
+   "modelId": "glm-5.3-flash"
+  },
+  {
+   "seq": 7
+  },
+  {
+   "seq": 8,
+   "step": 1,
+   "tool": "create_artifact",
+   "purpose": "正在生成 DOCX 文件：线束试制交接纪要"
+  },
+  {
+   "seq": 9
+  },
+  {
+   "seq": 10,
+   "step": 1,
+   "tool": "create_artifact",
+   "ok": true
+  },
+  {
+   "seq": 11,
+   "step": 2,
+   "phase": "model",
+   "modelId": "glm-5.3-flash"
+  },
+  {
+   "seq": 12
+  },
+  {
+   "seq": 31
+  }
+ ],
+ "usage": {
+  "promptTokens": 12238,
+  "completionTokens": 563,
+  "cacheReadTokens": 11584,
+  "newInputTokens": 654
+ },
+ "proxyRequests": [
+  {
+   "at": "19:25:44.76",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 6523
+  },
+  {
+   "at": "19:25:48.92",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 6526
+  }
+ ],
+ "proxyResponses": [
+  {
+   "at": "19:25:48.91",
+   "usage": {
+    "prompt_tokens": 5898,
+    "completion_tokens": 380,
+    "total_tokens": 6278,
+    "prompt_tokens_details": {
+     "cached_tokens": 5888
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 379
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 585,
+     "args": "{\"content\":\"# 线束试制交接纪要\\n\\n## 一、背景\\n\\n线束试制已完成本轮试制工作。端子拉力复测尚未完成，放行条件不满足。依据本次决定，在复测结果合格且质量主管签字确认之前，该批线束暂缓放行。\\n\\n## 二、决定\\n\\n- 本批线束暂缓放行，放行暂停至复测完成。\\n- 王宁于周三进行端子拉力复测。\\n- 复测合格且质量主管签字确认后，方可放行。\\n\\n## 三、放行条件（全部满足后方可放行）\\n\\n| 序号 | 条件 | 责任人 | 时间 |\\n| --- | --- | --- | --- |\\n| 1 | 完成端子拉力复测 | 王宁 | 周三 |\\n| 2 | 复测结果合格 | 王宁 | 周三 |\\n| 3 | 质量主管签字确认 | 质量主管 | 复测合格后 |\\n\\n## 四、建议（非事实，供参考）\\n\\n- 建议：复测当日将拉力数据随放行申请一并提交质量主管，缩短签字等待时间。\\n- 建议：若复测不合格，暂缓放行决定继续有效，并将异常上报制造运营现场负责人后再定后续处理。\\n\\n## 五、限制说明\\n\\n- 本纪要仅依据本次已给事实编写：端子拉力复测未完成、暂缓放行、王宁周三复测、合格且质量主管签字后方可放行。未包含其他质量数据、批次号或具体复测标准。\",\"format\":\"docx\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "at": "19:25:51.12",
+   "usage": {
+    "prompt_tokens": 6340,
+    "completion_tokens": 183,
+    "total_tokens": 6523,
+    "prompt_tokens_details": {
+     "cached_tokens": 5696
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 182
+    }
+   },
+   "toolArgs": []
+  }
+ ]
+}

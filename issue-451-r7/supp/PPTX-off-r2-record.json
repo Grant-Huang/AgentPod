@@ -1,0 +1,83 @@
+{
+ "label": "PPTX-off-r2",
+ "sentAt": "2026-12-28T19:26:30.800Z",
+ "downloaded": "PPTX-off-r2.pptx",
+ "poll": "DONE",
+ "genMs": 4020,
+ "taskId": "task_my7o4fx41kk84j",
+ "traceId": "1be60c0e-9973-43ab-98e5-13330fdc22fb",
+ "conversationId": "sess_1798485989360_kfj4s",
+ "state": "completed",
+ "events": [
+  {
+   "seq": 3,
+   "step": 0,
+   "phase": "route",
+   "modelId": "qwen4-35b-a3b"
+  },
+  {
+   "seq": 6,
+   "step": 1,
+   "phase": "model",
+   "modelId": "glm-5.3-flash"
+  },
+  {
+   "seq": 7
+  },
+  {
+   "seq": 8,
+   "step": 1,
+   "tool": "create_artifact",
+   "purpose": "正在生成 PPTX 文件：班前会简报：进度与质量风险"
+  },
+  {
+   "seq": 9
+  },
+  {
+   "seq": 10,
+   "step": 1,
+   "tool": "create_artifact",
+   "ok": true
+  },
+  {
+   "seq": 14
+  }
+ ],
+ "usage": {
+  "promptTokens": 3168,
+  "completionTokens": 175,
+  "cacheReadTokens": 0,
+  "newInputTokens": 3168
+ },
+ "requests": [
+  {
+   "at": "19:26:30.81",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 4728
+  }
+ ],
+ "responses": [
+  {
+   "at": "19:26:33.25",
+   "usage": {
+    "prompt_tokens": 3168,
+    "completion_tokens": 175,
+    "total_tokens": 3343,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 7
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 258,
+     "args": "{\"brief\":{\"action\": \"建议：班次结束前优先处理 40 件待判品判定，避免合格率口径延迟；剩余 200 件���当前节奏排产（建议，非事实）\", \"lead\": \"完成 800/1000 件（80%），已确认合格 760 件，待判 40 件，剩余计划量 200 件，班次尚未结束\", \"limit\": \"40 件待判未计入合格口径，合格结论尚不确定\"},\"fileName\":\"banqianhui_jianbao\",\"format\":\"pptx\",\"title\":\"班前会简报：进度与质量风险\"}"
+    }
+   ]
+  }
+ ]
+}

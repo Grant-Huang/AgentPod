@@ -1423,19 +1423,19 @@ export interface ChatSession {
 }
 
 /**
- * 全局默认模型：内置 Google Gemini（服务端 GEMINI_API_KEY 开箱即用）。
- * 轻量档使用 gemini-3.5-flash-lite；重推理档使用 gemini-4-hydrogen。
+ * 全局默认模型：本地 Qwen（本机部署补丁，不入库；见 deploy-local.patch）。
+ * 轻量档使用 qwen3.8-9b（:8201）；重推理档使用 qwen4-35b-a3b（:8200）。
  */
 export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   lightweight: {
-    provider: 'gemini',
-    modelId: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite（内置）',
+    provider: 'local',
+    modelId: 'qwen3.8-9b',
+    label: 'Qwen3.8-9B（本地）',
   },
   escalation: {
-    provider: 'gemini',
-    modelId: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen（内置）',
+    provider: 'local',
+    modelId: 'qwen4-35b-a3b',
+    label: 'Qwen4-35B-A3B（本地）',
   },
   maxSteps: 4,
   sqlErrorThreshold: 2,
