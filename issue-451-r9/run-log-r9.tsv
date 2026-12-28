@@ -1,0 +1,25 @@
+label	port	poll	genMs	downloaded
+{"label":"MD-on-r1","poll":"DONE","genMs":4015,"downloaded":true}
+{"label":"MD-off-r1","poll":"DONE","genMs":4016,"downloaded":true}
+{"label":"HTML-on-r1","poll":"DONE","genMs":4013,"downloaded":true}
+{"label":"HTML-off-r1","poll":"DONE","genMs":4015,"downloaded":true}
+{"label":"DOCX-on-r1","poll":"DONE","genMs":6020,"downloaded":true}
+{"label":"DOCX-off-r1","poll":"DONE","genMs":22017,"downloaded":true}
+{"label":"PPTX-on-r1","poll":"DONE","genMs":4014,"downloaded":true}
+{"label":"PPTX-off-r1","poll":"DONE","genMs":4023,"downloaded":true}
+{"label":"MD-on-r2","poll":"DONE","genMs":4015,"downloaded":true}
+{"label":"MD-off-r2","poll":"DONE","genMs":4011,"downloaded":true}
+{"label":"HTML-on-r2","poll":"DONE","genMs":4010,"downloaded":true}
+{"label":"HTML-off-r2","poll":"DONE","genMs":4013,"downloaded":true}
+{"label":"DOCX-on-r2","poll":"DONE","genMs":10016,"downloaded":true}
+{"label":"DOCX-off-r2","poll":"DONE","genMs":20018,"downloaded":true}
+{"label":"PPTX-on-r2","poll":"DONE","genMs":4019,"downloaded":true}
+{"label":"PPTX-off-r2","poll":"DONE","genMs":4015,"downloaded":true}
+{"label":"MD-on-r3","poll":"DONE","genMs":4014,"downloaded":true}
+{"label":"MD-off-r3","poll":"DONE","genMs":4019,"downloaded":true}
+{"label":"HTML-on-r3","poll":"DONE","genMs":2019,"downloaded":true}
+{"label":"HTML-off-r3","poll":"DONE","genMs":4017,"downloaded":true}
+{"label":"DOCX-on-r3","poll":"DONE","genMs":12015,"downloaded":true}
+{"label":"DOCX-off-r3","poll":"DONE","genMs":14020,"downloaded":true}
+{"label":"PPTX-on-r3","poll":"DONE","genMs":4010,"downloaded":true}
+{"label":"PPTX-off-r3","poll":"DONE","genMs":4012,"downloaded":true}
