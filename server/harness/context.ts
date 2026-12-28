@@ -33,6 +33,7 @@ export interface HarnessParams {
   queryLog?: QueryRecord[];
   workbookId?: string;
   docIds?: string[];
+  videoDocId?: string;
   publicDocIds?: string[];
   siteReview?: import('../exec/runner.ts').ChatInput['siteReview'];
   prompt: string;

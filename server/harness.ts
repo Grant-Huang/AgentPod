@@ -1,3 +1,4 @@
+import { videoPrompt } from './exec/youtube.ts';
 import { requestedOutputs } from '../src/shared/a2uiPresentation.ts';
 import { historyForEnterpriseScope } from '../src/shared/analysisCatalog.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
@@ -338,11 +339,11 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
 
   const canRead = ['document_qa', 'general_qa'].includes(routeDecision.workflow) ||
     (routeDecision.workflow === 'artifact_creation' && docs.some(d => d.web));
-  if (!params.siteReview && (fullReview || (canRead && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000))) {
+  if (!params.siteReview && !(params.videoDocId && docs.length === 1) && (fullReview || (canRead && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000))) {
     if (!await prepareReading(ctx, run, fullReview)) return;
   }
   if (['document_qa', 'general_qa'].includes(routeDecision.workflow)) await checkPages(ctx, run);
-  if (!ctx.pageEvidence && !ctx.reading && await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
+  if (!params.videoDocId && !ctx.pageEvidence && !ctx.reading && await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
 
   // 追问合并重做：沿用旧任务查到的数据（隔离模式不带；设备清单有自己的取数步骤，不带世界数据）
   const reused = await prepareReuse(enterpriseAssets === 'none' ? undefined : params.reusedQueries, {
@@ -380,6 +381,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
   run.adoptReused(reused);
   const historyWindow = Math.max(2, Math.min(30, contextConfig?.historyWindow || 6));
   const recentHistory = history.slice(-historyWindow);
+  const userText = videoPrompt(prompt, docs, params.videoDocId);
   run.conversation = [
     ...(checkpoint?.draft || checkpoint?.notes ? [{ role: 'user' as const,
       text: '上次未完成的资料，仅供续写，请重新交付完整文件。\n' + (checkpoint.notes ?? '') + '\n' + (checkpoint.draft ?? '').slice(-6000) }] : []),
@@ -388,7 +390,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
       role: h.role,
       text: compressHistoryTurn(h.content, idx, recentHistory.length),
     })),
-    { role: 'user', text: enterpriseAssets === 'none' ? `${prompt}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : prompt },
+    { role: 'user', text: enterpriseAssets === 'none' ? `${userText}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : userText },
   ];
 
   if (await runToolLoop(ctx, run)) await finishRun(ctx, run, recentHistory);

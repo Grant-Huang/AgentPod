@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { DEFAULT_GATEWAY_SETTINGS as settings } from '../src/shared/types.ts';
-import { videoSource, youtubeId } from '../server/exec/youtube.ts';
+import { videoSource, videoPrompt, youtubeId } from '../server/exec/youtube.ts';
 import { handleUserMessage, taskManager } from '../server/exec/orchestrator.ts';
 import { getDocumentContexts } from '../server/docParser.ts';
 
@@ -86,4 +86,15 @@ it('紧接的追问沿用视频文档，不重新请求 YouTube', async t => {
   });
   await assert.rejects(handleUserMessage({ conversationId: 'yt-follow', messageId: id, settings,
     prompt: '总结刚才的视频', history: [], detach: true, emit() {} }), stop);
+});
+
+it('视频全文进入用户消息，保留长字幕末尾且不混入其他附件', () => {
+  const fullText = '[00:00:00] 开头\n' + '字幕'.repeat(12000) + '\n[01:30:00] 结尾';
+  const docs = [{ docId: 'other', fullText: '其他附件' }, { docId: id, fullText }];
+  const prompt = videoPrompt(watch, docs, id);
+  assert.equal(JSON.parse(prompt.split('\n\n')[2]).youtube, fullText);
+  assert.ok(prompt.startsWith(watch));
+  assert.ok(!prompt.includes('其他附件'));
+  assert.equal(videoPrompt(watch, docs), watch);
+  assert.throws(() => videoPrompt(watch, [], id), /失效/);
 });
