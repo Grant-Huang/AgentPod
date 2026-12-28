@@ -1,3 +1,5 @@
+import { DagBudget, withDagBudget } from '../server/exec/dagBudget.ts';
+import { withSharedRun } from '../server/sharedResults.ts';
 /**
  * 会议纪要流水线 M1：抽取（引文核对）→ 归并（代码兜底）→ 行动项校验 → 视角渲染。
  *
@@ -420,6 +422,43 @@ describe('端到端：runMeetingMinutes', () => {
       const r = await runMeetingMinutes({ docs: [], prompt: '整理纪要', settings: settingsOf(light, big), emit: (e) => events.push(e) });
       assert.match(r.markdown, /缺少会议转写/);
       assert.equal(light.calls.length + big.calls.length, 0);
+    } finally {
+      light.close();
+      big.close();
+    }
+  });
+
+  it('长转写预检、精简抽取和 A/B 命中提示与实际调用一致', async () => {
+    const light = await fake(extractor);
+    const big = await fake((s, u) => isMerge(s) ? merger(u) : '## 纪要〔F1〕');
+    const run = async (modelId: string, amount = 80000) => {
+      const events: StreamEvent[] = [];
+      const budget = new DagBudget({
+        remaining: () => amount, charge: usage => { amount -= usage.totalTokens; },
+        extend: () => {}, stop: error => { throw error; },
+      });
+      const settings = settingsOf(light, big);
+      settings.lightweight.modelId = modelId;
+      await withSharedRun('meeting-budget', () => withDagBudget(budget, () => executeDagWorkflow({
+        dag: BUILT_IN_DAGS.find(d => d.id === MEETING_MINUTES_DAG_ID)!,
+        prompt: '按售前视角整理纪要', tables: [], history: [], settings,
+        docs: [mkDoc(LINE_A + '现场讨论生产计划。'.repeat(4900))],
+        emit: e => events.push(e),
+      })));
+      assert.equal(events.at(-1)?.type, 'done');
+      return events.flatMap(e => e.type === 'step_done' ? [e.detail] : []).join(' ');
+    };
+    try {
+      await assert.rejects(run('a', 30000), /抽取预算/);
+      assert.equal(light.calls.length, 0);
+      assert.match(await run('a'), /未命中共享结果/);
+      const count = light.calls.length;
+      assert.ok(count > 10 && light.calls.every(c => c.system.includes('合计最多')));
+      assert.match(await run('a'), /复用对照另一侧的事实库/);
+      assert.equal(light.calls.length, count);
+      assert.match(await run('b'), /未命中共享结果/);
+      assert.equal(light.calls.length, count * 2);
+      assert.equal(big.calls.filter(c => isRender(c.system)).length, 3);
     } finally {
       light.close();
       big.close();

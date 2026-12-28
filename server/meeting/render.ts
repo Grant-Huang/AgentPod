@@ -1,3 +1,4 @@
+import { currentDagBudget, estimateDagInput } from '../exec/dagBudget.ts';
 /**
  * M1 · Node 3 后半 + Node 4：按视角渲染纪要，并由代码生成"行动项表"和"证据索引"。
  *
@@ -233,13 +234,19 @@ export async function renderMinutes(params: {
   // 单次请求超过账户上限（413）时，改用精简的事实库重试一次，而不是整个视角直接作废
   const compactText = describeFactBaseForRender(base, extractions, meta, { detailed: 15, quotesPerCluster: 1 });
 
-  for (const l of lensList(lens)) {
+  const views = lensList(lens);
+  for (const [index, l] of views.entries()) {
+    const budget = currentDagBudget();
+    budget?.divideAmong(views.length - index);
+    const compact = budget && estimateDagInput(renderSystemPrompt(skill.body, skill.lenses[l], l)
+      + JSON.stringify([{ role: 'user', text: factText }])) + 3500 > budget.available();
+    if (compact) warnings.push(`${LENS_TITLES[l]}：为保留输出额度，使用精简事实库。`);
     try {
       let resp;
       try {
-        resp = await callRender(l, factText);
+        resp = await callRender(l, compact ? compactText : factText);
       } catch (err) {
-        if (signal?.aborted || !(err instanceof GatewayHttpError) || err.status !== 413) throw err;
+        if (compact || signal?.aborted || !(err instanceof GatewayHttpError) || err.status !== 413) throw err;
         warnings.push(`${LENS_TITLES[l]}：事实库超出单次请求上限，已改用精简版（仅前 15 个主题带摘要和原话）。`);
         resp = await callRender(l, compactText);
       }

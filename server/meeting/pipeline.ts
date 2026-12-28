@@ -1,3 +1,4 @@
+import { currentDagBudget, estimateDagInput } from '../exec/dagBudget.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 /**
@@ -17,7 +18,7 @@ import type {
 } from '../../src/shared/types.ts';
 import type { ChunkExtraction, MeetingLens, TranscriptChunk } from '../../src/shared/meeting.ts';
 import { getWorkspaceGovernancePrefs } from '../governance.ts';
-import { extractChunk, meetingExtractChunkLimit, MEETING_EXTRACT_POLICY, runPool } from './extract.ts';
+import { extractionPrompt, extractChunk, meetingExtractChunkLimit, MEETING_EXTRACT_POLICY, runPool } from './extract.ts';
 import { addPendingSuspects, getEffectiveEntries } from './glossary.ts';
 import { currentSharedRunId, sharedMemo, stableKey } from '../sharedResults.ts';
 import { buildFactBase, mergeItems } from './merge.ts';
@@ -134,10 +135,14 @@ export async function runMeetingMinutes(params: {
 
   // 1) 预处理（纯脚本，0 模型调用）
   const s1 = beginStep('预处理与词典标注（脚本）');
+  const budget = currentDagBudget();
+  const concurrency = Math.max(1, Math.min(6, Math.round(params.extractConcurrency ?? EXTRACT_CONCURRENCY)));
+  // Long transcripts use selective extraction to cut repeated instructions and overlap.
+  const compact = !!budget && doc.fullText.length > 12000;
   const chunkLimit = Math.max(750, Math.floor(Math.min(
-    params.maxChunkChars ?? Infinity, meetingExtractChunkLimit(settings.lightweight),
+    params.maxChunkChars ?? Infinity, compact ? 2600 : meetingExtractChunkLimit(settings.lightweight),
   )));
-  const overlapChars = Math.floor(chunkLimit / 10);
+  const overlapChars = Math.floor(chunkLimit / (compact ? 25 : 10));
   const { manifest, chunks } = preprocessTranscript({
     text: doc.fullText,
     docId: doc.docId,
@@ -150,6 +155,7 @@ export async function runMeetingMinutes(params: {
     s1,
     `切成 ${chunks.length} 片（含重叠每片最多 ${chunkLimit} 字符） · 说话人 ${manifest.structure.speakers.length} 位 · 词典标注 ${manifest.glossary.annotationCount} 处`
   );
+  budget?.planBatch(chunks.length, concurrency);
   const qualityNotes = [...manifest.warnings];
   if (note) qualityNotes.unshift(note);
   if (chunks.length > MANY_CHUNKS) {
@@ -175,10 +181,21 @@ export async function runMeetingMinutes(params: {
     const extractEndpoint = settings[MEETING_EXTRACT_POLICY.tier];
     const s2 = beginStep(`分片事实与信号抽取（${chunks.length} 片）`, extractEndpoint,
       'model', MEETING_EXTRACT_POLICY.tier);
+    let maxOutputTokens: number = MEETING_EXTRACT_POLICY.maxOutputTokens;
+    if (budget && chunks.length) {
+      budget.keep = 20000; // merge + render, including input
+      const cost = (cap: number) => chunks.reduce((sum, chunk) =>
+        sum + estimateDagInput(extractionPrompt(cap) + JSON.stringify(chunk.text)) + 48, 0);
+      if (compact || cost(maxOutputTokens) + maxOutputTokens * chunks.length > budget.available()) {
+        maxOutputTokens = Math.min(2400, Math.floor((budget.available() - cost(2400)) / chunks.length));
+        if (maxOutputTokens < 320) budget.fail('会议转写预计超出抽取预算，已保留归并和渲染额度。请按议题拆分文档。');
+        notes.push(`长文精简抽取，每片最多 ${maxOutputTokens} Token，优先保留决定、行动项和风险。`);
+      }
+    }
     const results = await runPool(
       chunks,
-      Math.max(1, Math.min(6, Math.round(params.extractConcurrency ?? EXTRACT_CONCURRENCY))),
-      (chunk: TranscriptChunk) => extractChunk({ chunk, endpoint: extractEndpoint, signal }),
+      concurrency,
+      (chunk: TranscriptChunk) => extractChunk({ chunk, maxOutputTokens, endpoint: extractEndpoint, signal }),
       signal
     );
     const extractions = results.map(({ extraction }) => extraction);
@@ -212,6 +229,7 @@ export async function runMeetingMinutes(params: {
     const clusterable = extractions.flatMap((e) =>
       e.items.filter((i): i is Extract<typeof i, { kind: 'fact' | 'signal' }> => i.kind === 'fact' || i.kind === 'signal')
     );
+    if (budget) budget.keep = 12000;
     const merged = await mergeItems({ items: clusterable, endpoint: settings.escalation, signal });
     merged.usage.forEach((u) => record(settings.escalation, 'escalation', u));
     notes.push(...merged.warnings);
@@ -238,14 +256,14 @@ export async function runMeetingMinutes(params: {
     }
     const q = base.quoteStats;
     const s3Detail = `${base.clusters.length} 个主题簇 · ${base.actions.length} 项行动 · 引文核对 ${q.verified}/${q.total}${q.demoted ? `（${q.demoted} 条"陈述"因引文对不上被降为推测）` : ''}${glossaryNote}`;
-    endStep(s3, s3Detail);
+    endStep(s3, s3Detail, merged.usage.reduce<TokenUsage | undefined>(sumUsage, undefined));
     return { extractions, itemCount, base, notes, s2Detail, s3Detail };
   };
 
   // 对照运行里：键 = 输入文本 + 词典 + 两档模型 + 切片大小，任何一项不同都不共用
   let stage: FactStage;
   if (currentSharedRunId()) {
-    const waitStep = beginStep('事实抽取与归并（A/B 对照两侧共用，只执行一次）');
+    const waitStep = beginStep('事实抽取与归并（检查 A/B 复用条件）');
     let computedHere = false;
     const shared = await sharedMemo(
       'meeting-fact-stage',
@@ -257,11 +275,11 @@ export async function runMeetingMinutes(params: {
           .map((e) => [e.term, e.aliases, e.kind]),
         light: [settings.lightweight.provider, settings.lightweight.modelId, settings.lightweight.thinking ?? 'default'],
         strong: [settings.escalation.provider, settings.escalation.modelId, settings.escalation.thinking ?? 'default'],
-        maxChunkChars: params.maxChunkChars ?? null,
+        chunkLimit, compact, available: budget?.available(),
       }),
       async () => {
         computedHere = true;
-        endStep(waitStep, '由本侧执行（对照另一侧会复用这份结果）');
+        endStep(waitStep, '本侧执行抽取与归并，未命中共享结果（模型、思考或分片配置不同会独立执行）');
         return runFactStage();
       }
     );
@@ -286,6 +304,7 @@ export async function runMeetingMinutes(params: {
 
   // 4) 视角渲染（强模型）
   const s4 = beginStep(`视角渲染（${lens === 'both' ? '两个视角' : lens === 'presales' ? '售前/产品' : '交付/架构'}）`, settings.escalation, 'synth');
+  if (budget) budget.keep = 0;
   const rendered = await renderMinutes({
     base,
     extractions,
@@ -298,7 +317,8 @@ export async function runMeetingMinutes(params: {
   rendered.usage.forEach((u) => record(settings.escalation, 'escalation', u));
   endStep(
     s4,
-    `纪要完成 · 引用 ${rendered.citedIds.length} 个编号${rendered.unknownCitations.length ? ` · ${rendered.unknownCitations.length} 个编号不存在` : ''}`
+    `纪要完成 · 引用 ${rendered.citedIds.length} 个编号${rendered.unknownCitations.length ? ` · ${rendered.unknownCitations.length} 个编号不存在` : ''}`,
+    rendered.usage.reduce<TokenUsage | undefined>(sumUsage, undefined)
   );
 
   return finish(rendered.markdown);

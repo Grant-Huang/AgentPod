@@ -1,3 +1,4 @@
+import { currentDagBudget, estimateDagInput } from './exec/dagBudget.ts';
 import { quotaExhausted, redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
@@ -1471,8 +1472,13 @@ interface GatewayInvokeParams {
 
 export function invokeGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const { provider, modelId } = params.endpoint;
-  return traceStage('model.call', () => callGatewayModel(params), { provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
+  const budget = currentDagBudget();
+  const invoke = (options: GatewayInvokeParams) => traceStage('model.call', () => callGatewayModel(options), { provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
+  if (!budget) return invoke(params);
+  params.signal?.throwIfAborted();
+  const input = estimateDagInput(params.systemInstruction + JSON.stringify(params.messages));
+  return budget.call(input, params.maxOutputTokens ?? 8192, limit => invoke({ ...params, maxOutputTokens: limit }));
 }
 
 export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number) {
