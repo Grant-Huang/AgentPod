@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react';
 import { nextVersionNumber, turnsToModelMessages, versionLabel } from '../shared/desktopConversation';
 import type { SuggestionPick } from '../components/DesktopSuggestionPicker';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
+import type { VerifiedComponentSeed } from '../shared/desktopEligibility';
 import type { DesktopProposals } from '../shared/desktopSuggestions';
 import type {
   DesktopDesignConfig,
@@ -67,10 +68,15 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
   const designTurnPendingRef = useRef<Set<string>>(new Set());
   const [designTurnPendingIds, setDesignTurnPendingIds] = useState<string[]>([]);
 
-  const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string): ChatSession => {
+  const handleStartDesignSession = (
+    targetDesktop?: OperationsDesktop,
+    initialRequest?: string,
+    componentSeeds?: VerifiedComponentSeed[],
+  ): ChatSession => {
+    const seeds = componentSeeds?.length ? componentSeeds : undefined;
     const config: DesktopDesignConfig = targetDesktop
-      ? { initialRequest, targetDesktopId: targetDesktop.id, targetDesktopName: targetDesktop.name }
-      : {initialRequest};
+      ? { initialRequest, targetDesktopId: targetDesktop.id, targetDesktopName: targetDesktop.name, componentSeeds: seeds }
+      : { initialRequest, componentSeeds: seeds };
 
     const sess: ChatSession = {
       ...createEmptySession(targetDesktop ? `重设计 · ${targetDesktop.name}` : 'G-UI 新建桌面设计', {
@@ -463,11 +469,17 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
       const res = await fetch(pick ? '/api/desktops/suggestions/start' : '/api/desktops/design-turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(pick ? { ...pick, specRevision: sess.desktopDesignSpecRevision ?? 0 } : {
+        body: JSON.stringify(pick ? {
+          ...pick,
+          specRevision: sess.desktopDesignSpecRevision ?? 0,
+          skippedTasteIds: sess.desktopDesignConfig?.blueprintDraft?.taste.skippedRuleIds,
+        } : {
           messages: turnsToModelMessages([...existingTurns, userTurn]),
           planningFeedback: existingTurns.at(-1)?.readiness?.planningFeedback,
           spec: sess.desktopDesignSpec,
           specRevision: sess.desktopDesignSpecRevision ?? 0,
+          componentSeeds: sess.desktopDesignConfig?.componentSeeds,
+          skippedTasteIds: sess.desktopDesignConfig?.blueprintDraft?.taste.skippedRuleIds,
           endpoint,
         }),
       });

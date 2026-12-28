@@ -273,6 +273,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |
 | `NGINX_PORT` / `DEFAULT_APP_PORT` | 托管平台用：`PORT` 与 `NGINX_PORT` 相同时忽略 `PORT`，改用 `DEFAULT_APP_PORT`（未设则 `3000`）。自行部署不用设置 | 环境变量 |
+| `APP_URL` / `K_SERVICE` | 托管预览平台自动注入的运行环境标识；与 `NGINX_PORT` 一同用于识别托管预览，在未配登录环境变量时启用首次管理员设置页与 iframe 兼容 Cookie（`SameSite=None; Secure; Partitioned`） | 托管平台注入 |
 | `DISABLE_HMR` | 设为 `true` 关闭开发模式的热更新，启动检查时使用 | 环境变量 |
 | `AGENTPOD_USER` / `AGENTPOD_PASSWORD_HASH` | 登录凭据，必须同时设置，用 `npm run auth:hash` 生成；对外访问前必配，见 [AUTH](docs/AUTH.md) | 环境变量 |
 | `AGENTPOD_HOST` | 监听地址（默认 `127.0.0.1`）；非本机地址且没配登录时拒绝启动 | 环境变量 |
@@ -396,7 +397,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopSuggestions / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / desktopCoverage / worldTime / instant / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / knowledgeCandidates / totalRows / workflowTemplates 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopLayoutManifest / desktopSpec / desktopEligibility / desktopBlueprint / desktopSuggestions / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / desktopCoverage / worldTime / instant / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / knowledgeCandidates / totalRows / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 组合层：创建各份状态、接好依赖，分给侧栏、会话区、工作桌面和弹窗
 │   ├── app/                   # 页面状态与逻辑，每份数据只有一个持有者
@@ -414,7 +415,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── EvidenceManifestView.tsx # 回复下方的证据清单：报告用了哪些数据
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
-│       ├── DesktopCanvas.tsx            # 桌面沙箱画布、宿主桥接与区块核验
+│       ├── DeclarativeLiveDesktop.tsx    # 单一宿主 React 实时声明式桌面运行器（零 iframe/postMessage，直连服务端读取与核验）
 │       ├── DesktopEvidenceTags.tsx      # 桌面副顶栏的成熟度、时间基与数据范围（运行态与设计预览共用）
 │       ├── ComponentDraft.tsx           # 把会话组件收集到桌面草稿
 │       ├── LayoutPreview.tsx            # 已收集组件的本机网格预览
@@ -426,7 +427,9 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── DesktopSuggestionPicker.tsx  # 已核验的分析建议与带示例的补充信息表单（设计会话首屏、工作桌面首页、资产中心共用）
 │       ├── DesktopDesignOfferCard.tsx   # 对话里的「可生成 / 还差什么」卡片（确认数据范围并生成，只有点它才触发生成）
 │       ├── DesktopDesignRoundCard.tsx   # 对话流里「一个版本」的小卡片（需求、构建过程、摘要与警告、在右侧预览 / 基于此版继续改）
-│       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、实时沙箱预览、全屏、Manifest/HTML 源码、固化入口）
+│       ├── DesktopBlueprintBar.tsx       # 设计会话顶部全局 7 步设计蓝图折叠条（目标/主题/布局模式/风格/字号/Taste 快照/校验）
+│       ├── DeclarativeDesktopView.tsx    # 单一宿主 React 声明式桌面渲染器（零 HTML/iframe，支持 9 类可核验图型）
+│       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、实时沙箱预览、目标视口缩放、全屏、Manifest/HTML 源码、固化入口）
 │       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
@@ -480,6 +483,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
     ├── DESKTOP_LAYOUT_SPEC.md             # 声明式桌面设计草案（尚未实现）
+    ├── DESKTOP_DATA_GOAL_COMPONENT_SPEC.md # 数据源×设计目标×可用组件拉通契约与需求规划（尚未实现）
     ├── FRONTEND_UPGRADE.md                # v1.1 前端升级设计提案
     ├── FRONTEND_UPGRADE_PLAN.md           # v1.1 开发与验收计划
     ├── AB_EVALUATION.md                   # 对比评测契约
@@ -520,7 +524,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 
 ## 核心 API 速览
 
-- **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
+- **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/setup`（仅托管预览且未配登录环境变量时用于首次初始化管理员密码，完成后或配置环境变量后自动锁定返回 409）、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
 - **会话记录**：`GET /api/sessions` 读出全部会话（另返回损坏文件数 `damaged` 和附件占用提示 `attachmentWarning`）；`PUT /api/sessions/:id` 保存整个会话，上限 64MB；`DELETE /api/sessions/:id` 删除会话，附件保留
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach` / `supersedes`（追问合并重做要取代的任务 ID）；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
@@ -533,7 +537,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **桌面复核（#254）** 按当前规格逐项核验。必要数据不足时阻止生成。额外维度等建议需要用户明确知晓，仅按核验范围生成。更新后请重新核对旧确认卡。详见 [桌面设计](docs/OPERATIONS_DESKTOP_DESIGN.md)。
 - **分析建议**：`GET /api/desktops/suggestions` 返回设计会话首屏、工作桌面首页和资产中心共用的建议，每条都已用当前来源的真实数据按固化标准试读（短缓存）；`POST /api/desktops/suggestions/propose` 由模型根据接口说明补充分析，逐条试读后返回通过的和未通过的原因（只在用户点击时调用）；`POST /api/desktops/suggestions/start` 点开一条建议，用户填的值直接作为读取参数，返回已核验规格，不调用模型。
 - **设计纠错（#293）**：调用 `POST /api/desktops/design-turn` 时可原样带回上轮 `readiness.planningFeedback`。服务端核对规格、修订号及可见能力后才采用该摘要。反馈有效时不再重复试读。反馈缺失、过期或服务重启后，服务端才按当前规格补读一次，并把接口、区块路径和失败原因交给规划器。字段摘要最多 24 项。`diagnostics` 区分候选变化、截断重试、解析回退、规范化、规划备注和复核新增缺口。客户端自报的 `readiness` 不能放行。生成和固化仍独立校验。
-- **制造工作桌面（G-UI）**：设计会话使用「设置 → 模型 → 模型选择与调度」里的桌面设计模型（`settings.desktop`，未指定时跟随复杂任务模型），全程保持高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`GET/PATCH/DELETE /api/desktops/:id`、`POST /api/desktops/telemetry`（宿主上报的固定事件与耗时）、`GET/POST /api/desktops/component-draft`（组件草稿，见[收集会话组件](#收集会话组件)）
+- **制造工作桌面（G-UI）**：设计会话使用「设置 → 模型 → 模型选择与调度」里的桌面设计模型（`settings.desktop`，未指定时跟随复杂任务模型），全程保持高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`GET /api/desktops/taste-rules`（当前启用的 Taste 规范快照）、`POST /api/desktops/resolve-seed-refs`（验票解析会话组件绑定引用，不含历史数值）、`POST /api/desktops/blueprint/validate`（服务端独立复核蓝图与 Taste 反模式）、`POST /api/desktops/layout-manifest/derive`（由全局蓝图确定性派生声明式布局清单与 `DesktopManifest`）、`POST /api/desktops/layout-manifest/validate`（校验声明式布局清单红线边界并推导能力清单）、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`GET/PATCH/DELETE /api/desktops/:id`、`POST /api/desktops/telemetry`（宿主上报的固定事件与耗时）、`GET/POST /api/desktops/component-draft`（组件草稿，见[收集会话组件](#收集会话组件)）
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值；整页 HTML 被模型多转义一层时还原一次。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`PUT /api/world/:worldId/single-line`（`{line}` 确认 / `{line:null}` 撤销，受部署锁约束）、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
@@ -553,6 +557,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md)**：制造运营工作桌面的顶层业务场景与需求规格说明书。
 - **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、沙箱 SDK 协议、服务端三重门禁及 Phase 2 预留契约。
 - **[`docs/DESKTOP_LAYOUT_SPEC.md`](docs/DESKTOP_LAYOUT_SPEC.md)**：声明式桌面（布局清单）**设计草案，尚未实现**：去掉模型自由写页面，改由宿主按清单渲染；含删除清单、宪章修改要点与分步实施。
+- **[`docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md`](docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md)**：数据源×设计目标×可用组件拉通契约与需求规划**（设计草案，尚未实现）**：含字段语义角色、组件资格矩阵、结构化设计目标、三向对齐账本、会话→设计无损手递的类型草案与分期验收。
 
 ### 2. World Protocol 与外部系统接入（MES / QMS / ERP）
 - **[`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md)**：AgentPod 与外部世界服务之间的 MCP 规范性协议契约。

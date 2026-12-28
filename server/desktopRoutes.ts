@@ -1,6 +1,7 @@
 import { SuggestionInputError } from './desktopSuggestions.ts';
 import { getDesktopInvokeThrottle } from './desktopThrottle.ts';
-import { bindingReader, BindingError } from './componentBinding.ts';
+import { bindingReader, BindingError, openBinding } from './componentBinding.ts';
+import { getEnabledTasteRules } from './cognition.ts';
 import { componentDraftRouter, businessTiles, readBusinessTiles } from './componentDraft.ts';
 import { desktopTelemetry, traceStage } from './observability.ts';
 /**
@@ -44,10 +45,126 @@ import {
 } from './desktops.ts';
 import { applyConfirmedSpec, matchesDesktopScope } from './desktopDataCheck.ts';
 import { normalizeBlocks } from '../src/shared/desktopBlocks.ts';
+import {
+  buildAlignmentFromSpecReadiness,
+  buildTasteSnapshot,
+  checkBlueprintTaste,
+  validateBlueprint,
+  type DesktopDesignBlueprint,
+} from '../src/shared/desktopBlueprint.ts';
+import type { VerifiedComponentSeed } from '../src/shared/desktopEligibility.ts';
+import {
+  deriveDesktopManifestFromLayout,
+  deriveLayoutManifestFromBlueprint,
+  validateLayoutManifest,
+  type DesktopLayoutManifest,
+  type LayoutRefreshTier,
+} from '../src/shared/desktopLayoutManifest.ts';
+import type { DesktopDesignSpec, SpecReadiness } from '../src/shared/desktopSpec.ts';
 import { assertCandidateMatchesBlocks, checkPreviewEvidence, issuePreviewEvidence, PreviewEvidenceError } from './desktopEvidence.ts';
-import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import { SSE_HEARTBEAT_MS } from '../src/shared/taskRecovery.ts';
 import type { WorldRegistry } from './world/registry.ts';
+
+function sanitizeSeedArgs(raw: unknown): Record<string, string | number | boolean | string[]> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string | number | boolean | string[]> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+    else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function normalizeIncomingSeeds(raw: unknown): VerifiedComponentSeed[] {
+  if (!Array.isArray(raw)) return [];
+  const validKinds = new Set(['metric_grid', 'chart', 'table', 'insight', 'scenario']);
+  return raw.slice(0, 12).flatMap((entry): VerifiedComponentSeed[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const o = entry as Record<string, unknown>;
+    const kind = typeof o.componentKind === 'string' && validKinds.has(o.componentKind)
+      ? (o.componentKind as VerifiedComponentSeed['componentKind'])
+      : 'chart';
+    const refRaw = o.sourceRef && typeof o.sourceRef === 'object' ? (o.sourceRef as Record<string, unknown>) : null;
+    const sourceRef =
+      refRaw && typeof refRaw.worldId === 'string' && typeof refRaw.operationId === 'string'
+        ? {
+            worldId: refRaw.worldId.slice(0, 120),
+            operationId: refRaw.operationId.slice(0, 160),
+            arguments: sanitizeSeedArgs(refRaw.arguments),
+            fields: Array.isArray(refRaw.fields) ? refRaw.fields.filter((f): f is string => typeof f === 'string').slice(0, 32) : [],
+            unit: typeof refRaw.unit === 'string' ? refRaw.unit.slice(0, 32) : undefined,
+          }
+        : undefined;
+    const metaRaw = o.metadataOnly && typeof o.metadataOnly === 'object' ? (o.metadataOnly as Record<string, unknown>) : null;
+    const metadataOnly = metaRaw
+      ? {
+          sourceLabel: typeof metaRaw.sourceLabel === 'string' ? metaRaw.sourceLabel.slice(0, 80) : undefined,
+          unit: typeof metaRaw.unit === 'string' ? metaRaw.unit.slice(0, 32) : undefined,
+          windowLabel: typeof metaRaw.windowLabel === 'string' ? metaRaw.windowLabel.slice(0, 80) : undefined,
+          grainLabel: typeof metaRaw.grainLabel === 'string' ? metaRaw.grainLabel.slice(0, 80) : undefined,
+        }
+      : undefined;
+    return [{
+      sourceSessionId: typeof o.sourceSessionId === 'string' ? o.sourceSessionId.slice(0, 120) : '',
+      sourceMessageId: typeof o.sourceMessageId === 'string' ? o.sourceMessageId.slice(0, 120) : '',
+      suggestedTitle: typeof o.suggestedTitle === 'string' ? o.suggestedTitle.slice(0, 120) : '未命名指标',
+      componentKind: kind,
+      ...(sourceRef ? { sourceRef } : {}),
+      ...(metadataOnly ? { metadataOnly } : {}),
+    }];
+  });
+}
+
+function attachReadinessBlueprintMeta<T extends { spec: DesktopDesignSpec; readiness: SpecReadiness }>(
+  turn: T,
+  skippedTasteIds?: unknown,
+): T {
+  const skipped = Array.isArray(skippedTasteIds) ? skippedTasteIds.filter((id): id is string => typeof id === 'string') : [];
+  const alignment = buildAlignmentFromSpecReadiness({
+    goal: turn.spec.goal,
+    sections: turn.spec.sections,
+    metrics: turn.spec.metrics,
+    bindings: turn.spec.bindings,
+    blocks: turn.spec.blocks,
+    dataGaps: turn.spec.dataGaps,
+    checks: turn.readiness.checks,
+    blockResults: turn.readiness.blocks,
+  });
+  const tasteSnapshot = buildTasteSnapshot(getEnabledTasteRules(), skipped);
+  return {
+    ...turn,
+    readiness: {
+      ...turn.readiness,
+      alignment,
+      tasteSnapshot,
+    },
+  };
+}
+
+function extractSeedFields(component: unknown): string[] {
+  if (!component || typeof component !== 'object') return [];
+  const c = component as Record<string, unknown>;
+  const keys = new Set<string>();
+  if (Array.isArray(c.columns)) {
+    for (const col of c.columns) {
+      if (col && typeof col === 'object' && typeof (col as { key?: unknown }).key === 'string') {
+        keys.add((col as { key: string }).key);
+      }
+    }
+  }
+  if (typeof c.xKey === 'string') keys.add(c.xKey);
+  if (typeof c.yKey === 'string') keys.add(c.yKey);
+  if (Array.isArray(c.yKeys)) {
+    for (const k of c.yKeys) if (typeof k === 'string') keys.add(k);
+  }
+  if (c.chart && typeof c.chart === 'object') {
+    const ch = c.chart as Record<string, unknown>;
+    for (const field of ['xKey', 'yKey', 'categoryKey', 'valueKey']) {
+      if (typeof ch[field] === 'string') keys.add(ch[field] as string);
+    }
+  }
+  return [...keys].slice(0, 24);
+}
 
 export interface DesktopRouterDeps {
   store?: DesktopStore;
@@ -131,6 +248,140 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       res.json({ worlds: await listDesktopWorldOptions(reg()) });
     } catch (e) {
       handleErr(res, e, '读取 World 能力列表失败');
+    }
+  });
+
+  /** 当前已启用的 Taste 规范（供设计会话全局蓝图快照直接复用） */
+  r.get('/taste-rules', (_req, res) => {
+    try {
+      res.json({ rules: getEnabledTasteRules() });
+    } catch (e) {
+      handleErr(res, e, '读取 Taste 规范失败');
+    }
+  });
+
+  /** 无损解析会话组件的加密绑定票据，仅返回操作引用/参数/字段名（绝不带出历史数值） */
+  r.post('/resolve-seed-refs', (req, res) => {
+    const items = Array.isArray(req.body?.items) ? (req.body.items as unknown[]).slice(0, 12) : [];
+    const seeds: VerifiedComponentSeed[] = items.flatMap((entry): VerifiedComponentSeed[] => {
+      if (!entry || typeof entry !== 'object') return [];
+      const o = entry as Record<string, unknown>;
+      const validKinds = new Set(['metric_grid', 'chart', 'table', 'insight', 'scenario']);
+      const componentKind = typeof o.componentKind === 'string' && validKinds.has(o.componentKind)
+        ? (o.componentKind as VerifiedComponentSeed['componentKind'])
+        : 'chart';
+      const base: VerifiedComponentSeed = {
+        sourceSessionId: typeof o.sourceSessionId === 'string' ? o.sourceSessionId.slice(0, 120) : '',
+        sourceMessageId: typeof o.sourceMessageId === 'string' ? o.sourceMessageId.slice(0, 120) : '',
+        suggestedTitle: typeof o.suggestedTitle === 'string' ? o.suggestedTitle.slice(0, 120) : '未命名指标',
+        componentKind,
+      };
+      if (o.metadataOnly && typeof o.metadataOnly === 'object') {
+        const m = o.metadataOnly as Record<string, unknown>;
+        base.metadataOnly = {
+          sourceLabel: typeof m.sourceLabel === 'string' ? m.sourceLabel.slice(0, 80) : undefined,
+          unit: typeof m.unit === 'string' ? m.unit.slice(0, 32) : undefined,
+          windowLabel: typeof m.windowLabel === 'string' ? m.windowLabel.slice(0, 80) : undefined,
+          grainLabel: typeof m.grainLabel === 'string' ? m.grainLabel.slice(0, 80) : undefined,
+        };
+      }
+      if (typeof o.binding === 'string' && o.component && typeof o.component === 'object') {
+        try {
+          const recipe = openBinding(o.binding, o.component as Parameters<typeof openBinding>[1]);
+          base.sourceRef = {
+            worldId: recipe.worldId,
+            operationId: recipe.request.operation,
+            arguments: sanitizeSeedArgs(recipe.request.arguments),
+            fields: extractSeedFields(o.component),
+            unit: base.metadataOnly?.unit,
+          };
+        } catch {
+          // 票据失效或被篡改时仅保留口径元信息，交由设计会话重新核验
+        }
+      }
+      return [base];
+    });
+    res.json({ seeds });
+  });
+
+  /** 服务端独立复核全局设计蓝图（canGenerate / 栅格约束 / Taste 反模式） */
+  r.post('/blueprint/validate', (req, res) => {
+    const raw = req.body?.blueprint as DesktopDesignBlueprint | undefined;
+    if (!raw || typeof raw !== 'object' || !raw.goal || !raw.alignment || !raw.layout || !raw.style || !raw.typography) {
+      return void res.status(400).json({ error: '缺少有效的设计蓝图 blueprint' });
+    }
+    try {
+      const skipped = Array.isArray(raw.taste?.skippedRuleIds) ? raw.taste.skippedRuleIds : [];
+      const freshTaste = buildTasteSnapshot(getEnabledTasteRules(), skipped);
+      const checked: DesktopDesignBlueprint = { ...raw, taste: freshTaste };
+      const structural = validateBlueprint(checked);
+      const tasteCheck = checkBlueprintTaste(checked);
+      res.json({
+        ok: structural.ok && tasteCheck.ok,
+        canGenerate: structural.ok && checked.alignment.canGenerate,
+        blockers: structural.blockers,
+        warnings: [...structural.warnings, ...tasteCheck.warnings],
+        activeAntiPatterns: tasteCheck.activeAntiPatterns,
+        tasteSnapshot: freshTaste,
+      });
+    } catch (e) {
+      handleErr(res, e, '校验设计蓝图失败');
+    }
+  });
+
+  /** 由全局设计蓝图确定性派生声明式布局清单与 DesktopManifest（零 HTML） */
+  r.post('/layout-manifest/derive', async (req, res) => {
+    const raw = req.body?.blueprint as DesktopDesignBlueprint | undefined;
+    if (!raw || typeof raw !== 'object' || !raw.goal || !raw.alignment || !raw.layout || !raw.style || !raw.typography) {
+      return void res.status(400).json({ error: '缺少有效的设计蓝图 blueprint' });
+    }
+    try {
+      const skipped = Array.isArray(req.body?.skippedTasteIds)
+        ? (req.body.skippedTasteIds as string[])
+        : Array.isArray(raw.taste?.skippedRuleIds) ? raw.taste.skippedRuleIds : [];
+      const freshTaste = buildTasteSnapshot(getEnabledTasteRules(), skipped);
+      const blueprint: DesktopDesignBlueprint = { ...raw, taste: freshTaste };
+      const structural = validateBlueprint(blueprint);
+      const tasteCheck = checkBlueprintTaste(blueprint);
+      const refresh = typeof req.body?.refresh === 'string' ? (req.body.refresh as LayoutRefreshTier) : '60s';
+      const worlds = await listDesktopWorldOptions(reg(), { fullFields: false });
+      const layoutManifest = deriveLayoutManifestFromBlueprint(blueprint, {
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+        refresh,
+      });
+      const validation = validateLayoutManifest(layoutManifest, worlds);
+      const desktopManifest = deriveDesktopManifestFromLayout(layoutManifest, worlds);
+      res.json({
+        ok: structural.ok && validation.ok,
+        canRender: validation.ok && layoutManifest.rows.length > 0,
+        layoutManifest,
+        desktopManifest,
+        errors: [...structural.blockers, ...validation.errors],
+        warnings: [...structural.warnings, ...tasteCheck.warnings, ...layoutManifest.warnings, ...validation.warnings],
+      });
+    } catch (e) {
+      handleErr(res, e, '派生声明式布局清单失败');
+    }
+  });
+
+  /** 独立校验声明式布局清单并返回由其推导出的 DesktopManifest */
+  r.post('/layout-manifest/validate', async (req, res) => {
+    const raw = req.body?.layoutManifest as DesktopLayoutManifest | undefined;
+    if (!raw || typeof raw !== 'object') {
+      return void res.status(400).json({ error: '缺少有效的布局清单 layoutManifest' });
+    }
+    try {
+      const worlds = await listDesktopWorldOptions(reg(), { fullFields: false });
+      const validation = validateLayoutManifest(raw, worlds);
+      const derivedManifest = validation.ok ? deriveDesktopManifestFromLayout(raw, worlds) : undefined;
+      res.json({
+        ok: validation.ok,
+        errors: validation.errors,
+        warnings: validation.warnings,
+        ...(derivedManifest ? { derivedManifest } : {}),
+      });
+    } catch (e) {
+      handleErr(res, e, '校验声明式布局清单失败');
     }
   });
 
@@ -346,11 +597,12 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     if (typeof id !== 'string') return void res.status(400).json({ error: '缺少建议编号' });
     try {
       const revision = Number.isInteger(req.body.specRevision) && req.body.specRevision >= 0 ? req.body.specRevision : 0;
-      res.json(await runSuggestionTurn(reg(), {
+      const result = await runSuggestionTurn(reg(), {
         id,
         inputs: inputs && typeof inputs === 'object' ? inputs : {},
         unlocks: Array.isArray(unlocks) ? unlocks.filter((u): u is string => typeof u === 'string') : [],
-      }, revision));
+      }, revision);
+      res.json(attachReadinessBlueprintMeta(result, req.body?.skippedTasteIds));
     } catch (e) {
       if (e instanceof SuggestionInputError) return void res.status(400).json({ error: e.message });
       handleErr(res, e, '打开分析建议失败');
@@ -359,12 +611,29 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   r.post('/design-turn', async (req, res) => {
     if (!Array.isArray(req.body?.messages)) return void res.status(400).json({ error: '缺少对话内容 messages' });
-    const messages = (req.body.messages as unknown[]).flatMap((m): DesignTurnMessage[] => {
+    const rawMessages = (req.body.messages as unknown[]).flatMap((m): DesignTurnMessage[] => {
       if (!m || typeof m !== 'object') return [];
       const o = m as Record<string, unknown>;
       const role = o.role === 'assistant' ? 'assistant' : o.role === 'user' ? 'user' : null;
       return role && typeof o.text === 'string' ? [{ role, text: o.text }] : [];
     });
+    const seeds = normalizeIncomingSeeds(req.body?.componentSeeds);
+    const messages = seeds.length > 0 && rawMessages.at(-1)?.role === 'user'
+      ? [
+          ...rawMessages.slice(0, -1),
+          {
+            role: 'user' as const,
+            text: `${rawMessages.at(-1)!.text}\n\n[候选组件引用（不含历史数值，请对照能力卡片重新核验并试读）] ${JSON.stringify(
+              seeds.map((s) => ({
+                title: s.suggestedTitle,
+                kind: s.componentKind,
+                ...(s.sourceRef ? { sourceRef: s.sourceRef } : {}),
+                ...(s.metadataOnly ? { metadataOnly: s.metadataOnly } : {}),
+              })),
+            )}`,
+          },
+        ]
+      : rawMessages;
     const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
     const ac = new AbortController();
     res.on('close', () => {
@@ -382,7 +651,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         reg: reg(),
         signal: ac.signal,
       });
-      res.json({ ...turn, durationMs: Date.now() - t0 });
+      res.json({ ...attachReadinessBlueprintMeta(turn, req.body?.skippedTasteIds), durationMs: Date.now() - t0 });
     } catch (e) {
       if (ac.signal.aborted) return void res.status(499).json({ error: '已中止' });
       const msg = e instanceof Error ? e.message : '';
@@ -463,15 +732,6 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
   r.post('/solidify-round', async (req, res) => {
     const html = typeof req.body?.html === 'string' ? req.body.html.trim() : '';
     if (!html) return void res.status(400).json({ error: '缺少桌面 HTML 内容' });
-    // 固化前确定性语法检查：脚本解析不了的页面会永远停在“正在初始化…”，不允许上线（#152）
-    const scriptProblems = checkPageScripts(html);
-    if (scriptProblems.length > 0) {
-      return void res.status(400).json({
-        error: `页面脚本有语法错误，不能固化：${describePageScriptProblems(scriptProblems)}`,
-        code: 'PAGE_SCRIPT_SYNTAX',
-        problems: scriptProblems,
-      });
-    }
     const targetDesktopId = typeof req.body?.targetDesktopId === 'string' ? req.body.targetDesktopId.trim() : '';
     const prompt = typeof req.body?.prompt === 'string' && req.body.prompt.trim() ? req.body.prompt.trim() : 'G-UI 设计生成';
     const summary = typeof req.body?.summary === 'string' ? req.body.summary : '';

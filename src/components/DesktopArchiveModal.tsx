@@ -305,9 +305,17 @@ export function DesktopArchiveModal({
                         </pre>
                       </div>
                       <div>
-                        <div className="font-medium text-slate-800 mb-1">HTML 源码</div>
+                        <div className="font-medium text-slate-800 mb-1">声明式布局清单</div>
                         <pre className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] overflow-x-auto max-h-52">
-                          {inspectVer.html}
+                          {JSON.stringify(
+                            {
+                              blocks: inspectVer.manifest.blocks ?? [],
+                              intents: inspectVer.manifest.intents,
+                              acceptsParams: inspectVer.manifest.acceptsParams,
+                            },
+                            null,
+                            2,
+                          )}
                         </pre>
                       </div>
                     </div>

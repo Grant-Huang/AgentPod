@@ -12,6 +12,7 @@
  * 本文件在前后端共享：不得读取运行环境变量，也不得引用 Node 内置模块。
  */
 import type { DesktopBlockState, DesktopRequiredBlock } from './desktopBlocks.ts';
+import type { DesktopAlignmentLedger, TasteBlueprintSnapshot } from './desktopBlueprint.ts';
 import type { DesktopDesignPlan, DesktopManifest } from './desktopTypes.ts';
 
 /** 一个需要用户回答的问题；有 options 时同时承担"2–3 个文字方案选一个"的职责 */
@@ -97,6 +98,10 @@ export interface SpecReadiness {
   checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[]; conditions?: string }>;
   /** 必需区块按真实回包的逐块核验结果（#255）；signature 只含结构事实 */
   blocks?: Array<{ id: string; label: string; ok: boolean; state: DesktopBlockState; reason?: string; signature: string }>;
+  /** 服务端确定性派生的三向对齐账本（P2） */
+  alignment?: DesktopAlignmentLedger;
+  /** 服务端读取的当前 Taste 规则快照（P2） */
+  tasteSnapshot?: TasteBlueprintSnapshot;
   /** 阻止生成的原因（信息缺口）；state 不是 blocked 时为空 */
   blockers: string[];
   /** 数据缺口，原样带出，供界面明说"请移除缺口或补足数据" */

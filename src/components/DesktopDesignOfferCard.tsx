@@ -8,6 +8,12 @@ import {
   type SpecOptionSelections,
 } from '../shared/desktopConversation';
 import { describeBlockChart } from '../shared/desktopBlocks';
+import {
+  buildAlignmentFromSpecReadiness,
+  type AlignmentResolution,
+  type AlignmentRow,
+  type AlignmentStatus,
+} from '../shared/desktopBlueprint';
 import { shrinkOptionsFor } from '../shared/desktopCorrection';
 import type { DesktopDesignSpec, DesktopSpecQuestion, SpecReadiness } from '../shared/desktopSpec';
 
@@ -136,20 +142,151 @@ function QuestionChips({
   );
 }
 
+const STATUS_META: Record<AlignmentStatus, { label: string; cls: string }> = {
+  ready: { label: '已就绪', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  needs_input: { label: '待确认', cls: 'text-amber-800 bg-amber-50 border-amber-200' },
+  partial: { label: '部分覆盖', cls: 'text-amber-800 bg-amber-50 border-amber-200' },
+  blocked: { label: '阻塞', cls: 'text-red-700 bg-red-50 border-red-200' },
+};
+
+function resolutionLabel(res: AlignmentResolution): string {
+  switch (res.action) {
+    case 'provide_input': return '补参数';
+    case 'confirm_alert_states': return '确认异常态';
+    case 'accept_partial': return '接受部分覆盖';
+    case 'remove_item': return '移除此块';
+    case 'log_gap': return '记入缺口';
+  }
+}
+
+function resolutionPrompt(row: AlignmentRow, res: AlignmentResolution): string {
+  const target = row.component?.blockId ? `区块「${row.question}」（${row.component.blockId}）` : `「${row.question}」`;
+  switch (res.action) {
+    case 'provide_input':
+      return `请告诉我${target}需要补充哪些参数或字段${res.paramNames.length ? `（${res.paramNames.join('、')}）` : ''}，补充后重新试读。`;
+    case 'confirm_alert_states':
+      return `请列出${target}字段「${res.field}」的可选枚举值，供我确认哪些状态算异常。`;
+    case 'accept_partial':
+      return `已知晓${target}的部分覆盖限制（${res.note}），仅按当前可核验数据继续。`;
+    case 'remove_item':
+      return `请移除${target}，同步调整目标与绑定后重新试读。`;
+    case 'log_gap':
+      return `请将${target}登记为数据缺口（原因：${res.reason}），不生成占位假图。`;
+  }
+}
+
+function AlignmentTable({
+  rows,
+  enabled,
+  onPick,
+}: {
+  rows: AlignmentRow[];
+  enabled: boolean;
+  onPick: (text: string) => void;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white overflow-x-auto" aria-label="目标数据源组件三向对齐表">
+      <table className="w-full text-[11px] border-collapse">
+        <thead className="bg-slate-50 text-slate-600">
+          <tr>
+            <th className="text-left font-medium px-2 py-1.5 border-b border-slate-200">要回答的问题</th>
+            <th className="text-left font-medium px-2 py-1.5 border-b border-slate-200">数据源与实测状态</th>
+            <th className="text-left font-medium px-2 py-1.5 border-b border-slate-200">组件与建议宽度</th>
+            <th className="text-left font-medium px-2 py-1.5 border-b border-slate-200">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const st = STATUS_META[row.status];
+            return (
+              <tr key={row.id} className="border-t border-slate-100 align-top">
+                <td className="px-2 py-1.5 text-slate-800">
+                  <div className="font-medium">{row.question}</div>
+                  {row.notes.length > 0 && <div className="text-[10.5px] text-slate-500 mt-0.5">{row.notes.join('；')}</div>}
+                </td>
+                <td className="px-2 py-1.5 text-slate-700">
+                  <span className={`inline-block px-1.5 py-0.5 rounded border text-[10.5px] font-medium ${st.cls}`}>
+                    {st.label}
+                  </span>
+                  {row.source && (
+                    <div className="font-mono text-[10px] text-slate-500 mt-0.5 break-all">
+                      {row.source.operationId} · {row.source.path}
+                    </div>
+                  )}
+                </td>
+                <td className="px-2 py-1.5 text-slate-700 whitespace-nowrap">
+                  {row.component ? (
+                    <span className="font-mono text-[10.5px]">
+                      {row.component.kind} · w{row.component.span}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">—</span>
+                  )}
+                </td>
+                <td className="px-2 py-1.5">
+                  {row.resolutions.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {row.resolutions.map((res, idx) => (
+                        <button
+                          key={`${row.id}_${res.action}_${idx}`}
+                          type="button"
+                          disabled={!enabled}
+                          onClick={() => onPick(resolutionPrompt(row, res))}
+                          className="text-[10.5px] text-blue-700 hover:underline disabled:opacity-40 whitespace-nowrap"
+                        >
+                          {resolutionLabel(res)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-[10.5px] text-slate-400">无需处理</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, onPickOption, onGenerate }: DesktopDesignOfferCardProps) {
-  const evidence = readiness.checks?.length ? (
+  const [partialAcked, setPartialAcked] = useState(false);
+  const alignment = readiness.alignment ?? (spec.blocks.length || spec.dataGaps.length
+    ? buildAlignmentFromSpecReadiness({
+        goal: spec.goal,
+        sections: spec.sections,
+        metrics: spec.metrics,
+        bindings: spec.bindings,
+        blocks: spec.blocks,
+        dataGaps: spec.dataGaps,
+        checks: readiness.checks,
+        blockResults: readiness.blocks,
+      })
+    : undefined);
+  const hasPartialRows = !!alignment?.rows.some((r) => r.status === 'partial');
+  const evidence = readiness.checks?.length || alignment?.rows.length ? (
     <div className="space-y-2 text-xs text-slate-700">
-      <div className="font-semibold">MCP 试读结果 · 试读成功不等于区块可用</div>
-      {readiness.checks.map(c => {
-        const b = spec.bindings.find(v => v.worldId === c.worldId && v.operationId === c.operationId);
-        return <div className="break-words rounded-lg bg-white/80 p-2" key={JSON.stringify([c.worldId, c.operationId])}>
-          <div className="font-medium">{c.source} · {b?.label} · 试读成功</div>
-          <code className="break-all">{c.worldId} / {c.operationId} {b?.arguments && JSON.stringify(b.arguments)}</code>
-          {c.conditions && <div>读取条件 · {c.conditions}</div>}
-          <div>读到字段 · {c.fields.join('、')}</div>
-          {b?.reason && <div>{b.reason}</div>}
-        </div>;
-      })}
+      {alignment && alignment.rows.length > 0 && (
+        <AlignmentTable rows={alignment.rows} enabled={chipsEnabled} onPick={onPickOption} />
+      )}
+      {readiness.checks?.length ? (
+        <>
+          <div className="font-semibold">MCP 试读结果 · 试读成功不等于区块可用</div>
+          {readiness.checks.map(c => {
+            const b = spec.bindings.find(v => v.worldId === c.worldId && v.operationId === c.operationId);
+            return <div className="break-words rounded-lg bg-white/80 p-2" key={JSON.stringify([c.worldId, c.operationId])}>
+              <div className="font-medium">{c.source} · {b?.label} · 试读成功</div>
+              <code className="break-all">{c.worldId} / {c.operationId} {b?.arguments && JSON.stringify(b.arguments)}</code>
+              {c.conditions && <div>读取条件 · {c.conditions}</div>}
+              <div>读到字段 · {c.fields.join('、')}</div>
+              {b?.reason && <div>{b.reason}</div>}
+            </div>;
+          })}
+        </>
+      ) : null}
       {readiness.blocks?.length ? (
         <ul className="list-disc pl-5">
           {readiness.blocks.map((block) => {
@@ -238,11 +375,21 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
         </div>
       ) : null}
       <QuestionChips questions={nonDecisive} enabled={chipsEnabled} onPick={onPickOption} />
+      {hasPartialRows && (
+        <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-900">
+          <input
+            type="checkbox"
+            checked={partialAcked}
+            onChange={(e) => setPartialAcked(e.target.checked)}
+          />
+          <span>我已知晓以上部分覆盖限制，确认仅按当前可核验数据生成</span>
+        </label>
+      )}
 
       <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
         <button
           type="button"
-          disabled={!view.canGenerate || !readiness.scope}
+          disabled={!view.canGenerate || !readiness.scope || (hasPartialRows && !partialAcked)}
           onClick={() => onGenerate({ ...spec, reviewId: readiness.scope, ...(spec.scopeNotes?.length ? { acceptedScopeNotes: true } : {}) })}
           title={view.disabledReason}
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"

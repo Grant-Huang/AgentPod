@@ -73,7 +73,7 @@ function installFetchInterceptor(): void {
   }
 }
 
-type Phase = 'loading' | 'error' | 'login' | 'ready';
+type Phase = 'loading' | 'error' | 'setup' | 'login' | 'ready';
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Phase>('loading');
@@ -87,12 +87,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
     try {
       const res = await fetch('/api/auth/me');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { authRequired: boolean; authenticated: boolean; user: string | null };
+      const data = (await res.json()) as {
+        authRequired: boolean;
+        needsSetup?: boolean;
+        authenticated: boolean;
+        user: string | null;
+      };
       setAuthRequired(data.authRequired);
       setUser(data.user);
       if (!data.authRequired || data.authenticated) {
         setKeepApp(true);
         setPhase('ready');
+      } else if (data.needsSetup) {
+        setPhase('setup');
       } else {
         setPhase('login');
       }
@@ -140,9 +147,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   const showLogin = phase === 'login';
+  const showSetup = phase === 'setup';
   return (
     <AuthContext.Provider value={ctx}>
       {(keepApp || phase === 'ready') && children}
+      {showSetup && (
+        <SetupScreen
+          onSuccess={(name) => {
+            setUser(name);
+            setKeepApp(true);
+            setPhase('ready');
+          }}
+        />
+      )}
       {showLogin && (
         <LoginScreen
           overlay={keepApp}
@@ -154,6 +171,114 @@ export function AuthGate({ children }: { children: ReactNode }) {
         />
       )}
     </AuthContext.Provider>
+  );
+}
+
+function SetupScreen({ onSuccess }: { onSuccess: (user: string) => void }) {
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (password.length < 10) {
+      setError('密码至少 10 个字符');
+      return;
+    }
+    if (password !== confirm) {
+      setError('两次输入的密码不一致');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/api/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { user?: string; error?: string };
+      if (res.ok) {
+        setPassword('');
+        setConfirm('');
+        onSuccess(data.user ?? username.trim());
+        return;
+      }
+      setError(data.error || '初始化失败');
+    } catch {
+      setError('无法连接服务端，请稍后重试');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="min-h-screen bg-slate-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="初始化管理员账号"
+    >
+      <form onSubmit={submit} className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-lg space-y-4">
+        <div>
+          <div className="text-base font-semibold text-slate-900">首次设置管理员密码</div>
+          <div className="mt-1 text-xs text-slate-500 leading-relaxed">
+            仅首次保存一次，保存后自动锁定并仅以 scrypt 哈希存于服务端；如在 Settings → Secrets 配置了{' '}
+            <code className="font-mono">AGENTPOD_USER</code> / <code className="font-mono">AGENTPOD_PASSWORD_HASH</code>{' '}
+            将优先使用 Secrets。
+          </div>
+        </div>
+        <label className="block text-xs text-slate-600">
+          用户名
+          <input
+            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
+            maxLength={256}
+          />
+        </label>
+        <label className="block text-xs text-slate-600">
+          密码（至少 10 位）
+          <input
+            type="password"
+            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="new-password"
+            autoFocus
+            maxLength={256}
+          />
+        </label>
+        <label className="block text-xs text-slate-600">
+          确认密码
+          <input
+            type="password"
+            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            autoComplete="new-password"
+            maxLength={256}
+          />
+        </label>
+        {error && (
+          <div role="alert" className="text-xs text-red-600">
+            {error}
+          </div>
+        )}
+        <button
+          type="submit"
+          disabled={busy || !username.trim() || !password || !confirm}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+          设置并进入工作台
+        </button>
+      </form>
+    </div>
   );
 }
 

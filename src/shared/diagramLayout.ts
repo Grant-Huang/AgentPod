@@ -50,7 +50,7 @@ const LINE_GAP = 14;
 const LABEL_H = 20;
 /** 内容较窄时，图名和副标题最多占这么宽，再长就折行，不把画布撑得太宽 */
 export const HEADING_W = 480;
-export const FONT = 'PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif';
+export const FONT = 'PingFang SC, Hiragino Sans GB, Microsoft YaHei UI, Noto Sans CJK SC, Segoe UI, sans-serif';
 
 const LIMITS = { zones: 8, besides: 4, nodes: 30, edges: 45, nodeTitle: 24, detail: 48, zoneTitle: 16, label: 16, title: 40, subtitle: 60 };
 

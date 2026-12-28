@@ -118,8 +118,8 @@ describe('接线守卫：画布取值，工作区和设计预览面板都显示'
   // 组件没有渲染测试，这里只防"有人删掉接线却没发现"；实际渲染由浏览器核对。
   const read = (p: string) => readFileSync(new URL(`../src/components/${p}`, import.meta.url), 'utf8');
 
-  it('DesktopCanvas 从服务端结果取时间基并按来源累积，换版本时清空', () => {
-    const src = read('DesktopCanvas.tsx');
+  it('DeclarativeLiveDesktop 从服务端结果取时间基并按来源累积，换版本时清空', () => {
+    const src = read('DeclarativeLiveDesktop.tsx');
     assert.match(src, /extractTimeBasis\(data\)/);
     assert.match(src, /mergeTimeBases\(timeBasesRef\.current, basis\)/);
     assert.match(src, /onStatusUpdate\(\{ timeBases: timeBasesRef\.current \}\)/);

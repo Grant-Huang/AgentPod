@@ -29,7 +29,7 @@
 | 模型看到什么 | 只有摘要和 `snapshot_id`（工序清单、有没有当前分配、人员口径），**没有逐项数据** | 设计时看到的是世界能力卡片；**运行时数据不经过模型** |
 | 怎么把数据给组件 | `emit_report_ui` 的 `scenario` 组件只填 `snapshotId` 与 `scenarioJson`（要试的改动）；服务端按引用取回快照和基线 | 页面代码把读到的快照（及其来源）传给 `renderWidget({kind:'scenario', …})` |
 | 模型直接写快照 / 基线 | **一律拒绝**（对象或 JSON 字符串都一样），并把原因回给模型 | 不适用：页面代码读到什么就是什么；写死的数据违反设计器的「禁止 dead 数据」约束 |
-| 实现状态 | 已实现（`server/world/snapshotLedger.ts`、`parseScenarioComponent`） | 已实现（`src/shared/desktopWidgetRuntime.ts` 的 `renderWidget`，1.1 起）；契约在 §4 |
+| 实现状态 | 已实现（`server/world/snapshotLedger.ts`、`parseScenarioComponent`） | 已实现（`src/components/DeclarativeDesktopView.tsx` 的 `renderWidget`，1.1 起）；契约在 §4 |
 
 两条通道共用同一份内核和同一份快照形状，所以会话报告与桌面对同一输入给出同一个结果版本。
 

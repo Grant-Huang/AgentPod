@@ -1,12 +1,12 @@
-import { DESKTOP_WIDGET_RUNTIME_SCRIPT } from "../shared/desktopWidgetRuntime";
-import { STANDALONE_BLOCK_SCRIPT } from "../shared/desktopBlockRuntime";
 import {
   factoryWindows,
   type FactoryWindow,
   type BusinessTile,
 } from "../shared/componentDraft";
 import type { DesktopVersion } from "../shared/desktopTypes";
-import { DesktopCanvas } from "./DesktopCanvas";
+import { deriveLayoutManifestFromDesktopManifest } from "../shared/desktopLayoutManifest";
+import { DeclarativeDesktopView } from "./DeclarativeDesktopView";
+import { DeclarativeLiveDesktop } from "./DeclarativeLiveDesktop";
 import type { DesktopStore } from "../app/useDesktopStore";
 import { compositionSpecs, pageTile } from "../shared/componentLayout";
 import { layoutCommand, type LayoutCommand } from "../shared/desktopIntent";
@@ -44,35 +44,54 @@ export function LayoutPreview({
     if (compose && desk.desktopDetails[draft.target]?.activeVersionId !== draft.base)
       void desk.loadDesktopDetail(draft.target);
   }, [compose, draft.target, draft.base, desk.loadDesktopDetail]);
-  const [cols, setCols] = useState(() => widthOf(window.innerWidth));
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState<Columns>(() =>
+    widthOf(typeof window !== "undefined" ? window.innerWidth : 1280),
+  );
   useEffect(() => {
-    function resize() {
-      setCols(widthOf(window.innerWidth));
-    }
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = (width: number) => {
+      if (width > 0) setCols(widthOf(width));
+    };
+    measure(el.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) measure(entry.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
   return (
-    <Canvas
-      manage={manage}
-      command={command}
-      key={JSON.stringify([
-        cols,
-        compose,
-        split,
-        draft.target,
-        draft.base,
-        draft.revision,
-      ])}
-      desk={desk}
-      compose={compose}
-      split={compose && split}
-      toggleSplit={() => setSplit(!split)}
-      toggle={composable ? () => setCompose(!compose) : undefined}
-      cols={cols}
-      draft={compose ? { ...draft, items: draft.items.filter((i) => i.binding) } : draft}
-      close={close}
-    />
+    <div
+      ref={containerRef}
+      className="fixed inset-0 z-50"
+      role="dialog"
+      aria-label="布局预览"
+      data-testid="layout-preview"
+      data-cols={cols}
+    >
+      <Canvas
+        manage={manage}
+        command={command}
+        key={JSON.stringify([
+          cols,
+          compose,
+          split,
+          draft.target,
+          draft.base,
+          draft.revision,
+        ])}
+        desk={desk}
+        compose={compose}
+        split={compose && split}
+        toggleSplit={() => setSplit(!split)}
+        toggle={composable ? () => setCompose(!compose) : undefined}
+        cols={cols}
+        draft={compose ? { ...draft, items: draft.items.filter((i) => i.binding) } : draft}
+        close={close}
+      />
+    </div>
   );
 }
 
@@ -270,12 +289,7 @@ function Canvas({
     }
   }
   return (
-    <section
-      className="fixed inset-0 z-50 overflow-auto bg-slate-50 text-sm"
-      role="dialog"
-      aria-label="布局预览"
-      data-testid="layout-preview"
-    >
+    <section className="h-full w-full overflow-auto bg-slate-50 text-sm">
       <fieldset disabled={busy} className="contents">
         <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b bg-white p-4 [&_button:disabled]:opacity-40">
           <strong className="mr-auto">
@@ -445,7 +459,7 @@ function Canvas({
                 ) : t.id === pageTile ? (
                   desktop && version ? (
                     <div className="h-[calc(100%-32px)]">
-                      <DesktopCanvas
+                      <DeclarativeLiveDesktop
                         desktop={desktop}
                         version={version}
                         previewManifest={version.manifest}
@@ -455,8 +469,7 @@ function Canvas({
                         onStatusUpdate={() => {}}
                         onNavigateDesktop={() => {}}
                         onPickNavigationCandidate={() => {}}
-                        onNavigateError={() => {}}
-                        onRuntimeError={setPageError}
+                        onNavigateError={setPageError}
                       />
                     </div>
                   ) : (
@@ -583,25 +596,31 @@ function BusinessCard({
         {tile.title} · {tile.issue || "待验证"}
       </p>
     );
-  // This sandbox has no network or desktop RPC. Use only host-owned rendering code and escaped data.
-  const data = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
-  const srcDoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline'"><div id="tile"></div><script>
- window.AgentPodDesktop={};window.__AP_BLOCKS__=[${data(block)}];window.__AP_SINGLE_RESULT__=${data(tile.result)};
- ${DESKTOP_WIDGET_RUNTIME_SCRIPT}
- ${STANDALONE_BLOCK_SCRIPT}
- </script>`;
+  const singleLayout = deriveLayoutManifestFromDesktopManifest(
+    {
+      worldIds: [block.worldId],
+      operations: (version?.manifest.operations ?? []).filter(
+        (op) => op.worldId === block.worldId && op.operationId === block.operationId,
+      ),
+      intents: [],
+      acceptsParams: [],
+      blocks: [block],
+    },
+    { title: tile.title },
+  );
+  const src = singleLayout.sources[0];
+  const sourcePayloads = src
+    ? { [src.id]: { ok: tile.result.ok !== false, data: tile.result.shown ?? tile.result.value ?? tile.result } }
+    : undefined;
   return (
-    <div className="h-full flex flex-col">
+    <div className="h-full flex flex-col overflow-auto">
       <p className="px-2 pt-1 text-xs text-slate-500">
         {tile.windowLabel} {block.worldId} ·{" "}
         {tile.checkedAt && "核验于 " + new Date(tile.checkedAt).toLocaleTimeString()}
       </p>
-      <iframe
-        className="w-full flex-1 min-h-0 border-0"
-        sandbox="allow-scripts"
-        title={tile.title}
-        srcDoc={srcDoc}
-      />
+      <div className="flex-1 min-h-0">
+        <DeclarativeDesktopView layout={singleLayout} sourcePayloads={sourcePayloads} />
+      </div>
     </div>
   );
 }

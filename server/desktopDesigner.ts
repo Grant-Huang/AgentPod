@@ -58,7 +58,6 @@ import { paramsFingerprint } from './desktopThrottle.ts';
 import { resolveContextWindow } from './modelContext.ts';
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
-import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import { isQueryStringArray } from './world/queryGuard.ts';
 import type { WorldOverview, WorldRegistry } from './world/registry.ts';
 
@@ -1836,11 +1835,6 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   const readded = excludedInPage(html, approvedSpec.decisions, approvedSpec.blocks);
   if (readded.length > 0) {
     warnings.push(`页面仍包含已排除的内容（${readded.join('、')}），固化会被拒绝，请让设计助手移除。`);
-  }
-  // 页面脚本语法错误会让整页卡在“正在初始化…”：这里只提示（草稿仍可查看），固化时由服务端拒绝（#152）
-  const scriptProblems = checkPageScripts(html);
-  if (scriptProblems.length > 0) {
-    warnings.push(`页面脚本有语法错误，固化会被拒绝，请让设计助手修正：${describePageScriptProblems(scriptProblems)}`);
   }
   emit({
     id: 'desktop_step_manifest',

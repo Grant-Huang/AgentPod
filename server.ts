@@ -5,7 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import type { ViteDevServer } from 'vite';
-import { createAuth, loadSessionSecret, requireDirectLocal, resolveAuthMode } from './server/auth.ts';
+import { createAuth, isHostedPreviewEnv, loadSessionSecret, requireDirectLocal, resolveAuthMode } from './server/auth.ts';
 import { publicErrorHandler } from './server/publicErrors.ts';
 import { DESKTOP_HOST_FRAME_SRC_POLICY } from './src/shared/desktopTypes.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from './src/shared/types.ts';
@@ -49,14 +49,19 @@ async function startServer() {
   }
   // 位于反向代理 / 隧道之后（例如 cloudflared）时设置，如 AGENTPOD_TRUST_PROXY=loopback：
   // 让 req.ip 与 req.secure 取自 X-Forwarded-*（登录限速按来源计数，cookie 的 Secure 属性依赖它）
+  const hostedPreview = isHostedPreviewEnv(process.env);
   if (process.env.AGENTPOD_TRUST_PROXY?.trim()) {
     app.set('trust proxy', process.env.AGENTPOD_TRUST_PROXY.trim());
+  } else if (hostedPreview) {
+    app.set('trust proxy', true);
   }
-  if (!authMode.config) app.use(requireDirectLocal);
+  if (!authMode.config && !hostedPreview) app.use(requireDirectLocal);
   const auth = createAuth({
     config: authMode.config,
-    secret: authMode.config ? loadSessionSecret(process.env) : '',
-    forceSecureCookie: process.env.AGENTPOD_COOKIE_SECURE === '1',
+    secret: authMode.config || hostedPreview ? loadSessionSecret(process.env) : '',
+    forceSecureCookie: process.env.AGENTPOD_COOKIE_SECURE === '1' || hostedPreview,
+    setupEnabled: hostedPreview && !authMode.config,
+    crossSiteIframeCookie: hostedPreview,
   });
 
   // 限制主站内嵌框架只能加载 srcdoc / data: / blob:，桌面沙箱页面因此无法把自己导航到外部地址（见 desktopTypes.ts）
@@ -149,7 +154,9 @@ async function startServer() {
     console.log(
       authMode.config
         ? `[auth] 登录已启用（用户：${authMode.config.user}）`
-        : '[auth] 登录未启用：仅监听本机地址。要对外访问，请先配置 AGENTPOD_USER / AGENTPOD_PASSWORD_HASH',
+        : hostedPreview
+          ? '[auth] 托管预览模式：已启用登录保护（首次访问需初始化管理员密码，或通过 Secrets 配置 AGENTPOD_USER / AGENTPOD_PASSWORD_HASH）'
+          : '[auth] 登录未启用：仅监听本机地址。要对外访问，请先配置 AGENTPOD_USER / AGENTPOD_PASSWORD_HASH',
     );
   });
 

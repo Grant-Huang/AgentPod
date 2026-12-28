@@ -28,12 +28,21 @@ export interface DesktopBlockDerived {
 /** list 区块的一列。values 把来源代码换成说明文字，没列出的代码照原样显示 */
 export interface DesktopBlockColumn { key: string; label?: string; values?: Record<string, string> }
 
-export type DesktopBlockChartKind = 'timeline' | 'andon' | 'pareto' | 'trend' | 'vsm';
+export type DesktopBlockChartKind =
+  | 'timeline'
+  | 'andon'
+  | 'pareto'
+  | 'trend'
+  | 'vsm'
+  | 'spc_control'
+  | 'histogram'
+  | 'scatter'
+  | 'combo';
 
 /** 由宿主绘制的图。字段都是相对每一行的子路径；统计与几何由共享内核计算，页面脚本不参与 */
 export interface DesktopBlockChart {
   kind: DesktopBlockChartKind;
-  /** 时间轴的行 / 安灯的对象 / 帕累托的类别 / 趋势的横轴 / 价值流的工序 */
+  /** 时间轴的行 / 安灯的对象 / 帕累托的类别 / 趋势的横轴 / 价值流的工序 / SPC 标签 / 组合图横轴 */
   label: string;
   state?: string;
   start?: string;
@@ -41,12 +50,27 @@ export interface DesktopBlockChart {
   end?: string;
   /** 安灯：同一对象有多条记录时，用它取最新一条；价值流：工序的流经顺序 */
   order?: string;
-  /** 帕累托：求和字段；省略则按行数统计 */
+  /** 帕累托：求和字段；SPC/直方图：观测值；组合图：柱状度量 */
   value?: string;
   /** 帕累托：类别的细分字段，有值时与 label 合成一类，如“待机 · 没有可派工单” */
   detail?: string;
-  /** 趋势：一条或多条折线 */
+  /** 趋势 / 柱折组合图：一条或多条折线 */
   series?: Array<{ key: string; label?: string }>;
+  /** 柱折组合图：单折线简写字段 */
+  line?: string;
+  /** 柱折组合图：次轴折线单位 */
+  lineUnit?: string;
+  /** 散点相关性图：横纵坐标数值字段 */
+  x?: string;
+  y?: string;
+  /** SPC / 直方图：控制限与规格界限（行内子路径或 data.xxx） */
+  ucl?: string;
+  lcl?: string;
+  usl?: string;
+  lsl?: string;
+  target?: string;
+  /** 直方图：指定分箱数（3–20，省略则按 Sturges 规则） */
+  bins?: number;
   /** 价值流：每道工序的加工时间、等待时间（必填），运入本工序的搬运时间、在制数、经过数量（可选） */
   process?: string;
   wait?: string;
@@ -220,7 +244,11 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
 }
 
 /** 除 label 外，相对每一行的单字段声明 */
-const CHART_KEYS = ['state', 'start', 'end', 'order', 'value', 'detail', 'process', 'wait', 'move', 'wip', 'count'] as const;
+const CHART_KEYS = [
+  'state', 'start', 'end', 'order', 'value', 'detail',
+  'line', 'x', 'y', 'ucl', 'lcl', 'usl', 'lsl', 'target',
+  'process', 'wait', 'move', 'wip', 'count',
+] as const;
 
 /** 图表声明只留认识的字段；类型不认识或缺字段由内核的 checkShape 报出，不在这里悄悄丢弃 */
 function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?: string }>): DesktopBlockChart | undefined {
@@ -237,6 +265,10 @@ function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?
   if (Array.isArray(c.series)) c.series = c.series.map((s) => (typeof s === 'string' ? keyOf(s) : s && typeof s === 'object' ? { ...s, key: keyOf((s as Record<string, unknown>).key) } : s));
   const out: DesktopBlockChart = { kind: c.kind as DesktopBlockChartKind, label: text(c.label, 120) };
   for (const k of [...CHART_KEYS, 'takt'] as const) if (text(c[k], 120)) out[k] = text(c[k], 120);
+  if (typeof c.bins === 'number' && Number.isFinite(c.bins)) {
+    out.bins = Math.max(3, Math.min(20, Math.floor(c.bins)));
+  }
+  if (text(c.lineUnit, 24)) out.lineUnit = text(c.lineUnit, 24);
   if (Array.isArray(c.series)) {
     out.series = c.series.slice(0, BLOCK_LIMITS.series).flatMap((s) => {
       const key = typeof s === 'string' ? text(s, 120) : text((s as Record<string, unknown> | null)?.key, 120);
@@ -252,7 +284,17 @@ function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?
   return out;
 }
 
-const CHART_LABELS: Record<DesktopBlockChartKind, string> = { timeline: '状态时间轴', andon: '安灯墙', pareto: '帕累托图', trend: '趋势图', vsm: '价值流图' };
+const CHART_LABELS: Record<DesktopBlockChartKind, string> = {
+  timeline: '状态时间轴',
+  andon: '安灯墙',
+  pareto: '帕累托图',
+  trend: '趋势图',
+  vsm: '价值流图',
+  spc_control: 'SPC 控制图',
+  histogram: '分布直方图',
+  scatter: '散点相关性图',
+  combo: '柱折组合图',
+};
 
 /** 给用户确认用的一句话：画什么图、用哪些字段、哪些状态算异常 */
 export function describeBlockChart(chart: DesktopBlockChart): string {
