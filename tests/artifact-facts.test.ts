@@ -608,3 +608,28 @@ test('#451 R8 生成日不能同时变成停机标题日期和统计期', () => 
   assert.throws(() => html(tasks.html), /统计日期/);
   assert.doesNotThrow(() => html('今日5月12日。' + tasks.html));
 });
+
+test('#451 R9 待判品不能推翻已确认下限，保留否定、复判和其他单位', () => {
+  const batch = '计划120台，当前完成90台，其中合格72台，待判18台。';
+  assert.throws(() => check(batch, '18台待判结果未知，实际合格数可能低于已确认的72台。'), /已确认合格的72台/);
+  for (const body of ['实际合格数可能低于80台','实际合格数不可能低于72台','复判后实际合格数可能低于72台','实际合格数可能低于72件'])
+    assert.doesNotThrow(() => check(batch, '18台待判，' + body));
+});
+
+test('#451 R9 限定事实的 Word 不将收件人当作放行执行人', async () => {
+  const make = (prompt: string, owner: string) => createArtifactFile({ format:'docx', title:'交接', factSource:{prompt,docs:[]},
+    content: handover+'\n\n|事项|责任人|条件|\n|---|---|---|\n|现场执行放行|'+owner+'|签字后|' });
+  const reader = '制造运营现场负责人';
+  await assert.rejects(make(tasks.docx, reader), /读者身份/);
+  await make(tasks.docx, '待定');
+  await make(tasks.docx+'明确授权制造运营现场负责人执行放行。', reader);
+});
+
+test('#451 R9 计划分母不能当成交付实绩，剩余数量不代表未开工', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const plan = operationsBrief({ prompt:delivery, docs:[] }, 'markdown')!;
+  const result = plan.render({lead:'本月交付 200 单中按期 180 单，按期率90%',action:'建议本月复盘'},'月报');
+  assert.match(result.content!, /> 计划交付 200 单中按期 180 单.*建议本月复盘/s);
+  assert.match(check(shift,'剩余200件未开始。').join(), /是否已经开工/);
+  assert.doesNotMatch(check(shift,'剩余200件未完成。').join(), /是否已经开工/);
+});
