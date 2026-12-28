@@ -1,4 +1,5 @@
 import { currentDagBudget, estimateDagInput } from './exec/dagBudget.ts';
+import { PPTX_ITEM_LIMITS, PPTX_STEP_LIMIT } from './pptxLimits.ts';
 import { quotaExhausted, redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
@@ -954,10 +955,12 @@ const PPTX_ZONE = {
   },
   required: ['kind'],
 };
+const pptxCapacity = 'Items per slide: ' + Object.entries(PPTX_ITEM_LIMITS).map(([layout, n]) => layout + '≤' + n).join(', ')
+  + '. Timeline uses items. Visual flow steps≤' + PPTX_STEP_LIMIT + '.';
 const PPTX_SLIDE = {
   type: Type.OBJECT,
   properties: {
-    layout: PPTX_TEXT, title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT, statement: PPTX_TEXT,
+    layout: { ...PPTX_TEXT, description: pptxCapacity }, title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT, statement: PPTX_TEXT,
     quote: PPTX_TEXT, notes: PPTX_TEXT,
     tags: { type: Type.ARRAY, items: PPTX_TEXT },
     highlight: { type: Type.ARRAY, items: PPTX_TEXT },
@@ -1052,6 +1055,30 @@ export const DIAGRAM_SCHEMA = {
     }, required: ['from', 'to'] } },
   },
 };
+
+type BriefDeclaration = NonNullable<ReturnType<typeof import('./operationsBrief.ts').operationsBrief>>['declaration'];
+
+function briefDeclaration({ hint, format, compact }: BriefDeclaration): FunctionDeclaration {
+  const params = CREATE_ARTIFACT_DECLARATION.parameters!;
+  const { title, fileName } = params.properties!;
+  return {
+    name: CREATE_ARTIFACT_DECLARATION.name,
+    description: '生成可下载的现场简报。按用户顺序用 brief 各写一句重点、限制和行动，建议须标明。勿复述系统已排入的内容：' + hint +
+      (compact ? '' : '。需要自定义结构时改用完整正文，不与 brief 混用。'),
+    parameters: {
+      type: Type.OBJECT, required: compact ? ['format', 'title', 'brief'] : params.required,
+      properties: {
+        ...(!compact && params.properties),
+        format: { type: Type.STRING, enum: [format] }, title, fileName,
+        brief: { type: Type.OBJECT, properties: {
+          lead: { ...PPTX_TEXT, description: '一句业务判断，用作标题' },
+          limit: { ...PPTX_TEXT, description: '仅补充影响判断的已知限制' },
+          action: { ...PPTX_TEXT, description: '最优先的一项行动' },
+        }, required: ['lead', 'action'] },
+      },
+    },
+  };
+}
 
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
@@ -1618,6 +1645,7 @@ const modelFirstByteMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_M
 const modelIdleMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_MODEL_IDLE_MS', limitMs('idle', values));
 
 interface GatewayInvokeParams {
+  writing?: ReturnType<typeof import('./cognition.ts').writingForCall>;
   timeouts?: TimeoutSettings;
   endpoint: ModelEndpointConfig;
   tier: 'lightweight' | 'escalation';
@@ -1626,7 +1654,10 @@ interface GatewayInvokeParams {
   allowTools?: boolean;
   enabledTools?: SkillToolId[];
   fixedBrandBodyCount?: number;
+  briefHint?: BriefDeclaration;
   jsonMode?: boolean;
+  /** 仅明确指定的本地无工具请求使用 llama.cpp 的 JSON 文法约束。 */
+  localJsonSchema?: Record<string, unknown>;
   /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
   signal?: AbortSignal;
   /**
@@ -1649,10 +1680,17 @@ interface GatewayInvokeParams {
   progress?: StreamProgress;
 }
 
+export function writingInstruction(instruction: string, writing: GatewayInvokeParams['writing']) {
+  return writing?.text ? [instruction, writing.text].join('\n\n') : instruction;
+}
+
 export function invokeGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const { provider, modelId } = params.endpoint;
+  const { writing } = params;
+  if (writing?.text) params = { ...params, systemInstruction: writingInstruction(params.systemInstruction, writing) };
+  const briefMode = params.briefHint ? (params.briefHint.compact ? 'compact' : 'optional') : undefined;
   const budget = currentDagBudget();
-  const invoke = (options: GatewayInvokeParams) => traceStage('model.call', () => callGatewayModel(options), { provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
+  const invoke = (options: GatewayInvokeParams) => traceStage('model.call', () => callGatewayModel(options), { ...writing?.trace, briefMode, provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
   if (!budget) return invoke(params);
   params.signal?.throwIfAborted();
@@ -1660,11 +1698,12 @@ export function invokeGatewayModel(params: GatewayInvokeParams): Promise<Gateway
   return budget.call(input, params.maxOutputTokens ?? 8192, limit => invoke({ ...params, maxOutputTokens: limit }));
 }
 
-export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number) {
+export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number, briefHint?: BriefDeclaration) {
   return fixedBrand
     ? [fixedBrandPptxTool(fixedBrand)]
     : enabledTools
-        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
+        .map(tool => tool === 'create_artifact' && briefHint ? briefDeclaration(briefHint)
+          : tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
         .filter(Boolean);
 }
 
@@ -1680,7 +1719,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     jsonMode = false,
   } = params;
   const fixedBrand = enabledTools.includes('create_artifact') ? params.fixedBrandBodyCount : undefined;
-  const declarations = gatewayDeclarations(enabledTools, fixedBrand);
+  const declarations = gatewayDeclarations(enabledTools, fixedBrand, params.briefHint);
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();
@@ -1790,6 +1829,10 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     model: endpoint.modelId,
     messages: buildOpenAiMessages(systemInstruction, messages, endpoint.provider),
   };
+  if (endpoint.provider === 'local' && jsonMode && params.localJsonSchema && !allowTools) {
+    body.response_format = { type: 'json_object', schema: params.localJsonSchema };
+    body.temperature = 0;
+  }
   if (allowTools && enabledTools.length > 0) {
     body.tools = toOpenAiTools(declarations);
     body.tool_choice = fixedBrand ? { type: 'function', function: { name: 'create_artifact' } } : 'auto';

@@ -8,14 +8,14 @@
 import type { SessionContextConfig, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { throwIfAborted } from './abort.ts';
 import { CITATION_RULES, citationIndex, DATA_RULES, docLabel, normalizeCitations, referencesMarkdown } from './citations.ts';
-import { wantedSources, type MaterialKind } from './documentPlan.ts';
+import { shortReportPattern, wantedSources, type MaterialKind } from './documentPlan.ts';
 import { digestOf } from './evidenceManifest.ts';
 import { recheckEvidence } from './evidencePack.ts';
 import { asksAboutPlantEntities } from '../world/planAnswer.ts';
 
 const CAUSE = /为什么|为何|怎么回事|根因|归因|诊断|影响因素|(?:导致|造成|引起)|原因(?!代码|编码|编号|分类|类别|字段)/;
 const ADVICE = /建议|对策|改进|改善|怎么办|(?:如何|怎么|怎样)(?:解决|提升|提高|降低|减少|优化|避免)/;
-const SHORT_REPORT = /(?:写|撰写|整理|生成|出|做)[^，,。；\n]{0,24}(?:报告|小结|简报|总结|分析)/;
+const SHORT_REPORT = shortReportPattern(true);
 const NEGATED = /(?:不要|不用|无需|不需要|不必|先不|别)[^，,。；\n]{0,8}$/;
 /** 这些结果要靠工具产出：图表看板、试算 */
 const NEEDS_TOOLS = /看板|图表|可视化|[柱条折饼]\S{0,2}图|趋势图|帕累托|甘特|试算/;

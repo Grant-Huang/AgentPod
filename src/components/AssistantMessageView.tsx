@@ -111,7 +111,7 @@ export function AssistantMessageView({
   onOpenDagSettings: () => void;
   onOpenCognitionSettings: () => void;
   /** 保存本条回答识别出的记忆；对照实验里不提供 */
-  onSaveMemory?: (message: ChatMessage) => Promise<void>;
+  onSaveMemory?: import('./useReplyMemory').ReplyMemoryAction;
   /** 在右侧栏打开产物（对照会话不提供，仍在卡片内预览）；openArtifactId 是右侧栏正在显示的那份 */
   onOpenArtifact?: (artifactId: string) => void;
   openArtifactId?: string;

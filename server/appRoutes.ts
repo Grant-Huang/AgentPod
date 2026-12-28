@@ -72,8 +72,11 @@ import {
   deleteMemoryEntry,
   deleteTasteRule,
   distillTasteFromCompareWithLLM,
+  reviewTasteCandidate, getWritingStyleProfile, saveWritingStyleProfile, changeWritingStyle, WritingConflict,
+  cognitionEndpoint,
   detectMemoryCandidatesWithLLM,
   saveMemoryCandidates,
+  previewMemory,
   getCognitionSnapshot,
   resolveMemoryConflict,
   toggleOrUpdateTasteRule,
@@ -707,7 +710,7 @@ export function registerApiRoutes(app: express.Router): void {
       const assistantReply = String(req.body?.assistantReply || '').trim();
       const workbookName =
         typeof req.body?.workbookName === 'string' ? req.body.workbookName : undefined;
-      const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+      const endpoint = cognitionEndpoint(req.body?.settings?.lightweight);
       if (!userPrompt || !assistantReply) {
         res.status(400).json({ error: '缺少对话内容，无法识别记忆。' });
         return;
@@ -721,9 +724,19 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
+  app.post('/api/cognition/memories/preview', async (req, res) => {
+    try {
+      res.json(await previewMemory(req.body?.candidates, req.body?.merge === true,
+        cognitionEndpoint(req.body?.settings?.lightweight)));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '预览失败' });
+    }
+  });
+
   app.post('/api/cognition/memories/commit', (req, res) => {
     try {
-      const results = saveMemoryCandidates(req.body?.candidates);
+      if (req.body?.confirmed !== true || !req.body.decision) throw new Error('请先确认保存。');
+      const results = saveMemoryCandidates(req.body.candidates, req.body.decision);
       res.json({ results, snapshot: getCognitionSnapshot() });
     } catch (err) {
       const message = err instanceof Error ? err.message : '记忆保存失败';
@@ -788,6 +801,23 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
+  app.get('/api/cognition/writing-style', (_req, res) => {
+    res.json({ profile: getWritingStyleProfile() });
+  });
+
+  app.post('/api/cognition/writing-style', (req, res) => {
+    try {
+      const { action, expectedRevision, input, maxAnchors } = req.body ?? {};
+      if (action === 'save') saveWritingStyleProfile(input, expectedRevision, maxAnchors);
+      else if (action === 'delete') changeWritingStyle(expectedRevision, null);
+      else if (action === 'enable' || action === 'disable') changeWritingStyle(expectedRevision, action === 'enable');
+      else throw new Error('未知的写作偏好操作。');
+      res.json({ snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      res.status(err instanceof WritingConflict ? 409 : 400).json({ error: err instanceof Error ? err.message : '偏好未保存' });
+    }
+  });
+
   app.post('/api/cognition/taste', (req, res) => {
     try {
       const dimension = String(req.body?.dimension || 'writing') as TasteDimension;
@@ -835,6 +865,15 @@ export function registerApiRoutes(app: express.Router): void {
     res.json({ ok: true, snapshot: getCognitionSnapshot() });
   });
 
+  app.post('/api/cognition/taste/candidates/:id/decide', (req, res) => {
+    try {
+      reviewTasteCandidate(req.params.id, req.body?.decision, req.body?.include, req.body?.exclude);
+      res.json({ snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '复核失败' });
+    }
+  });
+
   app.post('/api/cognition/taste/from-compare', async (req, res) => {
     try {
       const winner = req.body?.winner === 'b' ? 'b' : 'a';
@@ -847,7 +886,7 @@ export function registerApiRoutes(app: express.Router): void {
       const loserModel =
         typeof req.body?.loserModel === 'string' ? req.body.loserModel : undefined;
       const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
-      if (!userPrompt || !winnerExcerpt) {
+      if (!['a', 'b'].includes(req.body?.winner) || !userPrompt || !winnerExcerpt || !loserExcerpt) {
         res.status(400).json({ error: '缺少对比内容，无法提炼品味规范。' });
         return;
       }

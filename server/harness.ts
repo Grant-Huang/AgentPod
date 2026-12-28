@@ -1,3 +1,4 @@
+import { videoPrompt } from './exec/youtube.ts';
 import { requestedOutputs } from '../src/shared/a2uiPresentation.ts';
 import { historyForEnterpriseScope } from '../src/shared/analysisCatalog.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
@@ -85,7 +86,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       if (pptxRequest && !run.emittedPptx && !run.nudgedPptx && run.stepCount < maxSteps) {
         run.nudgedPptx = true;
         run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
-        run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact，使用 deck 对象，避免手写 JSON 字符串。' });
+        run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact。' });
         continue;
       }
       // 能力发现不等于业务读取。未查即答空和只写计划共用一次纠正机会。
@@ -138,6 +139,13 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       continue;
     }
     for (const call of modelResp.toolCalls) await runToolCall(ctx, run, step, call);
+    // 仅单次、单文件的短简报无警告交付后停止，保留多工具和纠错流程。
+    const [only] = modelResp.toolCalls;
+    if (step.brief && outputs.length === 1 && modelResp.toolCalls.length === 1 &&
+        only.name === 'create_artifact' && only.args.brief != null) {
+      const result = run.conversation.at(-1)?.toolResult as { ok?: boolean; warnings?: unknown[] } | undefined;
+      if (result?.ok && !result.warnings?.length) break;
+    }
 
     if (fixedBrand && run.emittedPptx) break;
     if (longDelivery && run.emittedArtifact && output === 'html' && outputs.length < 2) break;
@@ -380,6 +388,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
   run.adoptReused(reused);
   const historyWindow = Math.max(2, Math.min(30, contextConfig?.historyWindow || 6));
   const recentHistory = history.slice(-historyWindow);
+  const userText = videoPrompt(prompt, docs, params.videoDocId);
   run.conversation = [
     ...(checkpoint?.draft || checkpoint?.notes ? [{ role: 'user' as const,
       text: '上次未完成的资料，仅供续写，请重新交付完整文件。\n' + (checkpoint.notes ?? '') + '\n' + (checkpoint.draft ?? '').slice(-6000) }] : []),
@@ -388,7 +397,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
       role: h.role,
       text: compressHistoryTurn(h.content, idx, recentHistory.length),
     })),
-    { role: 'user', text: enterpriseAssets === 'none' ? `${prompt}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : prompt },
+    { role: 'user', text: enterpriseAssets === 'none' ? `${userText}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : userText },
   ];
 
   if (await runToolLoop(ctx, run)) await finishRun(ctx, run, recentHistory);

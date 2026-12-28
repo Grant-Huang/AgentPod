@@ -546,6 +546,8 @@ export interface SoulProposal {
     addPrinciple?: string;
     removePrinciple?: string;
     addBoundary?: string;
+    removeBoundary?: string;
+    previousIdentity?: string;
   };
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
@@ -559,12 +561,17 @@ export interface TasteRule {
   rule: string;
   antiPatterns: string[];
   source: 'built_in' | 'manual' | 'ab_compare';
+  scope?: { include: string; exclude: string; feedbackId: string; validatedCase: string; reviewedAt: string };
   weight: number;
   enabled: boolean;
   updatedAt: string;
 }
 
 export interface TasteFeedbackRecord {
+  candidate?: Pick<TasteRule, 'dimension' | 'rule' | 'antiPatterns'> & {
+    status: 'pending' | 'approved' | 'rejected';
+  };
+  comparison?: { preferred: string; alternative: string };
   id: string;
   winner: 'a' | 'b';
   winnerModel?: string;
@@ -576,17 +583,40 @@ export interface TasteFeedbackRecord {
   createdAt: string;
 }
 
-/** 从一轮对话里识别出、尚未写入的记忆候选：界面先展示给用户，点击后原样保存 */
+export const cognitionKinds = {
+  fact: ['memory', '业务事实'], metric_def: ['memory', '指标口径'],
+  preference: ['memory', '用户偏好'], episodic: ['memory', '任务结论'],
+  identity: ['soul', '身份定位'], principle: ['soul', '行为准则'], boundary: ['soul', '行为边界'],
+  writing: ['taste', '写作'], charts: ['taste', '图表'], html_ui: ['taste', 'HTML 界面'], slides: ['taste', '演示文稿'],
+  system: ['glossary', '系统简称'], department: ['glossary', '部门'], line: ['glossary', '产线'],
+  term: ['glossary', '术语'], other: ['glossary', '其他别名'],
+} as const;
+
+/** 从一轮对话里识别出、尚未写入的记忆候选：界面先展示给用户，逐条确认后保存 */
 export interface MemoryCandidate {
+  /** 仅用于确认前说明，不写入记忆库 */
+  impact?: string;
   key: string;
   content: string;
-  category: MemoryCategory;
+  category: keyof typeof cognitionKinds;
   scope: MemoryScope;
   /** scope 为 workbook 时固定识别当时的工作簿名，避免用户切换工作簿后记错归属 */
   scopeRef?: string;
 }
 
+export interface MemoryReview {
+  conflict?: boolean;
+  existing?: Pick<MemoryEntry, 'id' | 'key' | 'content' | 'updatedAt'>;
+  glossaryStatus?: 'pending' | 'confirmed';
+  merged?: string;
+}
+
+export interface MemoryDecision extends MemoryReview {
+  mode: 'create' | 'merge' | 'replace';
+}
+
 export interface CognitionSnapshot {
+  writingStyle?: import('./writingCalibration.ts').StoredWritingStyle;
   memories: MemoryEntry[];
   soul: SoulCharter;
   proposals: SoulProposal[];
@@ -744,7 +774,7 @@ export interface GeneratedArtifact {
   createdAt: string;
   /** 同一份定稿的其他格式：不抢占右侧已打开的主文件 */
   companion?: true;
-  /** 仅 svg：净化时发现的布局 / 属性问题（不拒绝，随工具结果回给模型） */
+  /** 文件核对提示或图示净化时发现的布局 / 属性问题 */
   warnings?: string[];
 }
 
@@ -1238,6 +1268,7 @@ export interface ChatMessage {
   memoryCandidates?: MemoryCandidate[];
   /** 用户点击保存后的结果提示 */
   memorySaveNote?: string;
+  cognitionSection?: 'cognition' | 'soul' | 'taste' | 'glossary';
   soulProposals?: SoulProposal[];
   cognitiveSummary?: {
     memoryCount: number;

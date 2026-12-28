@@ -1,0 +1,393 @@
+import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+import { fidelityReport, htmlToText, normalizeQuote, numbersOutsideSources, SHORT_SOURCE_CHARS } from './sourceFidelity.ts';
+import { sumParts } from './sourceDoubts.ts';
+
+export interface ArtifactSource {
+  prompt: string;
+  docs: UploadedDocumentContext[];
+  // 有另取的资料时，不能把提问当作完整数据集。
+  external?: boolean;
+}
+
+const compact = (s: string) => s.replace(/[\s*#|·：:]/g, '').replace(/％/g, '%').replace(/(?<=\d),(?=\d{3}\b)/g, '');
+const roundedLike = (value: number, shown: string) =>
+  Number(value.toFixed(Math.min(100, shown.split('.')[1]?.length ?? 0)));
+const otherBasis = /(?:目标|要求|计划|预计|上期|未|不|班末)$/;
+const lineOf = (s: string) => s.match(/[A-Za-z0-9]+线/g)?.at(-1);
+const unique = (s: string, re: RegExp) => {
+  const matches = [...s.matchAll(re)];
+  return matches.length === 1 ? matches[0] : undefined;
+};
+
+// 只比较同一项中的公式和分母说明。其他分母（如已判件数）不能套用完成量。
+function checkDenominator(text: string, confirmed: number, actual: number, total: number, unit: string,
+  scope: string | undefined, errors: Set<string>) {
+  for (const block of text.split(/[。；\n]/)) {
+    if (!/合格率|合格占计划|下限|上限/.test(block)) continue;
+    const line = lineOf(block);
+    if (line && line !== scope) continue;
+    const ratios = [...block.matchAll(/(?<![\d.])(\d+)[÷/](\d+)(?![\d.])/g)];
+    // 卡片标题可省略指标。只在同项有明确算式时复算，不借用相邻卡片的分母。
+    const endpoint = block.match(/^-?(?:下限|上限)(?:[（(][^）)]*[）)])?(\d+(?:\.\d+)?)%/);
+    if (endpoint && ratios.length === 1 && +ratios[0][2] === actual &&
+        [confirmed, actual].includes(+ratios[0][1]) &&
+        /待判|判不合格|全部合格/.test(block) && !/计划|目标/.test(block)) {
+      const expected = roundedLike(+ratios[0][1] * 100 / actual, endpoint[1]);
+      if (+endpoint[1] !== expected) errors.add(endpoint[0] + '与' + ratios[0][0] + '不符，应为' + expected + '%');
+    }
+    const drop = block.match(/待判[^，。；]*不合格[^。；]*?合格占计划(?:将|会)?低于(\d+(?:\.\d+)?)%/);
+    if (drop && +drop[1] * total <= confirmed * 100 && !/撤销|复判|调整计划|并非|不能推断|不代表|不能说/.test(block))
+      errors.add('待判不合格不会减少已确认合格量，合格占计划至少为' + confirmed + '/' + total);
+    if (!block.includes('合格率')) continue;
+    // 同项只写已完成批次的合格率，却以计划量计算一个或两个端点。
+    const claim = block.split('合格率');
+    if (claim.length === 2 && total > actual && ratios.length && ratios.length <= 2 &&
+        !otherBasis.test(claim[0]) && !/已判(?:定)?(?:件|量)?$/.test(claim[0]) &&
+        !/[，、]|计划/.test(claim[1]) &&
+        ratios.every(r => r.index > claim[0].length && +r[2] === total && (+r[1] === confirmed || +r[1] === actual)))
+      errors.add('合格率的分母应为已完成' + actual + unit + '，计划量只能计算计划占比');
+    const ratio = ratios.length === 1 && ratios[0];
+    if (block.includes('待判不计入分母') && ratio && +ratio[1] === confirmed && +ratio[2] === actual)
+      errors.add(ratio[0] + '的分母' + actual + unit + '已含待判' + (actual - confirmed) + unit);
+  }
+}
+
+interface BriefFigure {
+  inputs: string[];
+  caption: string;
+  unit: string;
+  parts: [string, number][];
+  basis: string;
+  detail: string;
+}
+
+const percent = (part: number, total: number) => Number((100 * part / total).toFixed(2)) + '%';
+const restrictions = (input: string) => input.match(/[^，。；、]{1,16}(?:未上报|未结束|未完成)|待判\d+件/g) ?? [];
+
+function conditions(prompt: string) {
+  return prompt.split(/[，。；\n]/).flatMap(clause => {
+    const match = /^(.*?)(?:后)?(?:方可|才可|才能)(.+)$/.exec(clause.trim());
+    return match ? [match] : [];
+  });
+}
+
+export function briefFacts(source: ArtifactSource) {
+  const input = compact(source.prompt);
+  if (source.docs.length || source.external || input.length > SHORT_SOURCE_CHARS) return;
+  const figures: BriefFigure[] = [];
+  computedFacts(input, '', figures);
+  if (figures.length > 1) return;
+  const figure = figures[0];
+  const limits = restrictions(input).filter(s => !figure?.parts.some(([label]) => s.startsWith(label)));
+  for (const [clause, , action] of conditions(source.prompt)) {
+    const hold = '暂缓' + compact(action);
+    if (input.includes(hold)) limits.push(hold);
+    limits.push(clause);
+  }
+  const remaining = figure?.inputs.reduce((text, part) => text.replace(part, ''), input);
+  return { figure, covered: remaining !== undefined && !/\d/.test(remaining), limits: [...new Set(limits)] };
+}
+
+// 只对单一口径、同单位的明确数量关系作硬校验。目标值出现在原文中也不能充当实际值。
+function computedFacts(source: string, text: string, figures?: BriefFigure[], warnings?: string[]) {
+  const facts: { label: string; unit: string; value: number; upper?: number; line?: string }[] = [];
+  let scope: string | undefined;
+  const errors = new Set<string>();
+  const put = (label: string, unit: string, value: number, upper?: number) => {
+    if (label.length <= 60 && Number.isFinite(value)) facts.push({ label, unit, value, upper, line: scope });
+  };
+  const rate = (label: string, part: number, total: number) => {
+    if (total > 0) put(label, '%', part * 100 / total);
+  };
+  const plan = unique(source, /计划(?:交付|生产)?(\d+)(件|单|台|套)/g);
+  const done = unique(source, /(?<!未)(按期|完成)(?:交付)?(\d+)(件|单|台|套)/g);
+  if (plan && done && plan.index < done.index && plan[2] === done[3] && +plan[1] > 0 &&
+      lineOf(source.slice(0, plan.index)) === lineOf(source.slice(0, done.index)) &&
+      !/[。；]/.test(source.slice(plan.index, done.index))) {
+    scope = lineOf(source.slice(0, plan.index));
+    const total = +plan[1], actual = +done[2], unit = plan[2];
+    put(done[1], unit, actual);
+    rate(done[1] + '率', actual, total);
+    if (done[1] === '按期' && actual <= total) {
+      if (source.includes('其余延期')) put('延期', unit, total - actual);
+      const target = unique(source, /按期率(?:要求)?至少(\d+(?:\.\d+)?)%/g);
+      if (target) {
+        const gap = (+target[1] * total - actual * 100) / total;
+        put('差距', '个百分点', Math.abs(gap));
+        // 达标所需单量必须向上取整，不能用本期实绩去核对门槛。
+        if (+target[1] <= 100 && Number.isSafeInteger(total)) {
+          const minimum = Math.ceil(Number((+target[1] * total / 100).toPrecision(15)));
+          put('达标需按期', unit, minimum);
+          put('达标线按期率', '%', +target[1]);
+          if (minimum > actual) put('距达标差', unit, minimum - actual);
+          if (source.includes('其余延期')) {
+            put('延期上限', unit, total - minimum);
+            rate('延期占比', total - actual, total);
+          }
+        }
+        if (source.includes('其余延期') && +target[1] <= 100) figures?.push({
+          inputs: [plan[0], done[0], target[0]],
+          caption: `${scope ?? ''}按期率 ${percent(actual, total)}，目标 ≥${target[1]}%，${gap > 0 ? '未达标' : '达标'}`,
+          unit, parts: [['按期', actual], ['延期', total - actual]],
+          basis: `${actual} ÷ ${total} = ${percent(actual, total)}`,
+          detail: `计划 ${total} ${unit}，与目标相差 ${Number(Math.abs(gap).toFixed(2))} 个百分点`,
+        });
+        if (gap > 0 && /(?:^|[，。；！\n]|按期率(?:为?[0-9.]+%)?)(?:已达标|符合目标|达标|达到目标)(?:[，。；！\n]|$)/.test(text))
+          errors.add('按期率低于目标，尚未达标');
+      }
+    }
+    const good = unique(source, /其中合格(\d+)(件|单|台|套)/g);
+    if (done[1] === '完成' && good && good[2] === unit && +good[1] <= actual &&
+        done.index < good.index && !/[。；]|[A-Za-z0-9]+线/.test(source.slice(done.index, good.index))) {
+      const confirmed = +good[1];
+      const pending = unique(source, /待判(\d+)(件|单|台|套)/g);
+      if (!source.includes('待判')) rate('合格率', confirmed, actual);
+      // 只有同批数量闭合时，才知道待判已包含在分母里。
+      if (pending && pending[2] === unit && confirmed + +pending[1] === actual && actual > 0 &&
+          good.index < pending.index && !/[。；]|[A-Za-z0-9]+线/.test(source.slice(good.index, pending.index))) {
+        const low = confirmed * 100 / actual;
+        const high = (confirmed + +pending[1]) * 100 / actual;
+        // 未明确限定的合格率只能判断是否越界，不能把待判当作不合格。
+        if (actual <= total && Number.isSafeInteger(total)) figures?.push({
+          inputs: [plan[0], done[0], good[0], pending[0]],
+          caption: `${scope ?? ''}完成 ${actual} / ${total} ${unit}（${percent(actual, total)}）`,
+          unit, parts: [['已确认合格', confirmed], ['待判', +pending[1]], ['剩余计划量', total - actual]],
+          detail: `已完成中确认合格占比 ${percent(confirmed, actual)}，合格占计划 ${percent(confirmed, total)}`,
+          basis: `${confirmed} ÷ ${actual}（含待判），${confirmed} ÷ ${total}（计划）`,
+        });
+        // 同批待判只能增加确认量。省略分母时，两个端点也必须共享一个可行口径。
+        for (const clause of text.split(/[。；\n]/)) {
+          if (!clause.includes('待判') || /班末|复判|撤销|调整计划/.test(clause)) continue;
+          const lower = clause.match(/(?:使合格数|实际合格数可能)低于(?:已确认的?)?(\d+)(?![\d.%])(件|单|台|套)?/);
+          if (lower && +lower[1] <= confirmed && !/不会|不能|并非|不可能|是否|[？?]/.test(clause) &&
+              (!lower[2] || lower[2] === unit))
+            errors.add('待判结果不会减少已确认合格的' + confirmed + unit);
+          const ends = clause.match(/待判(?:品)?全(?:部)?合格[，、]?(?:最高|上限)(\d+(?:\.\d+)?)%[，、](?:若)?全(?:部)?不合格[，、]?(?:最低|下限)(\d+(?:\.\d+)?)%/);
+          if (!ends) continue;
+          const basis = clause.slice(0, ends.index).split(/[，、]/).at(-1)!;
+          const bases = /占计划/.test(basis) ? [total] : /合格率|占已完成/.test(basis) ? [actual] : [actual, total];
+          if (!bases.some(base => roundedLike(actual * 100 / base, ends[1]) === +ends[1] &&
+              roundedLike(confirmed * 100 / base, ends[2]) === +ends[2]))
+            errors.add('待判两种情景须共用分母，按已完成量为' + percent(confirmed, actual) + '～100%，按计划为' +
+              percent(confirmed, total) + '～' + percent(actual, total));
+        }
+        put('合格率', '%', low, high);
+        rate('已完成中确认合格占比', confirmed, actual);
+        rate('合格占计划', confirmed, total);
+        if (text.split(/[。；\n]/).some(sentence => sentence.includes(confirmed + unit) &&
+            /合格.*(?:未做最终判定|尚未判定)/.test(sentence) && !sentence.includes('待判')))
+          warnings?.push('请核对已确认合格量与待判量，不能把两者都视为未判定');
+        rate('待判占已完成', +pending[1], actual);
+        put('待判', unit, +pending[1]);
+        put('已确认合格', unit, confirmed);
+        if (actual <= total) put('剩余计划量', unit, total - actual);
+        if (actual < total && !/未开始|未开工/.test(source) &&
+            new RegExp('(?:^|[，。；\\n])剩余(?:计划量)?' + (total - actual) + unit + '(?:未开始|未开工)(?:[，。；\\n]|$)').test(text))
+          warnings?.push('剩余计划量只表示未完成，无法判断是否已经开工');
+        // 数量闭合能证明包含关系，不能证明风险等级或流转授权。
+        if (+pending[1] && confirmed && /(?<!不|非)互斥/.test(text) && text.includes('完成') && text.includes('待判') && !source.includes('互斥'))
+          warnings?.push('请核对互斥范围：已完成量包含合格和待判');
+        if (actual < total && /未结束/.test(source) && /班末合格率(?:在|为|区间)?[0-9]/.test(text))
+          warnings?.push('班次未结束，当前批次的合格率区间不能预测班末结果');
+        put('合格率下限', '%', low);
+        put('合格率上限', '%', high);
+        if (+pending[1]) checkDenominator(text, confirmed, actual, total, unit, scope, errors);
+      }
+    }
+  }
+
+  const totals = ['停机', '合计', '停机合计'];
+  // 同一分句并列给出的停机时长。不能跨产线加总，也不把小计当分项。
+  const groups = source.split(/[，。；]/).filter(s => s.includes('分钟'));
+  if (source.includes('停机') && groups.length === 1 && !/合计|总计|其中|例如/.test(groups[0])) {
+    const parts = groups[0].split('、').map(p => /^([^\d]+)(\d+(?:\.\d+)?)分钟$/.exec(p));
+    if (parts.length >= 2 && parts.length <= 40 && parts.every(p => p !== null) && parts.slice(1).every(p => !p[1].includes('线'))) {
+      scope = lineOf(parts[0][1]);
+      const labels = parts.map(p => p[1].split('线').at(-1)!);
+      // 同名事件可能是单次停机，也可能是累计，不能按第一条校验或作图。
+      const distinct = new Set(labels).size === labels.length && !labels.includes('');
+      const total = sumParts(parts.map(p => +p[2]));
+      const max = Math.max(...parts.map(p => +p[2]));
+      const largest = parts.filter(p => +p[2] === max);
+      if (distinct && total > 0 && Number.isFinite(total) && parts.length <= 6) figures?.push({
+        inputs: [groups[0]],
+        detail: largest.map(p => p[1].split('线').at(-1)).join('、') +
+          (largest.length > 1 ? '并列最大，各占' : '占') + percent(max, total),
+        caption: `${scope ?? ''}停机合计 ${total} 分钟`, unit: '分钟',
+        parts: parts.map(p => [p[1].split('线').at(-1)!, +p[2]]),
+        basis: parts.map(p => p[2]).join(' + ') + ' = ' + total + ' 分钟',
+      });
+      // 只核算成稿明确列出的同线分项，不枚举组合，也不拿整线总量校验小计。
+      if (distinct) for (const m of text.matchAll(/(?:^|[，。；\n])([^，。；\n]{1,54})合计(?=\d+(?:\.\d+)?分钟)/g)) {
+        const names = (scope && m[1].startsWith(scope) ? m[1].slice(scope.length) : m[1]).split(/[与和、]/);
+        if (names.length < 2 || new Set(names).size !== names.length || !names.every(n => labels.includes(n))) continue;
+        put(m[1] + '合计', '分钟', sumParts(names.map(n => +parts[labels.indexOf(n)][2])));
+      }
+      for (const label of totals) put(label, '分钟', total);
+      if (distinct) for (const p of parts) {
+        const label = p[1].split('线').at(-1)!;
+        if (!label) continue;
+        put(label, '分钟', +p[2]);
+        if (!label.endsWith('停机')) put(label + '停机', '分钟', +p[2]);
+        rate(label + '占', +p[2], total);
+      }
+    }
+  }
+  if (!facts.length) return [];
+  // 先匹配来源里的完整分项，避免“设备故障停机”同时命中“停机”。
+  facts.sort((a, b) => b.label.length - a.label.length);
+  // 一次扫描成稿，按指标和单位配对，按成稿精度比较。未绑定指标的数字只作来源提醒。
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)(%|个百分点|分钟|件|单|台|套)/g)) {
+    let before = text.slice(Math.max(0, m.index - 80), m.index).split('\n').at(-1)!
+      .replace(/(?:为|是|约|在)$/, '')
+      .replace(/达标线(?:换算)?按期率$/, '达标线按期率')
+      .replace(/(?:达成\d+(?:\.\d+)?%(?:按期率)?需|达标线(?:换算)?按期率\d+(?:\.\d+)?%对应)按期$/, '达标需按期')
+      .replace(/合格率(?:区间|最低|最高)$/, '合格率')
+      // 同一分句内区间的另一端也必须使用相同的分母。不要跨过“占计划”等新指标。
+      .replace(/合格率(?:区间)?[为在]?(?:\d+[÷/]\d+[（(])?\d+(?:\.\d+)?%[）)]?(?:[~～—–至-]|到)(?:(?!计划|目标|已判|率)[^，。；、\d]){0,16}$/, '合格率')
+      .replace(/合格率[（(](下限|最坏情形)[）)]$/, '合格率下限')
+      .replace(/合格率[（(]上限[）)]$/, '合格率上限')
+      // 同项两个相反情景共享一个指标和产线，不跨行补全省略的下限。
+      .replace(/全部合格合格率\d+(?:\.\d+)?%[；;]若?全部不合格$/, '合格率下限')
+      .replace(/合格率(?:从\d+(?:\.\d+)?%)?(?:降至|升至)$/, '合格率')
+      .replace(/(?:低于|高于)目标$/, '差距');
+    if (before.endsWith('缺') && text.slice(m.index + m[0].length).startsWith('即达标'))
+      before = before.slice(0, -1) + '距达标差';
+    // 只将明确的延期上限与门槛配对，实际延期仍按当期数量核对。
+    before = before.replace(/最多(?:允许)?延期$/, '延期上限');
+    // 百分数也可能写在指标前。必须有明确的已完成口径，避免误读“完成率80%，合格率…”。
+    if (m[2] === '%') {
+      const after = text.slice(m.index + m[0].length);
+      const basis = /^合格率仅?(?:为|是|按)已完成(中确认合格)?/.exec(after);
+      if (basis) before += basis[1] ? '已完成中确认合格占比' : '合格率';
+    }
+    // A 线的合计不能拿来校验 B 线的数值。
+    const line = lineOf(before.split(/[，。；]/).at(-1)!);
+    for (const { label, unit, value, upper, line: origin } of facts) {
+      if (line && line !== origin) continue;
+      if (unit !== m[2] || !before.endsWith(label)) continue;
+      if (label === '延期' && before.endsWith('允许延期')) break;
+      const prefix = before.slice(0, -label.length);
+      if (otherBasis.test(prefix)) break;
+      // “将”也可以引出实绩，仅在后文明确指向目标时跳过实绩比较。
+      if (label === '按期率' && prefix.endsWith('将') &&
+          /^(?:目标|作为目标|设为目标)/.test(text.slice(m.index + m[0].length))) {
+        break;
+      }
+      // 区分差额和实绩。动词后的数量修饰任务对象时，不是产量。
+      if ((label === '按期' || label === '完成') && /(?<!至)[少多差]$/.test(prefix)) break;
+      if (label === '完成' &&
+          /^(?:待判品?|产品|物料)?(?:的)?(?:判定|复测|检验|复核|检测|检查)/.test(text.slice(m.index + m[0].length))) break;
+      if (label === '合格率' && /已判(?:定)?(?:件|量)?$/.test(prefix)) break;
+      // 未知分项或小计无法证明是整线总量。
+      if (unit === '分钟' && totals.includes(label) &&
+          !/(?:^|[，。；、-]|线)$/.test(prefix)) break;
+      const low = roundedLike(value, m[1]), high = roundedLike(upper ?? value, m[1]);
+      if (+m[1] < low || +m[1] > high) {
+        const excerpt = text.slice(Math.max(0, m.index - 24), m.index + m[0].length).split(/[。；\n]/).at(-1);
+        const basis = label === '合格率' && upper !== undefined ? '（按已完成量计算，使用计划量时请改称合格占计划）' : '';
+        errors.add('「' + excerpt + '」' + label + '应为' + low + unit + (low === high ? '' : '～' + high + unit) + basis);
+      }
+      break;
+    }
+  }
+  if (errors.size) throw Error('文件事实核对未通过：' + [...errors].slice(0, 3).join('，'));
+  return facts.map(({ value, unit }) => value + unit);
+}
+
+// 在登记文件前检查渲染器实际使用的文本。低置信度问题随文件提示，绝不静默改稿。
+export function checkArtifactFacts(source: ArtifactSource, content: string, html: boolean): string[] {
+  const { prompt, docs } = source;
+  const prose = html ? htmlToText(content.replace(/<svg\b[^>]*>([\s\S]*?)<\/svg>/gi,
+    (_, svg: string) => '\n' + svg.replace(/<\/text>/gi, '\n') + '\n'))
+    : content.replace(/^### 第 \d+ 页：|^由 SheetFlow 工作台自动生成 .*$|^（字数：\d+）$/gm, '');
+  const warnings: string[] = [];
+  const report = fidelityReport(prose, docs);
+  if (report) warnings.push(report);
+  if (source.external) return warnings;
+  if (docs.length) {
+    // 其他来源可能含有独立口径，不能用提问覆盖；有证据包的任务由原流程回查全量。
+    if (!docs.some(d => d.data?.trace?.pack)) {
+      const extra = numbersOutsideSources(prose, docs, prompt);
+      if (extra.length) warnings.push('资料中未直接找到，可能为推算值：' + extra.slice(0, 3).join('、'));
+    }
+    return warnings;
+  }
+  // 保留预览中每个项目、表格行和图中文字节点的边界，避免相邻项拼成错误断言。
+  const input = compact(prompt), output = prose.split('\n').map(compact).join('\n');
+  if (input.length > SHORT_SOURCE_CHARS) return warnings;
+  // 仅在用户明确限定事实来源时退回确定语气的额外结论。建议、疑问和条件句保留人工复核。
+  const strict = /(?:只|仅)(?:依据|根据)(?:已给|已知|所给|提供的|上述)(?:事实|信息|数据)/.test(input);
+  if (strict) {
+    if (html && input.includes('未上报') && !/月|日期|今日|当日|本班|\d[-/]\d/.test(input) &&
+        /停机[^。；\n]{0,12}\d{1,2}月\d{1,2}日/.test(output) && /(?:今日|当日)停机(?:合计)?\d/.test(output))
+      throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
+    for (const clause of output.split(/[。；！\n]/)) {
+      if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|尚未|并非|(?:计划|准备|禁止|不得)进入/.test(clause)) continue;
+      const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
+        clause.match(/(?<!未|不|待|拟|将)(?:进入|处于)放行[^，。；]{0,6}(?:阶段|环节)/);
+      const pace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input) &&
+        clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
+      const claim = stage || pace;
+      if (claim) throw Error('文件事实核对未通过：没有依据断言「' + claim[0] + '」，请只保留已知状态');
+    }
+  }
+  // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
+  if (input.includes('待判') || input.includes('暂缓')) {
+    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|(?<!是否)整体风险可控|按计划推进|(?:已完成(?:本阶段|本轮)?试制|(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
+    const unverified = claims?.filter(c => !input.includes(c));
+    if (unverified?.length) warnings.push('请核对判断依据：' + [...new Set(unverified)].slice(0, 3).join('、'));
+  }
+  if (input.includes('未上报') && !/(?:今日|当日|本班)/.test(input) && /(?:今日|当日|本班)(?:(?!补报)[^，。；\n]){0,12}(?:停机|上报口径)/.test(output))
+    warnings.push('未提供停机统计时段，请核对日期或班次');
+  if (input.includes('未上报') && /全厂[^，。；\n]{0,12}(?:被[低高]估|(?<!是否|可能)实际[高低]于\d)/.test(output))
+    warnings.push('缺报不能确定全厂偏差方向，请核对判断依据');
+  const derived = computedFacts(input, output, undefined, warnings);
+  if (derived.length) {
+    const extra = numbersOutsideSources(prose, [], [prompt, ...derived].join('\n'));
+    if (extra.length) warnings.push('下列数字未能从输入或计算中核实：' + extra.slice(0, 3).join('、'));
+  }
+  const restrictionKey = (s: string) => normalizeQuote(s.replace(/(\d+\s*件)\s*待判(?!\s*\d)/g, '待判$1')).replace(/尚未/g, '未');
+  const key = restrictionKey(prose);
+  // 缺报、待判和未完成都不能自动归零。允许同义改写，但提醒读者核对未能匹配的原始限制。
+  const gaps = restrictions(input);
+  const unclear = gaps.filter(g => {
+    if (key.includes(restrictionKey(g))) return false;
+    // “复测，……该项复测尚未完成”只在同一句内回指前一项。
+    if (g.endsWith('未完成')) {
+      const subject = g.slice(0, -'未完成'.length);
+      const reference = '该项' + subject.slice(-2) + '未完成';
+      return !output.replace(/尚未/g, '未').split(/[。；\n]/).some(s => {
+        const parts = s.split('，');
+        return parts.some((part, i) => part.endsWith(subject) && parts[i + 1]?.includes(reference));
+      });
+    }
+    return true;
+  });
+  if (unclear.length) warnings.push('请核对原始限制：' + unclear.slice(0, 3).join('、'));
+  for (const condition of conditions(prompt)) {
+    const missing = condition[1].split(/并且?|且/).filter(x => x.length >= 2 && !key.includes(normalizeQuote(x)));
+    // 只拦明确状态断言。“与已放行物料隔离”中的已放行修饰其他对象。
+    const action = compact(condition[2]);
+    if (input.includes('暂缓' + action) && output.split(/[，。；！？、\n]/)
+        .some(s => s.replace(/^[->]*(?:本批次?|当前批次)?/, '') === '已' + action))
+      throw Error('文件事实核对未通过：原文要求暂缓' + condition[2] + '，请保留前置条件');
+    let conditionAsOwner = false;
+    if (input.includes('暂缓' + action) && prose.split('\n').some(row => {
+      if (!row.trim().startsWith('|')) return false;
+      const [task, owner] = row.slice(row.indexOf('|') + 1).split('|').map(s => s.trim());
+      if (!task?.replace(/执行$/, '').endsWith(action) || !owner || /^(?:待定|未定|[—-]+)$/.test(owner)) return false;
+      if (/^待[^，。]{1,16}后执行$/.test(owner)) {
+        conditionAsOwner = true;
+        return false;
+      }
+      const assigned = input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
+      if (!assigned && strict && input.includes('面向' + owner) && !task.includes('建议'))
+        throw Error('文件事实核对未通过：读者身份不能代替' + action + '授权，请将未指定的执行人留待确认');
+      return !assigned;
+    })) warnings.push('请核对' + action + '执行人的授权，前置条件不能代替授权');
+    else if (conditionAsOwner) warnings.push('请核对' + action + '责任人栏，执行条件不能代替责任人');
+    if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + condition[0].slice(0, 80));
+  }
+  return warnings.slice(0, 3);
+}

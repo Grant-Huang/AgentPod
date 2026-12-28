@@ -286,7 +286,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       videoDocId = createManualDocumentContext(source.name, source.content).docId;
       emit({ type: 'text_delta', delta: source.notice + '\n\n' });
     } else if (!onFinal.input && !docIds.length && !p.workbookId && !p.comparison &&
-        /视频|字幕|刚才|上述|继续|基于|整理|生成|制作|写成|改成|总结|翻译|ppt|video|transcript|summari[sz]e/i.test(prompt)) {
+        /视频|字幕|深入分析|深度分析|分章|撰写报告|刚才|上述|继续|基于|整理|生成|制作|写成|改成|总结|翻译|ppt|video|transcript|summari[sz]e/i.test(prompt)) {
       videoDocId = taskManager.latestVideo(conversationId, isolated);
     }
     if (videoDocId && !getDocumentContexts([videoDocId]).length) {
@@ -413,6 +413,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
             d={target:'complete' as const,modelCalls:0,firstOutputMs:Date.now()-t0,
               text:question,decision:{task_type:'clarify' as const,reason:'缺少业务对象或必要材料',confidence:.5,needs_approval:false,budget_class:'XS' as const,text:question}};
           } else d = await collectRouteMetrics(directMetrics, () => runDirect({
+            isolated,
             prompt,
             history,
             rollingSummary,

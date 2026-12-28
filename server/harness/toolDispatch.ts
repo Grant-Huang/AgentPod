@@ -23,7 +23,7 @@ import type { ToolCall } from './toolContext.ts';
 export async function runToolCall(
   ctx: HarnessContext,
   run: HarnessRun,
-  { phase, stepTools }: StepPlan,
+  { phase, stepTools, brief }: StepPlan,
   call: ToolCall,
 ): Promise<void> {
   const { prompt, settings, emit, signal, enterpriseAssets, workbookId, session, routeDecision, output, outputs, pptxRequest, deviceList, params } = ctx;
@@ -74,8 +74,11 @@ export async function runToolCall(
     await runWebSearchCall({ ...toolCall, prompt, routeDecision, collectedSources: run.collectedSources, settings, params, recordUsage: run.recordUsage });
   } else if (call.name === 'create_artifact') {
     const review = ctx.docs.length && !run.lastSqlRows.length ? reviewDelivery(ctx, run, true) : undefined;
+    const external = run.conversation.some(m => m.role === 'tool' &&
+      (m.toolName === 'run_sql' || m.toolName === 'web_search' || WORLD_TOOL_NAMES.includes(m.toolName as WorldToolName)));
     const reviewed: string[] = [];
-    const made = await runCreateArtifactCall({ ...toolCall, params, output, outputs, pptxRequest,
+    const made = await runCreateArtifactCall({ ...toolCall, params, output, outputs, pptxRequest, brief,
+      factSource: { prompt, docs: ctx.docs, external },
       review: review && ctx.auditReading ? async text => {
         const result = await review(text);
         reviewed.push(result);
