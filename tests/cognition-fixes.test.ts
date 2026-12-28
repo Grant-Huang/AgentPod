@@ -438,6 +438,43 @@ describe('#468 第三轮：只校正有证据的候选', () => {
     } finally { f.close(); }
   }
 
+  it('R5 财年不补推截止日期，单独核验日期、原文范围与改善说明', async () => {
+    const quote = '公司财年固定从每年8月15日开始';
+    const base = make(quote, 'metric_def', '财年起点');
+    for (const field of ['content', 'key', 'impact']) {
+      const item = { ...base, [field]: quote + '，至次年8月14日结束' };
+      assert.equal((await replay(quote, [item])).diagnostics.filtered.unsupported_date, 1);
+    }
+    assert.equal((await replay(quote, [base])).candidates.length, 1);
+    const full = quote + '，至次年8月14日结束';
+    assert.equal((await replay(full, [make(full,'metric_def','财年区间')])).candidates.length, 1);
+  });
+
+  it('R5 词典两字段都可含括注和关系，未给出的字仍不能补写', async () => {
+    const q = '公司所有会议里，南区维修部统一简称为南维。';
+    for (const key of ['南区维修部（简称：南维）', '南维→南区维修部', '南区维修部统一简称为南维']) {
+      const result = await replay(q, [make(q,'department',key,'南维')]);
+      assert.deepEqual(result.candidates.map(c => [c.key,c.content]), [['南区维修部','南维']]);
+    }
+    for (const key of ['南区维修部（简称：南维组）','南区维修部（已停用）','南区维护部']) {
+      assert.equal((await replay(q, [make(q,'department',key,'南维')])).candidates.length, 0);
+    }
+  });
+
+  it('R5 明确日程、取舍、准则和工作簿公式按上下文审核，合法空结果只调一次', async () => {
+    const f = await fakeModel(['{"memories":[]}']);
+    try {
+      for (const userPrompt of ['车间固定每周五核对在制品','以后排程一律优先瓶颈工序','今后讨论方案始终先说明依据','仅限本工作簿，以后良率按良品除以投入数']) {
+        const r = await cognition.detectMemoryCandidatesWithLLM({ userPrompt, workbookName:'试算.xlsx', assistantReply:'', endpoint:f.endpoint });
+        assert.deepEqual(r.diagnostics.attempts,['model_none']);
+        assert.equal(r.candidates.length,0);
+      }
+      assert.equal(f.bodies.length,4);
+      for (const b of f.bodies.slice(0,3)) assert.match(b.messages[0].content,/按未来任务判断/);
+      assert.match(f.bodies[3].messages[0].content,/已绑定工作簿/);
+    } finally { f.close(); }
+  });
+
   it('C18：只为本工作区明确长期身份归一 workspace，保留适用范围和审批', async () => {
     const q = '从今以后你在本工作区的长期角色是我的制造质量审查顾问。';
     const raw = { ...make(q, 'identity', '长期角色', '制造质量审查顾问'), scope: 'workspace' };

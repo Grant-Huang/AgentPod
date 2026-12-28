@@ -303,6 +303,8 @@ Taste 与系统核心能力咬合运转：
 
 ### 7.4 落地现状与后续深化
 
+普通会话提炼只在同一次轻量模型请求中提示核对长期日程、业务取舍、分析步骤与已绑定工作簿的公式。合法空结果直接结束。词典两个字段复用同一个名称解析器，须能从连续用户引文唯一核实全称与简称方向。财年定义的键、正文和改善说明若引入未提供的月日，以枚举原因过滤。提炼不会自动写入或绕过审批。
+
 1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteRule` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与词典」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及普通会话回答完成后的四类认知提炼、预览与多选确认（跟随系统轻量档，本地提炼使用温度 0 和 llama.cpp JSON Schema 约束，格式错误仅同模型重试一次，诊断只记枚举和计数）。第四轮回放仅允许本机回环轻量端点，固定 36 题各独立运行三次。口径和呈现要求可分别返回零或一项，混合候选拒绝。工作簿记忆和争议提示按完整文件名隔离，同名文件仍共用范围。准则走提案审批，别名须核对原话方向，新词进入待确认区（`POST /api/cognition/memories/detect`、`POST /api/cognition/memories/preview`、`POST /api/cognition/memories/commit`）；
 2. **后续深化方向**：更大规模记忆的语义向量召回与多用户作用域隔离。
 
