@@ -1,0 +1,1351 @@
+{
+ "samples": [
+  {
+   "label": "DOCX-off-r1",
+   "port": 8094,
+   "taskId": "task_my6ptd9t4zwm0",
+   "genMs": 16020,
+   "briefModes": [
+    "optional",
+    "optional",
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    "",
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "docx",
+     "artifactPath": "full",
+     "outcome": "error"
+    },
+    {
+     "format": "docx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:26:07.22",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6391
+    },
+    {
+     "at": "03:26:12.85",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6394
+    },
+    {
+     "at": "03:26:16.06",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6395
+    },
+    {
+     "at": "03:26:20.17",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6396
+    }
+   ],
+   "traceId": "ef4d0d2a-bf47-47ad-8d28-1a2efd384732",
+   "state": "completed"
+  },
+  {
+   "label": "DOCX-off-r2",
+   "port": 8094,
+   "taskId": "task_my6pvjm9cvkok",
+   "genMs": 10016,
+   "briefModes": [
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "docx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:27:48.75",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6391
+    },
+    {
+     "at": "03:27:54.87",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6394
+    }
+   ],
+   "traceId": "3b2480c6-c628-4158-a764-0ffb90b01204",
+   "state": "completed"
+  },
+  {
+   "label": "DOCX-off-r3",
+   "port": 8094,
+   "taskId": "task_my6pyny6ksl99",
+   "genMs": 12017,
+   "briefModes": [
+    "optional",
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "docx",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    },
+    {
+     "format": "docx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:30:14.33",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6391
+    },
+    {
+     "at": "03:30:17.24",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6394
+    },
+    {
+     "at": "03:30:22.51",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6395
+    }
+   ],
+   "traceId": "62ecba11-46b5-460b-b117-0a161e0307fa",
+   "state": "completed",
+   "selection": {
+    "brief": "c269f4b1-0f3f-40d0-8a2b-7d2a3f11cf3c",
+    "full": "b96b955a-bc68-4b06-81c7-38a7cf7bbb67",
+    "downloaded": "brief"
+   }
+  },
+  {
+   "label": "DOCX-on-r1",
+   "port": 8093,
+   "taskId": "task_my6psw9o61fcg",
+   "genMs": 16021,
+   "briefModes": [
+    "optional",
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "density,voice,support,rhetoric,layout",
+    "density,voice,support,rhetoric,layout",
+    "density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "docx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:25:45.18",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6523
+    },
+    {
+     "at": "03:25:53.39",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6526
+    },
+    {
+     "at": "03:25:57.26",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6528
+    }
+   ],
+   "traceId": "7920e19d-080b-40fb-8785-cbbefe5c4085",
+   "state": "completed"
+  },
+  {
+   "label": "DOCX-on-r2",
+   "port": 8093,
+   "taskId": "task_my6pvw20e12q3",
+   "genMs": 14019,
+   "briefModes": [
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "density,voice,support,rhetoric,layout",
+    "density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "docx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:28:04.88",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6523
+    },
+    {
+     "at": "03:28:13.38",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6526
+    }
+   ],
+   "traceId": "e00ed700-8d58-4ca4-aecc-4cfa63f95a19",
+   "state": "completed"
+  },
+  {
+   "label": "DOCX-on-r3",
+   "port": 8093,
+   "taskId": "task_my6pyc82mzq9c",
+   "genMs": 10018,
+   "briefModes": [
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "density,voice,support,rhetoric,layout",
+    "density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "docx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:29:59.14",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6523
+    },
+    {
+     "at": "03:30:06.14",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6526
+    }
+   ],
+   "traceId": "cc38c70a-a4a9-4323-a8e0-c736e9c48a02",
+   "state": "completed"
+  },
+  {
+   "label": "HTML-off-r1",
+   "port": 8094,
+   "taskId": "task_my6pslfu2v7pf",
+   "genMs": 8022,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "html",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:25:31.15",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4688
+    },
+    {
+     "at": "03:25:34.96",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 7662
+    }
+   ],
+   "traceId": "33c7e957-7163-4ab6-bd42-c5e9f67ec690",
+   "state": "completed"
+  },
+  {
+   "label": "HTML-off-r2",
+   "port": 8094,
+   "taskId": "task_my6pv03japbs5",
+   "genMs": 8018,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "html",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:27:23.46",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4688
+    },
+    {
+     "at": "03:27:27.29",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 7662
+    }
+   ],
+   "traceId": "143a1f9d-8988-4065-9967-c4b4ad305595",
+   "state": "completed"
+  },
+  {
+   "label": "HTML-off-r3",
+   "port": 8094,
+   "taskId": "task_my6py2xcif394",
+   "genMs": 6012,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "html",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:29:47.09",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4688
+    },
+    {
+     "at": "03:29:49.93",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 7662
+    }
+   ],
+   "traceId": "7cf54b02-c127-43cb-8c6d-e081eb90bdcd",
+   "state": "completed"
+  },
+  {
+   "label": "HTML-on-r1",
+   "port": 8093,
+   "taskId": "task_my6pscd64b8m8",
+   "genMs": 6021,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "html",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:25:19.39",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4832
+    },
+    {
+     "at": "03:25:21.99",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 7806
+    }
+   ],
+   "traceId": "714945d6-fae9-41ec-9dc0-6cd6e39b10c5",
+   "state": "completed"
+  },
+  {
+   "label": "HTML-on-r2",
+   "port": 8093,
+   "taskId": "task_my6pvay2cw24i",
+   "genMs": 6015,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "html",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:27:37.51",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4832
+    },
+    {
+     "at": "03:27:39.48",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 7806
+    }
+   ],
+   "traceId": "662cc781-815f-4114-9496-cf4390d315c4",
+   "state": "completed"
+  },
+  {
+   "label": "HTML-on-r3",
+   "port": 8093,
+   "taskId": "task_my6pxu7skgt3m",
+   "genMs": 6020,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "html",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:29:35.80",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4832
+    },
+    {
+     "at": "03:29:39.28",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 7806
+    }
+   ],
+   "traceId": "d1861688-fb79-44c8-b561-847481ec552c",
+   "state": "completed"
+  },
+  {
+   "label": "MD-off-r1",
+   "port": 8094,
+   "taskId": "task_my6ps3440pbei",
+   "genMs": 6016,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:25:07.43",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4696
+    },
+    {
+     "at": "03:25:10.45",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 7670
+    }
+   ],
+   "traceId": "5ed3a287-0e50-4808-859d-206d2756ce52",
+   "state": "completed"
+  },
+  {
+   "label": "MD-off-r2",
+   "port": 8094,
+   "taskId": "task_my6puhhp8qsh8",
+   "genMs": 6018,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:26:59.34",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4696
+    },
+    {
+     "at": "03:27:02.07",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 7670
+    }
+   ],
+   "traceId": "ef99bb6c-5adf-4217-a78a-742190f3c3c1",
+   "state": "completed"
+  },
+  {
+   "label": "MD-off-r3",
+   "port": 8094,
+   "taskId": "task_my6pxl9dgwb65",
+   "genMs": 6018,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:29:24.20",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4696
+    },
+    {
+     "at": "03:29:26.73",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 7670
+    }
+   ],
+   "traceId": "4ddfc6de-5ee7-4a1d-a295-0e202c374829",
+   "state": "completed"
+  },
+  {
+   "label": "MD-on-r1",
+   "port": 8093,
+   "taskId": "task_my6prsap2bftj",
+   "genMs": 8018,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:24:53.38",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4840
+    },
+    {
+     "at": "03:24:56.67",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 7814
+    }
+   ],
+   "traceId": "9c2363a1-173a-40e8-9072-9ae2213abc49",
+   "state": "completed"
+  },
+  {
+   "label": "MD-on-r2",
+   "port": 8093,
+   "taskId": "task_my6puqrpa7itx",
+   "genMs": 6026,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:27:11.37",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4840
+    },
+    {
+     "at": "03:27:13.41",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 7814
+    }
+   ],
+   "traceId": "92b09d36-c59f-4351-b1b4-c1cf50e134e0",
+   "state": "completed"
+  },
+  {
+   "label": "MD-on-r3",
+   "port": 8093,
+   "taskId": "task_my6pxaqiian17",
+   "genMs": 8017,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:29:10.56",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4840
+    },
+    {
+     "at": "03:29:13.92",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 7814
+    }
+   ],
+   "traceId": "47cd4a82-290f-416a-8114-96e5b8ea7ca8",
+   "state": "completed"
+  },
+  {
+   "label": "PPTX-off-r1",
+   "port": 8094,
+   "taskId": "task_my6pu53z6sk6x",
+   "genMs": 10024,
+   "briefModes": [
+    "compact",
+    "optional",
+    "optional",
+    "compact"
+   ],
+   "writingAxesPerCall": [
+    "",
+    "",
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "pptx",
+     "artifactPath": "brief",
+     "outcome": "error"
+    },
+    {
+     "format": "pptx",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    },
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:26:43.30",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4728
+    },
+    {
+     "at": "03:26:46.01",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6465
+    },
+    {
+     "at": "03:26:48.78",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6465
+    },
+    {
+     "at": "03:26:59.34",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4696
+    }
+   ],
+   "traceId": "44099404-c7e4-426b-ac6e-071664a6581f",
+   "state": "completed"
+  },
+  {
+   "label": "PPTX-off-r2",
+   "port": 8094,
+   "taskId": "task_my6pwbj1e1px9",
+   "genMs": 10027,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "pptx",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:28:24.93",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4728
+    },
+    {
+     "at": "03:28:29.49",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6465
+    }
+   ],
+   "traceId": "3b1ebb76-b430-460d-99eb-a9bb4c523302",
+   "state": "completed"
+  },
+  {
+   "label": "PPTX-off-r3",
+   "port": 8094,
+   "taskId": "task_my6pzrvmmj4we",
+   "genMs": 26014,
+   "briefModes": [
+    "compact",
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "",
+    "",
+    ""
+   ],
+   "artifacts": [
+    {
+     "format": "pptx",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    },
+    {
+     "format": "pptx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:31:06.08",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "缺省",
+     "sysChars": 4728
+    },
+    {
+     "at": "03:31:10.96",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6465
+    },
+    {
+     "at": "03:31:25.36",
+     "model": "glm-5.3-flash",
+     "axes": [],
+     "briefMode": "optional",
+     "sysChars": 6467
+    }
+   ],
+   "traceId": "af4c30ae-ebba-4232-a776-e9aaf2085dc9",
+   "state": "completed",
+   "selection": {
+    "brief": "cb8a2078-8370-4dd4-bcd8-d254e8c63a3a",
+    "full": "8114efa2-fba5-4f94-977a-fc10f1abafe6",
+    "downloaded": "brief"
+   }
+  },
+  {
+   "label": "PPTX-on-r1",
+   "port": 8093,
+   "taskId": "task_my6ptu9o83ie4",
+   "genMs": 8022,
+   "briefModes": [
+    "compact",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "pptx",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:26:29.25",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4872
+    },
+    {
+     "at": "03:26:32.55",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6609
+    }
+   ],
+   "traceId": "450c2ab1-69cc-4ccf-a271-ed64bc61a892",
+   "state": "completed"
+  },
+  {
+   "label": "PPTX-on-r2",
+   "port": 8093,
+   "taskId": "task_my6pwnw7gh3va",
+   "genMs": 24017,
+   "briefModes": [
+    "compact",
+    "optional",
+    "optional",
+    "compact"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "pptx",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    },
+    {
+     "format": "pptx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    },
+    {
+     "format": "markdown",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:28:40.95",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4872
+    },
+    {
+     "at": "03:28:44.29",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6609
+    },
+    {
+     "at": "03:28:59.92",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6611
+    },
+    {
+     "at": "03:29:10.56",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4840
+    }
+   ],
+   "traceId": "db2d2603-7de1-4e2d-aa94-cf4677c2e481",
+   "state": "completed",
+   "selection": {
+    "brief": "8ba384de-4bf2-47eb-b439-03874cf6c50b",
+    "full": "a4a37de0-5a11-4540-83c8-021bf67cafa9",
+    "downloaded": "brief"
+   }
+  },
+  {
+   "label": "PPTX-on-r3",
+   "port": 8093,
+   "taskId": "task_my6pz1lbos0nv",
+   "genMs": 28015,
+   "briefModes": [
+    "compact",
+    "optional",
+    "optional"
+   ],
+   "writingAxesPerCall": [
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout",
+    "opening,density,voice,support,rhetoric,layout"
+   ],
+   "artifacts": [
+    {
+     "format": "pptx",
+     "artifactPath": "brief",
+     "outcome": "ok"
+    },
+    {
+     "format": "pptx",
+     "artifactPath": "full",
+     "outcome": "ok"
+    }
+   ],
+   "requests": [
+    {
+     "at": "03:30:32.01",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "缺省",
+     "sysChars": 4872
+    },
+    {
+     "at": "03:30:39.17",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6609
+    },
+    {
+     "at": "03:30:52.97",
+     "model": "glm-5.3-flash",
+     "axes": [
+      "opening",
+      "density",
+      "voice",
+      "support",
+      "rhetoric",
+      "layout"
+     ],
+     "briefMode": "optional",
+     "sysChars": 6611
+    }
+   ],
+   "traceId": "95b32a4d-9609-4ce5-a27c-9695a6cf106b",
+   "state": "completed",
+   "selection": {
+    "brief": "ee63fd6a-152f-4361-9dfb-5f20c82b87d4",
+    "full": "ed8c5f64-aacf-4441-84ee-c6d8525aa9f0",
+    "downloaded": "brief"
+   }
+  }
+ ],
+ "docxBriefAttempts": [
+  {
+   "at": "2026-12-28T03:25:53.383Z",
+   "keys": [
+    "brief",
+    "format",
+    "sectionsJson",
+    "title"
+   ],
+   "briefKeys": [
+    "action",
+    "lead",
+    "limit"
+   ],
+   "mixedContent": false,
+   "outcome": "rejected_then_full"
+  },
+  {
+   "at": "2026-12-28T03:26:12.844Z",
+   "keys": [
+    "brief",
+    "format",
+    "sectionsJson",
+    "title"
+   ],
+   "briefKeys": [
+    "action",
+    "lead",
+    "limit"
+   ],
+   "mixedContent": false,
+   "outcome": "rejected_then_full"
+  },
+  {
+   "at": "2026-12-28T03:30:17.237Z",
+   "keys": [
+    "brief",
+    "fileName",
+    "format",
+    "title"
+   ],
+   "briefKeys": [
+    "action",
+    "lead",
+    "limit"
+   ],
+   "mixedContent": false,
+   "outcome": "delivered_brief"
+  }
+ ],
+ "selectionMapping": {
+  "PPTX-on-r2": {
+   "brief": "8ba384de-4bf2-47eb-b439-03874cf6c50b",
+   "full": "a4a37de0-5a11-4540-83c8-021bf67cafa9",
+   "downloaded": "brief"
+  },
+  "PPTX-on-r3": {
+   "brief": "ee63fd6a-152f-4361-9dfb-5f20c82b87d4",
+   "full": "ed8c5f64-aacf-4441-84ee-c6d8525aa9f0",
+   "downloaded": "brief"
+  },
+  "PPTX-off-r3": {
+   "brief": "cb8a2078-8370-4dd4-bcd8-d254e8c63a3a",
+   "full": "8114efa2-fba5-4f94-977a-fc10f1abafe6",
+   "downloaded": "brief"
+  },
+  "DOCX-off-r3": {
+   "brief": "c269f4b1-0f3f-40d0-8a2b-7d2a3f11cf3c",
+   "full": "b96b955a-bc68-4b06-81c7-38a7cf7bbb67",
+   "downloaded": "brief"
+  }
+ }
+}
