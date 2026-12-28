@@ -339,11 +339,11 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
 
   const canRead = ['document_qa', 'general_qa'].includes(routeDecision.workflow) ||
     (routeDecision.workflow === 'artifact_creation' && docs.some(d => d.web));
-  if (!params.siteReview && !(params.videoDocId && docs.length === 1) && (fullReview || (canRead && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000))) {
+  if (!params.siteReview && (fullReview || (canRead && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000))) {
     if (!await prepareReading(ctx, run, fullReview)) return;
   }
   if (['document_qa', 'general_qa'].includes(routeDecision.workflow)) await checkPages(ctx, run);
-  if (!params.videoDocId && !ctx.pageEvidence && !ctx.reading && await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
+  if (!ctx.pageEvidence && !ctx.reading && await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
 
   // 追问合并重做：沿用旧任务查到的数据（隔离模式不带；设备清单有自己的取数步骤，不带世界数据）
   const reused = await prepareReuse(enterpriseAssets === 'none' ? undefined : params.reusedQueries, {

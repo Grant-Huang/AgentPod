@@ -114,7 +114,7 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
     docBudget: ctx.reading ? undefined : await documentBudget(ctx, run),
     tools: stepTools,
     tables,
-    docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs.filter(d => d.docId !== params.videoDocId)),
+    docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : ctx.reading ? docs : docs.filter(d => d.docId !== params.videoDocId)),
     queryText: prompt,
     workflow: routeDecision.workflow,
     matchedSkills: promptSkills,

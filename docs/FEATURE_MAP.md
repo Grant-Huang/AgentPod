@@ -4,7 +4,7 @@
 
 **网站文档来源**　普通会话识别紧接中文提问的文档链接、按目录选页补读、报告抓取错误并清除无正文的普通会话入口、保存完整解析正文和目录快照、续读时检查目录缺口和正文批次。两种章节写作路径通过 `server/exec/chapterReading.ts` 按主题回查原文。见 `server/exec/documentSite.ts`、`server/exec/publicDocs.ts` 和 `tests/document-site.test.ts`。Python 官方教程经代理取页、本地 Qwen2.5-1.5B 实测选批与断点恢复。模型动作、原文段号与进度复核回归见 `tests/doc-skill.test.ts`、`tests/pdf-reading.test.ts`。部署网络直连、线上模型及 Tavily 待验收。
 
-**YouTube 会话素材**　见 server/exec/youtube.ts 和 server/exec/orchestrator.ts。Native 与 Pi 共用字幕文档。普通问答将带时间戳的字幕全文作为外部引用放入模型用户消息，仍受模型上下文窗口限制。回归见 tests/youtube.test.ts，真实外网待验收。
+**YouTube 会话素材**　见 server/exec/youtube.ts 和 server/exec/orchestrator.ts。Native 与 Pi 共用字幕文档。带时间戳的字幕全文作为文档输入，可用于问答、复杂分析和分章写作。Native 按任务执行阅读和写作，工具循环与 Pi 在用户消息中引用全文，仍受模型上下文窗口限制。回归见 tests/youtube.test.ts，真实外网待验收。
 **Native 普通问答上下文**　`server/harness/contextBudget.ts` 负责请求副本和预算预检。模拟回放见 `tests/context-budget.test.ts`，本地假模型与 stdio 假世界联测见 `tests/world-query-harness.test.ts`。真实 GLM 与 MOM-MCP 联调待验收。
 **新会话快捷开始**　`src/components/session/WelcomePanel.tsx` 提供生产经营看板、产线瓶颈诊断、制造业 AI 应用趋势调研（重点为工业软件）和经营分析 PPT 四个示例。
 

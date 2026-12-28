@@ -98,3 +98,23 @@ it('视频全文进入用户消息，保留长字幕末尾且不混入其他附�
   assert.equal(videoPrompt(watch, docs), watch);
   assert.throws(() => videoPrompt(watch, [], id), /失效/);
 });
+
+it('深入分析和分章报告追问复用同一份完整字幕', async t => {
+  const { createManualDocumentContext } = await import('../server/docParser.ts');
+  const { writingPlan } = await import('../server/exec/documentPlan.ts');
+  const text = '[00:00:01] 生产成本与质量分析。\n'.repeat(1800) + '[01:00:00] 结论';
+  const doc = createManualDocumentContext('YouTube', text);
+  t.mock.method(taskManager, 'latestVideo', () => doc.docId);
+  const stop = new Error('captured');
+  t.mock.method(taskManager, 'create', (p: Parameters<typeof taskManager.create>[0]) => {
+    const docs = getDocumentContexts(p.input.docIds);
+    assert.equal(p.input.videoDocId, doc.docId);
+    assert.equal(docs[0].fullText, text);
+    if (p.input.prompt.includes('分章')) assert.ok(writingPlan(p.input.prompt, docs, 0));
+    throw stop;
+  });
+  for (const prompt of ['深入分析成本变化的原因', '根据附件分章写一份5000字报告，html格式']) {
+    await assert.rejects(handleUserMessage({ conversationId: 'yt-analysis', messageId: id, settings,
+      prompt, history: [], detach: true, emit() {} }), stop);
+  }
+});
