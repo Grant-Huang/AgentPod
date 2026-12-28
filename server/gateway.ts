@@ -1627,6 +1627,8 @@ interface GatewayInvokeParams {
   enabledTools?: SkillToolId[];
   fixedBrandBodyCount?: number;
   jsonMode?: boolean;
+  /** 仅明确指定的本地无工具请求使用 llama.cpp 的 JSON 文法约束。 */
+  localJsonSchema?: Record<string, unknown>;
   /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
   signal?: AbortSignal;
   /**
@@ -1790,6 +1792,10 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     model: endpoint.modelId,
     messages: buildOpenAiMessages(systemInstruction, messages, endpoint.provider),
   };
+  if (endpoint.provider === 'local' && jsonMode && params.localJsonSchema && !allowTools) {
+    body.response_format = { type: 'json_object', schema: params.localJsonSchema };
+    body.temperature = 0;
+  }
   if (allowTools && enabledTools.length > 0) {
     body.tools = toOpenAiTools(declarations);
     body.tool_choice = fixedBrand ? { type: 'function', function: { name: 'create_artifact' } } : 'auto';

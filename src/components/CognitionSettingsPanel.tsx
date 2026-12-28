@@ -587,6 +587,8 @@ export function CognitionSettingsPanel({
                       </div>
                     </div>
                     <div className="text-[11px] font-mono text-slate-600 bg-slate-50 rounded p-2 space-y-1">
+                      {prop.patch.previousIdentity && <div>原身份：{prop.patch.previousIdentity}</div>}
+                      {prop.patch.removeBoundary && <div className="text-red-700">- 移除边界：{prop.patch.removeBoundary}</div>}
                       {prop.patch.identity && <div>身份定位 → {prop.patch.identity}</div>}
                       {prop.patch.addPrinciple && (
                         <div className="text-emerald-700">+ 新增准则：{prop.patch.addPrinciple}</div>
