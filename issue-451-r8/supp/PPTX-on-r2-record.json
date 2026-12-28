@@ -1,0 +1,45 @@
+{
+ "label": "PPTX-on-r2",
+ "sentAt": "2026-12-28T20:51:59.581Z",
+ "downloaded": "PPTX-on-r2.pptx",
+ "poll": "DONE",
+ "genMs": 4020,
+ "requests": [
+  {
+   "at": "20:51:59.59",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "opening",
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 4872
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:52:01.93",
+   "usage": {
+    "prompt_tokens": 3257,
+    "completion_tokens": 169,
+    "total_tokens": 3426,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 12
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 220,
+     "args": "{\"brief\":{\"action\": \"建议优先判定 40 件待判品，按剩余计划 200 件排定节拍（建议，非事实）\", \"lead\": \"班次未结束，完成 800/1000 件（80%），已确认合格 760 件，合格率口径待 40 件待判品落定\", \"limit\": \"40 件待判品结论未定，最终合格率与剩余 200 件的达成情况尚未确定\"},\"format\":\"pptx\",\"title\":\"班前会简报：进度 80% 与待判风险\"}"
+    }
+   ]
+  }
+ ]
+}

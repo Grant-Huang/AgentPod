@@ -1,0 +1,82 @@
+{
+ "label": "PPTX-off-r2",
+ "sentAt": "2026-12-28T20:52:11.343Z",
+ "downloaded": "PPTX-off-r2.pptx",
+ "genMs": 4014,
+ "taskId": "task_my7r6mdwehcqi",
+ "traceId": "1e62c390-e6c0-48e3-a735-2adeee21e3d3",
+ "conversationId": "sess_1798491129910_6wlii",
+ "state": "completed",
+ "events": [
+  {
+   "seq": 3,
+   "step": 0,
+   "phase": "route",
+   "modelId": "qwen4-35b-a3b"
+  },
+  {
+   "seq": 6,
+   "step": 1,
+   "phase": "model",
+   "modelId": "glm-5.3-flash"
+  },
+  {
+   "seq": 7
+  },
+  {
+   "seq": 8,
+   "step": 1,
+   "tool": "create_artifact",
+   "purpose": "正在生成 PPTX 文件：班前会简报：进度 80%，40 件待判为关键风险"
+  },
+  {
+   "seq": 9
+  },
+  {
+   "seq": 10,
+   "step": 1,
+   "tool": "create_artifact",
+   "ok": true
+  },
+  {
+   "seq": 14
+  }
+ ],
+ "usage": {
+  "promptTokens": 3168,
+  "completionTokens": 197,
+  "cacheReadTokens": 0,
+  "newInputTokens": 3168
+ },
+ "proxyRequests": [
+  {
+   "at": "20:52:11.35",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 4728
+  }
+ ],
+ "proxyResponses": [
+  {
+   "at": "20:52:14.39",
+   "usage": {
+    "prompt_tokens": 3168,
+    "completion_tokens": 197,
+    "total_tokens": 3365,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 20
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 271,
+     "args": "{\"brief\":{\"action\": \"班前会建议（非事实）：优先安排质检资源处理 40 件待判品，明确��定责任人与时限\", \"lead\": \"完成 800/1000 件（80%），已确认合格 760 件，合格率占已完成 95%，班次尚未结束\", \"limit\": \"40 件待判导致真实合格数尚未落定；剩余 200 件能否完成取决于班内剩余时间，本简报未含节拍数据\"},\"fileName\":\"banqian_huijianbao\",\"format\":\"pptx\",\"title\":\"班前会简报：进度 80%，40 件待判为关键风险\"}"
+    }
+   ]
+  }
+ ]
+}

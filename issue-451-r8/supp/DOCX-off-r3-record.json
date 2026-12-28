@@ -1,0 +1,59 @@
+{
+ "label": "DOCX-off-r3",
+ "sentAt": "2026-12-28T20:53:29.783Z",
+ "downloaded": "DOCX-off-r3.docx",
+ "poll": "DONE",
+ "genMs": 10021,
+ "requests": [
+  {
+   "at": "20:53:29.79",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 6391
+  },
+  {
+   "at": "20:53:35.47",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 6394
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:53:35.45",
+   "usage": {
+    "prompt_tokens": 5820,
+    "completion_tokens": 386,
+    "total_tokens": 6206,
+    "prompt_tokens_details": {
+     "cached_tokens": 5760
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 7
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 696,
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制批次已完成阶段工作，进入放行判定环节。判定所依据的关键验证项为端���拉力测试，本次端子拉力测试未完成复测，拉力性能尚无完整有效数据支持。\\\",\\\"鉴于关键验证数据缺失，本批次状态为暂缓放行，不得在复测完成前流转至下一环节。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[\\\"决定一：本批次暂缓放行。端子拉力复测未完成，放行条件未满足，任何人不得提前放行。\\\",\\\"决定二：由王宁于周三执行端子拉力复测，复测结果作为放行判定的唯一数据依据。\\\",\\\"决定三：放行须同时满足两项条件——端子拉力复测结果合格，且质量主管在放行单上签字确认。两项条件缺一不可，方可放行。\\\"],\\\"bullets\\\":[\\\"暂缓放行：复测未完成，立即生效\\\",\\\"复测责任人：王宁，时间：周三\\\",\\\"放行条件：复测合格 + 质量主管签字\\\"]},{\\\"heading\\\":\\\"三、建议（待现场负责人确认，非既成决定）\\\",\\\"bullets\\\":[\\\"建议现场负责人在复测结果出具前，对在制品做出隔离或标识安排，防止与已放行批次混流。\\\",\\\"建议周三复测完成后第一时间将结果和质量主管签字文件同步给现场负责人，以缩短放行等待窗口。\\\"],\\\"paragraphs\\\":[\\\"以下内容为对现场执行的建议，不属于已确认的决定，请现场负责人结合现场情况自行判断是否采纳。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:53:38.66",
+   "usage": {
+    "prompt_tokens": 6277,
+    "completion_tokens": 222,
+    "total_tokens": 6499,
+    "prompt_tokens_details": {
+     "cached_tokens": 5696
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 18
+    }
+   },
+   "toolArgs": []
+  }
+ ]
+}

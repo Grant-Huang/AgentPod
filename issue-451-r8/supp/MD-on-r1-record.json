@@ -1,0 +1,45 @@
+{
+ "label": "MD-on-r1",
+ "sentAt": "2026-12-28T20:48:41.615Z",
+ "downloaded": "MD-on-r1.md",
+ "poll": "DONE",
+ "genMs": 4018,
+ "requests": [
+  {
+   "at": "20:48:41.63",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "opening",
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 4840
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:48:44.86",
+   "usage": {
+    "prompt_tokens": 2902,
+    "completion_tokens": 234,
+    "total_tokens": 3136,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 76
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 270,
+     "args": "{\"brief\":{\"action\": \"建议：优先排查 20 笔延期订单的延误原因与共性瓶颈（如物料、排��、工艺），建立按周跟踪机制，将按期率逐月提升至 95% 以上。\", \"lead\": \"本月按期率 90%（180/200），低于客户要求的 95%，未达标。\", \"limit\": \"仅知：计划 200 单，按期 180 单，其余 20 单延期；延期原因与明细未提供。\"},\"fileName\":\"交付月报_按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，低于客户 95% 要求\"}"
+    }
+   ]
+  }
+ ]
+}

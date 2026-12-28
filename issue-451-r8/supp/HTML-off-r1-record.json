@@ -1,0 +1,38 @@
+{
+ "label": "HTML-off-r1",
+ "sentAt": "2026-12-28T20:49:17.772Z",
+ "downloaded": "HTML-off-r1.html",
+ "poll": "DONE",
+ "genMs": 4020,
+ "requests": [
+  {
+   "at": "20:49:17.79",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 4688
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:49:19.86",
+   "usage": {
+    "prompt_tokens": 2818,
+    "completion_tokens": 144,
+    "total_tokens": 2962,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 143
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 237,
+     "args": "{\"brief\":{\"action\": \"建议（非事实）：立即成立 A 线设备故障专项排查，明确 B 线停机上报责任人。\", \"lead\": \"A 线停机合计 100 分钟，设备故障 60 分钟占 60% 为最大损失项\", \"limit\": \"仅补充影响判断的已知限制：B 线停机数据未上报，全厂停机损失无法完整评估。\"},\"fileName\":\"停机损失简报-A线设备故障最大\",\"format\":\"html\",\"title\":\"停机损失简报：A线设备故障为最大损失项\"}"
+    }
+   ]
+  }
+ ]
+}

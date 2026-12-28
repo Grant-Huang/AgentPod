@@ -1,0 +1,89 @@
+{
+ "label": "MD-on-r2",
+ "sentAt": "2026-12-28T20:50:28.144Z",
+ "downloaded": "MD-on-r2.md",
+ "genMs": 4015,
+ "taskId": "task_my7r4erba3l7n",
+ "traceId": "50ce5281-3c71-48cf-8519-c684b499834f",
+ "conversationId": "sess_1798491026715_2dtxi",
+ "state": "completed",
+ "events": [
+  {
+   "seq": 3,
+   "step": 0,
+   "phase": "route",
+   "modelId": "qwen4-35b-a3b"
+  },
+  {
+   "seq": 6,
+   "step": 1,
+   "phase": "model",
+   "modelId": "glm-5.3-flash"
+  },
+  {
+   "seq": 7
+  },
+  {
+   "seq": 8,
+   "step": 1,
+   "tool": "create_artifact",
+   "purpose": "正在生成 MARKDOWN 文件：交付月报：按期率 90%，未达客户 95% 要求"
+  },
+  {
+   "seq": 9
+  },
+  {
+   "seq": 10,
+   "step": 1,
+   "tool": "create_artifact",
+   "ok": true
+  },
+  {
+   "seq": 14
+  }
+ ],
+ "usage": {
+  "promptTokens": 2902,
+  "completionTokens": 234,
+  "cacheReadTokens": 0,
+  "newInputTokens": 2902
+ },
+ "proxyRequests": [
+  {
+   "at": "20:50:28.15",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "opening",
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 4840
+  }
+ ],
+ "proxyResponses": [
+  {
+   "at": "20:50:31.72",
+   "usage": {
+    "prompt_tokens": 2902,
+    "completion_tokens": 234,
+    "total_tokens": 3136,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 75
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 265,
+     "args": "{\"brief\":{\"action\": \"建议：对延期 20 单逐单归因（物料、排产、产能瓶颈等���，锁定占比最高的原因制定专项改进，并在下月前两周试点纠偏措施后复核按期率。\", \"lead\": \"本月交付按期率 90%，低于客户要求的 95% 底线，未达标。\", \"limit\": \"仅掌握计划与按期单量两个数据，延期原因、按合同口径或分类构成等背景未提供。\"},\"fileName\":\"交付月报_按期率达标分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}"
+    }
+   ]
+  }
+ ]
+}

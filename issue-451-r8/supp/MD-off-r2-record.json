@@ -1,0 +1,38 @@
+{
+ "label": "MD-off-r2",
+ "sentAt": "2026-12-28T20:50:39.517Z",
+ "downloaded": "MD-off-r2.md",
+ "poll": "DONE",
+ "genMs": 4014,
+ "requests": [
+  {
+   "at": "20:50:39.52",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 4696
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:50:42.03",
+   "usage": {
+    "prompt_tokens": 2813,
+    "completion_tokens": 168,
+    "total_tokens": 2981,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 167
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 292,
+     "args": "{\"brief\":{\"action\": \"建议：分析 20 单延期的原因分布（物料、排产、设备等），针对占比最高的原因制定改善措施，并把按期率提升纳入下月跟踪。\", \"lead\": \"本月按期率 90%（180/200 单），未达客户要求的 95%，需针对 20 单延期制定改善行动。\", \"limit\": \"仅依据已给事实：计划 200 单、按期 180 单、延期 20 单、目标按期率 ≥95%；延期原因与明细未提供。\"},\"format\":\"markdown\",\"fileName\":\"交付月报-按期率分析\",\"title\":\"交付月报：按期率 90% 未达标分析与改善建议\"}"
+    }
+   ]
+  }
+ ]
+}

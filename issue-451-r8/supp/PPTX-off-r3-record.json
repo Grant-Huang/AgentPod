@@ -1,0 +1,38 @@
+{
+ "label": "PPTX-off-r3",
+ "sentAt": "2026-12-28T20:53:59.638Z",
+ "downloaded": "PPTX-off-r3.pptx",
+ "poll": "DONE",
+ "genMs": 4014,
+ "requests": [
+  {
+   "at": "20:53:59.64",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 4728
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:54:02.07",
+   "usage": {
+    "prompt_tokens": 3168,
+    "completion_tokens": 177,
+    "total_tokens": 3345,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 34
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 225,
+     "args": "{\"brief\":{\"action\": \"建议：优先对 40 件待判品安排判定，收班前明确合格与返工去向（此为建议，非已确认事实）\", \"lead\": \"本班次已��成 800/1000 件（80%），班次尚未结束，剩余 200 件待完成\", \"limit\": \"已确认合格 760 件、另有 40 件待判，合格率仅按已判口径计算\"},\"fileName\":\"班前会简报\",\"format\":\"pptx\",\"title\":\"班前会简报：进度与风险\"}"
+    }
+   ]
+  }
+ ]
+}

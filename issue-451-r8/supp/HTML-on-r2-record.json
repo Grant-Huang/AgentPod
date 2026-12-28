@@ -1,0 +1,73 @@
+{
+ "label": "HTML-on-r2",
+ "sentAt": "2026-12-28T20:50:51.571Z",
+ "downloaded": "HTML-on-r2.html",
+ "poll": "DONE",
+ "genMs": 6018,
+ "requests": [
+  {
+   "at": "20:50:51.58",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "opening",
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 4832
+  },
+  {
+   "at": "20:50:53.95",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "opening",
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 7806
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:50:53.93",
+   "usage": {
+    "prompt_tokens": 2907,
+    "completion_tokens": 133,
+    "total_tokens": 3040,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 132
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 217,
+     "args": "{\"brief\":{\"action\": \"建议（非事实）：优先针对设备故障安排专项排查与恢复验证，同时催办B线当日停机上报。\", \"lead\": \"A线今日停机合计100分钟，设备故障60分钟占六成，是最大损失项\", \"limit\": \"限制：B线未上报停机数据，本简报仅覆盖A线，全线口径不完整。\"},\"fileName\":\"A线停机损失简报\",\"format\":\"html\",\"title\":\"A线停机损失简报（12月28日）\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:50:56.18",
+   "usage": {
+    "prompt_tokens": 6879,
+    "completion_tokens": 159,
+    "total_tokens": 7038,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 158
+    }
+   },
+   "toolArgs": []
+  }
+ ]
+}

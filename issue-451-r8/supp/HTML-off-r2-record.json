@@ -1,0 +1,59 @@
+{
+ "label": "HTML-off-r2",
+ "sentAt": "2026-12-28T20:51:05.669Z",
+ "downloaded": "HTML-off-r2.html",
+ "poll": "DONE",
+ "genMs": 6019,
+ "requests": [
+  {
+   "at": "20:51:05.68",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 4688
+  },
+  {
+   "at": "20:51:07.99",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 7662
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:51:07.99",
+   "usage": {
+    "prompt_tokens": 2818,
+    "completion_tokens": 157,
+    "total_tokens": 2975,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 21
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 238,
+     "args": "{\"brief\":{\"action\": \"优先处置设备故障：建议A线设备故障60分钟为最大损失项，组织专项排查根因。\", \"lead\": \"A线停机合计100分钟，设备故障60分钟占六成为最大损失。\", \"limit\": \"B线未上报停机数据，B线损失无法评估；换型与待料合计40分钟，其中待料15分钟可能涉及供应链侧。\"},\"fileName\":\"downtime-loss-brief\",\"format\":\"html\",\"title\":\"A线停机损失简报（B线未上报）\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:51:10.61",
+   "usage": {
+    "prompt_tokens": 6765,
+    "completion_tokens": 170,
+    "total_tokens": 6935,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 26
+    }
+   },
+   "toolArgs": []
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "label": "PPTX-on-r3",
+ "sentAt": "2026-12-28T20:53:47.898Z",
+ "downloaded": "PPTX-on-r3.pptx",
+ "poll": "DONE",
+ "genMs": 4021,
+ "requests": [
+  {
+   "at": "20:53:47.91",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "opening",
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 4872
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:53:50.31",
+   "usage": {
+    "prompt_tokens": 3257,
+    "completion_tokens": 124,
+    "total_tokens": 3381,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 123
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 203,
+     "args": "{\"brief\":{\"action\": \"建议：优先处置40件待判品并监控后200件的一次合格率，确保剩余200件按计划完成\", \"lead\": \"进度80%、确认合格率95%，剩余200件须赶计划且待判40件待处置\", \"limit\": \"班次尚未结束，40件待判属中间状态，最终合格数未定\"},\"format\":\"pptx\",\"title\":\"班前会简报：进度80%·合格率95%·待判40件待处置\"}"
+    }
+   ]
+  }
+ ]
+}

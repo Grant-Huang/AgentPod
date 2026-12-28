@@ -1,0 +1,71 @@
+{
+ "label": "DOCX-on-r1",
+ "sentAt": "2026-12-28T20:49:29.830Z",
+ "downloaded": "DOCX-on-r1.docx",
+ "poll": "DONE",
+ "genMs": 6017,
+ "requests": [
+  {
+   "at": "20:49:29.84",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 6523
+  },
+  {
+   "at": "20:49:33.18",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 6526
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:49:33.14",
+   "usage": {
+    "prompt_tokens": 5898,
+    "completion_tokens": 257,
+    "total_tokens": 6155,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 256
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 515,
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"本纪要记录线束试制批次的放行状态。该批次端子拉力复测尚未完成，按质量流程要求，复测完成前不得放行，目前批次处于暂缓放行状态。本纪要面向制造运营现场负责人，用于明确当前限制与后续安排。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[\\\"1. 端子拉力复测未完成，本批次暂缓放行。\\\",\\\"2. 王宁于周三执行端子拉力复测。\\\",\\\"3. 放行条件为两项同时满足：复测结果合格，且质量主管签字确认。两项完成后方可放行。\\\"]},{\\\"heading\\\":\\\"三、放行条件核对表\\\",\\\"table\\\":{\\\"headers\\\":[\\\"放行条件\\\",\\\"责任人\\\",\\\"状态\\\"],\\\"rows\\\":[[\\\"端子拉力复测完成\\\",\\\"王宁\\\",\\\"未完成，周三执行\\\"],[\\\"复测结果合格\\\",\\\"王宁（执行）\\\",\\\"待复测结果\\\"],[\\\"质量主管签字确认\\\",\\\"质量主管\\\",\\\"待签\\\"]]}}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:49:35.70",
+   "usage": {
+    "prompt_tokens": 6220,
+    "completion_tokens": 188,
+    "total_tokens": 6408,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 187
+    }
+   },
+   "toolArgs": []
+  }
+ ]
+}

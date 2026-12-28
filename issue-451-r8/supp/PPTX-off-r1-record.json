@@ -1,0 +1,38 @@
+{
+ "label": "PPTX-off-r1",
+ "sentAt": "2026-12-28T20:50:16.129Z",
+ "downloaded": "PPTX-off-r1.pptx",
+ "poll": "DONE",
+ "genMs": 4018,
+ "requests": [
+  {
+   "at": "20:50:16.14",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 4728
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:50:18.77",
+   "usage": {
+    "prompt_tokens": 3168,
+    "completion_tokens": 162,
+    "total_tokens": 3330,
+    "prompt_tokens_details": {
+     "cached_tokens": 3136
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 161
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 268,
+     "args": "{\"brief\":{\"action\": \"建议：优先复核待判 40 件，判定后明确剩余 200 件的赶工节奏（建议须现场确认）\", \"lead\": \"班次进度 80%（800/1000 件），合格率以已完成为口径达 95%，另有待判 40 件存在定级风险\", \"limit\": \"班次尚未结束，剩余计划 200 件未完成；合格 760 件仅覆盖已完成部分，待判 40 件结果未定\"},\"fileName\":\"banqianhui_brief\",\"format\":\"pptx\",\"title\":\"班前会简报：当前班次完成进度与待判风险\"}"
+    }
+   ]
+  }
+ ]
+}

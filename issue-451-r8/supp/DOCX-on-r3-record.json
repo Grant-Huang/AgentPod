@@ -1,0 +1,104 @@
+{
+ "label": "DOCX-on-r3",
+ "sentAt": "2026-12-28T20:53:11.662Z",
+ "downloaded": "DOCX-on-r3.docx",
+ "poll": "DONE",
+ "genMs": 10019,
+ "requests": [
+  {
+   "at": "20:53:11.67",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 6523
+  },
+  {
+   "at": "20:53:15.64",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 6526
+  },
+  {
+   "at": "20:53:18.09",
+   "model": "glm-5.3-flash",
+   "axes": [
+    "density",
+    "voice",
+    "support",
+    "rhetoric",
+    "layout"
+   ],
+   "sysChars": 6527
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:53:15.63",
+   "usage": {
+    "prompt_tokens": 5898,
+    "completion_tokens": 307,
+    "total_tokens": 6205,
+    "prompt_tokens_details": {
+     "cached_tokens": 5888
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 306
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 575,
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"本次为线束试制交接纪要，面向制造运营现场负责人。线束试制阶段样品已完成相关准备，进入放行判定环节。当前端子拉力复测尚未完成，依据放行要求，本次试制品暂缓放行，待复测结果确认后再行处置。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"bullets\\\":[\\\"端子拉力复测未完成，本次试制品暂缓放行。\\\",\\\"王宁于周三执行端子拉力复测。\\\",\\\"复测合格且质量主管签字后，方可放行。\\\",\\\"上述放行条件全部满足前，不得安排转序或投产。\\\"]},{\\\"heading\\\":\\\"三、建议（非事实，仅供参考）\\\",\\\"paragraphs\\\":[\\\"以下内容为建议，与上述已确认事实分开，供现场负责人参考：\\\",\\\"1. 建议现场在周三复测前保持试制品隔离存放并明确标识，避免误转序。\\\",\\\"2. 建议提前确认质量主管签字路径与在场时间，避免复测合格后放行滞留。\\\",\\\"3. 建议王宁复测完成后第一时间将结果同步现场负责人与质量主管。\\\"]}],\\\"bullets\\\":null,\\\"paragraphs\\\":null,\\\"table\\\":null}\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:53:18.08",
+   "usage": {
+    "prompt_tokens": 6244,
+    "completion_tokens": 282,
+    "total_tokens": 6526,
+    "prompt_tokens_details": {
+     "cached_tokens": 5696
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 281
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 432,
+     "args": "{\"content\":\"# 线束试制交接纪要\\n\\n**接收对象**：制造运营现场负责人\\n\\n## 一、背景\\n\\n本次为线束试制交接纪要。线束试制样品已完成试制阶段工作，进入放行判定环节。当前端子拉力复测尚未完成，依据放行要求，本次试制品暂缓放行，待复测结果确认后再行处置。\\n\\n## 二、决定\\n\\n- 端子拉力复测未完成，本次试制品**暂缓放行**。\\n- 王宁于周三执行端子拉力复测。\\n- 复测合格且质量主管签字后，方可放行。\\n- 上述放行条件全部满足前，不得安排转序或投产。\\n\\n## 三、建议（非事实，仅供参考）\\n\\n以下为建议，与上述已确认事实分开：\\n\\n1. 建议周三复测前将试制品隔离存放并明确标识，避免误转序。\\n2. 建议提前确认质量主管签字路径与在场时间，避免复测合格后放行滞留。\\n3. 建议王宁复测完成后第一时间将结果同步现场负责人与质量主管。\\n\",\"format\":\"docx\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:53:20.93",
+   "usage": {
+    "prompt_tokens": 6604,
+    "completion_tokens": 215,
+    "total_tokens": 6819,
+    "prompt_tokens_details": {
+     "cached_tokens": 5696
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 7
+    }
+   },
+   "toolArgs": []
+  }
+ ]
+}

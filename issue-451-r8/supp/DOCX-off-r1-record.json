@@ -1,0 +1,86 @@
+{
+ "label": "DOCX-off-r1",
+ "sentAt": "2026-12-28T20:49:43.966Z",
+ "downloaded": "DOCX-off-r1.docx",
+ "poll": "DONE",
+ "genMs": 12017,
+ "requests": [
+  {
+   "at": "20:49:43.98",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 6391
+  },
+  {
+   "at": "20:49:47.89",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 6394
+  },
+  {
+   "at": "20:49:50.58",
+   "model": "glm-5.3-flash",
+   "axes": [],
+   "sysChars": 6395
+  }
+ ],
+ "responses": [
+  {
+   "at": "20:49:47.87",
+   "usage": {
+    "prompt_tokens": 5820,
+    "completion_tokens": 295,
+    "total_tokens": 6115,
+    "prompt_tokens_details": {
+     "cached_tokens": 5696
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 11
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 521,
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"本纪要针对线束试制批次的放行评估。当前批次完成试制与既定检验流程，进入放行判定阶段。在放行条件核查中发现：端子拉力复测尚未完成，放行所必需的关键检验数据缺失，因此本批次暂缓放行，不得先行流转。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"bullets\\\":[\\\"端子拉力复测未完成，本批次暂缓放行。\\\",\\\"王宁负责周三执行端子拉力复测。\\\",\\\"复测合格且质量主管签字确认后，方可放行。\\\",\\\"两项放行条件（复测合格、质量主管签字）必须全部满足，缺一不可。\\\"]},{\\\"heading\\\":\\\"三、建议（非决定，供参考）\\\",\\\"bullets\\\":[\\\"建议王宁复测前确认端子拉力检验设备状态与样件数量，避免周三复测因准备不足延期。\\\",\\\"建议复测完成后第一时间将报告提交质量主管，压缩签字与放行之间的等待时间。\\\",\\\"建议暂缓放行期间对批次做好隔离标识，防止误流转。\\\"]}],\\\"title\\\":\\\"线束试制交接纪要\\\"}\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:49:50.55",
+   "usage": {
+    "prompt_tokens": 6146,
+    "completion_tokens": 310,
+    "total_tokens": 6456,
+    "prompt_tokens_details": {
+     "cached_tokens": 5696
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 5
+    }
+   },
+   "toolArgs": [
+    {
+     "name": "create_artifact",
+     "argsLen": 468,
+     "args": "{\"content\":\"# 线束试制交接纪要\\n\\n**接收对象：制造运营现场负责人**\\n**日期：2026-12-28**\\n\\n## 一、背景\\n\\n本纪要针对线束试制批次的放行评估。当前批次已完成试制与既定检验流程，进入放行判定阶段。放行条件核查中发现：**端子拉力复测尚未完成**，放行所需的关键检验数据缺失。因此本批次**暂缓放行**，不得先行流转。\\n\\n## 二、决定\\n\\n1. 端子拉力复测未完成，本批次暂缓放行。\\n2. 王宁负责周三执行端子拉力复测。\\n3. 复测合格且质量主管签字确认后，方可放行。\\n4. 两项放行条件（复测合格、质量主管签字）必须全部满足，缺一不可。\\n\\n## 三、建议（非决定，供参考）\\n\\n- 建议王宁复测前确认端子拉力检验设备状态与样件数量，避免周三复测因准备不足延期。\\n- 建议复测完成后第一时间将报告提交质量主管，压缩签字与放行之间的等待时间。\\n- 建议暂缓放行期间对批次做好隔离标识，防止误流转。\",\"format\":\"docx\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "at": "20:49:54.13",
+   "usage": {
+    "prompt_tokens": 6522,
+    "completion_tokens": 227,
+    "total_tokens": 6749,
+    "prompt_tokens_details": {
+     "cached_tokens": 5696
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 226
+    }
+   },
+   "toolArgs": []
+  }
+ ]
+}
