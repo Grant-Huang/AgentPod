@@ -1,0 +1,556 @@
+[
+ {
+  "label": "DOCX-off-r1",
+  "port": 8094,
+  "genMs": 12020,
+  "poll": "DONE",
+  "downloaded": "DOCX-off-r1.docx",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "axesInjected": [
+   "",
+   "",
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "docx",
+    "path": "full",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "DOCX-off-r2",
+  "port": 8094,
+  "genMs": 12010,
+  "poll": "DONE",
+  "downloaded": "DOCX-off-r2.docx",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "axesInjected": [
+   "",
+   "",
+   "",
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "docx",
+    "path": "full",
+    "outcome": "error"
+   },
+   {
+    "format": "docx",
+    "path": "full",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "DOCX-off-r3",
+  "port": 8094,
+  "genMs": 12018,
+  "poll": "DONE",
+  "downloaded": "DOCX-off-r3.docx",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "axesInjected": [
+   "",
+   "",
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "docx",
+    "path": "full",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "DOCX-on-r1",
+  "port": 8093,
+  "genMs": 14023,
+  "poll": "DONE",
+  "downloaded": "DOCX-on-r1.docx",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "axesInjected": [
+   "density,voice,support,rhetoric,layout",
+   "density,voice,support,rhetoric,layout",
+   "density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "docx",
+    "path": "full",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "DOCX-on-r2",
+  "port": 8093,
+  "genMs": 12018,
+  "poll": "DONE",
+  "downloaded": "DOCX-on-r2.docx",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "axesInjected": [
+   "density,voice,support,rhetoric,layout",
+   "density,voice,support,rhetoric,layout",
+   "density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "docx",
+    "path": "full",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "DOCX-on-r3",
+  "port": 8093,
+  "genMs": 18015,
+  "poll": "DONE",
+  "downloaded": "DOCX-on-r3.docx",
+  "briefModes": [
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "axesInjected": [
+   "density,voice,support,rhetoric,layout",
+   "density,voice,support,rhetoric,layout",
+   "density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "docx",
+    "path": "full",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "HTML-off-r1",
+  "port": 8094,
+  "genMs": 6014,
+  "poll": "DONE",
+  "downloaded": "HTML-off-r1.html",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "axesInjected": [
+   "",
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "html",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "HTML-off-r2",
+  "port": 8094,
+  "genMs": 4019,
+  "poll": "DONE",
+  "downloaded": "HTML-off-r2.html",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "html",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "HTML-off-r3",
+  "port": 8094,
+  "genMs": 2014,
+  "poll": "DONE",
+  "downloaded": "HTML-off-r3.html",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "html",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "HTML-on-r1",
+  "port": 8093,
+  "genMs": 4013,
+  "poll": "DONE",
+  "downloaded": "HTML-on-r1.html",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "html",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "HTML-on-r2",
+  "port": 8093,
+  "genMs": 4018,
+  "poll": "DONE",
+  "downloaded": "HTML-on-r2.html",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "html",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "HTML-on-r3",
+  "port": 8093,
+  "genMs": 6013,
+  "poll": "DONE",
+  "downloaded": "HTML-on-r3.html",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout",
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "html",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "MD-off-r1",
+  "port": 8094,
+  "genMs": 4039,
+  "poll": "DONE",
+  "downloaded": "MD-off-r1.md",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "MD-off-r2",
+  "port": 8094,
+  "genMs": 6009,
+  "poll": "DONE",
+  "downloaded": "MD-off-r2.md",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "axesInjected": [
+   "",
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "MD-off-r3",
+  "port": 8094,
+  "genMs": 8016,
+  "poll": "DONE",
+  "downloaded": "MD-off-r3.md",
+  "briefModes": [
+   "compact",
+   "optional"
+  ],
+  "axesInjected": [
+   "",
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   },
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "MD-on-r1",
+  "port": 8093,
+  "genMs": 16015,
+  "poll": "DONE",
+  "downloaded": "MD-on-r1.md",
+  "briefModes": [
+   "compact",
+   "optional",
+   "optional",
+   "optional"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout",
+   "opening,density,voice,support,rhetoric,layout",
+   "opening,density,voice,support,rhetoric,layout",
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   },
+   {
+    "format": "markdown",
+    "path": "full",
+    "outcome": "error"
+   },
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "MD-on-r2",
+  "port": 8093,
+  "genMs": 4010,
+  "poll": "DONE",
+  "downloaded": "MD-on-r2.md",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "MD-on-r3",
+  "port": 8093,
+  "genMs": 4019,
+  "poll": "DONE",
+  "downloaded": "MD-on-r3.md",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "PPTX-off-r1",
+  "port": 8094,
+  "genMs": 4014,
+  "poll": "DONE",
+  "downloaded": "PPTX-off-r1.pptx",
+  "briefModes": [
+   "compact",
+   "compact"
+  ],
+  "axesInjected": [
+   "",
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "pptx",
+    "path": "brief",
+    "outcome": "ok"
+   },
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "PPTX-off-r2",
+  "port": 8094,
+  "genMs": 4017,
+  "poll": "DONE",
+  "downloaded": "PPTX-off-r2.pptx",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "pptx",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "PPTX-off-r3",
+  "port": 8094,
+  "genMs": 4021,
+  "poll": "DONE",
+  "downloaded": "PPTX-off-r3.pptx",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   ""
+  ],
+  "artifacts": [
+   {
+    "format": "pptx",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "PPTX-on-r1",
+  "port": 8093,
+  "genMs": 4022,
+  "poll": "DONE",
+  "downloaded": "PPTX-on-r1.pptx",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "pptx",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "PPTX-on-r2",
+  "port": 8093,
+  "genMs": 4016,
+  "poll": "DONE",
+  "downloaded": "PPTX-on-r2.pptx",
+  "briefModes": [
+   "compact",
+   "compact"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout",
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "pptx",
+    "path": "brief",
+    "outcome": "ok"
+   },
+   {
+    "format": "markdown",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ },
+ {
+  "label": "PPTX-on-r3",
+  "port": 8093,
+  "genMs": 4018,
+  "poll": "DONE",
+  "downloaded": "PPTX-on-r3.pptx",
+  "briefModes": [
+   "compact"
+  ],
+  "axesInjected": [
+   "opening,density,voice,support,rhetoric,layout"
+  ],
+  "artifacts": [
+   {
+    "format": "pptx",
+    "path": "brief",
+    "outcome": "ok"
+   }
+  ]
+ }
+]
