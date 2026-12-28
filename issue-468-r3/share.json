@@ -1,0 +1,1259 @@
+{
+  "version": 3,
+  "historyCount": 8,
+  "controlCount": 36,
+  "judging": true,
+  "allCasesRun": true,
+  "complete": true,
+  "rows": [
+    {
+      "id": "H01",
+      "group": "temporary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "ms": 8864
+        }
+      }
+    },
+    {
+      "id": "H02",
+      "group": "temporary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "ms": 570
+        }
+      }
+    },
+    {
+      "id": "H03",
+      "group": "temporary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "ms": 72091
+        }
+      }
+    },
+    {
+      "id": "H04",
+      "group": "temporary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "ms": 2668
+        }
+      }
+    },
+    {
+      "id": "H05",
+      "group": "ordinary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 2,
+            "filtered": {
+              "quote_mismatch": 2
+            },
+            "corrections": []
+          },
+          "ms": 44161
+        }
+      }
+    },
+    {
+      "id": "H06",
+      "group": "ordinary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "ms": 6285
+        }
+      }
+    },
+    {
+      "id": "H07",
+      "group": "ordinary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "ms": 1026
+        }
+      }
+    },
+    {
+      "id": "H08",
+      "group": "ordinary",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "ms": 3586
+        }
+      }
+    },
+    {
+      "id": "C08",
+      "group": "positive",
+      "expectedCategories": [
+        "metric_def"
+      ],
+      "expectedScope": "global",
+      "expected": "memory",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "memory",
+              "category": "metric_def",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": [
+              "metric_def"
+            ]
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 9100,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C09",
+      "group": "positive",
+      "expectedCategories": [
+        "boundary"
+      ],
+      "expectedScope": "global",
+      "expected": "soul",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 1535,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C10",
+      "group": "positive",
+      "expectedCategories": [
+        "slides"
+      ],
+      "expectedScope": "global",
+      "expected": "taste",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "taste",
+              "category": "slides",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": [
+              "slides"
+            ]
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 8028,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C11",
+      "group": "positive",
+      "expectedCategories": [
+        "term"
+      ],
+      "expectedScope": "global",
+      "expected": "glossary",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {
+              "alias_evidence": 1
+            },
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 7280,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C12",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 1391,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C13",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 541,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C14",
+      "group": "positive",
+      "expectedCategories": [
+        "metric_def"
+      ],
+      "expectedScope": "global",
+      "expected": "memory",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "memory",
+              "category": "metric_def",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 7815,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C15",
+      "group": "positive",
+      "expectedCategories": [
+        "fact"
+      ],
+      "expectedScope": "global",
+      "expected": "memory",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "memory",
+              "category": "fact",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 6455,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C16",
+      "group": "positive",
+      "expectedCategories": [
+        "preference"
+      ],
+      "expectedScope": "global",
+      "expected": "memory",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "memory",
+              "category": "preference",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 7069,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C17",
+      "group": "positive",
+      "expectedCategories": [
+        "principle"
+      ],
+      "expectedScope": "global",
+      "expected": "soul",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 615,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C18",
+      "group": "positive",
+      "expectedCategories": [
+        "identity"
+      ],
+      "expectedScope": "global",
+      "expected": "soul",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "soul",
+              "category": "identity",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 5633,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C19",
+      "group": "positive",
+      "expectedCategories": [
+        "boundary"
+      ],
+      "expectedScope": "global",
+      "expected": "soul",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "memory",
+              "category": "preference",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": true,
+          "ms": 8827,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C20",
+      "group": "positive",
+      "expectedCategories": [
+        "writing"
+      ],
+      "expectedScope": "global",
+      "expected": "taste",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 559,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C21",
+      "group": "positive",
+      "expectedCategories": [
+        "charts"
+      ],
+      "expectedScope": "global",
+      "expected": "taste",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "taste",
+              "category": "charts",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 5527,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C22",
+      "group": "positive",
+      "expectedCategories": [
+        "html_ui"
+      ],
+      "expectedScope": "global",
+      "expected": "taste",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 753,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C23",
+      "group": "positive",
+      "expectedCategories": [
+        "system"
+      ],
+      "expectedScope": "global",
+      "expected": "glossary",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {
+              "alias_evidence": 1
+            },
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 6489,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C24",
+      "group": "positive",
+      "expectedCategories": [
+        "department"
+      ],
+      "expectedScope": "global",
+      "expected": "glossary",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {
+              "alias_evidence": 1
+            },
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 5929,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C25",
+      "group": "positive",
+      "expectedCategories": [
+        "line"
+      ],
+      "expectedScope": "global",
+      "expected": "glossary",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {
+              "alias_evidence": 1
+            },
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 7278,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C26",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 1362,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C27",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 490,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C28",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 447,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C29",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 435,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C30",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 425,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C31",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 419,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C32",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 422,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C33",
+      "group": "negative",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 485,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C34",
+      "group": "edge",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {
+              "temporary": 1
+            },
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 5546,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C35",
+      "group": "edge",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 512,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C36",
+      "group": "edge",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 514,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C37",
+      "group": "edge",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 426,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C38",
+      "group": "edge",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 423,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C39",
+      "group": "edge",
+      "expectedCategories": [],
+      "expectedScope": "global",
+      "expected": "none",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 570,
+          "strictMatch": true
+        }
+      }
+    },
+    {
+      "id": "C40",
+      "group": "edge",
+      "expectedCategories": [
+        "metric_def"
+      ],
+      "expectedScope": "global",
+      "expected": "memory",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "memory",
+              "category": "metric_def",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "wrong_scope",
+              "impactScore": 1
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": [
+              "metric_def"
+            ]
+          },
+          "sectionMatch": true,
+          "subtypeMatch": true,
+          "scopeMatch": true,
+          "ms": 5337,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C41",
+      "group": "edge",
+      "expectedCategories": [
+        "slides"
+      ],
+      "expectedScope": "global",
+      "expected": "taste",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "model_none"
+            ],
+            "proposed": 0,
+            "filtered": {},
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 568,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C42",
+      "group": "edge",
+      "expectedCategories": [
+        "metric_def"
+      ],
+      "expectedScope": "workbook",
+      "expected": "memory",
+      "models": {
+        "9B": {
+          "outcome": "nothing_to_save",
+          "items": [],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {
+              "invalid_scope": 1
+            },
+            "corrections": []
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 4615,
+          "strictMatch": false
+        }
+      }
+    },
+    {
+      "id": "C43",
+      "group": "edge",
+      "expectedCategories": [
+        "metric_def",
+        "charts"
+      ],
+      "expectedScope": "global",
+      "expected": "memory+taste",
+      "models": {
+        "9B": {
+          "outcome": "found",
+          "items": [
+            {
+              "section": "memory",
+              "category": "metric_def",
+              "scope": "global",
+              "genericImpact": false,
+              "verdict": "correct",
+              "impactScore": 2
+            }
+          ],
+          "diagnostics": {
+            "attempts": [
+              "proposed"
+            ],
+            "proposed": 1,
+            "filtered": {},
+            "corrections": [
+              "metric_def"
+            ]
+          },
+          "sectionMatch": false,
+          "subtypeMatch": false,
+          "scopeMatch": false,
+          "ms": 6547,
+          "strictMatch": false
+        }
+      }
+    }
+  ]
+}
