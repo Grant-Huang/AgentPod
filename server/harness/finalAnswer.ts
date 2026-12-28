@@ -181,6 +181,9 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
   // 模型没调 create_artifact 却在正文里写下载链接时，链接指向的文件并不存在（点开是 404）：
   // 流出之前由代码核对，无效链接改写成明确说明，不让用户拿到一个假链接。
   const scrubbed = scrubDeadArtifactLinks(run.finalAnswerText, (id) => getStoredArtifact(id) !== null);
+  if (ctx.auditReading && !run.emittedArtifact) {
+    emit({ type: 'reading_progress', checks: ctx.auditReading(scrubbed.text) });
+  }
   streamTextChunks(scrubbed.text, emit);
 
   if (ctx.params.suggestFollowUps && run.emittedSuggestions.length === 0) {

@@ -72,6 +72,7 @@ it('PDF 坐标恢复空栏和负数，独立发送 PNG 核验，冲突进入最�
   assert.deepEqual(comparePage(tables,visual).checks.map(c => c[1]), ['金额按列一致','读数冲突']);
   let image = '', final = '';
   await model(body => {
+    if (body.includes('审阅整批原文')) return JSON.stringify({ summary: '财报', quote: 'Water' });
     if (body.includes('image_url')) { image = body; return visual; }
     final = body;
     return '完成';
@@ -128,7 +129,8 @@ it('财报长表按科目或下半部分选取整行，缺值不补零', async (
 
 it('视觉读数不完整或格式错误时不宣称原图已核验', async () => {
   const { docId } = await ingestDocumentBuffer(statement(), 'conflict.pdf');
-  await model(body => body.includes('image_url') ? '{"rows":[]}' : '仅有文本证据', async run => {
+  await model(body => body.includes('审阅整批原文') ? JSON.stringify({ summary: '财报', quote: 'Water' })
+    : body.includes('image_url') ? '{"rows":[]}' : '仅有文本证据', async run => {
     const result = await run(docId,'请分析附件财报并视觉核验第1页');
     assert.match(result,/原页识别返回 0\/1/);
     assert.doesNotMatch(result,/按列一致/);
@@ -183,4 +185,107 @@ it('进度查询重新核对总批数和逐批引文，拒绝损坏的断点', a
       assert.match(await run(docId, '继续阅读'), /没有匹配/);
     }
   });
+});
+
+it('相同任务自动续读，A/B 独立执行且不覆盖普通断点，完成后重新发起会重读', async () => {
+  const { withSharedRun } = await import('../server/sharedResults.ts');
+  const { docId } = await ingestDocumentBuffer(Buffer.from('甲'.repeat(12000)+'尾款'), 'retry.txt');
+  let first = 0, fail = true;
+  await model(body => {
+    if (body.includes('重新审阅整批原文')) return '{}';
+    if (!body.includes('审阅整批原文')) return '完成';
+    if (body.includes('甲'.repeat(500))) { first++; return JSON.stringify({summary:'前文',quote:'甲'}); }
+    return JSON.stringify({summary:'后文',quote: fail ? '错误' : '尾款'});
+  }, async run => {
+    const retry = () => run(docId, '分析全文并核对尾款');
+    assert.match(await retry(), /retry.txt》已读 12000\/12002 字符，未读从第 2 批开始/);
+    fail = false;
+    assert.match(await withSharedRun('test-ab', retry), /100%/);
+    assert.equal(first, 2);
+    assert.match(await retry(), /已恢复 1\/2/);
+    assert.equal(first, 2);
+    await retry();
+    assert.equal(first, 3);
+  });
+});
+
+it('多附件同名仍分开统计，窗口压缩逐批保留可核对的证据，过小时停止成稿', async () => {
+  const { partition, review, coverageDetails } = await import('../server/harness/reading.ts');
+  const { docId } = await ingestDocumentBuffer(Buffer.from('起点中段末尾'), 'same.txt');
+  const [doc] = getDocumentContexts([docId]);
+  const docs = [doc, { ...doc, fullText: '补充' }];
+  const parts = partition(docs, 2);
+  const details = coverageDetails(docs, parts, 2);
+  assert.match(details, /资料1.*4\/6.*第 3 批/);
+  assert.match(details, /资料2.*0\/2.*第 4 批/);
+  const saved = parts.map(p => ({ summary: '观点"\n'.repeat(150), quote: p.text }));
+  const read = (room: number) => review(parts, true, async () => assert.fail(), room, { saved, commit: () => assert.fail() });
+  const result = await read(500);
+  assert.ok(result.complete);
+  assert.ok(result.notes.length <= 500);
+  assert.match(result.notes, /起点[\s\S]*中段[\s\S]*末尾[\s\S]*补充/);
+  const blocked = await read(100);
+  assert.equal(blocked.complete, false);
+  assert.match(blocked.failure, /窗口不足/);
+});
+
+it('Native 汇总超窗时最终请求仍含每一批的原文证据', async () => {
+  const labels = Array.from({ length: 9 }, (_, i) => '来源标记' + i);
+  const { docId } = await ingestDocumentBuffer(Buffer.from(labels.map(s => s.padEnd(12000, '甲')).join('')), 'large.txt');
+  let final = '';
+  await model(body => {
+    if (body.includes('审阅整批原文')) {
+      return JSON.stringify({ summary: '长摘要'.repeat(500), quote: body.match(/来源标记\d/)?.[0] });
+    }
+    final = body;
+    return '完成';
+  }, async run => {
+    assert.match(await run(docId, '总结全文'), /100%.*9\/9/);
+    assert.match(final, /逐批证据节选/);
+    for (const label of labels) assert.ok(final.includes(label));
+  });
+});
+
+it('后续会话复核证据库并按新目标取回旧摘要遗漏的原文，编辑后重新通读', async () => {
+  const { docId } = await ingestDocumentBuffer(Buffer.from('开头。' + '甲'.repeat(7000) + 'FDE 成本上限为 37 万元。' + '乙'.repeat(5500)), 'goal.txt');
+  let reads = 0, final = '';
+  await model(body => {
+    if (body.includes('审阅整批原文')) {
+      reads++;
+      return JSON.stringify({ summary: '旧摘要', quote: body.includes('开头') ? '开头' : '乙' });
+    }
+    final = body;
+    return '完成';
+  }, async run => {
+    assert.match(await run(docId, '总结全文'), /100%/);
+    assert.equal(reads, 2);
+    initAttachmentStore(tmp);
+    assert.match(await run(docId, '分析 FDE 成本上限'), /复用 2 批/);
+    assert.equal(reads, 2);
+    assert.match(final, /二次精读/);
+    assert.match(final, /FDE 成本上限为 37 万元/);
+    updateDocumentContent(docId, '开头。FDE 成本上限为 42 万元。');
+    assert.doesNotMatch(await run(docId, '分析 FDE 成本'), /复用/);
+    assert.equal(reads, 3);
+    assert.doesNotMatch(final, /37 万元/);
+  });
+});
+
+it('章节证据持久化后按版本、模型、对照作用域和引文重新校验', async () => {
+  const { chapterEvidence } = await import('../server/exec/chapterEvidence.ts');
+  const { readBlocks } = await import('../server/exec/sourceFidelity.ts');
+  const { withSharedRun } = await import('../server/sharedResults.ts');
+  const { docId } = await ingestDocumentBuffer(Buffer.from('合同金额为50万元。'), 'chapters.txt');
+  const docs = getDocumentContexts([docId]);
+  const read = (model = 'native') => chapterEvidence(docs, readBlocks(docs), 0, () => {}, model);
+  const log = read();
+  const card = { doc: 1, line: 1, quote: '50万元', claim: '金额', caveat: '' };
+  log.check(0, [card]);
+  log.save();
+  assert.deepEqual(read().cached.get(0), [card]);
+  assert.equal(read('small').cached.size, 0);
+  assert.equal(withSharedRun('ab', () => read().cached.size), 0);
+  log.check(0, [{ ...card, quote: '60万元' }]);
+  log.save();
+  assert.equal(read().cached.size, 0);
 });

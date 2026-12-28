@@ -128,6 +128,14 @@ function reduceMessageCore(
   onDagSaved?: () => void,
   onCognitionChanged?: () => void
 ): ChatMessage {
+  if (event.type === 'reading_progress') {
+    const cells = event.cells ?? m.readingProgress?.cells ?? [];
+    const update = event.update;
+    return { ...m, readingProgress: {
+      cells: update ? cells.map(c => c.id === update.id ? update : c) : cells,
+      checks: event.checks ?? (event.cells ? undefined : m.readingProgress?.checks),
+    } };
+  }
   if (event.type === 'step') {
     const traceId = event.traceId || `tr_step_${event.step}_${Date.now()}`;
     const isDagStep = event.status.includes('DAG') || event.status.includes('字数预算');

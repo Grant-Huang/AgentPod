@@ -1,3 +1,4 @@
+import { chapterEvidence } from '../chapterEvidence.ts';
 import { reviewVersion, verifySections } from '../factReview.ts';
 import { chapterReading, readingLayout, canResumeReading, readingAllowance } from '../chapterReading.ts';
 /**
@@ -614,6 +615,7 @@ export async function writeChapters(p: {
   docs: UploadedDocumentContext[];
   /** 取材阶段的问题，写进交付说明 */
   sourceNotes?: string[];
+  cacheEvidence?: boolean;
   /** draft 已是定稿，只按 plan 里的格式导出，不改正文也不再审核 */
   exportOnly?: boolean;
   /** 导出前改过定稿：交付时显示这份改动清单，并且不补画原来没有的图 */
@@ -870,7 +872,10 @@ export async function writeChapters(p: {
   // 复核时能带多少原文，按窗口缩放
   // 小模型版：窗口在 10 万以上时放宽到 5 倍，紧凑后的业务素材可以整份给出，不必按要点摘段落
   const scale = (window?: number) => (window ? (window >= 100_000 ? 5 : Math.max(0.3, Math.min(1, window / 16_000))) : 1);
-  const { read, supplement } = chapterReading(docs, blocks, prompt);
+  const evidenceLog = chapterEvidence(docs, p.exportOnly ? [] : blocks, state.readDone, emit,
+    p.cacheEvidence && !/重新(?:通读|阅读|分析|精读)|从头读/.test(prompt)
+      ? JSON.stringify(['small', stages.cards.endpoint.provider, stages.cards.endpoint.modelId, stages.cards.tier]) : undefined);
+  const { read, supplement } = chapterReading(docs, blocks, prompt, p.exportOnly ? undefined : evidenceLog.focus);
   if (!p.exportOnly && draft && state.readDone < read.length) draft = undefined;
   /** 资料全文不超过 limit 时整份给出（带行号），写作和审核都不必猜没看到的部分 */
   const wholeText = (limit: number) => totalChars > limit ? '' : docs.map((d, i) =>
@@ -944,7 +949,7 @@ export async function writeChapters(p: {
     let readStreak = 0;
     for (let i = state.readDone; i < read.length; i++) {
       const block = read[i];
-      const found: Omit<Card, 'id'>[] | null = await ask(
+      const found: Omit<Card, 'id'>[] | null = evidenceLog.cached.get(i) ?? await ask(
         stages.cards,
         '通读资料 ' + (i + 1) + '/' + read.length,
         '返回单个 JSON 对象。通读下面这一段原文，提取最多 12 条要点，包括用户提出的问题、主张、限定条件、反例和对前文的修正。' +
@@ -959,6 +964,7 @@ export async function writeChapters(p: {
         (o) => blockCards(o, block),
         () => null,
       );
+      evidenceLog.check(i, found);
       if (!found && firstGap < 0) firstGap = i;
       for (const c of found ?? []) state.cards.push({ ...c, id: state.cards.length + 1 });
       state.readDone = i + 1;
@@ -970,6 +976,7 @@ export async function writeChapters(p: {
       if (firstGap < 0) save();
       else if (found) break;
     }
+    if (firstGap < 0) evidenceLog.save();
     if (firstGap >= 0) throw Error('全文审查未完成，已读 ' + firstGap + '/' + read.length + ' 段，已停止成稿。请重试补读。');
     if (stages.gist && !state.gist && state.cards.length && read.length > 1) {
       state.gist = await ask(stages.gist, '归纳全文主线', '根据以下要点归纳全文。' + gistShape + '\n' + cardList(state.cards), 1500, parseGist, () => '');
@@ -1172,6 +1179,7 @@ export async function writeChapters(p: {
     return {
       sources: [...new Set([...fixes.map((f) => f.newer), ...own])],
       points: (points ? '本章要点与原文引文\n' + points + '\n' : '') +
+        evidenceLog.reminder + '\n' +
         supplement(current.outline[i].heading + ' ' + (current.outline[i].focus ?? '')),
       fixes: fixes.length
         ? '后文修正了前文，一律以后文为准，不要再当作现行说法\n' +
@@ -1852,6 +1860,7 @@ export async function writeChapters(p: {
   const start = Date.now();
   emit({ type: 'tool_call', traceId, step, tool: 'create_artifact', purpose: '检查章节、去重并组装文件' });
   try {
+    evidenceLog.audit(current.sections.map(s => [...s.paragraphs, s.takeaway].join('\n')).join('\n'));
     const artifact = await produce(plan.format);
     throwIfAborted(signal);
     emit({ type: 'artifact', artifact });

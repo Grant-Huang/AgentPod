@@ -315,7 +315,9 @@ W2 历史裁剪保留无法判定的用户原话，首次与重试都计入预�
 
 独立工艺图复用 World 只读查询和 SVG 关系布局，正式批准路线和线束仿真分别核验。见[接入验收清单](DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验)及 scripts/check-process-route.ts。
 
-**Native 附件问答**　分析、总结、精读及报告默认通读，分批覆盖不足时停止成稿。分章与精读 DAG 分别见 `server/exec/chapterReading.ts` 和 `server/dagEngine.ts`，回归见 `tests/dag-map-script.test.ts`、`tests/long-delivery.test.ts`。完整解析文本见 `server/docParser.ts`，意图和预算见 `server/exec/readingPlan.ts`，按需检索、顺序通读和引句校验见 `server/harness/reading.ts`。`tests/doc-skill.test.ts` 以回环模型验证跨批尾部证据进入最终回答，未验证生产模型。
+**文档证据与章节覆盖**　`server/harness/documentEvidence.ts`、`server/exec/chapterEvidence.ts` 按附件持久化复核证据，检索原文补读，比较数值差异与主题缺口。`src/shared/chatStreamReducer.ts` 归并进度，`src/components/ReadingCoverage.tsx` 展示章节、热力图、引文和核对线索。回归见 `tests/reading-coverage.test.ts`、`tests/pdf-reading.test.ts`，使用模拟模型与静态渲染。
+
+**Native 附件问答**　普通附件支持分文件进度、同任务自动续读和逐批证据压缩，A/B 不读写普通断点。回归见 `tests/pdf-reading.test.ts`。分析、总结、精读及报告默认通读，分批覆盖不足时停止成稿。分章与精读 DAG 分别见 `server/exec/chapterReading.ts` 和 `server/dagEngine.ts`，回归见 `tests/dag-map-script.test.ts`、`tests/long-delivery.test.ts`。完整解析文本见 `server/docParser.ts`，意图和预算见 `server/exec/readingPlan.ts`，按需检索、顺序通读和引句校验见 `server/harness/reading.ts`。`tests/doc-skill.test.ts` 以回环模型验证跨批尾部证据进入最终回答，未验证生产模型。
 
 **附件混合检索**　`server/harness/documentSearch.ts` 按页标题定位，按标题、短语和 BM25 排序。单号、金额和跨批页码见 `tests/doc-skill.test.ts`。
 
