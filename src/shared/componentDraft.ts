@@ -1,8 +1,17 @@
 import type { A2UIComponent } from './types.ts';
 
+export const factoryWindows = {
+  currentShift: '当前班次',
+  previousShift: '上一班次',
+  productionDay: '本生产日',
+  previousProductionDay: '上一生产日',
+  workday: '最近工作日（含当日）',
+  previousWorkday: '前一工作日',
+};
+export type FactoryWindow = keyof typeof factoryWindows;
 export interface CollectedSnapshot {
   binding?: string;
-  rolling?: 'today' | 'yesterday' | '7d' | '30d';
+  rolling?: FactoryWindow | 'today' | 'yesterday' | '7d' | '30d';
   component: A2UIComponent;
   messageId: string;
   sessionId: string;
@@ -22,7 +31,19 @@ export interface DraftItem extends Omit<CollectedSnapshot, 'component'> {
   snapshot?: A2UIComponent;
   issue?: string;
 }
+export type BusinessTile = {
+  id: string;
+  title: string;
+  detail: boolean;
+  modes?: FactoryWindow[];
+  windowLabel?: string;
+  result?: import('./desktopBlocks.ts').DesktopBlockResult;
+  issue?: string;
+  checkedAt?: string;
+};
 export interface Composition {
+  split?: boolean;
+  windows?: Record<string, FactoryWindow>;
   items: DraftItem[];
   columns: import('./componentLayout.ts').Columns;
   tiles: import('./componentLayout.ts').Tile[];
@@ -31,7 +52,8 @@ export interface Composition {
   draftBase: string;
 }
 export interface ComponentDraft {
-  layout?: Pick<Composition, 'columns' | 'tiles'>;
+  blocks?: BusinessTile[];
+  layout?: Pick<Composition, 'columns' | 'tiles' | 'split' | 'windows'>;
   target: string;
   base: string | null;
   revision: number;

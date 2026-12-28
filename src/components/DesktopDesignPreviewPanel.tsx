@@ -425,7 +425,7 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
 
           {/* 画布占满面板剩余高度（不再是固定 480px）；全屏时就是整个视口 */}
           <div className="flex-1 min-h-[320px] bg-slate-50">
-            <RuntimeGrid state={components} version={priorVersion}>
+            <RuntimeGrid state={components} version={priorVersion?.composition?.split?null:priorVersion}>
             <DesktopCanvas
               desktop={bundle.canvasDesktop}
               tabState={bundle.tabState}

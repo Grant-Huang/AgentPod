@@ -20,6 +20,7 @@ export interface SiteCalendar {
   /** 生产日起点 HH:MM。早于该钟面的时刻属于前一生产日 */
   productionDayStart: string;
   shifts: SiteShiftRule[];
+  workCalendar?: { weekdays: number[]; holidays: string[]; makeupDays: string[] };
 }
 
 export interface ResolvedShiftWindow {
@@ -68,7 +69,33 @@ export function parseSiteCalendar(raw: unknown): SiteCalendar | null {
       || contains(hmToMinutes(other.start), start, end))) return null;
     shifts.push({ id: shift.id, label: shift.label, start: shift.start, end: shift.end });
   }
+  let workCalendar: SiteCalendar['workCalendar'];
+  if (row.workCalendar !== undefined) {
+    const config = row.workCalendar as Record<string, unknown>;
+    if (!config || typeof config !== 'object') return null;
+    const { weekdays, holidays = [], makeupDays = [] } = config;
+    const dates = (a: unknown): a is string[] =>
+      Array.isArray(a) &&
+      a.every(
+        (d) =>
+          typeof d === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+          Number.isFinite(Date.parse(d)) &&
+          addDays(d, 0) === d
+      );
+    if (
+      !Array.isArray(weekdays) ||
+      !weekdays.length ||
+      !weekdays.every((n) => Number.isInteger(n) && n >= 1 && n <= 7) ||
+      !dates(holidays) ||
+      !dates(makeupDays) ||
+      holidays.some((d) => makeupDays.includes(d))
+    )
+      return null;
+    workCalendar = { weekdays, holidays, makeupDays };
+  }
   return {
+    ...(workCalendar?{workCalendar}:{}),
     siteId: row.siteId.trim(),
     worldIds: row.worldIds as string[],
     offset: row.offset,

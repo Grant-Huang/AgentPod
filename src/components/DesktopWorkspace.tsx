@@ -256,7 +256,12 @@ export function DesktopWorkspace({
     ? (activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null)
     : null;
   const composition=activeVersion?.composition;
-  const published=useComponentDraft(activeDesktop?.id||'',!!composition?.items.length,true,activeVersion?.id);
+  const published = useComponentDraft(
+    activeDesktop?.id || '',
+    !!composition?.items.length || !!composition?.split,
+    true,
+    activeVersion?.id
+  );
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
   const progressLabel = runProgressLabel(liveStatus?.timeContext);
   const [shiftLine, setShiftLine] = useState('');

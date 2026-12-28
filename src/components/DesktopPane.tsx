@@ -115,10 +115,20 @@ export function DesktopPane({
         <div className="p-4 space-y-4 text-sm overflow-auto">
           <div className="flex flex-wrap gap-3 text-blue-700">
             <button onClick={() => setHistoryRequest('')}>从历史会话选择</button>
-            <button disabled={!draftState.draft?.items.length&&!draftState.draft?.layout} onClick={() => entry.setShowDraft(true)}>
+            <button
+              disabled={
+                !draftState.draft?.items.length && !draftState.draft?.layout && !draftState.draft?.blocks?.length
+              }
+              onClick={() => entry.setShowDraft(true)}
+            >
               管理草稿
             </button>
-            <button disabled={!draftState.draft?.items.length&&!draftState.draft?.layout} onClick={() => setPreviewLayout(true)}>
+            <button
+              disabled={
+                !draftState.draft?.items.length && !draftState.draft?.layout && !draftState.draft?.blocks?.length
+              }
+              onClick={() => setPreviewLayout(true)}
+            >
               布局预览
             </button>
           </div>
@@ -126,7 +136,13 @@ export function DesktopPane({
           {draftState.error && <button onClick={draftState.reload}>{draftState.error} · 重试</button>}
           {draftState.draft?.items.map((i) => (
             <div key={i.id} className="border rounded-lg p-3 bg-white">
-              {i.binding ? i.title+" · 动态组件，进入布局预览验证和固化":i.snapshot ? <A2UIComponentGroup components={[i.snapshot]} /> : i.issue}
+              {i.binding ? (
+                i.title + ' · 动态组件，进入布局预览验证和固化'
+              ) : i.snapshot ? (
+                <A2UIComponentGroup components={[i.snapshot]} />
+              ) : (
+                i.issue
+              )}
             </div>
           ))}
         </div>
@@ -256,12 +272,12 @@ export function DesktopDraftOverlays({ desk,store, showDraftButton, entry }: { d
   const { draftCount, draftState, historyOff, historyRequest, setHistoryRequest, previewLayout, setPreviewLayout, showDraft, setShowDraft } = entry;
   return (
     <>
-      {showDraftButton && (draftCount > 0 || draftState.draft?.layout) && (
+      {showDraftButton && (draftCount > 0 || !!draftState.draft?.blocks?.length||draftState.draft?.layout) && (
         <button
           className="fixed top-16 right-5 z-30 bg-white shadow rounded-lg px-3 py-2 text-sm"
           onClick={() => setShowDraft(true)}
         >
-          组件布局 · {draftCount}
+          组件布局 · {draftCount+(draftState.draft?.blocks?.length||0)}
         </button>
       )}
       {historyRequest !== null && (

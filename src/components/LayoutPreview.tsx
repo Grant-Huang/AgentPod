@@ -1,3 +1,11 @@
+import { DESKTOP_WIDGET_RUNTIME_SCRIPT } from "../shared/desktopWidgetRuntime";
+import { STANDALONE_BLOCK_SCRIPT } from "../shared/desktopBlockRuntime";
+import {
+  factoryWindows,
+  type FactoryWindow,
+  type BusinessTile,
+} from "../shared/componentDraft";
+import type { DesktopVersion } from "../shared/desktopTypes";
 import { DesktopCanvas } from "./DesktopCanvas";
 import type { DesktopStore } from "../app/useDesktopStore";
 import { compositionSpecs, pageTile } from "../shared/componentLayout";
@@ -28,7 +36,9 @@ export function LayoutPreview({
   command?: LayoutCommand;
 }) {
   const composable =
-    !!draft.base && !!(draft.items.some((i) => i.binding) || draft.layout);
+    !!draft.base &&
+    !!(draft.items.some((i) => i.binding) || draft.layout || draft.blocks?.length);
+  const [split, setSplit] = useState(!!draft.layout?.split);
   const [compose, setCompose] = useState(composable);
   useEffect(() => {
     if (compose && desk.desktopDetails[draft.target]?.activeVersionId !== draft.base)
@@ -46,9 +56,18 @@ export function LayoutPreview({
     <Canvas
       manage={manage}
       command={command}
-      key={JSON.stringify([cols, compose, draft.target, draft.base, draft.revision])}
+      key={JSON.stringify([
+        cols,
+        compose,
+        split,
+        draft.target,
+        draft.base,
+        draft.revision,
+      ])}
       desk={desk}
       compose={compose}
+      split={compose && split}
+      toggleSplit={() => setSplit(!split)}
       toggle={composable ? () => setCompose(!compose) : undefined}
       cols={cols}
       draft={compose ? { ...draft, items: draft.items.filter((i) => i.binding) } : draft}
@@ -58,6 +77,8 @@ export function LayoutPreview({
 }
 
 function Canvas({
+  split,
+  toggleSplit,
   compose,
   toggle,
   draft,
@@ -70,6 +91,8 @@ function Canvas({
   draft: ComponentDraft;
   desk: DesktopStore;
   cols: Columns;
+  split: boolean;
+  toggleSplit: () => void;
   compose: boolean;
   toggle?: () => void;
   close: () => void;
@@ -77,19 +100,29 @@ function Canvas({
   command?: LayoutCommand;
 }) {
   const key = JSON.stringify([
-    compose ? "agentpod_composition_v1" : "agentpod_layout_v1",
+    split
+      ? "agentpod_split_v1"
+      : compose
+        ? "agentpod_composition_v1"
+        : "agentpod_layout_v1",
     draft.target,
     draft.base,
     cols,
   ]);
-  const input = compose ? compositionSpecs(draft.items) : specs(draft.items);
+  const input = compose
+    ? compositionSpecs(draft.items, split ? draft.blocks : undefined)
+    : specs(draft.items);
   const desktop = desk.desktopDetails[draft.target];
   const version = desktop?.versions.find((v) => v.id === draft.base);
   const [preview, setPreview] = useState<{
+    blocks?: BusinessTile[];
     proof: string;
     items: ComponentDraft["items"];
     key: string;
   }>();
+  const [windows, setWindows] = useState<Record<string, FactoryWindow>>(() =>
+    split ? (draft.layout?.windows ?? {}) : {},
+  );
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [pageError, setPageError] = useState("");
@@ -104,6 +137,8 @@ function Canvas({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             layoutAction,
+            split,
+            windows,
             base: draft.base,
             revision: draft.revision,
             columns: cols,
@@ -114,7 +149,8 @@ function Canvas({
       );
       const data = await res.json();
       if (!res.ok) throw Error(data.error || "核验失败");
-      if (layoutAction === "verify") setPreview({ ...data, key: JSON.stringify(tiles) });
+      if (layoutAction === "verify")
+        setPreview({ ...data, key: JSON.stringify([tiles, windows]) });
       else {
         await Promise.all([desk.refreshDesktops(), desk.loadDesktopDetail(draft.target)]);
         close();
@@ -135,7 +171,11 @@ function Canvas({
           JSON.parse(
             localStorage.getItem(key) ||
               JSON.stringify(
-                compose && draft.layout?.columns === cols ? draft.layout.tiles : [],
+                compose &&
+                  split === !!draft.layout?.split &&
+                  draft.layout?.columns === cols
+                  ? draft.layout.tiles
+                  : [],
               ),
           ),
         ),
@@ -151,7 +191,9 @@ function Canvas({
   const [requested] = useState(() => {
     if (!command || initial.error) return initial;
     try {
-      const target = draft.items.filter((i) => i.title === command.title);
+      const target = [...draft.items, ...(split ? (draft.blocks ?? []) : [])].filter(
+        (i) => i.title === command.title,
+      );
       if (target.length !== 1) throw Error("请指定唯一组件");
       return {
         tiles: layoutCommand(command, target[0].id, input, cols, initial.tiles),
@@ -167,7 +209,7 @@ function Canvas({
   );
   const [future, setFuture] = useState<Tile[][]>([]);
   const [error, setError] = useState(requested.error);
-  const verified = preview?.key === JSON.stringify(tiles) && !pageError;
+  const verified = preview?.key === JSON.stringify([tiles, windows]) && !pageError;
   function edit(fn: () => Tile[]) {
     try {
       const next = fn();
@@ -239,14 +281,30 @@ function Canvas({
           <strong className="mr-auto">
             布局预览 · 尚未应用 {command && command.action + command.title}
           </strong>
+          {compose && !!draft.blocks?.length && (
+            <button className="text-blue-700" onClick={toggleSplit}>
+              {split ? "恢复整页" : "拆为 " + draft.blocks.length + " 个业务组件"}
+            </button>
+          )}
           {toggle && (
             <button onClick={toggle}>{compose ? "仅预览草稿" : "设计运行布局"}</button>
+          )}
+          {compose && !draft.blocks?.length && (
+            <span className="text-xs text-slate-500">
+              缺少一一对应的只读区块，保留原页面
+            </span>
           )}
           {compose && (
             <button
               className="bg-indigo-700 text-white rounded-lg px-3 py-2"
               disabled={
-                busy || !!error || !!pageError || !version || draft.stale || !tiles.length
+                busy ||
+                (!split && !draft.items.length && !draft.layout) ||
+                !!error ||
+                !!pageError ||
+                !version ||
+                draft.stale ||
+                !tiles.length
               }
               onClick={() => void submit(verified ? "publish" : "verify")}
             >
@@ -300,6 +358,11 @@ function Canvas({
         )}
         {compose && (
           <p className="p-3 text-slate-600">
+            {split && (
+              <strong>
+                拆分后只展示确认过的业务区块，原页脚本、筛选和导航不运行。可恢复整页。{" "}
+              </strong>
+            )}
             {verified
               ? "已核验，固化时将再次试读。"
               : "调整原页面和动态组件的位置与宽度，验证后查看最新数据。"}{" "}
@@ -317,6 +380,9 @@ function Canvas({
           }}
         >
           {tiles.map((t) => {
+            const block = split
+              ? (verified ? preview?.blocks : draft.blocks)?.find((b) => b.id === t.id)
+              : undefined;
             const item = (verified ? preview!.items : draft.items).find(
               (i) => i.id === t.id,
             );
@@ -330,7 +396,28 @@ function Canvas({
                 className="overflow-auto rounded-xl border border-slate-200 bg-white p-3"
               >
                 <div className="flex flex-wrap gap-3 mb-2 text-xs text-slate-600 [&_button:disabled]:opacity-40">
-                  <strong className="mr-auto">{item?.title || "原桌面页面"}</strong>
+                  <strong className="mr-auto">
+                    {block?.title || item?.title || "原桌面页面"}
+                  </strong>
+                  {block && (!!block.modes?.length || windows[t.id]) && (
+                    <select
+                      aria-label={block.title + "时间窗口"}
+                      value={windows[t.id] || ""}
+                      onChange={(e) => {
+                        const next = { ...windows };
+                        if (e.target.value) next[t.id] = e.target.value as FactoryWindow;
+                        else delete next[t.id];
+                        setWindows(next);
+                      }}
+                    >
+                      <option value="">原查询参数</option>
+                      {block.modes?.map((m) => (
+                        <option key={m} value={m}>
+                          {factoryWindows[m]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button disabled={t.fixed} onClick={() => move(t, -1)}>
                     前移
                   </button>
@@ -353,7 +440,9 @@ function Canvas({
                     {t.fixed ? "解除固定" : "固定"}
                   </button>
                 </div>
-                {t.id === pageTile ? (
+                {block ? (
+                  <BusinessCard tile={block} version={version} />
+                ) : t.id === pageTile ? (
                   desktop && version ? (
                     <div className="h-[calc(100%-32px)]">
                       <DesktopCanvas
@@ -415,7 +504,7 @@ export function RuntimeGrid({
     observer.observe(el);
     return () => observer.disconnect();
   }, [grid]);
-  if (!grid?.items.length) return <>{children}</>;
+  if (!grid?.items.length && !grid?.split) return <>{children}</>;
   return (
     <div ref={ref} className="flex-1 min-h-0 h-full overflow-auto bg-slate-50">
       <div className="flex justify-end gap-3 px-4 pt-2 text-xs text-slate-600">
@@ -435,6 +524,7 @@ export function RuntimeGrid({
         }}
       >
         {grid.tiles.map((t) => {
+          const block = state.draft?.blocks?.find((b) => b.id === t.id);
           const item = state.draft?.items.find((i) => i.id === t.id);
           return (
             <div
@@ -445,7 +535,13 @@ export function RuntimeGrid({
                 gridRow: narrow ? "span " + t.h : t.y + 1 + " / span " + t.h,
               }}
             >
-              {t.id === pageTile ? (
+              {t.id.startsWith("block:") ? (
+                state.error || !block ? (
+                  <p>{state.error || "正在核验"}</p>
+                ) : (
+                  <BusinessCard tile={block} version={version} />
+                )
+              ) : t.id === pageTile ? (
                 children
               ) : (
                 <div className="p-3">
@@ -469,6 +565,43 @@ export function RuntimeGrid({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function BusinessCard({
+  tile,
+  version,
+}: {
+  tile: BusinessTile;
+  version?: DesktopVersion | null;
+}) {
+  const block = version?.manifest.blocks?.find((b) => "block:" + b.id === tile.id);
+  if (!block || !tile.result)
+    return (
+      <p className="p-3 text-slate-600">
+        {tile.title} · {tile.issue || "待验证"}
+      </p>
+    );
+  // This sandbox has no network or desktop RPC. Use only host-owned rendering code and escaped data.
+  const data = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
+  const srcDoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline'"><div id="tile"></div><script>
+ window.AgentPodDesktop={};window.__AP_BLOCKS__=[${data(block)}];window.__AP_SINGLE_RESULT__=${data(tile.result)};
+ ${DESKTOP_WIDGET_RUNTIME_SCRIPT}
+ ${STANDALONE_BLOCK_SCRIPT}
+ </script>`;
+  return (
+    <div className="h-full flex flex-col">
+      <p className="px-2 pt-1 text-xs text-slate-500">
+        {tile.windowLabel} {block.worldId} ·{" "}
+        {tile.checkedAt && "核验于 " + new Date(tile.checkedAt).toLocaleTimeString()}
+      </p>
+      <iframe
+        className="w-full flex-1 min-h-0 border-0"
+        sandbox="allow-scripts"
+        title={tile.title}
+        srcDoc={srcDoc}
+      />
     </div>
   );
 }

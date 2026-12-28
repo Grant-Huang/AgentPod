@@ -154,3 +154,39 @@ it('拒绝重叠、重名和零时长班次', () => {
     assert.equal(parseSiteCalendar({ ...plantA, shifts: [{ ...plantA.shifts[0], ...patch }, ...plantA.shifts.slice(1)] }), null);
   }
 });
+
+it('组件窗口按生产日跨夜，跳过休假、保留调休班，时区冲突停止', async () => {
+  const { factoryRequest } = await import('../server/componentBinding.ts');
+  const workCalendar = { weekdays: [1, 2, 3, 4, 5], holidays: ['2026-01-05'], makeupDays: ['2026-01-03'] };
+  const site = parseSiteCalendar({ ...plantA, workCalendar })!;
+  assert.ok(site);
+  assert.equal(
+    parseSiteCalendar({ ...plantA, workCalendar: { ...workCalendar, makeupDays: workCalendar.holidays } }),
+    null
+  );
+  const local = '2026-01-06T01:00:00-08:00';
+  const day = { operation: 'yield', arguments: { date: '2025-12-30', line: 'A' } };
+  const shift = { ...day, arguments: { ...day.arguments, shift_id: 'day' } };
+  assert.equal(factoryRequest(day, 'productionDay', site, local).request.arguments.date, '2026-01-05');
+  assert.equal(factoryRequest(day, 'previousProductionDay', site, local).request.arguments.date, '2026-01-04');
+  assert.equal(factoryRequest(day, 'workday', site, local).request.arguments.date, '2026-01-03');
+  assert.equal(
+    factoryRequest(day, 'previousWorkday', site, '2026-01-03T07:00:00-08:00').request.arguments.date,
+    '2026-01-02'
+  );
+  assert.throws(() => factoryRequest(shift, 'currentShift', site, local));
+  const at = '2026-01-06T06:00:00-08:00';
+  assert.deepEqual(factoryRequest(shift, 'currentShift', site, at).request.arguments, {
+    date: '2026-01-06',
+    line: 'A',
+    shift_id: 'day',
+  });
+  assert.equal(factoryRequest(shift, 'previousShift', site, at).request.arguments.date, '2026-01-03');
+  const moments = { operation: 'events', arguments: { start_time: local, end_time: at } };
+  const night = factoryRequest(moments, 'currentShift', plantA, local);
+  assert.equal(night.request.arguments.start_time, '2026-01-05T22:00:00-08:00');
+  assert.equal(night.request.arguments.end_time, at);
+  assert.throws(() => factoryRequest(day, 'currentShift', site, at));
+  assert.throws(() => factoryRequest(day, 'workday', plantA, at));
+  assert.throws(() => factoryRequest(day, 'productionDay', site, at.replace('-08:00', '+08:00')));
+});

@@ -203,10 +203,11 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
     if (run.componentReads.length) {
       try {
         const windows: NonNullable<A2UISurface['dateWindows']> = {};
-        const bindings = issueBindings(normalized, run.componentReads, windows);
+        const factory: NonNullable<A2UISurface['factoryWindows']> = {};
+        const bindings = issueBindings(normalized, run.componentReads, windows, factory);
         if (bindings) {
           surface.bindings = bindings;
-          surface.dateWindows = windows;
+          surface.dateWindows = windows;surface.factoryWindows=factory;
         }
       } catch {
         /* 本机凭据文件不可用时仍交付原始分析 */

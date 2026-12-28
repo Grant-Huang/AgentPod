@@ -516,6 +516,7 @@ export async function invokeManifestOperation(
   reg: WorldRegistry,
   req: DesktopInvokeRequest,
   ledgerScope = 'preview',
+  fresh = false,
 ): Promise<{ status: number; body: DesktopInvokeResult }> {
   const exact = manifest.operations.filter((o) => o.id === req.bindingId);
   const candidates = exact.length ? exact : manifest.operations.filter((o) => o.operationId === req.bindingId);
@@ -592,7 +593,7 @@ export async function invokeManifestOperation(
     try {
       return await run(async (source, call) => {
         try {
-          const read = await throttle.readSource(reg, JSON.stringify([source.worldId, source.operation]), source.key, call);
+          const read = await throttle.readSource(reg, JSON.stringify([source.worldId, source.operation]), source.key, call, fresh);
           receivedAt = read.receivedAt;
           return read.value;
         } catch (e) {

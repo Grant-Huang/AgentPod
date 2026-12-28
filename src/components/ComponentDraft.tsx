@@ -1,5 +1,10 @@
 import { createPortal } from 'react-dom';
-import { HOME_ID, workspaceCapabilities as can } from '../shared/componentDraft';
+import {
+  factoryWindows,
+  type FactoryWindow,
+  HOME_ID,
+  workspaceCapabilities as can,
+} from '../shared/componentDraft';
 import { A2UIComponentGroup } from './A2UISurfaceRenderer';
 
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
@@ -130,6 +135,7 @@ function candidates(messages: ChatMessage[]) {
                   component,
                   binding: s.bindings?.[i],
                   dateWindow: s.dateWindows?.[i],
+                  factory: s.factoryWindows?.[i],
                 },
               ]
         )
@@ -211,6 +217,9 @@ export function Picker({
   const [wantLive, setWantLive] = useState(false);
   const eligible = chosen.filter((o) => o.binding).length;
   const bound = chosen.filter((o) => o.binding);
+  const modes = (Object.keys(factoryWindows) as FactoryWindow[]).filter((m) =>
+    bound.every((o) => o.factory?.includes(m))
+  );
   const fixed = bound.some((o) => o.dateWindow === 'fixed');
   const single = bound.some((o) => o.dateWindow === 'single');
   const live = !!target && wantLive && eligible > 0;
@@ -313,10 +322,10 @@ export function Picker({
             验证并绑定只读查询 · {eligible} 项
           </label>
         )}
-        {live && fixed && (
+        {live && fixed && !modes.length && (
           <p className="text-xs">所选查询缺少站点日期或可滚动的日期参数，沿用原参数。可单独选择其他组件。</p>
         )}
-        {live && !fixed && (
+        {live && (!fixed || modes.length > 0) && (
           <label className="block">
             日期窗口
             <select
@@ -328,9 +337,18 @@ export function Picker({
               }}
             >
               <option value="">原查询参数</option>
-              <option value="today">站点今天</option>
-              <option value="yesterday">站点昨天</option>
-              {!single && (
+              {modes.map((m) => (
+                <option key={m} value={m}>
+                  {factoryWindows[m]}
+                </option>
+              ))}
+              {!fixed && (
+                <>
+                  <option value="today">站点今天</option>
+                  <option value="yesterday">站点昨天</option>
+                </>
+              )}
+              {!fixed && !single && (
                 <>
                   <option value="7d">近 7 天（含今天）</option>
                   <option value="30d">近 30 天（含今天）</option>
@@ -339,7 +357,7 @@ export function Picker({
             </select>
             {rolling && (
               <p className="text-xs">
-                以来源站点日期为准，起止日期均包含。多日窗口需要起止参数，单日期仅支持今天或昨天。
+                以来源业务时刻与站点班历为准。生产日按配置的起点切换，工作日按休假和补班规则回溯。
               </p>
             )}
           </label>
@@ -460,11 +478,12 @@ export function DraftList({
       >
         <div className="flex justify-between">
           <strong>桌面草稿 · {draft?.items.length ?? 0}</strong>
-          <button disabled={!draft?.items.length && !draft?.layout} onClick={preview}>
+          <button disabled={!draft?.items.length && !draft?.layout && !draft?.blocks?.length} onClick={preview}>
             自动布局
           </button>
           <button onClick={close}>关闭</button>
         </div>
+        {!!draft?.blocks?.length && <p>原页面含 {draft.blocks.length} 个可拆分的业务区块，进入自动布局管理。</p>}
         {draft?.stale && <p>运行版已变更，请移除旧组件并重新确认。</p>}
         {draft?.items.map((item) => (
           <div key={item.id} className="border-t pt-3 text-sm">

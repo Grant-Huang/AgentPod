@@ -1,3 +1,11 @@
+import { factoryWindows, type FactoryWindow } from '../src/shared/componentDraft.ts';
+import {
+  resolveShiftWindow,
+  previousShiftWindow,
+  siteLocalFromUtc,
+  type SiteCalendar,
+} from '../src/shared/siteShift.ts';
+import { lookupCalendarForWorld } from './world/siteCalendar.ts';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -74,7 +82,9 @@ function complete(r: Result) {
     !(
       typeof r.timeContext?.coverage === 'object' &&
       (r.timeContext.coverage.has_more ||
-        (r.timeContext.coverage.requested_to_minute ?? 0) > (r.timeContext.coverage.covered_to_minute ?? Infinity))
+        (r.timeContext.coverage.requested_to &&
+          r.timeContext.coverage.covered_to &&
+          Date.parse(r.timeContext.coverage.requested_to) > Date.parse(r.timeContext.coverage.covered_to)))
     ) &&
     !r.truncated &&
     !r.sourceChanged &&
@@ -173,7 +183,8 @@ function project(c: A2UIComponent, r: Result, initial: boolean) {
 export function issueBindings(
   components: A2UIComponent[],
   reads: ComponentRead[],
-  windows: Record<number, 'single' | 'range' | 'fixed'> = {}
+  windows: Record<number, 'single' | 'range' | 'fixed'> = {},
+  factory: Record<number, FactoryWindow[]> = {}
 ) {
   const bindings: Record<number, string> = {};
   for (const [index, c] of components.entries()) {
@@ -203,9 +214,12 @@ export function issueBindings(
       const recipe = [...matches.values()][0];
       bindings[index] = seal(recipe);
       windows[index] = 'fixed';
-      const day = reads
-        .find((r) => r.worldId === recipe.worldId && r.request === recipe.request)
-        ?.result.timeContext?.siteTime?.siteLocal?.split('T')[0];
+      const tc = reads.find((r) => r.worldId === recipe.worldId && r.request === recipe.request)?.result
+        .timeContext;
+      const calendar = lookupCalendarForWorld(recipe.worldId).calendar;
+      if (calendar && factoryLocal(tc, calendar)) factory[index] = factoryChoices(recipe.request, calendar);
+      if ('shift_id' in recipe.request.arguments || 'shiftId' in recipe.request.arguments) continue;
+      const day = tc?.siteTime?.siteLocal?.split('T')[0];
       if (day) {
         try {
           rollDates(recipe.request, 'today', day);
@@ -230,6 +244,7 @@ function validDate(value: unknown): value is string {
 // Only accept explicit calendar dates. Never infer site time from the browser or shift timestamps.
 export function rollDates(request: QueryRequest, mode: WindowMode, day: string) {
   const args = { ...request.arguments };
+  if ('shift_id' in args || 'shiftId' in args) throw new BindingError('请使用班次窗口');
   const keys = Object.keys(args)
     .filter((k) => validDate(args[k]))
     .sort();
@@ -252,6 +267,152 @@ export function rollDates(request: QueryRequest, mode: WindowMode, day: string) 
   args[a] = start;
   if (b) args[b] = end;
   return { request: { ...request, arguments: args }, label: start === end ? start : start + ' 至 ' + end };
+}
+export function factoryLocal(tc: QueryResult['timeContext'] | null, calendar: SiteCalendar) {
+  return tc?.siteTime?.siteLocal || (tc?.businessAsOf && siteLocalFromUtc(tc.businessAsOf, calendar.offset));
+}
+function factoryShape(request: QueryRequest) {
+  const args = { ...request.arguments };
+  const shiftKey = 'shift_id' in args ? 'shift_id' : 'shiftId' in args ? 'shiftId' : undefined;
+  const pairs = [
+    ['start_time', 'end_time'],
+    ['startTime', 'endTime'],
+    ['from_time', 'to_time'],
+    ['start_at', 'end_at'],
+  ];
+  const matching = pairs.filter((pair) => pair.some((k) => k in args));
+  const range = matching[0];
+  const keys = Object.keys(args).filter((k) => validDate(args[k]));
+  if (
+    (range &&
+      (matching.length !== 1 ||
+        keys.length ||
+        !range.every(
+          (k) =>
+            typeof args[k] === 'string' &&
+            /T.*(?:Z|[+-]\d\d:\d\d)$/.test(String(args[k])) &&
+            Number.isFinite(Date.parse(String(args[k])))
+        ))) ||
+    ('shift_id' in args && 'shiftId' in args) ||
+    (shiftKey && typeof args[shiftKey] !== 'string')
+  )
+    throw new BindingError('日期或班次参数不唯一');
+  if (
+    !range &&
+    !(
+      keys.length === 1 &&
+      [
+        'date',
+        'business_date',
+        'businessDate',
+        'day',
+        'production_date',
+        ...(shiftKey ? ['shift_date'] : []),
+      ].includes(keys[0])
+    )
+  ) {
+    if (shiftKey || !keys.length) throw new BindingError('没有明确的班次日期');
+    rollDates(request, 'today', String(args[keys[0]]));
+  }
+  return { args, shiftKey, keys, range };
+}
+export function factoryChoices(request: QueryRequest, calendar: SiteCalendar): FactoryWindow[] {
+  try {
+    const { shiftKey, range } = factoryShape(request);
+    return (Object.keys(factoryWindows) as FactoryWindow[]).filter((m) => {
+      if (m === 'currentShift' || m === 'previousShift') return !!(range || shiftKey);
+      return !shiftKey && (!(m === 'workday' || m === 'previousWorkday') || !!calendar.workCalendar);
+    });
+  } catch {
+    return [];
+  }
+}
+export function factoryRequest(request: QueryRequest, mode: FactoryWindow, calendar: SiteCalendar, local: string) {
+  const date = local.slice(0, 10);
+  if (
+    !validDate(date) ||
+    !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?[+-]\d{2}:\d{2}$/.test(local) ||
+    !local.endsWith(calendar.offset)
+  )
+    throw new BindingError('站点时刻或偏移无效');
+  const plus = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+  const production = local.slice(11, 16) < calendar.productionDayStart ? plus(date, -1) : date;
+  const rules = calendar.workCalendar;
+  const working = (d: string) =>
+    !rules ||
+    rules.makeupDays.includes(d) ||
+    (!rules.holidays.includes(d) && rules.weekdays.includes(new Date(d).getUTCDay() || 7));
+  const { args, shiftKey, range, keys } = factoryShape(request);
+  let day = production,
+    start = '',
+    end = '',
+    name = '';
+  if (mode === 'currentShift' || mode === 'previousShift') {
+    let window = resolveShiftWindow(local, calendar, 'source_site_projection');
+    if (mode === 'previousShift' && window.kind !== 'resolved') {
+      // A break between shifts belongs to neither. Start at the next scheduled opening and walk back.
+      const starts = calendar.shifts.map((s) => s.start).sort();
+      const next = starts.find((s) => s > local.slice(11, 16));
+      window = resolveShiftWindow(
+        (next ? date : plus(date, 1)) + 'T' + (next || starts[0]) + ':00' + calendar.offset,
+        calendar,
+        'source_site_projection'
+      );
+    }
+    if (window.kind !== 'resolved') throw new BindingError(window.reason);
+    if (mode === 'previousShift') {
+      for (let i = 0; i < 370 * calendar.shifts.length; i++) {
+        window = previousShiftWindow(window, calendar);
+        if (window.kind !== 'resolved') throw new BindingError(window.reason);
+        if (working(window.productionDate)) break;
+      }
+    }
+    if (!working(window.productionDate)) throw new BindingError('班次所在生产日为休息日');
+    if (!range && !shiftKey) throw new BindingError('缺少班次或起止时刻参数');
+    if (shiftKey) {
+      if (typeof args[shiftKey] !== 'string') throw new BindingError('班次编号类型不匹配');
+      args[shiftKey] = window.shiftId;
+    }
+    day = keys[0] === 'production_date' ? window.productionDate : window.shiftDate;
+    start = window.startLocal;
+    end = window.endLocal;
+    name = window.label;
+  } else {
+    if (shiftKey) throw new BindingError('班次过滤不能直接用作整日查询');
+    if (mode === 'previousProductionDay' || mode === 'previousWorkday') day = plus(day, -1);
+    if (mode === 'workday' || mode === 'previousWorkday') {
+      if (!rules) throw new BindingError('请配置工作日历');
+      for (let i = 0; i < 370 && !working(day); i++) day = plus(day, -1);
+      if (!working(day)) throw new BindingError('工作日历中未找到可用日期');
+    }
+    start = day + 'T' + calendar.productionDayStart + ':00' + calendar.offset;
+    end = plus(day, 1) + 'T' + calendar.productionDayStart + ':00' + calendar.offset;
+  }
+  if (range) {
+    args[range[0]] = start;
+    args[range[1]] = end;
+  } else if (
+    keys.length === 1 &&
+    [
+      'date',
+      'business_date',
+      'businessDate',
+      'day',
+      'production_date',
+      ...(shiftKey ? ['shift_date'] : []),
+    ].includes(keys[0])
+  )
+    args[keys[0]] = day;
+  else {
+    const next = rollDates(request, 'today', day);
+    Object.assign(args, next.request.arguments);
+  }
+  return {
+    request: { ...request, arguments: args },
+    label: [calendar.siteId, factoryWindows[mode], name, start + ' 至 ' + end + '（不含结束）']
+      .filter(Boolean)
+      .join(' · '),
+  };
 }
 export function bindingReader(
   registry: WorldRegistry,
@@ -312,14 +473,31 @@ export function bindingReader(
     let result = await fetchRead(request);
     let windowLabel = '';
     if (rolling !== undefined) {
-      const siteDay = (r: Result) => r.timeContext?.siteTime?.siteLocal?.split('T')[0];
-      const day = siteDay(result);
-      if (!day || caps.binding?.timeBasis.mode === 'snapshot' || result.sourceChanged)
-        throw new BindingError('缺少可滚动的站点业务日期，请使用原参数');
-      const next = rollDates(request, rolling, day);
-      result = await fetchRead(next.request);
-      if (siteDay(result) !== day) throw new BindingError('站点业务日期已变化，请重新刷新');
-      windowLabel = '站点日期 · ' + next.label;
+      if (typeof rolling !== 'string') throw new BindingError('窗口类型无效');
+      if (Object.hasOwn(factoryWindows, rolling)) {
+        const resolve = (r: Result) => {
+          const { calendar, reason } = lookupCalendarForWorld(worldId);
+          if (!calendar || caps.binding?.timeBasis.mode === 'snapshot' || r.sourceChanged)
+            throw new BindingError(reason || '来源时间不可滚动');
+          const tc = r.timeContext;
+          const local = factoryLocal(tc, calendar);
+          if (!local) throw new BindingError('来源未提供站点业务时间');
+          return factoryRequest(request, rolling as FactoryWindow, calendar, local);
+        };
+        const next = resolve(result);
+        result = await fetchRead(next.request);
+        if (digest(resolve(result)) !== digest(next)) throw new BindingError('读取期间生产窗口已变化，请重试');
+        windowLabel = next.label;
+      } else {
+        const siteDay = (r: Result) => r.timeContext?.siteTime?.siteLocal?.split('T')[0];
+        const day = siteDay(result);
+        if (!day || caps.binding?.timeBasis.mode === 'snapshot' || result.sourceChanged)
+          throw new BindingError('缺少可滚动的站点业务日期，请使用原参数');
+        const next = rollDates(request, rolling, day);
+        result = await fetchRead(next.request);
+        if (siteDay(result) !== day) throw new BindingError('站点业务日期已变化，请重新刷新');
+        windowLabel = '站点日期 · ' + next.label;
+      }
     }
     const projected = project(c, result, false);
     if (!projected || projected.shape !== recipe.shape)

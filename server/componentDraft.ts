@@ -1,13 +1,26 @@
 import { arrange, compositionSpecs, type Tile } from '../src/shared/componentLayout.ts';
 import { HOME_ID, workspaceCapabilities as can } from '../src/shared/componentDraft.ts';
 import type { DesktopInvokeThrottle } from './desktopThrottle.ts';
-import { BindingError, bindingReader, openBinding } from './componentBinding.ts';
+import { parseTimeContextWire } from '../src/shared/worldTime.ts';
+import { lookupCalendarForWorld } from './world/siteCalendar.ts';
+import {
+  factoryChoices,
+  factoryLocal,
+  factoryRequest,
+  BindingError,
+  bindingReader,
+  openBinding,
+} from './componentBinding.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import express from 'express';
 import type { CollectedSnapshot, ComponentDraft, DraftItem } from '../src/shared/componentDraft.ts';
-import type { DesktopStore } from './desktops.ts';
+import { parseDocument, DomUtils } from 'htmlparser2';
+import { desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
+import type { DesktopVersion, DesktopInvokeResult } from '../src/shared/desktopTypes.ts';
+import type { BusinessTile } from '../src/shared/componentDraft.ts';
+import { invokeManifestOperation, type DesktopStore } from './desktops.ts';
 import type { WorldRegistry } from './world/registry.ts';
 import { fingerprintOf } from './world/policy.ts';
 import { isDeepStrictEqual } from 'node:util';
@@ -118,7 +131,12 @@ export class DraftStore {
     if (!draft && published) draft = { target, base, revision: 0, items: structuredClone(published.items) };
     if (draft && published) {
       if (draft.base === published.draftBase && draft.revision === published.revision) draft.base = base;
-      draft.layout = { tiles: published.tiles, columns: published.columns };
+      draft.layout = {
+        windows: published.windows,
+        split: published.split,
+        tiles: published.tiles,
+        columns: published.columns,
+      };
     }
     return draft
       ? {
@@ -246,6 +264,122 @@ export async function checkDraft(draft: ComponentDraft, registry: WorldRegistry)
   return draft;
 }
 
+// Recover only reviewed host-owned blocks, never scripts or selectors supplied by the layout client.
+export function businessTiles(version?: DesktopVersion): BusinessTile[] {
+  const blocks = version?.manifest.blocks;
+  if (
+    !version ||
+    !blocks?.length ||
+    blocks.length > 12 ||
+    version.manifest.operations.some((op) => op.access === 'write')
+  )
+    return [];
+  const doc = parseDocument(version.html);
+  const holders = DomUtils.findAll((el) => Object.hasOwn(el.attribs, 'data-ap-block'), doc.children);
+  if (holders.length !== blocks.length || new Set(blocks.map((b) => b.id)).size !== blocks.length) return [];
+  for (const block of blocks) {
+    const ops = version.manifest.operations.filter(
+      (o) => o.worldId === block.worldId && o.operationId === block.operationId
+    );
+    if (
+      !version.manifest.worldIds.includes(block.worldId) ||
+      ops.length !== 1 ||
+      ops[0].access !== 'read' ||
+      !['query', 'observe_get', 'observe_list'].includes(ops[0].mode) ||
+      holders.filter((el) => el.attribs['data-ap-block'] === block.id).length !== 1
+    )
+      return [];
+  }
+  return blocks.map((b) => {
+    const calendar = lookupCalendarForWorld(b.worldId).calendar;
+    const query = version.manifest.operations.some(
+      (o) => o.worldId === b.worldId && o.operationId === b.operationId && o.mode === 'query'
+    );
+    const modes =
+      query && calendar
+        ? factoryChoices({ operation: b.operationId, arguments: b.arguments ?? {} }, calendar)
+        : [];
+    return { id: 'block:' + b.id, title: b.label, detail: b.type === 'list' || !!b.chart, modes };
+  });
+}
+
+export async function readBusinessTiles(
+  version: DesktopVersion,
+  reg: WorldRegistry,
+  fresh: boolean,
+  strict: boolean
+) {
+  const tiles = businessTiles(version);
+  if (!tiles.length) throw new BindingError('页面与已确认区块不一致，请重新设计');
+  const reads = new Map<string, DesktopInvokeResult>();
+  const runSessionId = randomUUID();
+  for (const [index, tile] of tiles.entries()) {
+    const block = version.manifest.blocks![index];
+    const op = version.manifest.operations.find(
+      (o) => o.worldId === block.worldId && o.operationId === block.operationId
+    )!;
+    try {
+      const invoke = async (params: NonNullable<typeof block.arguments>) => {
+        const key = JSON.stringify([op.id, params]);
+        let body = reads.get(key);
+        if (!body) {
+          const res = await invokeManifestOperation(
+            version.manifest,
+            reg,
+            { bindingId: op.id, mode: 'preview', params, runSessionId },
+            'grid:' + version.id,
+            fresh
+          );
+          body = res.body;
+          reads.set(key, body);
+        }
+        if (!body.ok || body.truncated || body.sourceChanged || body.dryRun)
+          throw new BindingError('读取失败、来源变化或结果不完整');
+        return body;
+      };
+      let body = await invoke(block.arguments ?? {});
+      const mode = version.composition?.windows?.[tile.id];
+      if (mode) {
+        const { calendar } = lookupCalendarForWorld(block.worldId);
+        if (
+          !calendar ||
+          !tile.modes?.includes(mode) ||
+          (await reg.visibleOperations(block.worldId)).caps.binding?.timeBasis.mode === 'snapshot'
+        )
+          throw new BindingError('窗口配置已失效');
+        const resolve = (r: DesktopInvokeResult) => {
+          const tc = parseTimeContextWire(r.time_context);
+          const local = factoryLocal(tc, calendar);
+          if (!local) throw new BindingError('来源未提供站点业务时间');
+          return {
+            timeline: tc?.timelineVersion,
+            source: r.sourceFingerprint,
+            ...factoryRequest(
+              { operation: block.operationId, arguments: block.arguments ?? {} },
+              mode,
+              calendar,
+              local
+            ),
+          };
+        };
+        const next = resolve(body);
+        body = await invoke(next.request.arguments);
+        if (!isDeepStrictEqual(next, resolve(body))) throw new BindingError('读取期间来源或生产窗口变化');
+        tile.windowLabel = next.label;
+      }
+      const result = desktopBlockEngine.evaluateBlock(block, desktopBlockEngine.buildRoot(body));
+      if (!result.ok || result.coverage)
+        throw new BindingError(result.reason || result.coverage || '字段或类型不匹配');
+      tile.result = result;
+      tile.checkedAt = new Date().toISOString();
+    } catch (e) {
+      tile.issue = e instanceof BindingError ? e.message : '读取失败，请检查来源与权限';
+      if (strict) throw new BindingError(tile.title + ' · ' + tile.issue);
+    }
+  }
+  return tiles;
+}
+
 export function componentDraftRouter(
   store: () => DesktopStore,
   registry: () => WorldRegistry,
@@ -257,7 +391,7 @@ export function componentDraftRouter(
     const desk = store().get(target);
     return desk?.versions.find((v) => v.id === desk.activeVersionId)?.composition;
   };
-  const proofs = new Map<string, { hash: string; expires: number }>();
+  const proofs = new Map<string, { hash: string; signatures: string; expires: number }>();
   r.route('/').get(handle).post(handle);
   async function handle(req: express.Request, res: express.Response) {
     try {
@@ -307,19 +441,31 @@ export function componentDraftRouter(
         if (draft.stale || req.body.base !== base || req.body.revision !== draft.revision)
           return res.status(409).json({ error: '草稿或桌面已变化，请重新预览' });
         const items = draft.items.filter((i) => i.binding);
-        if (!items.length && !version.composition) throw Error('没有可固化的动态组件');
+        const split = req.body.split === true;
+        const blocks = split ? businessTiles(version) : [];
+        if (split && !blocks.length) throw Error('当前页面没有可拆分的只读业务区块');
+        if (!split && !items.length && !version.composition) throw Error('没有可固化的动态组件');
         const { columns, tiles } = req.body;
         if (
           ![4, 8, 12].includes(columns) ||
           !Array.isArray(tiles) ||
-          tiles.length !== items.length + 1 ||
+          tiles.length !== items.length + (blocks.length || 1) ||
           tiles.some((t) => !t || typeof t.fixed !== 'boolean')
         )
           throw Error('布局不完整');
         const normalized = tiles.map(({ id, x, y, w, h, fixed }: Tile) => ({ id, x, y, w, h, fixed }));
-        const ordered = arrange(compositionSpecs(items), columns, normalized);
+        const ordered = arrange(compositionSpecs(items, blocks), columns, normalized);
         if (!isDeepStrictEqual(ordered, normalized)) throw Error('布局顺序或组件已变化');
+        const windows = req.body.windows ?? {};
+        if (
+          typeof windows !== 'object' ||
+          Array.isArray(windows) ||
+          Object.keys(windows).some((id) => !blocks.find((b) => b.id === id)?.modes?.includes(windows[id]))
+        )
+          throw Error('业务区块日期窗口不适用');
         const candidate = {
+          split,
+          windows,
           items,
           columns,
           tiles: ordered,
@@ -333,6 +479,12 @@ export function componentDraftRouter(
         const proof = proofs.get(req.body.proof);
         if (action === 'publish' && (!proof || proof.expires <= Date.now() || proof.hash !== hash))
           throw Error('请先验证当前布局，验证结果五分钟内有效');
+        const results = split
+          ? await readBusinessTiles({ ...version, composition: candidate }, registry(), action === 'publish', true)
+          : [];
+        const signatures = JSON.stringify(results.map((t) => [t.id, t.result?.signature]));
+        if (action === 'publish' && proof?.signatures !== signatures)
+          throw Error('业务区块结构已变化，请重新验证');
         const preview = structuredClone(items);
         for (const item of preview) {
           try {
@@ -346,8 +498,8 @@ export function componentDraftRouter(
         if (action === 'verify') {
           for (const [key, p] of proofs) if (p.expires <= Date.now() || proofs.size >= 128) proofs.delete(key);
           const token = randomUUID();
-          proofs.set(token, { hash, expires: Date.now() + 300000 });
-          return res.json({ proof: token, items: preview });
+          proofs.set(token, { hash, signatures, expires: Date.now() + 300000 });
+          return res.json({ proof: token, items: preview, blocks: results });
         }
         if (!proof || proof.expires <= Date.now() || !proofs.delete(req.body.proof)) throw Error('请重新验证布局');
         const saved = store().replaceActive(
@@ -355,7 +507,7 @@ export function componentDraftRouter(
           {
             html: version.html,
             manifest,
-            summary: '桌面布局 · ' + items.length + ' 个动态组件',
+            summary: '桌面布局 · ' + (items.length + blocks.length) + ' 个动态组件',
             prompt: version.prompt,
             composition: candidate,
           },
@@ -384,6 +536,9 @@ export function componentDraftRouter(
                 req.body.insertAt
               );
       if (!d) return res.status(409).json({ error: '草稿或桌面版本已变化，请刷新后重试' });
+      if (published && version?.composition?.split)
+        d.blocks = await readBusinessTiles(version, registry(), false, false);
+      else if (!published && version) d.blocks = businessTiles(version);
       await checkDraft(d, registry());
       for (const item of d.items) {
         if (!item.binding || !item.snapshot) continue;

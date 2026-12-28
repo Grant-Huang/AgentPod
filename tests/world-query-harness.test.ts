@@ -464,6 +464,24 @@ describe('会话组件动态绑定', () => {
     const { HOME_ID } = await import('../src/shared/componentDraft.ts');
     const { default: express } = await import('express');
     const registry = getWorldRegistry();
+    const oldCalendar = process.env.AGENTPOD_SITE_CALENDAR_FILE;
+    const calendarFile = path.join(root, 'calendar.json');
+    process.env.AGENTPOD_SITE_CALENDAR_FILE = calendarFile;
+    fs.writeFileSync(
+      calendarFile,
+      JSON.stringify({
+        sites: [
+          {
+            siteId: 'plant',
+            offset: '+08:00',
+            worldIds: ['line'],
+            productionDayStart: '06:00',
+            shifts: [{ id: 'night', label: '夜班', start: '22:00', end: '06:00' }],
+            workCalendar: { weekdays: [1, 2, 3, 4, 5], holidays: ['2024-02-29'] },
+          },
+        ],
+      })
+    );
     const op = 'line.current';
     const caps = decodeDescribe({
       ok: true,
@@ -518,7 +536,7 @@ describe('会话组件动态绑定', () => {
               businessAsOf: day + 'T03:00:00+08:00',
               siteTime: { siteLocal: day + 'T03:00:00+08:00' },
             },
-            data: { items: [{ line: 'A', qty }] },
+            data: { qty, items: [{ line: 'A', qty }] },
           };
         },
         async close() {},
@@ -526,7 +544,27 @@ describe('会话组件动态绑定', () => {
     });
     const manifest = {
       worldIds: ['line'],
-      operations: [{ mode: 'query', access: 'read', worldId: 'line', operationId: op }],
+      operations: [{ id: 'readQty', mode: 'query', access: 'read', worldId: 'line', operationId: op }],
+      blocks: [
+        {
+          id: 'stat',
+          arguments: { date: '2024-02-10' },
+          worldId: 'line',
+          operationId: op,
+          type: 'number',
+          label: '总量',
+          path: 'data.qty',
+        },
+        {
+          id: 'detail',
+          worldId: 'line',
+          operationId: op,
+          type: 'list',
+          label: '明细',
+          path: 'data.items',
+          columns: [{ key: 'qty' }],
+        },
+      ],
     };
 
     const { DesktopStore } = await import('../server/desktops.ts');
@@ -535,7 +573,7 @@ describe('会话组件动态绑定', () => {
       name: '集成测试',
       description: '',
       category: 'custom',
-      html: '<main>原页面</main>',
+      html: '<main><div data-ap-block="stat"></div><section data-ap-block="detail"></section></main>',
       manifest: manifest as unknown as import('../src/shared/desktopTypes.ts').DesktopManifest,
       summary: '',
       prompt: '',
@@ -588,6 +626,8 @@ describe('会话组件动态绑定', () => {
       assert.equal(surface.bindings[2], undefined);
       assert.ok(surface.bindings[3]);
       assert.equal(surface.dateWindows?.[0], 'single');
+      assert.ok(surface.factoryWindows?.[0].includes('workday'));
+      assert.ok(!surface.factoryWindows?.[0].includes('currentShift'));
       const add = [0, 1, 3].map((index) => ({
         component: surface.components[index],
         binding: surface.bindings![index],
@@ -616,7 +656,7 @@ describe('会话组件动态绑定', () => {
       const second = await post(original.id, {
         revision: 0,
         base: original.activeVersionId,
-        add: add.map((i) => ({ ...i, rolling: 'yesterday' })),
+        add: add.map((i) => ({ ...i, rolling: 'productionDay' })),
       });
       assert.equal(second.status, 200, JSON.stringify(second));
       qty = 19;
@@ -646,11 +686,28 @@ describe('会话组件动态绑定', () => {
       assert.equal(recovered.items[0].live.snapshot.rows[0].qty, 20);
       assert.equal(recovered.revision, 1);
       const { arrange, compositionSpecs } = await import('../src/shared/componentLayout.ts');
-      const tiles = arrange(compositionSpecs(second.items), 12);
-      const payload = { columns: 12, tiles, base: original.activeVersionId, revision: 1 };
+      const { businessTiles } = await import('../server/componentDraft.ts');
+      assert.equal(second.blocks.length, 2);
+      assert.deepEqual(businessTiles({ ...original.versions[0], html: '<main>原页面</main>' }), []);
+      assert.deepEqual(
+        businessTiles({ ...original.versions[0], html: '<div data-ap-block="stat"></div>'.repeat(2) }),
+        []
+      );
+      const tiles = arrange(compositionSpecs(second.items, second.blocks), 12);
+      const payload = {
+        split: true,
+        windows: { 'block:stat': 'workday' },
+        columns: 12,
+        tiles,
+        base: original.activeVersionId,
+        revision: 1,
+      };
       const verify = () => post(original.id, { ...payload, layoutAction: 'verify' });
       const checked = await verify();
       assert.ok(checked.proof, JSON.stringify(checked));
+      assert.match(checked.blocks[0].windowLabel, /2024-02-28T06:00/);
+      assert.equal(checked.blocks[0].result.visible[0], '20');
+      assert.equal(checked.blocks[1].result.shown[0].qty, 20);
       const publish = { ...payload, layoutAction: 'publish', proof: checked.proof };
       assert.equal(
         (await post(original.id, { ...publish, tiles: tiles.map((t) => ({ ...t, fixed: true })) })).status,
@@ -660,6 +717,7 @@ describe('会话组件动态绑定', () => {
       assert.equal((await post(original.id, publish)).status, 400);
       assert.equal(store.get(original.id)?.activeVersionId, original.activeVersionId);
       truncated = false;
+      assert.equal((await post(original.id, { ...publish, windows: {} })).status, 400);
       const saved = await post(original.id, publish);
       assert.equal(saved.status, 200, JSON.stringify(saved));
       assert.equal((await post(original.id, publish)).status, 409);
@@ -672,7 +730,14 @@ describe('会话组件动态绑定', () => {
       qty = 42;
       const runtime = await post(original.id, { refresh: true, version: saved.version });
       assert.equal(runtime.items.length, 3);
+      assert.equal(runtime.blocks.length, 2);
+      assert.ok(runtime.blocks[0].result.ok);
       assert.equal(runtime.items[0].live.snapshot.rows[0].qty, 42);
+      fs.writeFileSync(calendarFile, '{"sites":[]}');
+      const stopped = await post(original.id, { refresh: true, version: saved.version });
+      assert.ok(stopped.blocks[0].issue && !stopped.blocks[0].result);
+      assert.ok(stopped.blocks[1].result.ok);
+      assert.ok(stopped.items.every((i: { issue?: string }) => i.issue));
       const count = calls;
       manifest.operations = [];
       store.replaceActive(original.id, {
@@ -698,6 +763,8 @@ describe('会话组件动态绑定', () => {
       await blocked(HOME_ID);
       assert.equal(calls, count);
     } finally {
+      if(oldCalendar===undefined)delete process.env.AGENTPOD_SITE_CALENDAR_FILE;
+      else process.env.AGENTPOD_SITE_CALENDAR_FILE=oldCalendar;
       server.closeAllConnections();
       server.close();
       await registry.close();

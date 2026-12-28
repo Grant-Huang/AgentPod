@@ -463,6 +463,7 @@ export type A2UIComponent =
 export interface A2UISurface {
   /** 服务端核实命名查询后按组件下标签发，内容不可由客户端修改。 */
   bindings?: Record<number,string>;
+  factoryWindows?:Record<number,import('./componentDraft.ts').FactoryWindow[]>;
   dateWindows?:Record<number,'single'|'range'|'fixed'>;
   surfaceId: string;
   components: A2UIComponent[];
