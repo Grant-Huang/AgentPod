@@ -92,3 +92,32 @@ test('撤权后仅返回占位，持久化快照不作为查询授权', async ()
   assert.ok(hidden.items[0].issue);
   assert.equal(hidden.items[0].snapshot, undefined);
 });
+
+test('个人首页独立保存快照；排序必须是完整排列，不能写入设计桌面', async (t) => {
+  const { HOME_ID } = await import('../src/shared/componentDraft.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'home-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'draft.json');
+  const store = new DraftStore(file);
+  const first = store.change(HOME_ID, null, 0, [sample, sample, { ...sample, object: 'B' }])!;
+  assert.equal(first.items.length, 2);
+  assert.ok(first.items.every((i) => i.savedAt));
+  assert.deepEqual(store.read('', null).items, []);
+  const [a, b] = first.items.map((i) => i.id);
+  for (const order of [[a], [a, a], [a, 'foreign']]) {
+    assert.throws(() => store.change(HOME_ID, null, 1, undefined, undefined, order));
+  }
+  assert.throws(() => store.change('other', null, 0, undefined, undefined, []));
+  assert.equal(store.change(HOME_ID, null, 0, undefined, undefined, [b, a]), null);
+  store.change(HOME_ID, null, 1, undefined, undefined, [b, a]);
+  assert.deepEqual(
+    new DraftStore(file).read(HOME_ID, null).items.map((i) => i.id),
+    [b, a]
+  );
+  store.change(HOME_ID, null, 2, undefined, [b]);
+  const restored = store.change(HOME_ID, null, 3, [{ ...sample, object: 'B' }], undefined, undefined, 0)!;
+  assert.deepEqual(
+    restored.items.map((i) => i.id),
+    [b, a]
+  );
+});

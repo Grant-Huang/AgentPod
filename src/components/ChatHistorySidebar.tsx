@@ -19,7 +19,9 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { DESKTOP_CATEGORY_LABELS, type DesktopSummary } from '../shared/desktopTypes';
+import { ChevronDown, ChevronRight, House, PanelsTopLeft } from 'lucide-react';
+import { HOME_ID, homeSummary, workspaceCapabilities as can } from '../shared/componentDraft';
+import { type DesktopSummary } from '../shared/desktopTypes';
 import type { ChatSession } from '../shared/types';
 import { SIDEBAR_COMPACT_WIDTH, SIDEBAR_DEFAULT_WIDTH } from '../shared/sidebarLayout';
 import { isConfirmEnter } from '../shared/ime';
@@ -51,17 +53,16 @@ interface ChatHistorySidebarProps {
   archivedDesktopCount?: number;
   activeDesktopId?: string | null;
   activeDesignSessionId?: string | null;
-  desktopSessions?: ChatSession[];
+
   activeDesktopSessionId?: string;
   onSelectDesktop?: (desktopId: string) => void;
   onCreateDesktop?: () => void;
-  /** 空清单时隐藏新建入口，避免自动或重复创建设计会话 */
-  showCreateDesktop?: boolean;
+
   onOpenArchiveLibrary?: () => void;
   onTogglePinDesktop?: (desktopId: string) => void;
   onRequestRemoveDesktop?: (desktop: DesktopSummary) => void;
-  onCreateDesktopSession?: () => void;
-  onSelectDesktopSession?: (sessionId: string) => void;
+  onCreateDesktopSession?: (desktopId: string) => void;
+  onSelectDesktopSession?: (sessionId: string, desktopId: string) => void;
   onSelectDesignSession?: (sessionId: string) => void;
   onCreateNewSession: () => void;
   onCreateCompareSession: () => void;
@@ -118,11 +119,11 @@ export function ChatHistorySidebar({
   archivedDesktopCount = 0,
   activeDesktopId = null,
   activeDesignSessionId = null,
-  desktopSessions = [],
+
   activeDesktopSessionId = '',
   onSelectDesktop,
   onCreateDesktop,
-  showCreateDesktop = true,
+
   onOpenArchiveLibrary,
   onTogglePinDesktop,
   onRequestRemoveDesktop,
@@ -143,13 +144,34 @@ export function ChatHistorySidebar({
   const [internalMode, setInternalMode] = useState<'sessions' | 'desktop'>('sessions');
   const mode = sidebarMode ?? internalMode;
   const setMode = (next: 'sessions' | 'desktop') => {
+    setDesignOpen(false);
     setInternalMode(next);
     onChangeSidebarMode?.(next);
   };
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
-  const [desktopSearchQuery, setDesktopSearchQuery] = useState('');
+  const [expanded, expand] = useState(activeDesktopId);
+  const [allRows, setAllRows] = useState('');
+  const [designOpen, setDesignOpen] = useState(false);
+  useEffect(() => {
+    if (activeDesktopId) expand(activeDesktopId);
+  }, [activeDesktopId]);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
+        setDesignOpen(false);
+      }
+      if (e.key === 'Escape' && !e.isComposing) {
+        setSearchOpen(false);
+        setSearchQuery('');
+        setDesignOpen(false);
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
   const [showArchived, setShowArchived] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -220,6 +242,7 @@ export function ChatHistorySidebar({
   const matchesSearch = (s: ChatSession) => {
     if (!queryLower) return true;
     if (s.title.toLowerCase().includes(queryLower)) return true;
+    if (s.desktopDesignTurns?.some((t) => t.text.toLowerCase().includes(queryLower))) return true;
     if (s.messages.some((m) => m.content.toLowerCase().includes(queryLower))) return true;
     return false;
   };
@@ -378,6 +401,150 @@ export function ChatHistorySidebar({
   const menuItemClass =
     'w-full flex items-center gap-2 px-2.5 h-8 rounded-md text-xs text-slate-700 hover:bg-slate-100 transition-colors text-left';
 
+  const tree = [homeSummary, ...desktops.slice().sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))];
+  const byDesktop = new Map<string, ChatSession[]>();
+  const designs: ChatSession[] = [];
+  for (const session of sessions
+    .filter((s) => s.scope === 'desktop' && !s.archived)
+    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt.localeCompare(a.updatedAt))) {
+    if (session.mode === 'desktop_design') {
+      if (can.design) designs.push(session);
+      continue;
+    }
+    if (!session.desktopId) continue;
+    const list = byDesktop.get(session.desktopId) ?? [];
+    list.push(session);
+    byDesktop.set(session.desktopId, list);
+  }
+  const pickDesign = (id: string) => {
+    setDesignOpen(false);
+    onSelectDesignSession?.(id);
+  };
+  const desktopRow = (d: DesktopSummary) => {
+    const open = expanded === d.id;
+    const rows = byDesktop.get(d.id) ?? [];
+    const Arrow = open ? ChevronDown : ChevronRight;
+    const Icon = d.id === HOME_ID ? House : LayoutDashboard;
+    return (
+      <div key={d.id}>
+        <div
+          className={
+            'group flex items-center gap-1 rounded-lg px-1 py-2 text-sm ' +
+            (activeDesktopId === d.id ? 'bg-blue-50 text-blue-800' : 'hover:bg-white text-slate-700')
+          }
+        >
+          <button
+            aria-expanded={open}
+            aria-label={'展开会话 ' + d.name}
+            onClick={() => expand(open ? null : d.id)}
+          >
+            <Arrow size={15} />
+          </button>
+          <button
+            title={d.name}
+            className="flex flex-1 min-w-0 items-center gap-2"
+            onClick={() => {
+              expand(d.id);
+              onSelectDesktop?.(d.id);
+            }}
+          >
+            <Icon size={15} className="shrink-0" />
+            <span className="truncate">{d.name}</span>
+          </button>
+          <button
+            title="新建桌面会话"
+            onClick={() => {
+              expand(d.id);
+              onCreateDesktopSession?.(d.id);
+            }}
+          >
+            <Plus size={15} />
+          </button>
+          {d.id !== HOME_ID && (
+            <>
+              <button title={d.pinned ? '取消置顶' : '置顶'} onClick={() => onTogglePinDesktop?.(d.id)}>
+                {d.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+              </button>
+              <button
+                title="归档或删除桌面"
+                className="text-slate-400 hover:text-red-600"
+                onClick={() => onRequestRemoveDesktop?.(d)}
+              >
+                <Trash2 size={13} />
+              </button>
+            </>
+          )}
+        </div>
+        {open && (
+          <div className="ml-3 pl-1 border-l border-slate-200">
+            {rows
+              .slice(0, allRows === d.id ? undefined : 4)
+              .map((s) =>
+                renderSessionRow(s, {
+                  selectedId: activeDesktopSessionId,
+                  onPick: (id) => onSelectDesktopSession?.(id, d.id),
+                })
+              )}
+            {rows.length > 4 && (
+              <button
+                className="text-xs px-3 py-2 text-blue-700"
+                onClick={() => setAllRows(allRows === d.id ? '' : d.id)}
+              >
+                {allRows === d.id ? '收起' : '全部会话 (' + rows.length + ')'}
+              </button>
+            )}
+            {!rows.length && (
+              <button className="text-xs px-3 py-2 text-slate-500" onClick={() => onCreateDesktopSession?.(d.id)}>
+                新建桌面会话
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+  const results = () => {
+    const desktopHits = tree
+      .flatMap((d) => {
+        const rows = (byDesktop.get(d.id) ?? []).filter(matchesSearch);
+        return [
+          ...rows.map((s) => (
+            <div key={s.id}>
+              {renderSessionRow(s, {
+                selectedId: activeDesktopSessionId,
+                onPick: (id) => onSelectDesktopSession?.(id, d.id),
+              })}
+              <p className="ml-8 text-[11px] text-slate-500">{d.name}</p>
+            </div>
+          )),
+          ...(d.name.toLowerCase().includes(queryLower)
+            ? [
+                <button key={d.id} className="block text-sm px-2 py-2" onClick={() => onSelectDesktop?.(d.id)}>
+                  ▦ {d.name}
+                </button>,
+              ]
+            : []),
+        ];
+      })
+      .concat(
+        designs
+          .filter(matchesSearch)
+          .map((s) => renderSessionRow(s, { selectedId: activeDesignSessionId ?? '', onPick: pickDesign }))
+      );
+    const groups = [
+      { name: '会话', rows: [...activeList, ...archivedList].map((s) => renderSessionRow(s)) },
+      { name: '工作桌面', rows: desktopHits },
+    ];
+    if (mode === 'desktop') groups.reverse();
+    return groups.map((g, i) => (
+      <details key={mode + g.name + queryLower} open={!i || !groups[0].rows.length}>
+        <summary className="text-xs font-medium text-slate-500 cursor-pointer p-2">
+          {g.name} · {g.rows.length}
+        </summary>
+        {g.rows}
+      </details>
+    ));
+  };
   return (
     <aside
       style={{ width }}
@@ -395,16 +562,21 @@ export function ChatHistorySidebar({
           >
             <PanelLeft className="w-4 h-4" strokeWidth={1.5} />
           </button>
-          <span className="text-sm font-bold tracking-tight text-slate-900 font-display truncate">
-            AgentPod
-          </span>
+          <span className="text-sm font-bold tracking-tight text-slate-900 font-display truncate">AgentPod</span>
         </div>
         {/* 两个图标的切换：只放图标，侧栏拖窄时不会被挤掉；aria-pressed 标明当前模式 */}
-        <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 shrink-0" role="group" aria-label="侧栏模式" data-testid="sidebar-mode-toggle">
-          {([
-            { id: 'sessions', label: '会话', Icon: MessageSquare },
-            { id: 'desktop', label: '工作桌面', Icon: LayoutDashboard },
-          ] as const).map(({ id, label, Icon }) => (
+        <div
+          className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 shrink-0"
+          role="group"
+          aria-label="侧栏模式"
+          data-testid="sidebar-mode-toggle"
+        >
+          {(
+            [
+              { id: 'sessions', label: '会话', Icon: MessageSquare },
+              { id: 'desktop', label: '工作桌面', Icon: LayoutDashboard },
+            ] as const
+          ).map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
@@ -417,48 +589,74 @@ export function ChatHistorySidebar({
               }`}
             >
               <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
+              {mode !== id &&
+                sessions.some(
+                  (s) => streamingSessionIds.includes(s.id) && (s.scope === 'desktop') === (id === 'desktop')
+                ) && <span title="正在生成回复" className="w-1.5 h-1.5 bg-blue-500 rounded-full" />}
             </button>
           ))}
         </div>
       </div>
 
-      {mode === 'sessions' ? (
-        <>
-      {/* 第二排：整行「新建会话」+ 新建对照 + 搜索（侧栏很窄时文字截断，图标不挤掉） */}
-      <div className="shrink-0 px-2.5 py-2 flex items-center gap-1 border-b border-slate-200 bg-white" data-testid="sidebar-actions">
-        <button
-          type="button"
-          onClick={onCreateNewSession}
-          title="新建会话"
-          aria-label="新建会话"
-          className="flex-1 min-w-0 h-8 px-2 rounded-md text-sm text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center gap-2 transition-colors"
-        >
-          <SessionPlusIcon className="w-[18px] h-[18px] shrink-0" />
-          <span className="truncate">新建会话</span>
-        </button>
+      <div
+        className="shrink-0 px-2.5 py-2 flex items-center gap-1 border-b border-slate-200 bg-white"
+        data-testid={mode === 'desktop' ? 'desktop-sidebar' : 'sidebar-actions'}
+      >
+        {mode === 'sessions' ? (
+          <>
+            <button
+              type="button"
+              onClick={onCreateNewSession}
+              title="新建会话"
+              aria-label="新建会话"
+              className="flex-1 min-w-0 h-8 px-2 rounded-md text-sm text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center gap-2 transition-colors"
+            >
+              <SessionPlusIcon className="w-[18px] h-[18px] shrink-0" />
+              <span className="truncate">新建会话</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={onCreateCompareSession}
-          title="新建对照实验（A/B，一次只改一个变量）"
-          aria-label="新建对照实验"
-          className="w-8 h-8 shrink-0 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
-        >
-          <CompareSessionPlusIcon className="w-[18px] h-[18px]" />
-        </button>
-
+            {can.compare && (
+              <button
+                type="button"
+                onClick={onCreateCompareSession}
+                title="新建对照实验（A/B，一次只改一个变量）"
+                aria-label="新建对照实验"
+                className="w-8 h-8 shrink-0 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
+              >
+                <CompareSessionPlusIcon className="w-[18px] h-[18px]" />
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="flex-1 truncate px-2 text-sm font-medium">我的桌面</span>
+            {can.design && (
+              <button
+                title="桌面设计"
+                aria-expanded={designOpen}
+                className="p-2 rounded-md hover:bg-blue-50 text-slate-600"
+                onClick={() => {
+                  setDesignOpen(!designOpen);
+                  setSearchOpen(false);
+                  setSearchQuery('');
+                }}
+              >
+                <PanelsTopLeft size={17} />
+              </button>
+            )}
+          </>
+        )}
         <button
           type="button"
           onClick={() => {
+            setDesignOpen(false);
             setSearchOpen((v) => !v);
             if (searchOpen) setSearchQuery('');
           }}
-          title="搜索会话"
-          aria-label="搜索会话"
+          title={mode==='desktop'?'搜索桌面与会话':'搜索会话'}
+          aria-label={mode==='desktop'?'搜索桌面与会话':'搜索会话'} data-search-workspace
           className={`w-8 h-8 shrink-0 rounded-md flex items-center justify-center transition-colors ${
-            searchOpen
-              ? 'bg-slate-100 text-slate-900'
-              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+            searchOpen ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
           <Search className="w-4 h-4" strokeWidth={1.5} />
@@ -478,7 +676,7 @@ export function ChatHistorySidebar({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索会话标题或内容..."
+              placeholder="搜索会话与桌面…"
               className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-7 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
             />
             {searchQuery && (
@@ -495,277 +693,100 @@ export function ChatHistorySidebar({
         </div>
       )}
 
-      {/* Session List */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-3">
-        {pinnedSessions.length > 0 && (
-          <div className="space-y-0.5">
-            <div className="px-2 py-1 text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-              置顶
-            </div>
-            {pinnedSessions.map((s) => renderSessionRow(s))}
-          </div>
-        )}
-
-        <div className="space-y-0.5">
-          {pinnedSessions.length > 0 && normalSessions.length > 0 && (
-            <div className="px-2 py-1 text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-              最近会话
-            </div>
+      {mode === 'desktop' && designOpen && (
+        <section className="mx-2 mt-2 p-2 bg-white rounded-xl shadow border border-slate-200 max-h-[42%] overflow-y-auto">
+          <button
+            className="text-sm text-blue-700 p-2"
+            onClick={() => {
+              setDesignOpen(false);
+              onCreateDesktop?.();
+            }}
+          >
+            ＋ 新建桌面
+          </button>
+          {designs.length > 0 && <p className="text-xs text-slate-500 p-2">设计记录</p>}
+          {designs.map((s) =>
+            renderSessionRow(s, { selectedId: activeDesignSessionId ?? '', onPick: pickDesign })
           )}
-          {normalSessions.map((s) => renderSessionRow(s))}
-        </div>
-
-        {activeList.length === 0 && (
-          <div className="px-3 py-6 text-center text-xs text-slate-400">
-            {queryLower ? '没有匹配的会话记录' : '暂无活跃会话，点击右上角新建'}
-          </div>
-        )}
-
-        {archivedList.length > 0 && (
-          <div className="pt-2 border-t border-slate-200/80 space-y-1">
-            <button
-              type="button"
-              onClick={() => setShowArchived((v) => !v)}
-              className="w-full px-2 py-1 flex items-center justify-between text-[11px] text-slate-500 hover:text-slate-900 transition-colors"
-            >
-              <span>已归档会话</span>
-              <span className="tabular-nums text-[10px] text-slate-400">
-                {archivedList.length} · {showArchived ? '收起' : '展开'}
-              </span>
+        </section>
+      )}
+      <div className="flex-1 overflow-y-auto p-2 space-y-2">
+        {queryLower ? (
+          results()
+        ) : mode === 'desktop' ? (
+          <>
+            {tree.map(desktopRow)}
+            {sessions.some((s) => s.scope === 'desktop' && s.archived) && (
+              <details className="text-xs text-slate-500 p-2">
+                <summary>已归档会话</summary>
+                {sessions
+                  .filter((s) => s.scope === 'desktop' && s.archived)
+                  .map((s) => renderSessionRow(s, { onPick: (id) => onToggleArchiveSession(id) }))}
+              </details>
+            )}
+            <button className="flex gap-2 items-center text-xs text-slate-500 p-2" onClick={onOpenArchiveLibrary}>
+              <Archive size={14} />
+              历史桌面库 · {archivedDesktopCount}
             </button>
-            {showArchived && <div className="space-y-0.5">{archivedList.map((s) => renderSessionRow(s))}</div>}
-          </div>
+          </>
+        ) : (
+          <>
+            {pinnedSessions.length > 0 && (
+              <div className="space-y-0.5">
+                <div className="px-2 py-1 text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                  置顶
+                </div>
+                {pinnedSessions.map((s) => renderSessionRow(s))}
+              </div>
+            )}
+
+            <div className="space-y-0.5">
+              {pinnedSessions.length > 0 && normalSessions.length > 0 && (
+                <div className="px-2 py-1 text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                  最近会话
+                </div>
+              )}
+              {normalSessions.map((s) => renderSessionRow(s))}
+            </div>
+
+            {activeList.length === 0 && (
+              <div className="px-3 py-6 text-center text-xs text-slate-400">
+                {queryLower ? '没有匹配的会话记录' : '暂无活跃会话，点击右上角新建'}
+              </div>
+            )}
+
+            {archivedList.length > 0 && (
+              <div className="pt-2 border-t border-slate-200/80 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setShowArchived((v) => !v)}
+                  className="w-full px-2 py-1 flex items-center justify-between text-[11px] text-slate-500 hover:text-slate-900 transition-colors"
+                >
+                  <span>已归档会话</span>
+                  <span className="tabular-nums text-[10px] text-slate-400">
+                    {archivedList.length} · {showArchived ? '收起' : '展开'}
+                  </span>
+                </button>
+                {showArchived && <div className="space-y-0.5">{archivedList.map((s) => renderSessionRow(s))}</div>}
+              </div>
+            )}
+          </>
         )}
       </div>
-
-        </>
-      ) : (
-        <div className="flex-1 min-h-0 flex flex-col" data-testid="desktop-sidebar">
-          {/* 工作桌面模式动作条：+ 新建桌面 + 历史桌面库 + 搜索 */}
-          <div className="shrink-0 px-2.5 py-2 flex items-center gap-1 border-b border-slate-200 bg-white">
-            {showCreateDesktop && (
-            <button
-              type="button"
-              onClick={() => onCreateDesktop?.()}
-              className="flex-1 min-w-0 h-8 px-2 rounded-md text-sm text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center gap-2 transition-colors"
-            >
-              <Plus className="w-4 h-4 shrink-0 text-slate-600" strokeWidth={1.75} />
-              <span className="truncate">新建桌面</span>
-            </button>
-            )}
-            {onOpenArchiveLibrary && (
-              <button
-                type="button"
-                onClick={onOpenArchiveLibrary}
-                title={`个人历史桌面库（仅自己可见 · ${archivedDesktopCount} 个归档）`}
-                className="h-8 px-2 shrink-0 rounded-md flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors tabular-nums"
-              >
-                <Archive className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>历史库</span>
-                {archivedDesktopCount > 0 && (
-                  <span className="font-mono text-[11px] text-slate-400">{archivedDesktopCount}</span>
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setDesktopSearchOpen((v) => !v);
-                if (desktopSearchOpen) setDesktopSearchQuery('');
-              }}
-              title="搜索工作桌面"
-              className={`w-8 h-8 shrink-0 rounded-md flex items-center justify-center transition-colors ${
-                desktopSearchOpen || desktopSearchQuery
-                  ? 'bg-slate-100 text-slate-900'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-              }`}
-            >
-              <Search className="w-4 h-4" strokeWidth={1.5} />
-            </button>
-          </div>
-
-          {desktopSearchOpen && (
-            <div className="shrink-0 px-2.5 py-2 border-b border-slate-200 bg-white">
-              <div className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 h-8 focus-within:border-blue-500 focus-within:bg-white">
-                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
-                <input
-                  autoFocus
-                  type="text"
-                  value={desktopSearchQuery}
-                  onChange={(e) => setDesktopSearchQuery(e.target.value)}
-                  placeholder="搜索工作桌面..."
-                  className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                />
-                {desktopSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setDesktopSearchQuery('')}
-                    className="text-slate-400 hover:text-slate-700"
-                  >
-                    <X className="w-3 h-3" strokeWidth={1.5} />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 上半区：工作桌面清单 */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-3">
-            {(() => {
-              const q = desktopSearchQuery.trim().toLowerCase();
-              const filteredDesktops = desktops.filter(
-                (d) => !q || d.name.toLowerCase().includes(q) || d.description.toLowerCase().includes(q),
-              );
-              const pinnedList = filteredDesktops.filter((d) => d.pinned);
-              const regularList = filteredDesktops.filter((d) => !d.pinned);
-
-              const renderDesktopRow = (d: DesktopSummary) => {
-                const isSelected = d.id === activeDesktopId;
-                return (
-                  <div
-                    key={d.id}
-                    className={`group rounded-lg border px-2 py-1.5 transition-colors ${
-                      isSelected
-                        ? 'border-slate-300 bg-white shadow-2xs'
-                        : 'border-transparent hover:border-slate-200/80 hover:bg-white/80'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onSelectDesktop?.(d.id)}
-                        className="flex-1 min-w-0 text-left flex items-center gap-1.5"
-                      >
-                        <LayoutDashboard
-                          className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-blue-600' : 'text-slate-400'}`}
-                          strokeWidth={1.5}
-                        />
-                        <span
-                          className={`text-xs truncate ${
-                            isSelected ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'
-                          }`}
-                        >
-                          {d.name}
-                        </span>
-                      </button>
-
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onTogglePinDesktop?.(d.id)}
-                          title={d.pinned ? '取消置顶' : '置顶'}
-                          className={`p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 ${
-                            d.pinned ? 'opacity-100 text-slate-600' : 'opacity-0 group-hover:opacity-100'
-                          }`}
-                        >
-                          {d.pinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRequestRemoveDesktop?.(d)}
-                          title="归档或删除桌面"
-                          className="p-1 rounded hover:bg-slate-100 opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-600"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-1 pl-5 flex items-center justify-between gap-1 text-[10px] text-slate-400">
-                      <span className="truncate">
-                        {DESKTOP_CATEGORY_LABELS[d.category]}
-                        {d.worldIds.length > 0 ? ` · ${d.worldIds[0]}` : d.builtInSample ? ' · 示例' : ''}
-                      </span>
-                      <span className="shrink-0">
-                        {d.hasWriteOps ? '可写' : '已固化'}
-                      </span>
-                    </div>
-                  </div>
-                );
-              };
-
-              return (
-                <>
-                  {filteredDesktops.length === 0 ? (
-                    <div className="px-3 py-6 text-center text-xs text-slate-400">
-                      {q ? '没有匹配的工作桌面' : '暂无工作桌面'}
-                    </div>
-                  ) : (
-                    <>
-                      {pinnedList.length > 0 && (
-                        <div className="space-y-0.5">
-                          <div className="px-2 pb-1 text-[11px] font-medium text-slate-400">置顶桌面</div>
-                          {pinnedList.map(renderDesktopRow)}
-                        </div>
-                      )}
-                      {regularList.length > 0 && (
-                        <div className="space-y-0.5">
-                          <div className="px-2 pb-1 text-[11px] font-medium text-slate-400">运营桌面清单</div>
-                          {regularList.map(renderDesktopRow)}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-
-          {/* 下半区：桌面设计会话与当前桌面专属历史会话（留在工作桌面内） */}
-          <div className="shrink-0 max-h-[42%] border-t border-slate-200 bg-slate-50/90 flex flex-col">
-            <div className="px-3 py-1.5 flex items-center justify-between border-b border-slate-200/70">
-              <span className="text-[11px] font-medium text-slate-500">桌面设计与历史会话</span>
-              <div className="flex items-center gap-2">
-                {activeDesktopId && (
-                  <button
-                    type="button"
-                    onClick={() => onCreateDesktopSession?.()}
-                    title="新建当前桌面分析会话"
-                    className="inline-flex items-center gap-0.5 text-[11px] text-blue-600 hover:text-blue-800 font-medium"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>新对话</span>
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto px-2 py-1.5 space-y-0.5">
-              {desktopSessions.filter((s) => !s.archived).length === 0 ? (
-                <div className="px-2 py-3 text-center text-[11px] text-slate-400">
-                  暂无桌面设计或历史对话
-                </div>
-              ) : (
-                desktopSessions
-                  .filter((s) => !s.archived)
-                  .sort((a, b) => {
-                    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-                    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-                  })
-                  .map((s) =>
-                    renderSessionRow(s, {
-                      selectedId:
-                        s.mode === 'desktop_design'
-                          ? activeDesignSessionId || undefined
-                          : activeDesktopSessionId,
-                      onPick: (id) =>
-                        s.mode === 'desktop_design'
-                          ? onSelectDesignSession?.(id)
-                          : onSelectDesktopSession?.(id),
-                    }),
-                  )
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Bottom-Left Footer: User Profile Icon + Settings Icon Only */}
       {(() => {
         const TOKEN_QUOTA = 10_000_000;
         const safeTokens = Math.max(0, totalGlobalTokens);
         const ratio = Math.min(1, safeTokens / TOKEN_QUOTA);
         const pct = (safeTokens / TOKEN_QUOTA) * 100;
-        const pctText = pct === 0 ? '0%' : pct < 0.1 ? '<0.1%' : pct >= 100 ? `${Math.round(pct)}%` : `${pct.toFixed(pct < 10 ? 1 : 0)}%`;
+        const pctText =
+          pct === 0
+            ? '0%'
+            : pct < 0.1
+              ? '<0.1%'
+              : pct >= 100
+                ? `${Math.round(pct)}%`
+                : `${pct.toFixed(pct < 10 ? 1 : 0)}%`;
         const compactTokens =
           safeTokens >= 1_000_000
             ? `${(safeTokens / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`
@@ -777,69 +798,64 @@ export function ChatHistorySidebar({
         const dashOffset = circumference * (1 - ratio);
         const ringColor = ratio >= 1 ? '#dc2626' : ratio >= 0.8 ? '#d97706' : '#2563eb';
         return (
-      <div className="h-12 shrink-0 px-3 border-t border-slate-200 bg-white flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onOpenUserModal}
-          title={`AgentNexus桌面版 · Token 用量 ${safeTokens.toLocaleString('zh-CN')} / ${TOKEN_QUOTA.toLocaleString('zh-CN')}（${pctText}）`}
-          className="flex items-center gap-2 min-w-0 px-1.5 py-1 rounded-md hover:bg-slate-100 transition-colors text-left"
-        >
-          <div className="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-700 shrink-0">
-            <User className="w-3.5 h-3.5" strokeWidth={1.5} />
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-slate-900 truncate">AgentNexus桌面版</div>
-            <div
-              className="flex items-center gap-1.5 text-[10px] text-slate-500 tabular-nums truncate mt-0.5"
-              role="progressbar"
-              aria-label="全局 Token 用量进度"
-              aria-valuenow={Math.round(safeTokens)}
-              aria-valuemin={0}
-              aria-valuemax={TOKEN_QUOTA}
+          <div className="h-12 shrink-0 px-3 border-t border-slate-200 bg-white flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onOpenUserModal}
+              title={`AgentNexus桌面版 · Token 用量 ${safeTokens.toLocaleString('zh-CN')} / ${TOKEN_QUOTA.toLocaleString('zh-CN')}（${pctText}）`}
+              className="flex items-center gap-2 min-w-0 px-1.5 py-1 rounded-md hover:bg-slate-100 transition-colors text-left"
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 14 14"
-                className="shrink-0 -rotate-90"
-                aria-hidden="true"
-                data-testid="sidebar-token-ring"
-              >
-                <circle
-                  cx="7"
-                  cy="7"
-                  r={radius}
-                  fill="none"
-                  stroke="#e2e8f0"
-                  strokeWidth="2"
-                />
-                <circle
-                  cx="7"
-                  cy="7"
-                  r={radius}
-                  fill="none"
-                  stroke={ringColor}
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={dashOffset}
-                />
-              </svg>
-              <span className="truncate">{pctText} · {compactTokens} / 10M</span>
-            </div>
-          </div>
-        </button>
+              <div className="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-700 shrink-0">
+                <User className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-slate-900 truncate">AgentNexus桌面版</div>
+                <div
+                  className="flex items-center gap-1.5 text-[10px] text-slate-500 tabular-nums truncate mt-0.5"
+                  role="progressbar"
+                  aria-label="全局 Token 用量进度"
+                  aria-valuenow={Math.round(safeTokens)}
+                  aria-valuemin={0}
+                  aria-valuemax={TOKEN_QUOTA}
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 14 14"
+                    className="shrink-0 -rotate-90"
+                    aria-hidden="true"
+                    data-testid="sidebar-token-ring"
+                  >
+                    <circle cx="7" cy="7" r={radius} fill="none" stroke="#e2e8f0" strokeWidth="2" />
+                    <circle
+                      cx="7"
+                      cy="7"
+                      r={radius}
+                      fill="none"
+                      stroke={ringColor}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={dashOffset}
+                    />
+                  </svg>
+                  <span className="truncate">
+                    {pctText} · {compactTokens} / 10M
+                  </span>
+                </div>
+              </div>
+            </button>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          title="工作台系统设置（模型 · 路由与执行 · 记忆与词典）"
-          aria-label="设置"
-          className="w-8 h-8 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
-        >
-          <Settings className="w-4 h-4" strokeWidth={1.5} />
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="工作台系统设置（模型 · 路由与执行 · 记忆与词典）"
+              aria-label="设置"
+              className="w-8 h-8 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
+            >
+              <Settings className="w-4 h-4" strokeWidth={1.5} />
+            </button>
+          </div>
         );
       })()}
 

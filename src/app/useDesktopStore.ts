@@ -1,3 +1,4 @@
+import { HOME_ID } from '../shared/componentDraft';
 /** 工作桌面的数据与标签：桌面清单、详情、已打开的标签。只负责持有和加载，操作在 useDesktopTabs / useDesktopDesign。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isCurrentDesktopListRequest } from '../shared/desktopEntry';
@@ -63,6 +64,7 @@ export function useDesktopStore() {
   }, []);
 
   const loadDesktopDetail = useCallback(async (desktopId: string) => {
+    if (desktopId === HOME_ID) return;
     const traceId = newDesktopTraceId();
     const startedAt = performance.now();
     desktopLoadRequests.current.set(desktopId, traceId);

@@ -62,6 +62,7 @@ export interface DesktopManifest {
 }
 
 export interface DesktopVersion {
+  composition?: import('./componentDraft.ts').Composition;
   activation?: { key: string; fingerprint: string };
   id: string;
   versionNumber: number;

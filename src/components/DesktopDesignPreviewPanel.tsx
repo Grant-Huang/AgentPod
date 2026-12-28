@@ -34,6 +34,8 @@ import {
   type OperationsDesktop,
 } from '../shared/desktopTypes';
 import { versionLabel } from '../shared/desktopConversation';
+import { RuntimeGrid } from './LayoutPreview';
+import {useComponentDraft} from './ComponentDraft';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopEvidenceTags } from './DesktopEvidenceTags';
 import { DesktopSolidifyModal } from './DesktopSolidifyModal';
@@ -222,6 +224,13 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
 
   // 画布 ID 不再是目标桌面的 ID，跳转匹配须在这里排除目标桌面自己
   const targetId = targetDesktop?.id;
+  const priorVersion = targetDesktop?.versions.find((v) => v.id === targetDesktop.activeVersionId) ?? null;
+  const components = useComponentDraft(
+    targetId || '',
+    viewTab === 'preview' && !!priorVersion?.composition?.items.length,
+    true,
+    priorVersion?.id
+  );
   const otherDesktops = useMemo(() => allDesktops.filter((d) => d.id !== targetId), [allDesktops, targetId]);
 
   const unverified = candidate.manifest.operations.filter(op =>
@@ -242,7 +251,14 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
       const vr = await fetch('/api/desktops/verify-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ spec: round.spec, manifest: candidate.manifest, html: candidate.html, blockChecks: liveStatus.blockChecks }),
+        body: JSON.stringify({
+          targetDesktopId: targetId,
+          baseActiveVersionId: round.baseActiveVersionId,
+          spec: round.spec,
+          manifest: candidate.manifest,
+          html: candidate.html,
+          blockChecks: liveStatus.blockChecks,
+        }),
       });
       const verified = await vr.json().catch(() => ({}));
       if (!vr.ok || typeof verified.previewEvidence !== 'string') {
@@ -409,6 +425,7 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
 
           {/* 画布占满面板剩余高度（不再是固定 480px）；全屏时就是整个视口 */}
           <div className="flex-1 min-h-[320px] bg-slate-50">
+            <RuntimeGrid state={components} version={priorVersion}>
             <DesktopCanvas
               desktop={bundle.canvasDesktop}
               tabState={bundle.tabState}
@@ -437,6 +454,7 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
               }}
               onNavigateError={(msg) => setNavNotice(msg)}
             />
+            </RuntimeGrid>
           </div>
         </>
       )}

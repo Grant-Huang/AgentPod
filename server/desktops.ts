@@ -303,7 +303,7 @@ export class DesktopStore {
    */
   replaceActive(
     desktopId: string,
-    input: { activation?: DesktopVersion['activation']; html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
+    input: { composition?:DesktopVersion['composition']; activation?: DesktopVersion['activation']; html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
     opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior; metadata?: DesktopPatch },
   ): {
     desktop: OperationsDesktop;
@@ -347,6 +347,7 @@ export class DesktopStore {
     }
 
     const solidified: DesktopVersion = {
+      ...(input.composition ? {composition:structuredClone(input.composition)} : {}),
       id: makeId('ver'),
       versionNumber: nextNumber,
       status: 'solidified',

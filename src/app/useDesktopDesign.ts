@@ -70,7 +70,7 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
   const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string): ChatSession => {
     const config: DesktopDesignConfig = targetDesktop
       ? { initialRequest, targetDesktopId: targetDesktop.id, targetDesktopName: targetDesktop.name }
-      : {};
+      : {initialRequest};
 
     const sess: ChatSession = {
       ...createEmptySession(targetDesktop ? `重设计 · ${targetDesktop.name}` : 'G-UI 新建桌面设计', {

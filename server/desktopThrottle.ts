@@ -114,14 +114,14 @@ export class DesktopInvokeThrottle {
    * key 必须包含来源会话与卡片版本，换源后不会读到旧来源的结果；失败不共用给后来的调用。
    * receivedAt 是真正收到数据的时间，共用时不更新，界面因此不会把几秒前的数据标成刚收到。
    */
-  async readSource<T>(owner: object, operationKey: string, key: string, call: () => Promise<T>): Promise<{ value: T; receivedAt: string }> {
+  async readSource<T>(owner: object, operationKey: string, key: string, call: () => Promise<T>, fresh=false): Promise<{ value: T; receivedAt: string }> {
     const t = this.now();
     let state = this.sources.get(owner);
     if (!state) this.sources.set(owner, (state = { shared: new Map(), windows: new Map() }));
     const { shared, windows } = state;
     for (const [k, v] of shared) if (t - v.startedAt >= MIN_REFRESH_FLOOR_SEC * 1000) shared.delete(k);
     const hit = shared.get(key);
-    if (hit) return (await hit.result) as { value: T; receivedAt: string };
+    if (hit&&!fresh) return (await hit.result) as { value: T; receivedAt: string };
 
     const recent = (windows.get(operationKey) ?? []).filter((x) => t - x < WINDOW_MS);
     if (recent.length >= MAX_SOURCE_CALLS_PER_MINUTE) {

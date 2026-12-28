@@ -1,3 +1,4 @@
+import { HOME_ID } from '../shared/componentDraft';
 import { useState } from "react";
 import { historyCards, historySessions } from "../shared/desktopHistory";
 import type { ChatSession } from "../shared/types";
@@ -85,7 +86,7 @@ export function HistoryPicker({
             onClick={submit}
             className="bg-blue-700 text-white rounded-lg px-3 py-2 disabled:opacity-40"
           >
-            加入并预览 · {add.length}
+            {state.draft?.target===HOME_ID?'加入首页':'加入并预览'} · {add.length}
           </button>
         </footer>
       </section>

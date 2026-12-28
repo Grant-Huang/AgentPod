@@ -10,9 +10,13 @@ export type LayoutSpec = {
   width: number;
   height: number;
 };
+export const pageTile='desktop-page';
+export function compositionSpecs(items: DraftItem[]): LayoutSpec[]{
+ return [{id:pageTile,group:'',priority:-1,min:4,width:12,height:6},...specs(items)];
+}
 export function specs(items: DraftItem[]): LayoutSpec[] {
   return items.map((item) => {
-    const kind = item.snapshot?.kind;
+    const kind = item.snapshot?.kind??item.kind;
     const detail = kind === 'table' || kind === 'scenario' || kind === 'composite';
     const metric = kind === 'metric_grid';
     return {

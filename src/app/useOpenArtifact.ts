@@ -5,6 +5,15 @@ import type { SessionStore } from './useSessionStore';
 export function useOpenArtifact({ activeSessionId, isCompareSession, messages }: Pick<SessionStore, 'activeSessionId' | 'isCompareSession' | 'messages'>) {
   /** 右侧栏正在显示的产物；只在当前会话里能找到它时才显示 */
   const [openArtifactId, setOpenArtifactId] = useState<string | undefined>();
+  const [selection, select] = useState<{ session: string; message: string; saved?: {keys:string[];all:boolean} }>();
+  const selectedMessage =
+    selection?.session === activeSessionId && messages.some((m) => m.id === selection.message)
+      ? selection.message
+      : undefined;
+  const openComponents = (message: string) => select({ session: activeSessionId, message });
+  const savedSelection = selectedMessage ? selection?.saved : undefined;
+  const saveSelection = (keys:string[],all:boolean) => select(prev=>prev && {...prev,saved:{keys,all}});
+  const closeComponents = () => select(undefined);
   const sessionArtifacts = useMemo(
     () => (isCompareSession ? [] : messages.flatMap((m) => m.artifacts ?? []).filter((a) => a.previewContent)),
     [isCompareSession, messages],
@@ -22,5 +31,5 @@ export function useOpenArtifact({ activeSessionId, isCompareSession, messages }:
     }
   }, [activeSessionId, sessionArtifacts]);
 
-  return { openArtifact, setOpenArtifactId };
+  return { savedSelection, saveSelection, openArtifact, setOpenArtifactId, selectedMessage, openComponents, closeComponents, sessionArtifacts };
 }

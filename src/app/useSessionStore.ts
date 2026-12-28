@@ -83,7 +83,7 @@ export function useSessionStore({ sync, sessions: initialSessions }: SessionBoot
 
   return {
     sessions, setSessions, activeSessionId, setActiveSessionId, activeSession, updateSession,
-    input, setInput, setDrafts,
+    input, setInput, drafts, setDrafts,
     streamCounts, abortControllersRef, beginStream, endStream,
     isStreaming, isBusy, sessionBusy, isCompareSession,
     messages, workbook, documents, contextConfig,
