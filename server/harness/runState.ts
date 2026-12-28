@@ -1,3 +1,4 @@
+import { QueryResolution } from '../world/queryResolution.ts';
 import { SeriesEvidence } from './seriesEvidence.ts';
 /** 一次 Native 运行里会变化的全部状态，以及改变模型档位、累计用量的方法。各阶段只通过它交换进度。 */
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
@@ -70,6 +71,7 @@ export class HarnessRun {
   readonly gapEvidence = new GapEvidenceCollector();
   /** world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值 */
   readonly inputFactors = new Map<ModelEndpointConfig, number>();
+  readonly queryResolution = new QueryResolution();
   readonly series = new SeriesEvidence();
   readonly worldRefs = new ReferenceLedger();
   /** 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md） */

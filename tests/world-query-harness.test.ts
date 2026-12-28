@@ -102,6 +102,33 @@ describe('world_query 在主循环里的接线', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('普通问答：中文过滤值经本地字典和空结果选项解析，双图对应不同编码', async () => {
+    const previous = process.env.AGENTPOD_QUERY_DICTIONARY_FILE;
+    const file = path.join(dir,'test-dictionary.json');
+    fs.writeFileSync(file,JSON.stringify([{world:'mes',system:'openmes',instance:'plant-a',revision:'r-1',
+      operation:'mes.work_order.read_summary',parameter:'dimension',label:'宽度',code:'width'}]));
+    process.env.AGENTPOD_QUERY_DICTIONARY_FILE = file;
+    try {
+      const ep = await scriptedModel(['宽度','直径'].map(dimension=>({name:'world_query',
+        args:{world_id:'mes',operation:'mes.work_order.read_summary',arguments_json:JSON.stringify({dimension})}})));
+      const events:StreamEvent[]=[];
+      try {
+        await run(ep.url,events,'按宽度/直径特性拉 SPC 控制图与 Cpk，判断是均值漂移还是波动变大',4,80000,true);
+        const reads=queryResults(events);
+        assert.deepEqual(reads.map(e=>e.queryAudit?.mapped),[1,0]);
+        assert.deepEqual(reads.map(e=>e.queryAudit?.corrections),[0,1]);
+        const charts=events.filter(e=>e.type==='a2ui_surface').flatMap(e=>e.surface.components);
+        assert.equal(charts.length,2);
+        assert.match(charts[0].title ?? '',/width/);
+        assert.match(charts[1].title ?? '',/diameter/);
+        assert.ok(charts.every(c=>c.kind==='chart' && c.data.length===53));
+      } finally {ep.close();}
+    } finally {
+      if (previous===undefined) delete process.env.AGENTPOD_QUERY_DICTIONARY_FILE;
+      else process.env.AGENTPOD_QUERY_DICTIONARY_FILE=previous;
+    }
+  });
+
   it('原题双序列：超长嵌套数据裁剪前取证，真实工具循环发出两张完整图', async () => {
     const ep = await scriptedModel(['summary','full'].map(detail=>({name:'world_query',
       args:{world_id:'mes',operation:'mes.work_order.read_summary',arguments_json:JSON.stringify({detail})}})),

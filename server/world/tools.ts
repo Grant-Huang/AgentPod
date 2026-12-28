@@ -1,3 +1,4 @@
+import type { QueryResolution, QueryAudit } from './queryResolution.ts';
 import { APPROVED_ROUTE, SIM_ROUTE, matchesRoute, processRoute } from './approvedRoute.ts';
 import { createHash } from 'node:crypto';
 import {
@@ -46,6 +47,8 @@ export interface WorldToolContext {
   maxResultChars?: number;
   projectSeries?: (data: Record<string, unknown>, args: Record<string, unknown>, source: string) => Record<string, unknown>;
   discoveryText?: string;
+  resolution?: QueryResolution;
+  canRetry?: () => boolean;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -494,7 +497,8 @@ export async function runWorldTool(
       const operation = String(args.operation ?? '');
       const parsed = parseQueryArguments(args);
       if (!parsed.ok) return { ok: false, code: 'INVALID_ARGUMENT', error: 'arguments_json 必须是 JSON 对象字符串（例如 {"order_number":"WO-1"}），且不能过长' };
-      const caps = await reg.capabilities(worldId);
+      const visible = ctx.resolution ? await reg.visibleOperations(worldId) : undefined;
+      const caps = visible?.caps ?? await reg.capabilities(worldId);
       const cardBefore = caps.card;
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const calendar = lookupCalendarForWorld(worldId);
@@ -523,7 +527,23 @@ export async function runWorldTool(
           && (!opBefore || !matchesRoute(opBefore, virtual, simulation))) {
         return { ok: false, code: 'UNSUPPORTED_CAPABILITY', error: '路线来源与请求类型不符' };
       }
-      const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
+      const refs = ctx.refs;
+      const read = (values: typeof parsed.value) => reg.query(worldId, {operation,arguments:values},
+        {refs, expectedCard:ctx.resolution ? cardBefore : undefined});
+      let audit: QueryAudit | undefined;
+      const original = parsed.value;
+      let r: Awaited<ReturnType<typeof read>>;
+      if (ctx.resolution && cardBefore && opBefore?.status === 'enabled' &&
+          ![APPROVED_ROUTE,SIM_ROUTE,SHIFT_CAPACITY_SNAPSHOT_CONTRACT].includes(opBefore.produces ?? '')) {
+        if (!visible?.operations.some(o=>o.id===operation)) {
+          return {ok:false,code:'ACCESS_DENIED',error:'卡片已改变或查询不可用，请重新确认权限。'};
+        }
+        const resolved = await ctx.resolution.execute(worldId,cardBefore,opBefore,parsed.value,
+          read,ctx.canRetry ?? (()=>false));
+        parsed.value = resolved.args;
+        audit = resolved.audit;
+        r = resolved.result;
+      } else r = await read(parsed.value);
       const card = cardBefore ?? await reg.card(worldId);
       const op = opBefore ?? card?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const sourceLabel = card ? sourceLabelOf(card) : null;
@@ -597,6 +617,11 @@ export async function runWorldTool(
       return {
         ...head,
         ...sessionTime,
+        ...(audit ? {query_audit:audit} : {}),
+        ...(audit?.mapped || audit?.corrections ? {resolved_filters:Object.fromEntries(Object.entries(parsed.value).filter(([k,v])=>original[k]!==v))} : {}),
+        ...(audit?.empty ? {empty_hint:audit.verified
+          ? '已核验筛选编码，在当前范围无记录。勿重复查询。仅确属缺口时指定该操作登记。'
+          : '筛选条件未核实，不能登记缺口。核对卡片、单位与时间窗。只有明确的同字段名称和编码对应关系才可纠正，不猜测、不删条件；无依据请用户确认。'} : {}),
         ...(groups?.length ? {scope_hint:{available_filters:groups,
           note:'口径冲突。仅在已知筛选值且符合用户范围时分开查询，无法确定时询问，不得混算。'}} : {}),
         ...(view !== r.data ? {series_summary: true, evidence_version: createHash('sha256').update(JSON.stringify([head,r.data])).digest('hex')} : {}),

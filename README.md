@@ -289,6 +289,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSIONS_DIR` | 会话记录的存储目录（默认 `.agentpod_sessions`） | 环境变量 |
 | `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
 | `AGENTPOD_WORLDS_FILE` | 外部世界清单文件路径（未设时自动探测当前目录、`config/`、应用根目录及 `/data` 下的 `.agentpod_worlds.json`） | 环境变量 |
+| `AGENTPOD_QUERY_DICTIONARY_FILE` | 普通问答的可选只读参数字典 JSON 路径。按世界、来源实例、卡片修订、操作和字段隔离，格式见 [World 协议](docs/WORLD_PROTOCOL.md)。不设置时使用来源声明。 | 环境变量 |
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
 | `AGENTPOD_WORLD_POLICY_FILE` | 外部世界策略收窄与停用状态文件路径（默认跟随 `AGENTPOD_WORLDS_FILE` 或探测目录的 `.agentpod_world_policy.json`） | 环境变量 |
 | `AGENTPOD_SITE_CALENDAR_FILE` | 站点班次配置路径（默认跟随世界清单目录下的 `.agentpod_site_calendar.json`）。缺配置时停止班次判断 | 环境变量 |

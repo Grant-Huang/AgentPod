@@ -777,11 +777,14 @@ export class WorldRegistry {
    * refs 是**会话级**的引用记录（调用方每个对话/运行一份）：引用型参数只认这里登记过的值。
    * 来源系统换了（来源纪元变化）旧引用自动失效。
    */
-  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger; through?: SourceReadGate }): Promise<QueryResult & ReadEvidence> {
+  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger; through?: SourceReadGate; expectedCard?: WorldCard }): Promise<QueryResult & ReadEvidence> {
     const w = this.get(worldId);
     if (!req || typeof req.operation !== 'string' || !req.operation) throw new WorldError('INVALID_ARGUMENT', 'operation 必填');
     const caps = await this.capabilities(worldId);
     const { card, op } = this.queryOperation(worldId, caps, req.operation);
+    if (ctx.expectedCard && (ctx.expectedCard.cardRevision !== card.cardRevision ||
+        ctx.expectedCard.source.system !== card.source.system || ctx.expectedCard.source.instance !== card.source.instance))
+      throw new WorldError('ACCESS_DENIED','查询前来源已变更，请重新获取能力卡片。');
     if (!w.backend.query) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
     const refCtx = { worldId, epoch: this.session(worldId), refs: ctx.refs };
     const args = validateQueryArguments(op, req.arguments ?? {}, refCtx);

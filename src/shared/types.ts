@@ -1038,6 +1038,7 @@ export type StreamEvent =
     }
   | {
       type: 'tool_result';
+      queryAudit?: {mapped:number; corrections:number; empty:boolean; verified:boolean};
       seriesEvidence?: {ref:string; points:number; autoChart:boolean};
       step: number;
       traceId?: string;

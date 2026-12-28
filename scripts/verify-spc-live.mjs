@@ -42,7 +42,16 @@ export function summarize(events) {
   }
   if (!steps.some(s=>s.estimate && !s.estimate.gate)) flags.push('缺少第二阶段预算记录');
   const firstQuery=events.findIndex(e=>e.type==='tool_call' && e.tool==='world_query');
-  const beforeQuery=firstQuery<0 ? null : events.slice(0,firstQuery).filter(e=>e.type==='step_done').at(-1)?.budget?.used;
+  const dispatch = firstQuery<0 ? undefined : events.slice(0,firstQuery)
+    .filter(e=>e.type==='step_done' && e.usage && e.budget).at(-1);
+  const beforeQuery=dispatch?.budget.used ?? null;
+  const discovery=dispatch ? beforeQuery-dispatch.usage.totalTokens : null;
+  const audits=spc.map(e=>e.queryAudit).filter(Boolean);
+  const corrections=audits.reduce((n,a)=>n+a.corrections,0);
+  const gaps=of('tool_result').filter(e=>e.tool==='record_gap');
+  if (audits.length!==spc.length) flags.push('缺少查询参数核验记录');
+  if (corrections>2 || audits.some(a=>a.corrections>1)) flags.push('纠错次数超限');
+  if (gaps.length) flags.push('发生缺口登记尝试，请核实依据');
 
   if (!task || last?.tier !== 'native' || last?.state !== 'completed' || of('error').length) flags.push('未确认 Native 成功终态');
   if (limit !== 80000 || !(last?.tokens > 0 && last.tokens <= 80000)) flags.push('Native 预算或用量异常');
@@ -53,7 +62,12 @@ export function summarize(events) {
     flags.push('实际模型需核查');
   if (!answer) flags.push('无回答正文');
   return { flags, state:last?.state, tier:last?.tier, limit, nativeTokens:last?.tokens, usage,
-    charts, beforeQueryIncludingDispatch:beforeQuery,
+    charts, beforeQueryIncludingDispatch:beforeQuery, beforeDispatchTokens:discovery,
+    mappedFields:audits.reduce((n,a)=>n+a.mapped,0), corrections,
+    emptyResults:audits.filter(a=>a.empty).length,
+    emptyAfterCorrection:audits.filter(a=>a.empty && a.corrections).length,
+    gapAttempts:gaps.length, gapRejected:gaps.filter(e=>!e.ok).length,
+    differenceFrom47464: usage?.totalTokens ? usage.totalTokens - 47464 : null,
     maxInput:Math.max(0,...steps.map(s=>s.usage?.promptTokens??0)),
     differenceFrom52884: usage?.totalTokens ? usage.totalTokens - 52884 : null,
     differenceFrom86823: usage?.totalTokens ? usage.totalTokens - 86823 : null,

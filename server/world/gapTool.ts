@@ -18,7 +18,7 @@ export const RECORD_GAP_DECLARATION: FunctionDeclaration = {
     'Record a DATA GAP of the connected external systems (worlds) so their maintainers can fill it later. Writes only a local ledger; it does not change any external system. ' +
     'Use it ONLY after you actually checked, and only when the user\'s question cannot be fully answered because of the world, not because of your own search: ' +
     '(a) kind="supply": the capability card (world_describe) does not offer this kind of data at all — or no world covers this business domain (omit world_id, after world_list); ' +
-    '(b) kind="availability": the card offers it but the read failed or came back empty this time (world_id required). ' +
+    '(b) kind="availability": the card offers it but the read failed or came back empty this time (world_id required). For empty world_query require query_audit.verified=true and closest_operation_id; never record invalid parameters or access failures. ' +
     'Do NOT record when the data exists but you did not look hard enough, when the question is just hard, or to note something "nice to have". ' +
     'A world_query error NOT_VISIBLE ("not found or not visible to you", deliberately indistinguishable) is NOT evidence of a gap — the user may simply have mistyped an id; never record an availability gap for it. ' +
     'One call per distinct missing thing; repeating the same gap in one analysis is harmless. Do not put any data values from the world into the fields.',
@@ -44,13 +44,23 @@ export class GapEvidenceCollector {
   observe(tool: WorldToolName, args: Record<string, unknown>, res: Record<string, unknown>): void {
     const worldId = tool === 'world_list' ? '' : String(args.world_id ?? '');
     if (res.ok !== true) {
-      this.items.push({ tool, worldId, outcome: 'error', code: typeof res.code === 'string' ? res.code : 'ERROR' });
+      this.items.push({ tool, worldId, ...(tool==='world_query' && typeof args.operation==='string' ? {operation:args.operation}:{}), outcome: 'error', code: typeof res.code === 'string' ? res.code : 'ERROR' });
+      return;
+    }
+    if (tool === 'world_query' && typeof args.operation === 'string' && res.query_audit) {
+      const audit = res.query_audit as {empty:boolean; verified:boolean};
+      this.items.push({tool,worldId,operation:args.operation,
+        outcome:audit.empty && audit.verified && !res.truncated && !res.source_changed ? 'empty' : 'ok'});
       return;
     }
     const empty = (tool === 'world_observe' || tool === 'world_poll') && res.count === 0;
     // world_poll 空页是正常的（没有新事件），不算"读回为空"的缺口证据
     this.items.push({ tool, worldId, outcome: empty && tool === 'world_observe' ? 'empty' : 'ok' });
   }
+
+  private rejected = new Map<string,number>();
+  wasRejected(key:string) { return this.rejected.get(key) === this.items.length; }
+  reject(key:string) { this.rejected.set(key,this.items.length); }
 
   get evidence(): readonly WorldCallEvidence[] {
     return this.items;
@@ -62,6 +72,8 @@ export async function runRecordGap(args: Record<string, unknown>, collector: Gap
   const kind = args.kind === 'supply' || args.kind === 'availability' ? (args.kind as GapKind) : null;
   if (!kind) return { ok: false, error: 'kind 必须是 "supply" 或 "availability"。' };
   try {
+    const key = JSON.stringify([kind,args.world_id,args.closest_operation_id]);
+    if (collector.wasRejected(key)) return {ok:false,error:'没有新的读取证据，勿重复登记。',retry:false};
     const reg = getWorldRegistry();
     const worlds = await reg.list();
     const knownWorldIds = new Set(worlds.map((w) => w.worldId));
@@ -88,7 +100,10 @@ export async function runRecordGap(args: Record<string, unknown>, collector: Gap
       },
       { analysisId: collector.analysisId, evidence: collector.evidence, world, knownWorldIds },
     );
-    if (!r.ok) return { ok: false, error: r.reason };
+    if (!r.ok) {
+      collector.reject(key);
+      return { ok: false, error: r.reason, retry:false };
+    }
     return {
       ok: true,
       gap_id: r.gap.id,

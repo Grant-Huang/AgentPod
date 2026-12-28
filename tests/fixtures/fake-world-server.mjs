@@ -71,10 +71,12 @@ const queryOps = (domain) => [
     tool: 'read_work_order_summary',
     parameters: [
       { name: 'detail', type: 'string', enum: ['summary', 'full'] },
+      ...(process.env.SERIES_TEST === 'on' ? [{name:'dimension',type:'string'}] : []),
       // BOUNDS=on：带数值边界的整数参数（#142），服务端按边界拒绝；BREAK=query_ignores_bounds 时服务端不查边界（卡片在说谎）
       ...(process.env.BOUNDS === 'on' ? [{ name: 'limit', type: 'integer', min_value: 1, max_value: 100 }] : []),
     ],
-    fields: [{ name: 'total', type: 'integer', meaning: '工单总数' }],
+    fields: [{ name: 'total', type: 'integer', meaning: '工单总数' },
+      ...(process.env.SERIES_TEST === 'on' ? [{name:'options',type:'object',meaning:'候选值',nullable:true,null_means:'无选项'}] : [])],
     status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
   },
   // KNOWLEDGE=<JSON 文件>：发布已确认的业务知识，内容取自该文件的 items；文件不存在时读取失败
@@ -369,8 +371,10 @@ function query(a) {
   if (op.id.endsWith('.read_delay')) {
     return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ ...(TIME_BASE === 'on' ? { time_base: 'rfc3339' } : {}), evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
   }
-  if (process.env.SERIES_TEST === 'on' && args.detail) {
-    const center = args.detail === 'summary' ? 9998.61 : 10002.70;
+  if (process.env.SERIES_TEST === 'on' && args.dimension && !['width','diameter'].includes(args.dimension))
+    return reply({total:0,options:{dimension:[{label:'直径',code:'diameter'}]}});
+  if (process.env.SERIES_TEST === 'on' && (args.detail || args.dimension)) {
+    const center = args.detail === 'summary' || args.dimension === 'width' ? 9998.61 : 10002.70;
     return reply({total:53,chart:{chart:'Xbar-R',center,ucl:center+20,lcl:center-20,
       points:Array.from({length:53},(_,i)=>({subgroup:i+1,value:center+(i===19?30:i%2),n:5,
         beyond_limit:i===19,pad:'x'.repeat(440)}))},
