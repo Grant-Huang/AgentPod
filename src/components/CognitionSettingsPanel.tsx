@@ -1,3 +1,4 @@
+import { WritingCalibrationPanel } from './WritingCalibrationPanel';
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -24,7 +25,7 @@ export type CognitionSection = 'memory' | 'soul' | 'taste';
 interface CognitionSettingsPanelProps {
   section: CognitionSection;
   snapshot: CognitionSnapshotView;
-  onRefreshCognition: () => Promise<void>;
+  onRefreshCognition: (snapshot?: CognitionSnapshotView) => Promise<void>;
   onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
   onHandoff: (title: string, prompt: string) => void;
 }
@@ -95,7 +96,7 @@ export function CognitionSettingsPanel({
   }, [snapshot.soul]);
 
   // Taste states
-  const [tasteFilter, setTasteFilter] = useState<'all' | TasteDimension>('all');
+  const [tasteFilter, setTasteFilter] = useState<'all' | TasteDimension>('writing');
   const [newTasteDim, setNewTasteDim] = useState<TasteDimension>('writing');
   const [newTasteRule, setNewTasteRule] = useState('');
   const [newTasteAnti, setNewTasteAnti] = useState('');
@@ -110,7 +111,8 @@ export function CognitionSettingsPanel({
 
   // 稳定提示头容量有限：超出时，哪些已生效的规范没进头部（仍参与终审质检）。数字全来自服务端，这里不写死上限。
   const headerRuleIds = new Set(snapshot.headerTasteRuleIds);
-  const enabledTasteCount = snapshot.tasteRules.filter((r) => r.enabled).length;
+  const pendingTaste = snapshot.feedbackHistory.filter(f => f.candidate?.status === 'pending' && (tasteFilter === 'all' || f.candidate.dimension === tasteFilter));
+  const enabledTasteCount = snapshot.tasteRules.filter((r) => r.enabled && !r.scope).length;
   const tasteHeaderTrimmed = enabledTasteCount > headerRuleIds.size;
   const filteredTasteRules = snapshot.tasteRules.filter((r) =>
     tasteFilter === 'all' ? true : r.dimension === tasteFilter
@@ -280,6 +282,22 @@ export function CognitionSettingsPanel({
       onFeedback({ type: 'ok', text: '已新增输出规范，后续回答与评审将自动遵守。' });
     } catch (err) {
       onFeedback({ type: 'err', text: err instanceof Error ? err.message : '输出规则保存失败' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const reviewTaste = async (id: string, decision: 'approve' | 'reject', fields?: FormData) => {
+    setBusyKey(id);
+    try {
+      const res = await fetch(`/api/cognition/taste/candidates/${encodeURIComponent(id)}/decide`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, include: fields?.get('include'), exclude: fields?.get('exclude') }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || '复核失败');
+      await onRefreshCognition();
+    } catch (err) {
+      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '复核失败' });
     } finally {
       setBusyKey(null);
     }
@@ -687,16 +705,60 @@ export function CognitionSettingsPanel({
       {/* 3. 输出品味 */}
       {section === 'taste' && (
         <div className="space-y-4">
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
+            {(
+              [
+                { id: 'all', label: '全部维度' },
+                { id: 'writing', label: '写作' },
+                { id: 'charts', label: '图表' },
+                { id: 'html_ui', label: 'HTML' },
+                { id: 'slides', label: 'PPTX' },
+              ] as const
+            ).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => { setTasteFilter(d.id); if (d.id !== 'all') setNewTasteDim(d.id); }}
+                className={`px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap ${
+                  tasteFilter === d.id
+                    ? 'bg-white text-slate-900 font-medium shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+
+          {tasteFilter === 'writing' && <WritingCalibrationPanel saved={snapshot.writingStyle} busy={!!busyKey} refresh={onRefreshCognition} />}
+          {pendingTaste.length > 0 && <details className="rounded-lg border bg-white p-3 text-xs">
+            <summary className="cursor-pointer">待复核偏好（{pendingTaste.length}） · 尚未生效</summary>
+            {pendingTaste.map(f => <form key={f.id} className="mt-3 space-y-2 border-t pt-3" onSubmit={e => {
+              e.preventDefault();
+              void reviewTaste(f.id, 'approve', new FormData(e.currentTarget));
+            }}>
+              <strong>{f.candidate?.rule}</strong>
+              {!!f.candidate?.antiPatterns.length && <p>避免 {f.candidate.antiPatterns.join('、')}</p>}
+              <p>{f.promptSnippet} · 选 {f.winner.toUpperCase()} · {f.reason}</p>
+              <p>保留 {f.comparison?.preferred} ／ 舍弃 {f.comparison?.alternative}</p>
+              <div className="flex flex-wrap gap-2">
+                <input required minLength={2} maxLength={32} className="rounded border p-2" name="include" aria-label="适用词" placeholder="原任务中的适用词，如周报" />
+                <input required minLength={2} maxLength={32} className="rounded border p-2" name="exclude" aria-label="反例词" placeholder="出现时排除，如核账" />
+                <button disabled={!!busyKey} className="text-indigo-700">批准并按任务启用</button>
+                <button disabled={!!busyKey} type="button" onClick={() => reviewTaste(f.id, 'reject')}>忽略</button>
+              </div>
+            </form>)}
+          </details>}
           <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
             <div>
               <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-                <span>新增输出风格与避坑规范</span>
+                <span>补充规范与禁用项</span>
                 <InlineTip>
-                  已启用的规范会自动注入全局输出要求，并在长文撰写与红蓝审校工作流的终审环节中自动排查和清洗禁用词句与版式问题。
+                  手写规范会注入全局输出要求，并在长文撰写与红蓝审校工作流的终审环节中自动排查和清洗禁用词句与版式问题。
                 </InlineTip>
               </h4>
               <p className="text-xs text-slate-500 mt-0.5">
-                针对文章写作、图表展示、HTML 页面和 PPTX 幻灯片设定明确的风格要求，也可从 A/B 对比中自动沉淀。
+                针对文章写作、图表展示、HTML 页面和 PPTX 幻灯片设定明确的风格要求，A/B 偏好须复核后按任务启用。
               </p>
             </div>
 
@@ -740,35 +802,10 @@ export function CognitionSettingsPanel({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
-            {(
-              [
-                { id: 'all', label: '全部维度' },
-                { id: 'writing', label: '写作' },
-                { id: 'charts', label: '图表' },
-                { id: 'html_ui', label: 'HTML' },
-                { id: 'slides', label: 'PPTX' },
-              ] as const
-            ).map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => setTasteFilter(d.id)}
-                className={`px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap ${
-                  tasteFilter === d.id
-                    ? 'bg-white text-slate-900 font-medium shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {d.label}
-              </button>
-            ))}
-          </div>
-
           <p className="text-[11px] text-slate-500 leading-relaxed">
             {tasteHeaderTrimmed
-              ? `已生效 ${enabledTasteCount} 条，稳定提示头带其中 ${headerRuleIds.size} 条（手写 / 内置优先，同一维度有上限）；没进头部的标「未进提示头」，仍参与终审质检。`
-              : `已生效 ${enabledTasteCount} 条，全部进入稳定提示头。`}
+              ? `全局启用 ${enabledTasteCount} 条，稳定提示头带其中 ${headerRuleIds.size} 条（手写 / 内置优先，同一维度有上限）；没进头部的标「未进提示头」，仍参与终审质检。`
+              : `全局启用 ${enabledTasteCount} 条，全部进入稳定提示头。`}
           </p>
 
           <div className="space-y-2.5">
@@ -783,12 +820,12 @@ export function CognitionSettingsPanel({
                       <span className="text-slate-300">·</span>
                       <span className="text-slate-500">
                         {rule.source === 'ab_compare'
-                          ? 'A/B 对比自动提炼'
+                          ? 'A/B 对比'
                           : rule.source === 'built_in'
                             ? '系统内置基线'
                             : '手动制定'}
                       </span>
-                      {rule.enabled && tasteHeaderTrimmed && !headerRuleIds.has(rule.id) && (
+                      {rule.enabled && !rule.scope && tasteHeaderTrimmed && !headerRuleIds.has(rule.id) && (
                         <span
                           title="稳定提示头容量有限，这条没带进去；它仍参与终审质检。可停用同维度里相近的规则，或把它改成手写。"
                           className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500"
@@ -798,6 +835,10 @@ export function CognitionSettingsPanel({
                       )}
                     </div>
                     <p className="text-xs text-slate-700 leading-relaxed">{rule.rule}</p>
+                    {rule.scope && <details className="text-xs text-slate-600">
+                      <summary>含「{rule.scope.include}」且不含「{rule.scope.exclude}」时参考</summary>
+                      复核案例 · {rule.scope.validatedCase}（{rule.scope.reviewedAt.slice(0, 10)}）
+                    </details>}
                     {rule.antiPatterns.length > 0 && (
                       <div className="text-[11px] text-slate-500">
                         禁区/反模式：{rule.antiPatterns.join(' · ')}
