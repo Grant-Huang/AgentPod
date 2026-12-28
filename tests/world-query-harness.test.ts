@@ -134,6 +134,29 @@ describe('world_query 在主循环里的接线', () => {
     }
   });
 
+  it('SPC 空查超出水位时回传来源窗口，模型可按业务截止复查', async () => {
+    const query = (from: string, to: string) => ({ name: 'world_query', args: {
+      world_id: 'mes', operation: 'mes.work_order.read_summary',
+      arguments_json: JSON.stringify({dimension:'width', from, to}),
+    } });
+    const ep = await scriptedModel([
+      query('2026-12-28T00:00:00Z','2026-12-29T00:00:00Z'),
+      query('2026-12-26T09:00:00-08:00','2026-12-27T09:00:00-08:00'),
+    ]);
+    try {
+      const events: StreamEvent[] = [];
+      await run(ep.url, events, '查 MES 最近 24 小时宽度 SPC 控制图');
+      const reads = queryResults(events);
+      assert.ok(reads[0].ok, reads[0].error);
+      assert.deepEqual(reads.map(e => e.queryAudit?.empty), [true, false]);
+      assert.equal(reads[0].queryAudit?.verified, false);
+      const feedback = JSON.stringify(ep.bodies[1].messages);
+      assert.match(feedback, /查询窗口超出来源业务截止 2026-12-27T09:00:00-08:00/);
+      assert.match(feedback, /2026-12-26T09:00:00-08:00/);
+      assert.match(feedback, /绝对范围不得平移/);
+    } finally { ep.close(); }
+  });
+
   it('未知筛选值没有匹配候选时不纠错，阻止重复空查和误报缺口', async () => {
     const operation = 'mes.work_order.read_summary';
     const query = {name:'world_query',args:{world_id:'mes',operation,arguments_json:JSON.stringify({dimension:'未知特性'})}};
@@ -527,7 +550,7 @@ describe('world_query 在主循环里的接线', () => {
 });
 
 describe('会话组件动态绑定', () => {
-  it('真实工具链签发凭据，首页和已授权桌面重读，拒绝篡改、截断、换源和撤权', async () => {
+  it('真实工具链签发凭据，首页和已授权桌面重读，拒绝篡改、截断、换源和撤权', async (t) => {
     const cwd = process.cwd();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'live-components-'));
     process.chdir(root);
@@ -781,6 +804,20 @@ describe('会话组件动态绑定', () => {
         revision: 1,
       };
       const verify = () => post(original.id, { ...payload, layoutAction: 'verify' });
+      const expiring = await verify();
+      assert.ok(expiring.proof);
+      const beforeExpiry = calls;
+      const later = Date.now() + 300_001;
+      const clock = t.mock.method(Date, 'now', () => later);
+      try {
+        const expired = await post(original.id, { ...payload, layoutAction: 'publish', proof: expiring.proof });
+        assert.equal(expired.status, 400);
+        assert.match(expired.error, /五分钟/);
+        assert.equal(calls, beforeExpiry);
+        assert.equal(store.get(original.id)?.activeVersionId, original.activeVersionId);
+      } finally {
+        clock.mock.restore();
+      }
       const checked = await verify();
       assert.ok(checked.proof, JSON.stringify(checked));
       assert.match(checked.blocks[0].windowLabel, /2024-02-28T06:00/);
@@ -814,7 +851,10 @@ describe('会话组件动态绑定', () => {
       assert.equal(change.items.length, 2);
       qty = 42;
       now += 60_000; // 下一轮定时刷新，越过跨页面共享读取的时间窗。
+      const beforeRefresh = calls;
       const runtime = await post(original.id, { refresh: true, version: saved.version });
+      // 区块原查询、工作日、明细各一次，三个会话组件共享原查询和生产日两次读取。
+      assert.equal(calls - beforeRefresh, 5);
       assert.equal(runtime.items.length, 3);
       assert.equal(runtime.blocks.length, 2);
       assert.ok(runtime.blocks[0].result.ok);

@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import { isWorldInstant } from '../../src/shared/worldTime.ts';
 import { WorldError } from './errors.ts';
 import type { CardOperation, QueryRequest, QueryResult, WorldCard } from './types.ts';
 
@@ -37,6 +38,14 @@ export function emptyResult(data: QueryResult['data']) {
 }
 
 export type QueryAudit = { mapped: number; corrections: number; empty: boolean; verified: boolean };
+
+// A window extending past the business cutoff cannot establish data absence.
+// Do not substitute capturedAt, or move an explicit historical range to find non-empty rows.
+function beyondCutoff(args: Args, result: QueryResult) {
+  const cutoff = result.timeContext?.businessAsOf;
+  if (!isWorldInstant(cutoff)) return false;
+  return [args.from, args.to].some(value => isWorldInstant(value) && Date.parse(value) > Date.parse(cutoff));
+}
 
 // State belongs to one run. Every read, including a correction, goes through registry validation.
 export class QueryResolution {
@@ -84,7 +93,7 @@ export class QueryResolution {
     let result = await once();
     // Only an explicit, declared label/code pair for this exact filter can correct an empty read.
     // A bare value buried in a study, note or another operation is never a translation.
-    if (audit.empty && this.remaining>0 && canRetry() && object(result.data.options)) {
+    if (audit.empty && !beyondCutoff(args, result) && this.remaining>0 && canRetry() && object(result.data.options)) {
       const changes: [string,string][] = [];
       for (const p of fields) {
         const v = args[p.name];
@@ -109,7 +118,8 @@ export class QueryResolution {
         result = await once();
       }
     }
-    audit.verified = Object.keys(args).every(k=>confirmed.has(k));
-    return {result,args,audit};
+    const windowMismatch = audit.empty && beyondCutoff(args, result);
+    audit.verified = !windowMismatch && Object.keys(args).every(k=>confirmed.has(k));
+    return {result,args,audit,windowMismatch};
   }
 }

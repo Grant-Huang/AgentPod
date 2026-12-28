@@ -34,6 +34,8 @@ import { parseQueryArguments } from './world/tools.ts';
 import { routeSources, routeArtifact } from './world/approvedRoute.ts';
 import { hasConfiguredWorlds } from './world/index.ts';
 import {
+  claimsNoPlantData,
+  MISSING_READ_NUDGE,
   PLAN_ANSWER_NOTICE,
   PLAN_ANSWER_NUDGE,
   asksAboutWorld,
@@ -86,22 +88,24 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact，使用 deck 对象，避免手写 JSON 字符串。' });
         continue;
       }
-      // 世界工具在工具面上、本次分析一次都没调、回答却像"计划/否认"：这不是答案（issue #79 会话 B）。
-      // 先重提示一次让模型直接执行；仍不执行就如实标注，绝不把没执行的计划当成外部系统的数据。
-      const worldOnSurface = step.stepTools.includes('world_list');
-      if (
-        worldOnSurface &&
-        !run.worldToolCalled &&
-        asksAboutWorld(prompt, ctx.tables.length + ctx.docs.length > 0) &&
-        looksLikeSkippedWorldTools(modelResp.text || '')
-      ) {
+      // 能力发现不等于业务读取。未查即答空和只写计划共用一次纠正机会。
+      const hasFiles = ctx.tables.length + ctx.docs.length > 0;
+      const answer = modelResp.text || '';
+      const missingRead = !run.worldReadAttempted && !hasFiles && routeDecision.workflow === 'general_qa' &&
+        step.stepTools.some(t => t === 'world_query' || t === 'world_observe') &&
+        claimsNoPlantData(answer);
+      const skipped = step.stepTools.includes('world_list') && !run.worldToolCalled && looksLikeSkippedWorldTools(answer);
+      const noLookup = /(?:不要|无需|禁止|不必|不需要).{0,10}(?:查|读取|调用|联网)/.test(prompt);
+      if ((missingRead || skipped) && !noLookup && asksAboutWorld(prompt, hasFiles)) {
         if (!run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
           run.planNudged = true;
           run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
-          run.conversation.push({ role: 'user', text: PLAN_ANSWER_NUDGE });
+          run.conversation.push({ role: 'user', text: missingRead ? MISSING_READ_NUDGE : PLAN_ANSWER_NUDGE });
           continue;
         }
-        run.finalAnswerText = `${PLAN_ANSWER_NOTICE}\n\n${modelResp.text || ''}`;
+        run.finalAnswerText = missingRead
+          ? '本轮未实际读取外部系统的业务记录，无法确认是否有数据。'
+          : `${PLAN_ANSWER_NOTICE}\n\n${modelResp.text || ''}`;
         break;
       }
       run.finalAnswerText = modelResp.text || '';

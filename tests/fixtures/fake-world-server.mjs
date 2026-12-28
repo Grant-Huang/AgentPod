@@ -71,7 +71,7 @@ const queryOps = (domain) => [
     tool: 'read_work_order_summary',
     parameters: [
       { name: 'detail', type: 'string', enum: ['summary', 'full'] },
-      ...(process.env.SERIES_TEST === 'on' ? [{name:'dimension',type:'string'}] : []),
+      ...(process.env.SERIES_TEST === 'on' ? ['dimension','from','to'].map(name=>({name,type:'string'})) : []),
       // BOUNDS=on：带数值边界的整数参数（#142），服务端按边界拒绝；BREAK=query_ignores_bounds 时服务端不查边界（卡片在说谎）
       ...(process.env.BOUNDS === 'on' ? [{ name: 'limit', type: 'integer', min_value: 1, max_value: 100 }] : []),
     ],
@@ -370,6 +370,10 @@ function query(a) {
   }
   if (op.id.endsWith('.read_delay')) {
     return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ ...(TIME_BASE === 'on' ? { time_base: 'rfc3339' } : {}), evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
+  }
+  if (process.env.SERIES_TEST === 'on' && args.dimension && Date.parse(args.from) > Date.parse('2026-12-27T09:00:00-08:00')) {
+    return { ...reply({total:0,measurement_count:0, gaps:['no_measurement_in_window']}),
+      time_context:{kind:'run', business_as_of:'2026-12-27T09:00:00-08:00', captured_at:'2026-12-29T00:00:00Z'} };
   }
   if (process.env.SERIES_TEST === 'on' && args.dimension && !['width','diameter'].includes(args.dimension))
     return reply({total:0,options:{dimension:[{label:'直径',code:'diameter'}]}});

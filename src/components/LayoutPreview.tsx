@@ -143,7 +143,7 @@ function Canvas({
             revision: draft.revision,
             columns: cols,
             tiles,
-            proof: preview?.proof,
+            proof: layoutAction === "publish" ? preview?.proof : undefined,
           }),
         },
       );

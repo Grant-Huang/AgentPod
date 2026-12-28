@@ -69,3 +69,23 @@ test('无证据、冲突候选、截断、换源、余额不足均禁止自动�
   assert.equal(emptyResult({event_count:0,gaps:['no_event_in_window']}),true);
   assert.equal(emptyResult({price:0}),false);
 });
+
+test('业务截止按瞬时比较；超出窗口时不尝试改编码或登记缺口', async () => {
+  const operation = { ...op, parameters: [...op.parameters!, {name:'to',type:'string' as const}] };
+  const cutoff = '2026-12-27T09:00:00-08:00';
+  for (const [to, expected] of [
+    ['2026-12-27T17:00:01Z', true],
+    ['2026-12-27T17:00:00Z', false],
+    ['2026-12-27T18:00:00', false],
+  ] as const) {
+    const calls: QueryRequest['arguments'][] = [];
+    const result = await new QueryResolution().execute('w', card, operation, {zone:'南区', to}, async args => {
+      calls.push(args);
+      return {...empty(), timeContext:{businessAsOf:cutoff}};
+    }, yes);
+    assert.equal(result.windowMismatch, expected);
+    assert.equal(calls.length, expected ? 1 : 2);
+    assert.ok(calls.every(args => args.to === to));
+    assert.equal(result.audit.verified, false);
+  }
+});

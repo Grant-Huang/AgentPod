@@ -111,6 +111,8 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
             : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
   });
   run.worldToolCalled = true;
+  if (toolName === 'world_query' || toolName === 'world_observe' || toolName === 'world_poll')
+    run.worldReadAttempted = true;
   const regular = !deviceList && !ctx.routeSources && ctx.routeDecision.workflow === 'general_qa';
   const draw = /图表|曲线|趋势图|控制图|折线图|绘图|画图|chart|plot/i.test(ctx.prompt) && !/(?:不要|无需|不必|不需要).{0,6}图/.test(ctx.prompt);
   const worldRes = await runWorldTool(toolName, call.args, {

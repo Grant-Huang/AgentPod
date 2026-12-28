@@ -117,6 +117,7 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'Run one named, read-only query offered by a connected world (an operation of kind "query" in its capability card, e.g. "find a work order", "read why it was late"). ' +
     'Use complete matched_cards from world_list, otherwise call world_describe first to see query operations and parameters. Pass the operation id as `operation` and its parameters as a JSON object string in `arguments_json`. ' +
     'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
+    'For relative windows use the same source’s business cutoff, never the host clock. If the user specified no dates and the card permits a default window, omit optional from/to. Preserve explicit dates and all filters. ' +
     'When time_context is present, report business_as_of / captured_at / received_at and site_time separately; only a cutoff with a complete business watermark can establish freshness. If only as_of is present, say "source time, semantics undeclared" and do not treat wall-clock age as stale business data. Snapshot data is NOT real-time. ' +
     'For run evidence, verify matching timeline_version and coverage.consistency_token before exact reconciliation. Check actual coverage and endpoint_policy separately. Disclose separate reads or incomplete evidence when they cannot be verified. ' +
     'Relative dates for THIS world ("today", "previous shift", "last 24 hours") follow the server-resolved relative_window from the source binding time basis and site calendar — never the server news date alone, and never invent a previous-shift window when relative_window says it is unavailable. After this analysis has read a second world, follow reconcile: only treat worlds as exactly reconcilable when status is comparable; otherwise state the gap. ' +
@@ -532,6 +533,7 @@ export async function runWorldTool(
       const read = (values: typeof parsed.value) => reg.query(worldId, {operation,arguments:values},
         {refs, expectedCard:ctx.resolution ? cardBefore : undefined});
       let audit: QueryAudit | undefined;
+      let windowMismatch = false;
       const original = parsed.value;
       let r: Awaited<ReturnType<typeof read>>;
       if (ctx.resolution && cardBefore && opBefore?.status === 'enabled' &&
@@ -543,6 +545,7 @@ export async function runWorldTool(
           read,ctx.canRetry ?? (()=>false));
         parsed.value = resolved.args;
         audit = resolved.audit;
+        windowMismatch = resolved.windowMismatch;
         r = resolved.result;
       } else r = await read(parsed.value);
       const card = cardBefore ?? await reg.card(worldId);
@@ -625,7 +628,10 @@ export async function runWorldTool(
         ...sessionTime,
         ...(audit ? {query_audit:audit} : {}),
         ...(audit?.mapped || audit?.corrections ? {resolved_filters:Object.fromEntries(Object.entries(parsed.value).filter(([k,v])=>original[k]!==v))} : {}),
-        ...(audit?.empty ? {empty_hint:audit.verified
+        ...(windowMismatch ? {empty_hint:
+          '查询窗口超出来源业务截止 ' + r.timeContext?.businessAsOf +
+          '，空结果不能证明没有数据，不登记缺口。若用户要求相对时间，按同源 relative_window 核对，最近 24 小时使用 last_24h 的 from、to，保留其他筛选。用户指定的绝对范围不得平移，缺少依据请追问。'
+        } : audit?.empty ? {empty_hint:audit.verified
           ? '已核验筛选编码，在当前范围无记录。勿重复查询。仅确属缺口时指定该操作登记。'
           : '筛选条件未核实，不能登记缺口。核对卡片、单位与时间窗。只有明确的同字段名称和编码对应关系才可纠正，不猜测、不删条件；无依据请用户确认。'} : {}),
         ...(restricted ? {scope_hint:{available_filters:groups ?? [],

@@ -245,6 +245,8 @@ npm run start    # 生产模式运行 server.ts
 npm run check:start # 用 node 直接启动服务并请求 /api/health，确认能启动后自动退出
 ```
 
+桌面混排浏览器回归可单独运行 `node_modules/.bin/tsx --test tests/component-layout-browser.test.ts`。需要可选的 Playwright（支持 page.clock）和 Chromium（Playwright 安装版或 /usr/bin/chromium），缺少依赖时跳过。测试使用模拟接口和浏览器时钟，覆盖改窗口后重新验证、拆分固化、暂停恢复、跨班次刷新、失败隐藏、窄屏单列和恢复整页。真实数据对账另行验收。
+
 本地部署循环可用 `scripts/deploy-monitor.mjs` 记录停摆并检查模型网关档位。接入方式见[部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#本地部署循环监控)。
 
 ---
@@ -659,6 +661,8 @@ POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{
 独立工艺图复用 World 只读查询和 SVG 关系布局，正式批准路线和线束仿真分别核验。见[接入验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验)及 scripts/check-process-route.ts。
 
 Native 长附件按需搜索使用本轮内存索引。页码匹配解析标题，其他查询结合标题、完整短语和 BM25 词项排序。结果仅用于选择阅读批次，全文审阅仍顺序遍历。
+
+普通问答在未读取业务记录就回答“暂无产量数据”等情况时，最多提醒模型补查一次。空查询的时间窗超过来源业务截止时，提示核对同源时间，不自动平移用户指定的日期。详见 [World 协议](docs/WORLD_PROTOCOL.md)。
 
 普通问答对结构化序列保留完整点列用于图表，模型接收统计摘要。第二阶段验证脚本 `scripts/verify-spc-live.mjs` 的执行与隐私要求见 [部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md)。
 
