@@ -4,6 +4,7 @@ import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
+import { createHash } from 'node:crypto';
 import path from 'path';
 import { isPlainObject, readJsonFile, restrictToOwner, writeJsonFile } from './jsonFile.ts';
 import {
@@ -45,6 +46,13 @@ const GEMINI_PLACEHOLDERS = new Set(['', 'MY_GEMINI_API_KEY', 'your_api_key_here
 function runtimeKeysFile(): string {
   return process.env.AGENTPOD_RUNTIME_KEYS_FILE || path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
 }
+/** 运行时密钥验证记录文件路径；测试隔离时跟随 AGENTPOD_RUNTIME_KEYS_FILE */
+function runtimeKeysVerifiedFile(): string {
+  if (process.env.AGENTPOD_RUNTIME_KEYS_FILE) {
+    return `${process.env.AGENTPOD_RUNTIME_KEYS_FILE}.verified.json`;
+  }
+  return path.resolve(process.cwd(), '.agentpod_runtime_keys_verified.json');
+}
 const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'TAVILY_API_KEY',
   'GROQ_API_KEY',
@@ -53,6 +61,53 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'DEEPSEEK_API_KEY',
   'MINIMAX_API_KEY',
 ];
+
+export function isRuntimeKeyId(id: string): id is RuntimeKeyId {
+  return (RUNTIME_KEY_IDS as string[]).includes(id);
+}
+
+interface VerifiedKeyRecord {
+  sha256: string;
+  verifiedAt: string;
+}
+
+function keyFingerprint(val: string): string {
+  return createHash('sha256').update(val).digest('hex');
+}
+
+function readVerifiedRecords(): Partial<Record<RuntimeKeyId, VerifiedKeyRecord>> {
+  try {
+    const file = runtimeKeysVerifiedFile();
+    const raw = readJsonFile(file, '密钥验证记录', isPlainObject) ?? {};
+    restrictToOwner(file);
+    return raw as Partial<Record<RuntimeKeyId, VerifiedKeyRecord>>;
+  } catch {
+    return {};
+  }
+}
+
+export function markKeyVerified(keyId: RuntimeKeyId, rawValue: string): void {
+  const cleaned = rawValue.trim();
+  if (!cleaned) return;
+  const records = readVerifiedRecords();
+  records[keyId] = { sha256: keyFingerprint(cleaned), verifiedAt: new Date().toISOString() };
+  writeJsonFile(runtimeKeysVerifiedFile(), '密钥验证记录', records);
+}
+
+function clearKeyVerified(keyIds: RuntimeKeyId[]): void {
+  if (keyIds.length === 0) return;
+  const records = readVerifiedRecords();
+  let changed = false;
+  for (const id of keyIds) {
+    if (records[id]) {
+      delete records[id];
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeJsonFile(runtimeKeysVerifiedFile(), '密钥验证记录', records);
+  }
+}
 
 /** 读取应用内保存的密钥；文件损坏时抛错 */
 function readRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
@@ -99,9 +154,11 @@ export function updateRuntimeKeys(
   patch: Partial<Record<RuntimeKeyId, string>>
 ): Partial<Record<RuntimeKeyId, string>> {
   const current = readRuntimeKeys(); // 损坏时抛错，不覆盖原件
+  const touched: RuntimeKeyId[] = [];
   for (const keyId of RUNTIME_KEY_IDS) {
     if (typeof patch[keyId] === 'string') {
       const cleaned = patch[keyId]!.trim();
+      touched.push(keyId);
       if (cleaned) {
         current[keyId] = cleaned;
       } else {
@@ -110,6 +167,8 @@ export function updateRuntimeKeys(
     }
   }
   writeJsonFile(runtimeKeysFile(), '密钥', current);
+  // 密钥变更或清除后失效旧验证标记；保存前已测活的调用方会在之后重新写入 markKeyVerified
+  clearKeyVerified(touched);
   return current;
 }
 
@@ -165,8 +224,11 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
     },
   ];
 
+  const verifiedRecords = readVerifiedRecords();
   return specs.map((s) => {
     const resolved = resolveKeyValue(s.keyId);
+    const rec = verifiedRecords[s.keyId];
+    const verified = Boolean(resolved.value && rec && rec.sha256 === keyFingerprint(resolved.value));
     return {
       keyId: s.keyId,
       label: s.label,
@@ -176,8 +238,125 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       maskedPreview: maskKeyValue(resolved.value),
       editableInUi: s.editableInUi,
       hint: s.hint,
+      verified,
+      verifiedAt: verified ? rec?.verifiedAt : undefined,
     };
   });
+}
+
+function safeProbeError(err: unknown, secret: string): string {
+  const raw = err instanceof Error ? err.message : String(err || '网络请求失败');
+  const withoutSecret = secret ? raw.split(secret).join('***') : raw;
+  return redactSecrets(withoutSecret).slice(0, 180);
+}
+
+async function probeOpenAiCompatible(
+  url: string,
+  apiKey: string,
+  fallbackChat?: { url: string; model: string }
+): Promise<{ ok: boolean; message: string }> {
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.ok) return { ok: true, message: '密钥测试通过' };
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, message: `鉴权失败（HTTP ${res.status}），请检查密钥是否正确或已过期。` };
+    }
+    if (fallbackChat && (res.status === 404 || res.status === 405)) {
+      const chatRes = await fetch(fallbackChat.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: fallbackChat.model,
+          messages: [{ role: 'user', content: 'hi' }],
+          max_tokens: 1,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (chatRes.ok) return { ok: true, message: '密钥测试通过' };
+      if (chatRes.status === 401 || chatRes.status === 403) {
+        return { ok: false, message: `鉴权失败（HTTP ${chatRes.status}），请检查密钥是否正确或已过期。` };
+      }
+      return { ok: false, message: `服务返回异常（HTTP ${chatRes.status}），未能确认密钥有效。` };
+    }
+    if (res.status === 429) {
+      return { ok: false, message: '请求频率受限（HTTP 429），请稍后再试。' };
+    }
+    return { ok: false, message: `服务返回异常（HTTP ${res.status}），未能确认密钥有效。` };
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    return {
+      ok: false,
+      message: isTimeout ? '连接超时（10 秒），请检查网络或代理设置后重试。' : `连接失败：${safeProbeError(err, apiKey)}`,
+    };
+  }
+}
+
+/**
+ * 在保存密钥前向固定的官方服务商端点发送一次轻量鉴权测试。
+ * 绝不接受用户自定义 URL，绝不回显或记录原始密钥。
+ */
+export async function verifyRuntimeKey(
+  keyId: RuntimeKeyId,
+  rawValue: string
+): Promise<{ ok: boolean; message: string }> {
+  const apiKey = rawValue.trim();
+  if (!apiKey) return { ok: false, message: '密钥不能为空。' };
+
+  if (keyId === 'TAVILY_API_KEY') {
+    try {
+      const res = await fetch(`${tavilyBaseUrl()}/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ query: 'test', max_results: 1, search_depth: 'basic' }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) return { ok: true, message: 'Tavily 密钥测试通过' };
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, message: `Tavily 鉴权失败（HTTP ${res.status}），请检查密钥是否正确。` };
+      }
+      if (res.status === 432 || res.status === 433) {
+        return { ok: false, message: `Tavily 额度或套餐受限（HTTP ${res.status}），请到控制台确认。` };
+      }
+      if (res.status === 429) {
+        return { ok: false, message: 'Tavily 请求频率受限（HTTP 429），请稍后再试。' };
+      }
+      return { ok: false, message: `Tavily 返回异常（HTTP ${res.status}），未能确认密钥有效。` };
+    } catch (err) {
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      return {
+        ok: false,
+        message: isTimeout ? '连接 Tavily 超时（10 秒），请检查网络或代理设置后重试。' : `连接 Tavily 失败：${safeProbeError(err, apiKey)}`,
+      };
+    }
+  }
+
+  switch (keyId) {
+    case 'GROQ_API_KEY':
+      return probeOpenAiCompatible(`${PROVIDER_CATALOG.groq.defaultBaseUrl}/models`, apiKey);
+    case 'NVIDIA_API_KEY':
+      return probeOpenAiCompatible(`${PROVIDER_CATALOG.nvidia.defaultBaseUrl}/models`, apiKey);
+    case 'DEEPSEEK_API_KEY':
+      return probeOpenAiCompatible(`${PROVIDER_CATALOG.deepseek.defaultBaseUrl}/models`, apiKey);
+    case 'ZHIPU_API_KEY': {
+      const base = PROVIDER_CATALOG.zhipu.defaultBaseUrl;
+      return probeOpenAiCompatible(`${base}/models`, apiKey, {
+        url: `${base}/chat/completions`,
+        model: PROVIDER_CATALOG.zhipu.suggestedSmallModels[0] || 'glm-5.3-flash',
+      });
+    }
+    case 'MINIMAX_API_KEY': {
+      const base = PROVIDER_CATALOG.minimax.defaultBaseUrl;
+      return probeOpenAiCompatible(`${base}/models`, apiKey, {
+        url: `${base}/chat/completions`,
+        model: PROVIDER_CATALOG.minimax.suggestedSmallModels[0] || 'MiniMax-M3.1-Flash',
+      });
+    }
+  }
 }
 
 function isEnvConfigured(envName: string): boolean {

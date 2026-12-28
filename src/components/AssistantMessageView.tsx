@@ -98,6 +98,7 @@ export function AssistantMessageView({
   onTaskAction,
   onOpenArtifact,
   openArtifactId,
+  hideCorrection = false,
 }: {
   message: ChatMessage;
   fontSize: ChatFontSize;
@@ -113,6 +114,8 @@ export function AssistantMessageView({
   /** 在右侧栏打开产物（对照会话不提供，仍在卡片内预览）；openArtifactId 是右侧栏正在显示的那份 */
   onOpenArtifact?: (artifactId: string) => void;
   openArtifactId?: string;
+  /** 隐藏「选段纠错」入口（对比测试里不使用） */
+  hideCorrection?: boolean;
 }) {
   return (
     <div>
@@ -288,7 +291,7 @@ export function AssistantMessageView({
         onDrillDown={onDrillDown}
       />
 
-      {message.content && !message.isStreaming && <CorrectionAction />}
+      {!hideCorrection && message.content && !message.isStreaming && <CorrectionAction />}
       {!message.isStreaming && <GapChip message={message} />}
 
       {message.artifacts && message.artifacts.length > 0 && (

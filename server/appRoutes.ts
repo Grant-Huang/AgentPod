@@ -21,8 +21,11 @@ import {
 import {
   getKeyStatuses,
   getProviderStatuses,
+  isRuntimeKeyId,
+  markKeyVerified,
   summarizeSessionTitle,
   updateRuntimeKeys,
+  verifyRuntimeKey,
 } from './gateway.ts';
 import { resolveThinking } from './thinking.ts';
 import { worldRouter } from './world/routes.ts';
@@ -177,16 +180,43 @@ export function registerApiRoutes(app: express.Router): void {
     });
   });
 
-  app.post('/api/gateway/keys', (req, res) => {
+  app.post('/api/gateway/keys', async (req, res) => {
     try {
       const incoming = req.body?.keys;
-      if (!incoming || typeof incoming !== 'object') {
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
         res.status(400).json({ error: '请求缺少 keys 配置对象。' });
         return;
       }
-      updateRuntimeKeys(incoming as Partial<Record<RuntimeKeyId, string>>);
+      const patch = incoming as Record<string, unknown>;
+      const shouldVerify = req.body?.verify === true;
+      const verifiedPairs: Array<[RuntimeKeyId, string]> = [];
+
+      if (shouldVerify) {
+        for (const [rawId, rawVal] of Object.entries(patch)) {
+          if (!isRuntimeKeyId(rawId) || typeof rawVal !== 'string') continue;
+          const cleaned = rawVal.trim();
+          if (!cleaned) continue; // 清空密钥不做联网测试
+          const check = await verifyRuntimeKey(rawId, cleaned);
+          if (!check.ok) {
+            res.status(400).json({
+              ok: false,
+              failedKeyId: rawId,
+              error: check.message,
+            });
+            return;
+          }
+          verifiedPairs.push([rawId, cleaned]);
+        }
+      }
+
+      updateRuntimeKeys(patch as Partial<Record<RuntimeKeyId, string>>);
+      for (const [id, val] of verifiedPairs) {
+        markKeyVerified(id, val);
+      }
+
       res.json({
         ok: true,
+        verified: verifiedPairs.map(([id]) => id),
         providers: getProviderStatuses(),
         keys: getKeyStatuses(),
       });

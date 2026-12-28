@@ -200,6 +200,9 @@ export interface KeyConnectionStatus {
   maskedPreview?: string;
   editableInUi: boolean;
   hint: string;
+  /** 最近一次保存前有效性测试是否通过（且与当前生效密钥指纹一致） */
+  verified?: boolean;
+  verifiedAt?: string;
 }
 
 export interface ProviderStatus {

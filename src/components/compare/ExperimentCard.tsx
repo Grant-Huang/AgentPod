@@ -8,7 +8,7 @@ import type {Planning} from '../../shared/evaluation';
  * 这样评审进行中即使切换会话，结果也能回写到对应的实验卡。
  */
 import { useEffect,useMemo, useState, type ReactNode } from 'react';
-import { AlertCircle, AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb, RotateCcw } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Clock, Gavel, Loader2, Columns2, Lightbulb, RotateCcw } from 'lucide-react';
 import type {
   ChatMessage,
   CompareAdvice,
@@ -41,6 +41,26 @@ function fmtMetric(row: MetricRow, v?: number): string {
   return `${fmtNum(v)} ${row.unit}`;
 }
 
+/** 双栏聚焦图标：左栏为左宽右窄＋向右小箭头，右栏为左窄右宽＋向左小箭头 */
+function PaneFocusIcon({ side }: { side: 'a' | 'b' }) {
+  if (side === 'a') {
+    return (
+      <svg viewBox="0 0 18 14" className="w-[18px] h-[14px]" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="1" y="1.5" width="16" height="11" rx="2" />
+        <line x1="11.5" y1="1.5" x2="11.5" y2="12.5" />
+        <path d="M5 7h4.2M7.6 5.2 9.4 7l-1.8 1.8" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 18 14" className="w-[18px] h-[14px]" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="1" y="1.5" width="16" height="11" rx="2" />
+      <line x1="6.5" y1="1.5" x2="6.5" y2="12.5" />
+      <path d="M13 7H8.8M10.4 5.2 8.6 7l1.8 1.8" />
+    </svg>
+  );
+}
+
 /** 实测对比表：只列有数据的行；"更省"只在差距明显时标出 */
 function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
   const mA = useMemo(() => computeSideMetrics(experiment.responseA, experiment.durationMsA), [experiment.responseA, experiment.durationMsA]);
@@ -55,6 +75,10 @@ function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
   const notes = [...new Set(rows.map((r) => r.note).filter(Boolean))] as string[];
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-x-auto">
+      <div className="border-b border-slate-100 bg-slate-50/80 px-3 py-2 text-xs text-slate-600" data-testid="metrics-summary">
+        <span className="font-medium text-slate-800">对比内容：</span>
+        <span className="break-words">{describeExperiment(experiment.spec)}</span>
+      </div>
       <table className="w-full text-xs">
         <thead className="bg-slate-50 text-slate-500">
           <tr>
@@ -244,12 +268,12 @@ export function ExperimentCard({
   );
   const [swapCheck, setSwapCheck] = useState(true);
   const [mode, setMode] = useState<'quality' | 'perspective'>('quality');
-  const [showSettings, setShowSettings] = useState(false);
   const [showMetrics, setShowMetrics] = useState(true);
   const [collapsedSide, setCollapsedSide] = useState<'a' | 'b' | null>(null);
 
   const perspective = mode === 'perspective';
   const plan=experiment.planning;
+  const planCost = (plan?.attempts ?? []).reduce((s, u) => s + u.totalTokens, 0);
   const overhead=[...(plan?.attempts??[]),...([...experiment.pastReviews??[],experiment.judge].map(r=>r?.usage))].reduce((sum,u)=>sum+(u?.totalTokens??0),0);
   const enabled=!plan||plan.status==='ready';
   const invalid=!!plan&&!perspective&&!!planError(plan.draft);
@@ -334,11 +358,11 @@ export function ExperimentCard({
             <button
               type="button"
               onClick={() => setCollapsedSide(collapsedSide === side ? null : isA ? 'b' : 'a')}
-              title={collapsedSide === side ? '恢复并排' : `折叠${isA ? '组合 B' : '组合 A'}，聚焦这一侧`}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+              title={collapsedSide === side ? '恢复等宽并排' : `扩展本栏，收起${isA ? '组合 B' : '组合 A'}`}
+              aria-label={collapsedSide === side ? '恢复等宽并排' : `扩展组合 ${isA ? 'A' : 'B'}，收起${isA ? '组合 B' : '组合 A'}`}
+              className="inline-flex items-center justify-center p-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             >
-              {collapsedSide === side ? <Columns2 className="w-3 h-3" strokeWidth={1.5} /> : <Minimize2 className="w-3 h-3" strokeWidth={1.5} />}
-              <span>{collapsedSide === side ? '等宽' : '聚焦'}</span>
+              {collapsedSide === side ? <Columns2 className="w-3.5 h-3.5" strokeWidth={1.5} /> : <PaneFocusIcon side={side} />}
             </button>
           </div>
         </div>
@@ -408,52 +432,58 @@ export function ExperimentCard({
         </div>
       )}
 
-      {plan&&onPlanEdit&&onReplan&&onStopPlan&&<EvaluationPlan p={plan} edit={onPlanEdit} replan={onReplan} stop={onStopPlan} finished={finished} busy={judging}/>}
+      {/* 1. 实测对比（上移到评审卡片之前，默认展开） */}
       {finished && (
-        <>
-          {/* 实测对比 */}
-          <div className="space-y-1.5">
-            <button type="button" onClick={() => setShowMetrics((v) => !v)} className="text-xs font-semibold text-slate-800 hover:text-slate-950">
-              实测对比（时间、Token、调用次数等真实记录）{showMetrics ? '▲' : '▼'}
-            </button>
-            {showMetrics && <MetricsTable experiment={experiment} />}
+        <div className="space-y-1.5">
+          <button type="button" onClick={() => setShowMetrics((v) => !v)} className="text-xs font-semibold text-slate-800 hover:text-slate-950">
+            实测对比（时间、Token、调用次数等真实记录）{showMetrics ? '▲' : '▼'}
+          </button>
+          {showMetrics && <MetricsTable experiment={experiment} />}
+        </div>
+      )}
+
+      {finished && stopped && (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 flex flex-wrap items-center gap-3">
+          <span>本次对比已终止，结果不完整，不做评审。</span>
+          <button type="button" onClick={onReuse} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-50">
+            基于此再来一次
+          </button>
+        </div>
+      )}
+
+      {/* 2. 评审卡片（含合并后的二级「评测方案与评审选项」与三级「评审模型」低频折叠区） */}
+      {!stopped && ((finished && enabled) || (plan && plan.status !== 'off' && onPlanEdit && onReplan && onStopPlan)) && (
+        <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Gavel className="w-4 h-4 text-violet-600" strokeWidth={1.5} />
+              评审
+              <span className="text-xs font-normal text-slate-500">
+                {finished ? '核实输出与过程日志，评审时两侧身份匿名' : '等待两侧完成后开始评审，可提前调整方案'}
+              </span>
+            </div>
           </div>
 
-          {stopped && (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 flex flex-wrap items-center gap-3">
-              <span>本次对比已终止，结果不完整，不做评审。</span>
-              <button type="button" onClick={onReuse} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-50">
-                基于此再来一次
-              </button>
-            </div>
-          )}
+          {plan && plan.status !== 'ready' && onPlanEdit && onReplan && onStopPlan ? (
+            <EvaluationPlan embedded p={plan} edit={onPlanEdit} replan={onReplan} stop={onStopPlan} finished={finished} busy={judging} />
+          ) : (
+            <details className="rounded-lg border border-violet-200/80 bg-white/80 px-3 py-2 text-xs text-slate-700">
+              <summary className="cursor-pointer font-medium text-violet-900 select-none">
+                评测方案与评审选项 · {rubric.length} 项{perspective ? '（比视角）' : ''}
+                {plan?.status === 'ready' ? ' · 可展开调整' : ''}
+                {planCost > 0 ? ` · 规划 ${planCost.toLocaleString('zh-CN')} Token` : ''}
+              </summary>
+              <div className="mt-3 space-y-3">
+                {plan && onPlanEdit && onReplan && onStopPlan ? (
+                  <EvaluationPlan embedded p={plan} edit={onPlanEdit} replan={onReplan} stop={onStopPlan} finished={finished} busy={judging} />
+                ) : (
+                  <div className="text-[11px] text-slate-500">
+                    评审指标（{rubric.length} 项{perspective ? '，不计总分' : '，总权重 100'}）：{rubric.map((d) => `${d.label}${perspective ? '' : `(${d.weight})`}`).join('、')}
+                  </div>
+                )}
 
-          {enabled&&!stopped&&<>
-          <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <Gavel className="w-4 h-4 text-violet-600" strokeWidth={1.5} />
-                评审
-                <span className="text-xs font-normal text-slate-500">核实输出与过程日志，评审时两侧身份匿名</span>
-              </div>
-              <button type="button" onClick={() => setShowSettings((v) => !v)} className="text-xs text-slate-600 hover:text-slate-900">
-                评审设置 {showSettings ? '▲' : '▶'}
-              </button>
-            </div>
-
-            {showSettings && (
-              <div className="space-y-3">
-                <TierEditor
-                  title="评审模型"
-                  subtitle="从模型网关的列表中选择。建议选一个与 A、B 都不同的模型，避免对自己的输出有偏好。"
-                  tierKind="large"
-                  value={judge}
-                  providers={providers}
-                  onChange={setJudge}
-                  onJumpToKeys={onJumpToKeys}
-                />
                 {variable === 'prompt' && (
-                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs space-y-1.5">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 space-y-1.5">
                     <div className="font-medium text-slate-700">评审口径</div>
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input type="radio" name={`mode-${experiment.id}`} checked={mode === 'quality'} onChange={() => setMode('quality')} className="mt-0.5" />
@@ -465,8 +495,9 @@ export function ExperimentCard({
                     </label>
                   </div>
                 )}
+
                 {!perspective && (
-                  <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <label className="flex items-start gap-2 text-slate-700 cursor-pointer">
                     <input type="checkbox" className="mt-0.5" checked={swapCheck} onChange={(e) => setSwapCheck(e.target.checked)} />
                     <span>
                       换位复评
@@ -474,53 +505,89 @@ export function ExperimentCard({
                     </span>
                   </label>
                 )}
-                <div className="text-[11px] text-slate-500">
-                  评审指标（{rubric.length} 项{perspective ? '，不计总分' : '，总权重 100'}）：{rubric.map((d) => `${d.label}${perspective ? '' : `(${d.weight})`}`).join('、')}
+
+                <details className="pt-2 border-t border-slate-100">
+                  <summary className="cursor-pointer text-[11px] text-slate-500 hover:text-slate-800 select-none">
+                    评审模型（低频调整）：<span className="font-mono">{judge.provider} / {judge.modelId}</span>
+                  </summary>
+                  <div className="mt-2">
+                    <TierEditor
+                      title="评审模型"
+                      subtitle="从模型网关的列表中选择。建议选一个与 A、B 都不同的模型，避免对自己的输出有偏好。"
+                      tierKind="large"
+                      value={judge}
+                      providers={providers}
+                      onChange={setJudge}
+                      onJumpToKeys={onJumpToKeys}
+                    />
+                  </div>
+                </details>
+              </div>
+            </details>
+          )}
+
+          {finished && enabled && (
+            <>
+              {duplicateWith.length > 0 && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
+                  <span>
+                    评审模型（{judge.provider} / {judge.modelId}）与「{duplicateWith.join('、')}」是同一个模型，结论可能带有自评偏好，请谨慎参考。点击「仍然使用该模型评审」即视为确认。
+                  </span>
                 </div>
-              </div>
-            )}
-
-            {duplicateWith.length > 0 && (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
-                <span>
-                  评审模型（{judge.provider} / {judge.modelId}）与「{duplicateWith.join('、')}」是同一个模型，结论可能带有自评偏好，请谨慎参考。点击「仍然使用该模型评审」即视为确认。
-                </span>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={judging||invalid}
-                onClick={start}
-                className={`inline-flex items-center gap-1.5 rounded-md text-white px-3.5 py-2 text-xs font-medium disabled:opacity-50 ${
-                  duplicateWith.length > 0 ? 'bg-amber-600 hover:bg-amber-700' : 'bg-violet-600 hover:bg-violet-700'
-                }`}
-              >
-                {judging ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />}
-                <span>
-                  {judging ? '评审中…' : duplicateWith.length > 0 ? '仍然使用该模型评审' : plan?'确认并开始评测':experiment.judge ? '重新评审' : '开始评审'}
-                </span>
-              </button>
-              {judging && (
-                <button type="button" onClick={onCancelJudge} className="text-xs text-slate-500 hover:text-slate-800">
-                  取消
-                </button>
               )}
-            </div>
-            {judgeError && <p className="text-xs text-red-600">{judgeError}</p>}
 
-            </div></>}
-            {overhead>0&&<p className="text-xs text-slate-500">规划与历次评测已记录 {overhead.toLocaleString()} Token（独立计量）{responseA.usage&&responseB.usage?' · 实验合计 '+(responseA.usage.totalTokens+responseB.usage.totalTokens+overhead).toLocaleString()+' Token':''}</p>}
-            {experiment.judge && (
-              <JudgeReportView
-                report={experiment.judge}
-                modelAName={responseA.activeModel || sideA.settings.lightweight.modelId}
-                modelBName={responseB.activeModel || sideB.settings.lightweight.modelId}
-              />
-            )}
-          {!!experiment.pastReviews?.length&&<details className="text-xs"><summary>历史评测（{experiment.pastReviews.length}）</summary>{experiment.pastReviews.map((report,i)=><JudgeReportView key={i} report={report} modelAName={responseA.activeModel||'A'} modelBName={responseB.activeModel||'B'}/>)}</details>}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={judging || invalid}
+                  onClick={start}
+                  className={`inline-flex items-center gap-1.5 rounded-md text-white px-3.5 py-2 text-xs font-medium disabled:opacity-50 ${
+                    duplicateWith.length > 0 ? 'bg-amber-600 hover:bg-amber-700' : 'bg-violet-600 hover:bg-violet-700'
+                  }`}
+                >
+                  {judging ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                  <span>
+                    {judging ? '评审中…' : duplicateWith.length > 0 ? '仍然使用该模型评审' : plan ? '确认并开始评测' : experiment.judge ? '重新评审' : '开始评审'}
+                  </span>
+                </button>
+                {judging && (
+                  <button type="button" onClick={onCancelJudge} className="text-xs text-slate-500 hover:text-slate-800">
+                    取消
+                  </button>
+                )}
+              </div>
+              {judgeError && <p className="text-xs text-red-600">{judgeError}</p>}
+            </>
+          )}
+        </div>
+      )}
+
+      {finished && (
+        <>
+          {overhead > 0 && (
+            <p className="text-xs text-slate-500">
+              规划与历次评测已记录 {overhead.toLocaleString()} Token（独立计量）
+              {responseA.usage && responseB.usage
+                ? ' · 实验合计 ' + (responseA.usage.totalTokens + responseB.usage.totalTokens + overhead).toLocaleString() + ' Token'
+                : ''}
+            </p>
+          )}
+          {experiment.judge && (
+            <JudgeReportView
+              report={experiment.judge}
+              modelAName={responseA.activeModel || sideA.settings.lightweight.modelId}
+              modelBName={responseB.activeModel || sideB.settings.lightweight.modelId}
+            />
+          )}
+          {!!experiment.pastReviews?.length && (
+            <details className="text-xs">
+              <summary>历史评测（{experiment.pastReviews.length}）</summary>
+              {experiment.pastReviews.map((report, i) => (
+                <JudgeReportView key={i} report={report} modelAName={responseA.activeModel || 'A'} modelBName={responseB.activeModel || 'B'} />
+              ))}
+            </details>
+          )}
 
           {experiment.advice && <AdviceView advice={experiment.advice} onReuse={onReuse} />}
         </>

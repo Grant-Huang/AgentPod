@@ -10,6 +10,7 @@ import { describe, it } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ExperimentCard } from '../src/components/compare/ExperimentCard.tsx';
+import { AssistantMessageView } from '../src/components/AssistantMessageView.tsx';
 import { A2UIRichMessageBody } from '../src/components/A2UISurfaceRenderer.tsx';
 import type {
   CompareExperiment,
@@ -198,5 +199,103 @@ describe('ExperimentCard 内嵌图表与统一渲染器复用', () => {
     assert.ok(html.includes('text-[15px]'), '应应用传入的 body 字号');
     assert.ok(html.includes('text-[16.5px]'), '应应用传入的 h1 字号');
     assert.ok(html.includes('text-[13px]'), '应应用传入的 code 字号');
+  });
+
+  it('聚焦按钮为纯图标、实测对比在评审卡片前且含对比内容摘要、评测方案与评审模型合并于评审卡内', () => {
+    const experiment: CompareExperiment = {
+      id: 'exp_layout_1',
+      createdAt: '2026-12-14T10:00:00.000Z',
+      spec: {
+        base: settings,
+        a: { variable: 'model', lightweight: ep('qwen3.8-9b'), escalation: ep('qwen4-35b-a3b') },
+        b: { variable: 'model', lightweight: ep('glm-5.3-flash'), escalation: ep('glm-5.4') },
+      },
+      userMessage: { id: 'u1', role: 'user', content: '测试问题', createdAt: '' },
+      responseA: { id: 'ra', role: 'assistant', content: '答案 A', createdAt: '' },
+      responseB: { id: 'rb', role: 'assistant', content: '答案 B', createdAt: '' },
+      durationMsA: 1000,
+      durationMsB: 1500,
+      planning: {
+        status: 'ready',
+        preferences: { mode: 'auto' },
+        docs: [],
+        draft: {
+          version: 1,
+          goal: '评估准确度与表达',
+          items: [{ id: 'A1', label: '事实准确', weight: 100, rule: '无编造', why: '核心' }],
+        },
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(ExperimentCard, {
+        index: 1,
+        experiment,
+        settings,
+        providers,
+        judging: false,
+        onJudge: () => {},
+        onPlanEdit: () => {},
+        onReplan: () => {},
+        onStopPlan: () => {},
+        onCancelJudge: () => {},
+        onReuse: () => {},
+        onAdopt: () => {},
+        onJumpToKeys: () => {},
+      }),
+    );
+
+    assert.ok(html.includes('aria-label="扩展组合 A，收起组合 B"'), '左侧应有扩展 A 图标按钮的 aria-label');
+    assert.ok(html.includes('aria-label="扩展组合 B，收起组合 A"'), '右侧应有扩展 B 图标按钮的 aria-label');
+    assert.ok(!html.includes('>聚焦<'), '聚焦按钮不应再显示文字「聚焦」');
+    assert.ok(!html.includes('>等宽<'), '聚焦按钮不应再显示文字「等宽」');
+    assert.ok(html.includes('data-testid="metrics-summary"'), '实测对比顶部应包含对比内容摘要');
+    assert.ok(html.includes('对比内容：'), '实测对比顶部摘要应标注对比内容');
+
+    const metricsIdx = html.indexOf('实测对比（时间、Token');
+    const judgeIdx = html.indexOf('核实输出与过程日志');
+    const planIdx = html.indexOf('评测方案与评审选项');
+    const modelFoldIdx = html.indexOf('评审模型（低频调整）');
+    assert.ok(metricsIdx > -1 && judgeIdx > metricsIdx, '实测对比应位于评审卡片之前');
+    assert.ok(planIdx > judgeIdx, '评测方案应嵌套在评审卡片之内');
+    assert.ok(modelFoldIdx > planIdx, '评审模型应作为低频三级折叠置于评测方案与评审选项之内');
+    assert.ok(!html.includes('评审设置 ▶') && !html.includes('评审设置 ▲'), '不应再保留独立的「评审设置」入口');
+  });
+
+  it('AssistantMessageView 在 hideCorrection 时隐藏选段纠错，默认仍保留', () => {
+    const baseMsg = {
+      id: 'm1',
+      role: 'assistant' as const,
+      content: '一条完整回答',
+      createdAt: '2026-12-14T10:00:00.000Z',
+      isStreaming: false,
+    };
+    const hiddenHtml = renderToStaticMarkup(
+      React.createElement(AssistantMessageView, {
+        message: baseMsg,
+        fontSize: 'base',
+        isStreaming: false,
+        fallbackModelId: 'qwen3.8-9b',
+        onDrillDown: () => {},
+        onOpenSkillsSettings: () => {},
+        onOpenDagSettings: () => {},
+        onOpenCognitionSettings: () => {},
+        hideCorrection: true,
+      }),
+    );
+    const defaultHtml = renderToStaticMarkup(
+      React.createElement(AssistantMessageView, {
+        message: baseMsg,
+        fontSize: 'base',
+        isStreaming: false,
+        fallbackModelId: 'qwen3.8-9b',
+        onDrillDown: () => {},
+        onOpenSkillsSettings: () => {},
+        onOpenDagSettings: () => {},
+        onOpenCognitionSettings: () => {},
+      }),
+    );
+    assert.ok(!hiddenHtml.includes('data-testid="correction-action"'), 'hideCorrection 为 true 时应隐藏选段纠错');
+    assert.ok(defaultHtml.includes('data-testid="correction-action"'), '默认普通会话应保留选段纠错');
   });
 });

@@ -6,7 +6,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { changeLightweightLocalModel, DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
-import { getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
+import {
+  getKeyStatuses,
+  getProviderStatuses,
+  invokeGatewayModel,
+  localBaseUrlForTier,
+  markKeyVerified,
+  normalizeSchemaForOpenAi,
+  resolveEndpointBaseUrl,
+  resolveKeyValue,
+  updateRuntimeKeys,
+  verifyRuntimeKey,
+} from '../server/gateway.ts';
 import { resolveThinking } from '../server/thinking.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
@@ -329,5 +340,78 @@ describe('Groq / NVIDIA 预设模型', () => {
     const n = get('nvidia');
     assert.deepEqual(n.suggestedSmallModels, ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano']);
     assert.deepEqual(n.suggestedLargeModels, ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b']);
+  });
+});
+
+describe('verifyRuntimeKey 与验证状态持久化', () => {
+  let server: http.Server;
+  let baseUrl = '';
+  let tmpDir = '';
+  const prevKeysFile = process.env.AGENTPOD_RUNTIME_KEYS_FILE;
+  const prevTavilyBase = process.env.TAVILY_BASE_URL;
+  const prevTavilyEnv = process.env.TAVILY_API_KEY;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpod-key-verify-'));
+    process.env.AGENTPOD_RUNTIME_KEYS_FILE = path.join(tmpDir, 'keys.json');
+    delete process.env.TAVILY_API_KEY;
+    server = http.createServer((req, res) => {
+      const auth = req.headers.authorization || '';
+      res.setHeader('content-type', 'application/json');
+      if (auth === 'Bearer tvly-valid-key-123456') {
+        res.statusCode = 200;
+        res.end(JSON.stringify({ results: [] }));
+      } else {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    baseUrl = `http://127.0.0.1:${(server.address() as any).port}`;
+    process.env.TAVILY_BASE_URL = baseUrl;
+  });
+
+  after(() => {
+    server.close();
+    if (prevKeysFile === undefined) delete process.env.AGENTPOD_RUNTIME_KEYS_FILE;
+    else process.env.AGENTPOD_RUNTIME_KEYS_FILE = prevKeysFile;
+    if (prevTavilyBase === undefined) delete process.env.TAVILY_BASE_URL;
+    else process.env.TAVILY_BASE_URL = prevTavilyBase;
+    if (prevTavilyEnv === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = prevTavilyEnv;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('有效密钥通过测活并记录 verified；变更或清除后自动失效', async () => {
+    const valid = 'tvly-valid-key-123456';
+    const okRes = await verifyRuntimeKey('TAVILY_API_KEY', valid);
+    assert.equal(okRes.ok, true);
+
+    updateRuntimeKeys({ TAVILY_API_KEY: valid });
+    markKeyVerified('TAVILY_API_KEY', valid);
+    let tavily = getKeyStatuses().find((k) => k.keyId === 'TAVILY_API_KEY')!;
+    assert.equal(tavily.configured, true);
+    assert.equal(tavily.verified, true);
+    assert.ok(tavily.verifiedAt);
+
+    // 密钥内容被替换但未重新标记验证时，verified 自动失效
+    updateRuntimeKeys({ TAVILY_API_KEY: 'tvly-other-unverified-key' });
+    tavily = getKeyStatuses().find((k) => k.keyId === 'TAVILY_API_KEY')!;
+    assert.equal(tavily.verified, false);
+    assert.equal(tavily.verifiedAt, undefined);
+
+    // 清除后恢复未配置且未验证
+    updateRuntimeKeys({ TAVILY_API_KEY: '' });
+    tavily = getKeyStatuses().find((k) => k.keyId === 'TAVILY_API_KEY')!;
+    assert.equal(tavily.configured, false);
+    assert.equal(tavily.verified, false);
+  });
+
+  it('无效密钥返回失败且错误消息不泄露明文密钥', async () => {
+    const bad = 'tvly-bad-secret-999999';
+    const res = await verifyRuntimeKey('TAVILY_API_KEY', bad);
+    assert.equal(res.ok, false);
+    assert.ok(res.message.includes('401'));
+    assert.ok(!res.message.includes(bad));
   });
 });

@@ -135,6 +135,7 @@ export function EvaluationPlan({
   stop,
   finished,
   busy,
+  embedded = false,
 }: {
   p: Planning;
   edit: (next: Planning) => void;
@@ -142,18 +143,22 @@ export function EvaluationPlan({
   stop: () => void;
   finished: boolean;
   busy: boolean;
+  /** 嵌入评审卡片二级折叠区内时，省略外层卡片与重复折叠头 */
+  embedded?: boolean;
 }) {
   const [extra, setExtra] = useState('');
   const [name, setName] = useState('');
   const [notice, setNotice] = useState('');
   const draft = p.draft;
-  const box = 'rounded-xl border border-violet-200 bg-violet-50/30 p-4 text-xs text-slate-700 space-y-3';
+  const box = embedded
+    ? 'text-xs text-slate-700 space-y-2'
+    : 'rounded-xl border border-violet-200 bg-violet-50/30 p-4 text-xs text-slate-700 space-y-3';
   if (p.status === 'off') return null;
   if (p.status === 'pending')
     return (
       <div className={box} role="status">
         评测 Agent 正在根据题目和原始资料制定方案…{' '}
-        <button className="text-violet-700" onClick={stop}>
+        <button type="button" className="text-violet-700 hover:underline" onClick={stop}>
           停止规划
         </button>
       </div>
@@ -163,8 +168,9 @@ export function EvaluationPlan({
       <div className={box}>
         评测已暂缓{' '}
         <button
+          type="button"
           disabled={busy}
-          className="text-violet-700"
+          className="text-violet-700 hover:underline"
           onClick={() => (draft ? edit({ ...p, status: 'ready' }) : replan())}
         >
           {draft ? '查看保留方案' : '制定评测方案'}
@@ -180,13 +186,8 @@ export function EvaluationPlan({
   const available = selectable.filter((m) => !items.some((r) => r.id === m.id));
   const x = ['X1', 'X2'].find((id) => !items.some((r) => r.id === id));
   const cost = (p.attempts ?? []).reduce((s, u) => s + u.totalTokens, 0);
-  return (
-    <details key={String(finished)} open={finished} className={box}>
-      <summary className="cursor-pointer font-semibold text-violet-900">
-        推荐评测方案 · {items.length} 项 · {finished ? '请核对后确认' : '等待两侧完成，可提前调整'}{' '}
-        {cost > 0 && ' · 规划 ' + cost + ' Token'}
-      </summary>
-      <fieldset disabled={busy} className="space-y-3">
+  const body = (
+    <fieldset disabled={busy} className={embedded ? 'space-y-3 pt-2' : 'space-y-3'}>
         <label className="block font-medium">
           评测目标与补充要求
           <textarea
@@ -352,6 +353,15 @@ export function EvaluationPlan({
           </details>
         )}
       </fieldset>
+  );
+  if (embedded) return body;
+  return (
+    <details key={String(finished)} open={finished} className={box}>
+      <summary className="cursor-pointer font-semibold text-violet-900">
+        推荐评测方案 · {items.length} 项 · {finished ? '请核对后确认' : '等待两侧完成，可提前调整'}{' '}
+        {cost > 0 && ' · 规划 ' + cost + ' Token'}
+      </summary>
+      {body}
     </details>
   );
 }
