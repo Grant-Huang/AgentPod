@@ -1,4 +1,6 @@
-import { planContext } from './contextBudget.ts';
+import { summaryRequest } from './finalAnswer.ts';
+import type { ContextEstimate } from '../../src/shared/types.ts';
+import { inputFactor, planContext } from './contextBudget.ts';
 /** 主循环里的一次模型调用：记用量、报进度，失败时决定升级、回退还是结束。 */
 import { BOARD_IN_TEXT } from '../boardCheck.ts';
 import { TaskAbortedError, throwIfAborted } from '../exec/abort.ts';
@@ -25,11 +27,13 @@ export async function callStepModel(
   try {
     const instruction = [systemInstruction,params.feedback?.('第 ' + run.stepCount + ' 步')].filter(Boolean).join('\n');
     const managed = params.tokenLimit != null && !ctx.longDelivery && !ctx.routeSources && !ctx.pptxRequest;
+    let contextEstimate: ContextEstimate | undefined;
     const plan = managed ? planContext(run.conversation, instruction,
       gatewayDeclarations(stepTools, stepTools.includes('create_artifact') ? fixedBrand : undefined),
-      params.tokenLimit! - run.totalUsage.totalTokens, stepTools.length > 0) : undefined;
+      params.tokenLimit! - run.totalUsage.totalTokens, stepTools.length > 0,
+      stepTools.length ? summaryRequest(ctx,run) : undefined, cost => { contextEstimate = cost; }, run.inputFactors.get(run.activeEndpoint)) : undefined;
     if (managed && !plan) {
-      emit({type: 'step_done', traceId: stepTraceId, detail: '剩余额度优先用于总结，停止继续调用工具', durationMs: Date.now() - modelT0});
+      emit({type: 'step_done', traceId: stepTraceId, contextEstimate, detail: '预算检查 · 剩余额度优先用于总结，停止继续调用工具', durationMs: Date.now() - modelT0});
       return 'synthesize';
     }
     const modelResp = await invokeGatewayModel({
@@ -46,6 +50,10 @@ export async function callStepModel(
       signal,
       progress: callProgress,
     });
+    if (plan && modelResp.usage?.promptTokens) {
+      const {system, tools, messages} = plan.estimate;
+      run.inputFactors.set(run.activeEndpoint, inputFactor(modelResp.usage.promptTokens, system + tools + messages));
+    }
     run.recordUsage(run.activeEndpoint, run.activeTier, modelResp.usage);
     emit({
       type: 'step_done',
@@ -54,7 +62,7 @@ export async function callStepModel(
         modelResp.toolCalls.length > 0
           ? `调度工具: ${modelResp.toolCalls.map((c) => c.name).join(', ')}`
           : '已完成回答组织'),
-      usage: modelResp.usage,
+      usage: modelResp.usage, contextEstimate,
       durationMs: Date.now() - modelT0,
     });
     return modelResp;

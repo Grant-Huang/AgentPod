@@ -291,6 +291,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSIONS_DIR` | 会话记录的存储目录（默认 `.agentpod_sessions`） | 环境变量 |
 | `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
 | `AGENTPOD_WORLDS_FILE` | 外部世界清单文件路径（未设时自动探测当前目录、`config/`、应用根目录及 `/data` 下的 `.agentpod_worlds.json`） | 环境变量 |
+| `AGENTPOD_QUERY_DICTIONARY_FILE` | 普通问答的可选只读参数字典 JSON 路径。按世界、来源实例、卡片修订、操作和字段隔离，格式见 [World 协议](docs/WORLD_PROTOCOL.md)。不设置时使用来源声明。 | 环境变量 |
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
 | `AGENTPOD_WORLD_POLICY_FILE` | 外部世界策略收窄与停用状态文件路径（默认跟随 `AGENTPOD_WORLDS_FILE` 或探测目录的 `.agentpod_world_policy.json`） | 环境变量 |
 | `AGENTPOD_SITE_CALENDAR_FILE` | 站点班次配置路径（默认跟随世界清单目录下的 `.agentpod_site_calendar.json`）。缺配置时停止班次判断 | 环境变量 |
@@ -656,3 +657,7 @@ POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{
 独立工艺图复用 World 只读查询和 SVG 关系布局，正式批准路线和线束仿真分别核验。见[接入验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验)及 scripts/check-process-route.ts。
 
 Native 长附件按需搜索使用本轮内存索引。页码匹配解析标题，其他查询结合标题、完整短语和 BM25 词项排序。结果仅用于选择阅读批次，全文审阅仍顺序遍历。
+
+普通问答对结构化序列保留完整点列用于图表，模型接收统计摘要。第二阶段验证脚本 `scripts/verify-spc-live.mjs` 的执行与隐私要求见 [部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md)。
+
+普通问答遇到混合规格或不可比样本时，要求模型说明指标限制并避免跨口径估算。完成前端构建后，安装可选测试依赖 `npm install --no-save --package-lock=false playwright-core@1.66.1`，可用 `node scripts/verify-series-render.mjs` 在本机 Chromium（默认 `/usr/bin/chromium`，其他位置用 `CHROME_BIN` 指定）验证双图、控制线和异常点。

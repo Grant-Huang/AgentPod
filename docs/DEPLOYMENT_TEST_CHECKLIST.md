@@ -578,3 +578,11 @@ node scripts/check-process-route.ts --simulation mes mes.production.read_simulat
 - [ ] 请求正式路线、指定错误版本、禁用查询或断开来源后均不得交付仿真图。结果仅计入仿真联调，现场核验单独记录。
 
 [仿真预览](evidence/wire-harness-simulation.svg)由本地 MOM-MCP 线束场景的查询结果生成，指定高亮复检关系，未经过真实模型，未接入正式 MES。
+
+### #469 第二阶段普通问答
+
+- 在目标提交的 AgentPod 根目录用 Node 22.18+ 或 24 和已安装的项目依赖运行 `node --test tests/series-evidence.test.ts tests/context-budget.test.ts tests/world-query-harness.test.ts tests/live-spc-report.test.ts`。合成平稳、均值位移、离散变大、中段尖峰、两者同时变化，核对完整点列、统计和渲染引擎。模拟模型与 stdio 世界的原题测试只验证链路。
+- 核实目标服务包含同一提交，确认只读世界、真实凭据和 80K 上限。安全设置 CHAT_EVAL_URL 和必要时的 CHAT_EVAL_COOKIE，执行一次 `node scripts/verify-spc-live.mjs --live`。脚本通过普通聊天流调用 GLM，可能计费。无自动重试。0 表示机器检查通过，1 需核查，2 是本地执行问题。临时 private.json 含原始业务事件，仅限本机复核。
+- 逐项核对图形与同窗口源端数据、控制限、异常、单位与规格适用性。检查组间与组内离散有没有混用。记录终态整轮与 Native 用量、最大输入、工具成本估算、预算检查、耗时和截断，不能由脚本退出码断言真实回答质量。见 #469。
+
+#469 补强复测时，同时运行 `tests/query-resolution.test.ts` 和 `tests/world-gaps.test.ts`。核对真实来源卡片及枚举，缺少名称映射时按 World 协议配置经核验的只读字典。区分事前映射、空读后的单次纠正、真正的空结果。检查记录缺口次数和两组原始点列。beforeDispatchTokens 排除首次查询调度步，beforeQueryIncludingDispatch 包含该步，二者都不能与总额相加。

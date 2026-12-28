@@ -56,6 +56,22 @@ describe('GapLedger 账本规则', () => {
     assert.equal(l.record(sub({ kind: 'availability', need: '事件读取为空' }), ctx('a4', [ev('world_poll', 'mes', 'ok')])).ok, false);
   });
 
+  it('查询为空只有已核验且同操作才可记，后续成功、权限或参数错误均不可记', () => {
+    const l=new GapLedger(null);
+    const c=new GapEvidenceCollector();
+    const operation='mes.work_order.read_status';
+    const args={world_id:'mes',operation};
+    const record=(id=operation)=>l.record(sub({kind:'availability',closestOperationId:id}),ctx('a',[...c.evidence]));
+    for(const code of ['INVALID_ARGUMENT','ACCESS_DENIED','NOT_VISIBLE']) c.observe('world_query',args,{ok:false,code});
+    c.observe('world_query',args,{ok:true,query_audit:{empty:true,verified:false}});
+    assert.equal(record().ok,false);
+    c.observe('world_query',args,{ok:true,query_audit:{empty:true,verified:true}});
+    assert.equal(record('other').ok,false);
+    assert.equal(record().ok,true);
+    c.observe('world_query',args,{ok:true,query_audit:{empty:false,verified:true}});
+    assert.equal(record().ok,false);
+  });
+
   it('NOT_VISIBLE 不是缺口证据：只有它就不能记可用性缺口；有真正的失败（来源不可用）才行', () => {
     const l = new GapLedger(null);
     const nv = ev('world_query', 'mes', 'error', 'NOT_VISIBLE');

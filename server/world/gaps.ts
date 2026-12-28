@@ -26,6 +26,7 @@ export interface WorldCallEvidence {
   tool: 'world_list' | 'world_describe' | 'world_observe' | 'world_poll' | 'world_query';
   worldId: string;
   outcome: 'ok' | 'empty' | 'error';
+  operation?: string;
   /** outcome=error 时的错误码（WORLD_UNAVAILABLE 等） */
   code?: string;
 }
@@ -188,8 +189,11 @@ export class GapLedger {
       if (!worldId) return { ok: false, reason: '可用性缺口必须指明 world_id（是哪个世界读不到）。' };
       // NOT_VISIBLE（查无此物或无权查看，服务端刻意不区分）不是"数据有缺口"的证据：
       // 用户输错工单号、或查别人的工单，都会得到它（docs/WORLD_CARD_V1_2.md §4.5）
-      const failed = forWorld.some(
-        (e) => (e.outcome === 'error' && e.code !== 'NOT_VISIBLE') || (e.tool === 'world_observe' && e.outcome === 'empty'),
+      const requested = sub.closestOperationId?.trim();
+      const lastQuery = requested && ctx.world?.operationIds.has(requested)
+        ? forWorld.filter(e => e.tool === 'world_query' && e.operation === requested).at(-1) : undefined;
+      const failed = lastQuery?.outcome === 'empty' || forWorld.some(
+        (e) => (e.outcome === 'error' && (!e.operation || !requested || e===lastQuery) && !['NOT_VISIBLE','INVALID_ARGUMENT','ACCESS_DENIED','INVALID_CURSOR','CURSOR_EXPIRED'].includes(e.code ?? '')) || (e.tool === 'world_observe' && e.outcome === 'empty'),
       );
       if (!failed) {
         const onlyNotVisible = forWorld.some((e) => e.outcome === 'error' && e.code === 'NOT_VISIBLE');

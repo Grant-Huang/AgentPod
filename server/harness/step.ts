@@ -1,3 +1,4 @@
+import { evidenceGuide } from './seriesEvidence.ts';
 /** 每一步开始前的安排：处于哪个阶段、给模型哪些工具、系统提示词写什么。 */
 import { resolveContextWindow } from '../modelContext.ts';
 import type { IntentKind, SkillToolId } from '../../src/shared/types.ts';
@@ -106,7 +107,7 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
       : undefined;
 
   const phase = longDelivery ? deliveryPhase(run.totalUsage.totalTokens, params.tokenLimit ?? 80000) : 'prepare';
-  const stepTools = stepToolsFor(ctx, run, phase);
+  const stepTools = stepToolsFor(ctx, run, phase).filter(t => t !== 'emit_report_ui' || !run.series.hasCharts);
 
   const systemInstruction = buildHarnessSystemPrompt({
     reading: ctx.reading,
@@ -137,5 +138,6 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
     + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
     + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
-  return { phase, stepTools, systemInstruction };
+  return { phase, stepTools,
+    systemInstruction: systemInstruction + (run.series.active ? '\n' + evidenceGuide : '') };
 }
