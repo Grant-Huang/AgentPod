@@ -6,6 +6,7 @@ Native 根据网站文档和附件作答、写作时，会在交付前检索本�
 
 普通会话支持 YouTube 视频链接。Native 和 Pi 优先读取人工字幕，再尝试自动字幕。读取失败时，用 Tavily 搜索替代资料（需配置 TAVILY_API_KEY），未取得可核实资料时提示上传文字稿。
 Native 普通问答的单轮预算默认上限仍为 80,000 Token。工具结果按需精简，剩余额度不足时优先总结。详见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#native-普通问答上下文)。
+普通会话的追问建议根据本轮问答和最近对话生成，生成失败时隐藏。通用推荐仅在新会话欢迎页展示。
 
 [AgentNexus 原始讨论与四组讲稿评测](docs/CHAT_DEPLOYMENT_TESTS.md#agentnexus)。Native 使用 JSON 大纲和 Markdown 正文，Pi 自主选择取材与写入顺序。两者都能看到已用和剩余时间、Token。
 
@@ -316,6 +317,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ├── server.ts                  # Express 入口、监听端口解析、鉴权门挂载与 Vite 中间件
 ├── server/
 │   ├── appRoutes.ts           # API 路由与重型依赖异步注册入口（避免阻塞冷启动）
+│   ├── followUps.ts           # 根据最近对话和本轮问答生成追问建议
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
 │   ├── thinking.ts            # 模型 Thinking 能力声明匹配、降级与推理内容回传规则
 │   ├── auth.ts                # 单用户登录门与监听主机安全检查

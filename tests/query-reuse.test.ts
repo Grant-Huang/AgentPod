@@ -167,9 +167,10 @@ describe('任务之间传递', () => {
       await taskManager.follow(next, { emit: () => {} });
       assert.equal(taskManager.get(old)!.state, 'cancelled');
       assert.equal(taskManager.get(next)!.state, 'completed');
-      const last = JSON.stringify(ep.bodies.at(-1).messages);
-      assert.match(last, /上一版任务已查到的数据/);
-      assert.match(last, /写短一点/);
+      const answerRequest = JSON.stringify(ep.bodies.at(-2).messages);
+      assert.match(answerRequest, /上一版任务已查到的数据/);
+      assert.match(answerRequest, /写短一点/);
+      assert.match(JSON.stringify(ep.bodies.at(-1).messages), /写短一点/);
       assert.ok(!taskManager.getEvents(next).some((e) => e.event.type === 'tool_call'));
       taskManager.persistNow();
     } finally { ep.close(); }

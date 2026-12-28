@@ -1,57 +1,18 @@
 import { reviewDelivery } from './factDelivery.ts';
 import { planContext } from './contextBudget.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
-import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
+import type { StreamEvent } from '../../src/shared/types.ts';
 import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
 import { getStoredArtifact } from '../artifacts.ts';
 import { throwIfAborted } from '../exec/abort.ts';
+import { generateFollowUps } from '../followUps.ts';
 import { invokeGatewayModel } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
-import type { HarnessContext } from './context.ts';
+import type { HarnessContext, HarnessParams } from './context.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
 
-function buildFallbackSuggestions(
-  tables: TableProfile[],
-  docs: UploadedDocumentContext[],
-  workflow: IntentKind
-): string[] {
-  if (workflow === 'news_search') {
-    return [
-      '把刚才搜到的新闻要点整理成一份可下载的 Markdown 简报',
-      '针对其中最核心的行业变化，生成一份 5 页汇报 PPTX',
-    ];
-  }
-  if (workflow === 'artifact_creation') {
-    return [
-      '基于当前生成的内容再衍生一份不同格式的文件（如 DOCX 或 HTML）',
-      '根据本次历史会话写一段结构化工作总结',
-    ];
-  }
-  if (workflow === 'session_summary') {
-    return [
-      '将这份历史会话总结导出为可下载的 Markdown 或 Word 文档',
-      '把总结里的重点行动项转成一份汇报 PPTX',
-    ];
-  }
-  if (docs.length > 0) {
-    return [
-      `提炼 ${docs[0].fileName} 的核心观点并生成一份可下载的 PPTX 演示文稿`,
-      `把 ${docs[0].fileName} 整理为结构化 Markdown 摘要文档`,
-    ];
-  }
-  if (tables.length >= 2) {
-    return [
-      `按细分维度联动对比 ${tables[0].tableName} 与 ${tables[1].tableName} 的关键差异`,
-      `把当前分析结果生成一份可下载的 Word 报告或 PPTX 汇报`,
-    ];
-  }
-  return [
-    '搜索今日 AI 与科技领域重要新闻并整理成简报',
-    '根据本次历史会话写一段结构化总结文字',
-  ];
-}
 
 function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
   if (!text) return;
@@ -173,8 +134,8 @@ function emitFallbackSurface(ctx: HarnessContext, run: HarnessRun): void {
   }
 }
 
-export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<void> {
-  const { emit, tables, docs, routeDecision, pptxRequest, longDelivery } = ctx;
+export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: HarnessParams['history']): Promise<void> {
+  const { emit, settings, signal, docs, routeDecision, pptxRequest, longDelivery } = ctx;
   if (pptxRequest && !run.emittedPptx) {
     run.finalAnswerText = '这次没有生成通过校验的 PPTX。请查看出稿工具返回的错误。';
   }
@@ -207,8 +168,13 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<v
   const scrubbed = scrubDeadArtifactLinks(run.finalAnswerText, (id) => getStoredArtifact(id) !== null);
   streamTextChunks(scrubbed.text, emit);
 
-  if (run.emittedSuggestions.length === 0) {
-    run.emittedSuggestions = buildFallbackSuggestions(tables, docs, routeDecision.workflow);
+  if (ctx.params.suggestFollowUps && run.emittedSuggestions.length === 0) {
+    const result = await generateFollowUps({
+      settings, signal, history, prompt: ctx.prompt, answer: scrubbed.text,
+    });
+    run.recordUsage(settings.lightweight, 'lightweight', result.usage);
+    throwIfAborted(signal);
+    run.emittedSuggestions = result.items;
   }
   emit({ type: 'suggestions', items: run.emittedSuggestions });
 
