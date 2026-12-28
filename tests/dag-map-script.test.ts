@@ -1,3 +1,4 @@
+import { DagBudget, withDagBudget } from '../server/exec/dagBudget.ts';
 /**
  * DAG 通用引擎 M3：script 节点（白名单脚本，0 Token）、map 节点（有限并发逐条处理）、运行参数。
  * 用内置的「长文档分段精读」DAG 端到端验证：整份文档都被读到，而不是只看前几千字。
@@ -207,6 +208,24 @@ describe('端到端：长文档分段精读 DAG', () => {
     }
     return { events, light, big, peak: light.maxInFlight() };
   }
+
+  it('map 预检拒绝无力覆盖的批次，正常预算下每次调用只结算一次', async () => {
+    let remaining = 5000;
+    let calls = 0;
+    const budget = new DagBudget({
+      remaining: () => remaining, charge: usage => { remaining -= usage.totalTokens; },
+      extend: () => {}, stop: error => { throw error; },
+    });
+    await assert.rejects(withDagBudget(budget, () => run({
+      lightRespond: () => { calls++; return 'x'; },
+    })), /预计超出 Token 预算/);
+    assert.equal(calls, 0);
+    remaining = 80000;
+    const { light, big, events } = await withDagBudget(budget, () => run());
+    assert.equal(big.calls.length, 1);
+    assert.equal(80000 - remaining, (light.calls.length + big.calls.length) * 15);
+    assert.ok(events.some(e => e.type === 'step_done' && e.usage?.totalTokens === light.calls.length * 15));
+  });
 
   it('整份文档都被读到：头/中/尾三个标记分别出现在不同分段的调用里，汇总节点看到全部摘要', async () => {
     const { light, big, events } = await run();

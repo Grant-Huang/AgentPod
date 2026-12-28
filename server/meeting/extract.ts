@@ -201,7 +201,18 @@ export function meetingExtractChunkLimit(endpoint: ModelEndpointConfig): number 
     : MEETING_EXTRACT_POLICY.maxCharsWithThinking;
 }
 
+export function extractionPrompt(maxOutputTokens: number) {
+  if (maxOutputTokens >= MEETING_EXTRACT_POLICY.maxOutputTokens) return EXTRACT_SYSTEM_PROMPT;
+  const count = Math.max(1, Math.floor(maxOutputTokens / 130));
+  return `会议事实与信号抽取器。仅输出完整 JSON，合计最多${count}条，优先决定、待办、分歧和风险。合并重复信息，quote 逐字摘录短句，不猜负责人；省略空数组和未知字段。数组名及元素字段：
+facts(topic,content,basis=stated或inferred,quote,speaker)
+actions(item,owner,deliverable,dependency,quote)
+disagreements(topic,positions,quote)
+signals(type=pain或concern或expectation或excitement,topic,content,quote,cue)`;
+}
+
 export async function extractChunk(params: {
+  maxOutputTokens?: number;
   chunk: TranscriptChunk;
   endpoint: ModelEndpointConfig;
   signal?: AbortSignal;
@@ -217,7 +228,7 @@ export async function extractChunk(params: {
     const response = await invokeGatewayModel({
       endpoint: ep,
       tier: MEETING_EXTRACT_POLICY.tier,
-      systemInstruction: EXTRACT_SYSTEM_PROMPT,
+      systemInstruction: extractionPrompt(params.maxOutputTokens ?? MEETING_EXTRACT_POLICY.maxOutputTokens),
       messages: [
         {
           role: 'user',
@@ -226,7 +237,7 @@ export async function extractChunk(params: {
       ],
       allowTools: false,
       jsonMode: true,
-      maxOutputTokens: MEETING_EXTRACT_POLICY.maxOutputTokens,
+      maxOutputTokens: params.maxOutputTokens ?? MEETING_EXTRACT_POLICY.maxOutputTokens,
       signal,
       rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
       rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,

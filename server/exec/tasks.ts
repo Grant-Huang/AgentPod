@@ -1,3 +1,4 @@
+import { DagBudget, withDagBudget, currentDagBudget } from './dagBudget.ts';
 import { SEARCH_REUSE_MS, type QueryRecord } from './queryReuse.ts';
 import { describePrevious, reusableDraft } from './reuse.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
@@ -479,6 +480,24 @@ export class TaskManager {
       };
       armTimeout(task.budget.timeoutMs);
 
+      const dag = new DagBudget({
+        remaining: () => task.budget.maxTokens - task.tokens + (input.attemptStartTokens ?? 0),
+        charge: usage => {
+          run.usage = sumUsage(run.usage, usage);
+          run.tokens += usage.totalTokens;
+          task.tokens += usage.totalTokens;
+          this.schedulePersist();
+        },
+        stop: error => ctrl.abort(error),
+        extend: ms => {
+          if (task.tier !== 'native' || process.env.AGENTPOD_NATIVE_TIMEOUT_MS || input.settings?.timeouts?.native
+            || task.budget.timeoutMs !== limitMs('native') && task.budget.timeoutMs !== plannedTimeout
+            || ms <= task.budget.timeoutMs) return;
+          plannedTimeout = task.budget.timeoutMs = ms;
+          armTimeout(ms);
+        },
+      });
+      let plannedTimeout = 0;
       let sawError: string | null = null;
       // 本次运行是否被路由为“生成文件”，以及是否真的产出过文件（用于结束时的后置条件检查）
       let routedToArtifact = false;
@@ -511,8 +530,8 @@ export class TaskManager {
 
       try {
         const result = await traceStage('task.run', () =>
-          runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff, saveDraft,
-            reusedQueries: this.reusedQueries.get(task.taskId), queryLog: this.openQueryLog(task.taskId) }),
+          withDagBudget(dag, () => runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff, saveDraft,
+            reusedQueries: this.reusedQueries.get(task.taskId), queryLog: this.openQueryLog(task.taskId) })),
         { tier: run.tier, runId: run.runId, taskId: task.taskId }, (response) => {
           if (ctrl.signal.aborted) return errorOutcome(ctrl.signal.reason);
           if (response.outcome === 'upgrade') return { outcome: 'ok', code: 'UPGRADE' };
@@ -583,7 +602,7 @@ export class TaskManager {
       const delta = Math.max(0, ev.usage.totalTokens - run.tokens);
       run.tokens += delta;
       task.tokens += delta;
-    } else if (usage?.totalTokens) {
+    } else if (usage?.totalTokens && !currentDagBudget()) {
       run.usage = sumUsage(run.usage, usage);
       run.tokens += usage.totalTokens;
       task.tokens += usage.totalTokens;

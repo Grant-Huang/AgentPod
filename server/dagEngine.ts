@@ -1,3 +1,4 @@
+import { startDagBudget, currentDagBudget, estimateDagInput } from './exec/dagBudget.ts';
 import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
 import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
@@ -1210,6 +1211,7 @@ export async function executeDagWorkflow(params: {
   queryLog?: QueryRecord[];
 }) {
   const { dag, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit, signal } = params;
+  startDagBudget();
   // 同意“按现有数据继续写”的那一行只影响取数时停不停，不是写作内容
   const prompt = withoutContinue(params.prompt);
 
@@ -1341,6 +1343,7 @@ export async function executeDagWorkflow(params: {
         throw new Error(`map 节点「${node.name}」收到 ${items.length} 个条目，超过上限 ${MAX_MAP_ITEMS}。请让上游脚本放大分段，而不是只处理前 ${MAX_MAP_ITEMS} 个。`);
       }
       const concurrency = Math.max(1, Math.min(6, node.concurrency || 3));
+      currentDagBudget()?.planBatch(items.length, concurrency);
       emit({
         type: 'step',
         step: stepIndex,
@@ -1360,6 +1363,19 @@ export async function executeDagWorkflow(params: {
 节点职责：${node.description}
 执行规约：${node.promptTemplate}
 只依据当前条目的文本作答，不要引用其他条目，也不要补充条目里没有的信息；输出尽量简短。`;
+      const messagesFor = (item: DagItem, i: number) => [{ role: 'user' as const, text: `用户需求：${prompt}\n\n当前条目（第 ${i + 1}/${items.length} 个）《${item.title}》：\n${item.text}` }];
+      const budget = currentDagBudget();
+      let mapLimit = 1200;
+      if (budget) {
+        const inputs = items.reduce((sum, item, i) =>
+          sum + estimateDagInput(mapSys + JSON.stringify(messagesFor(item, i))), 0);
+        // Leave room for downstream synthesis and its copy of the map outputs.
+        const downstream = orderedNodes.at(-1) !== node;
+        budget.keep = downstream ? Math.min(8000, Math.floor(budget.available() / 5)) : 0;
+        mapLimit = Math.min(mapLimit, Math.floor((budget.available() - inputs) / items.length / (downstream ? 2 : 1)));
+        if (mapLimit < 256) budget.fail(`DAG 节点「${node.name}」预计超出 Token 预算，请减少条目或缩短输入。`);
+      }
+      let mapUsage: TokenUsage | undefined;
       let finished = 0;
       const results = await runPool(
         items,
@@ -1370,12 +1386,13 @@ export async function executeDagWorkflow(params: {
               endpoint,
               tier: node.tier,
               systemInstruction: mapSys,
-              messages: [{ role: 'user', text: `用户需求：${prompt}\n\n当前条目（第 ${i + 1}/${items.length} 个）《${item.title}》：\n${item.text}` }] as never,
+              messages: messagesFor(item, i),
               allowTools: false,
-              maxOutputTokens: 1200,
+              maxOutputTokens: mapLimit,
               signal,
             });
             recordUsage(endpoint, node.tier, resp.usage);
+            if (resp.usage) mapUsage = sumUsage(mapUsage, resp.usage);
             finished++;
             return { ok: true as const, text: (resp.text || '').trim() || '（模型返回空内容）' };
           } catch (err) {
@@ -1387,6 +1404,7 @@ export async function executeDagWorkflow(params: {
         },
         signal
       );
+      if (budget) budget.keep = 0;
       const failed = results.filter((r) => !r.ok).length;
       nodeOutputs.set(
         node.id,
@@ -1397,6 +1415,7 @@ export async function executeDagWorkflow(params: {
       emit({
         type: 'step_done',
         traceId,
+        usage: mapUsage,
         detail: `完成 ${finished}/${items.length} 个条目${failed ? ` · 失败 ${failed} 个` : ''}${!paramNoteShown && paramNote ? ` · ${paramNote}` : ''}`,
         durationMs: Date.now() - t0,
       });

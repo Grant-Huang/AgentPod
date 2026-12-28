@@ -323,3 +323,6 @@ W2 历史裁剪保留无法判定的用户原话，首次与重试都计入预�
 **Native 序列与预算复核**　`server/harness/seriesEvidence.ts`、`server/harness/contextBudget.ts`、`scripts/verify-spc-live.mjs`。本地回归见 `tests/series-evidence.test.ts`、`tests/world-query-harness.test.ts` 和 `tests/live-spc-report.test.ts`，真实部署待 #469 复测。
 
 **普通问答参数核验、空结果纠错**　`server/world/queryResolution.ts`、`server/world/tools.ts`、`server/world/gapTool.ts`。回归见 `tests/query-resolution.test.ts`、`tests/world-query-harness.test.ts`、`tests/world-gaps.test.ts`，真实部署复核见 #469。
+
+### DAG 批处理
+逐次预留与结算、并发批次超时、长会议预检与 A/B 命中提示见 `server/exec/dagBudget.ts`、`server/meeting/pipeline.ts`。回归覆盖见 `tests/exec.test.ts` 和 `tests/meeting-pipeline.test.ts`（本地模拟端点）。

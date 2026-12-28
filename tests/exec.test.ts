@@ -1,3 +1,4 @@
+import { currentDagBudget, startDagBudget } from '../server/exec/dagBudget.ts';
 /**
  * Direct-first 架构测试。运行: npm test （tsx --test）
  * 端到端部分用本地假 OpenAI 兼容服务代替真实模型，统计模型调用次数。
@@ -158,6 +159,46 @@ describe('TaskManager', () => {
     await sleep(120);
     assert.equal(m.get(task.taskId)!.state, 'cancelled');
     assert.equal(m.get(task.taskId)!.outputs.length, 0);
+  });
+
+  it('DAG 分批延长默认超时，按调用实时结算，步骤汇总不再扣一次', async () => {
+    const m = mgr(new FakeRunner('native', async ctx => {
+      startDagBudget();
+      const budget = currentDagBudget()!;
+      budget.planBatch(74, 3);
+      assert.equal(ctx.task.budget.timeoutMs, 745000);
+      budget.planBatch(300, 1);
+      assert.equal(ctx.task.budget.timeoutMs, 900000);
+      const usage = { promptTokens: 300, completionTokens: 100, totalTokens: 400 };
+      await budget.call(300, 600, async () => ({ text: 'ok', usage }));
+      assert.equal(ctx.task.tokens, 400);
+      ctx.emit({ type: 'step_done', traceId: 'map', durationMs: 1, usage });
+      assert.equal(ctx.task.tokens, 400);
+    }));
+    const { task } = mk(m, 'DAG');
+    await waitFor(() => m.get(task.taskId)!.state === 'completed' || m.get(task.taskId)!.state === 'failed');
+    assert.equal(m.get(task.taskId)!.state, 'completed', m.get(task.taskId)!.error);
+  });
+
+  it('DAG 在途预留和下游保留额度阻止并发超发，保留显式超时', async () => {
+    let sent = 0;
+    const m = mgr(new FakeRunner('native', async ctx => {
+      startDagBudget();
+      const budget = currentDagBudget()!;
+      budget.planBatch(74, 3);
+      assert.equal(ctx.task.budget.timeoutMs, 5000);
+      budget.keep = 200;
+      const call = () => budget.call(300, 700, async limit => {
+        sent++;
+        assert.equal(limit, 500);
+        return { text: 'ok' };
+      });
+      await Promise.all([call(), call()]);
+    }));
+    const { task } = mk(m, 'DAG', { budget: { maxTokens: 1000, timeoutMs: 5000 } });
+    await waitFor(() => m.get(task.taskId)!.state === 'failed');
+    assert.equal(sent, 1);
+    assert.match(m.get(task.taskId)!.error!, /预算不足/);
   });
 
   it('超时 → failed', async () => {
