@@ -105,6 +105,7 @@ export class NativeRunner implements AgentRunner {
 
     try {
       await this.session({
+        suggestFollowUps: ctx.input.suggestFollowUps,
         workbookId: ctx.input.workbookId,
         docIds: ctx.input.docIds,
         feedback: ctx.task.budget ? budgetFeedback(ctx) : undefined,

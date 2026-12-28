@@ -1,3 +1,4 @@
+import { generateFollowUps } from '../followUps.ts';
 import type { QueryRecord } from './queryReuse.ts';
 import { chapterBudget, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
@@ -378,7 +379,17 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
               firstOutputMs,
               executionPath: ['direct'],
             });
-            emit({ ...doneEvent(p.settings, directUsage, modelCalls), durationMs: Date.now() - t0 });
+            let calls = modelCalls;
+            if (!p.comparison && d.text && model?.task_type !== 'clarify') {
+              const result = await generateFollowUps({
+                settings: p.settings, history, prompt, answer: d.text, signal: p.clientSignal,
+              });
+              if (p.clientSignal?.aborted) return;
+              if (result.usage) directUsage = sumUsage(directUsage, result.usage);
+              calls++;
+              emit({ type: 'suggestions', items: result.items });
+            }
+            emit({ ...doneEvent(p.settings, directUsage, calls), durationMs: Date.now() - t0 });
             logRoute({
               at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
               executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
@@ -468,6 +479,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     });
 
     const input: ChatInput = {
+      suggestFollowUps: !p.comparison,
       directUsage,
       workbookId: isolated ? undefined : p.workbookId,
       docIds,

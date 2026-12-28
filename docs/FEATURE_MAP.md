@@ -1,5 +1,9 @@
 # AgentPod 功能地图（Feature Map）
 
+**新会话快捷开始**　`src/components/session/WelcomePanel.tsx` 提供生产经营看板、产线瓶颈诊断、制造业 AI 应用趋势调研（重点为工业软件）和经营分析 PPT 四个示例。
+
+**普通问答追问**　Direct 和 Native 在正文后通过 `server/followUps.ts` 生成追问，失败时输入框不沿用上一轮建议。回归见 `tests/exec.test.ts`，使用模拟模型。
+
 **MOM 联合读取**　分页失效、价值流阶段数组和可省略阶段字段见 [World 协议](WORLD_PROTOCOL.md)，回归见 `tests/world-mom.test.ts`。
 **实验评测契约**　[设计与实施](AB_EVALUATION.md) · `src/shared/evaluation.ts`、`src/components/compare/EvaluationPlan.tsx`、`server/evaluation.ts`、`server/judge.ts`，模拟回归 `tests/evaluation.test.ts`，真实模型待校准。
 

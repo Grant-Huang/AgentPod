@@ -17,6 +17,7 @@ import type { SmallModelRoutingResult } from './route.ts';
 
 /** runHarnessSession 的入参 */
 export interface HarnessParams {
+  suggestFollowUps?: boolean;
   tokenLimit?: number;
   feedback?: (progress?: string) => string;
   checkpoint?: import('../exec/runner.ts').ChatInput['checkpoint'];
