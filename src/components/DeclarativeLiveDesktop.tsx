@@ -100,7 +100,6 @@ export function DeclarativeLiveDesktop({
   const maturityRef = useRef<Record<string, string>>({});
   const sessions = useRef(new Map<string, string>());
   const successful = useRef(new Set<string>());
-  const previewReads = useRef(new Set<string>());
   const timeBasesRef = useRef<DesktopTimeBasis[]>([]);
   const readLogRef = useRef<DesktopReadRecord[]>([]);
   const readShare = useRef(new DesktopReadShare<DesktopInvokeResult>());
@@ -139,7 +138,6 @@ export function DeclarativeLiveDesktop({
     readShare.current = new DesktopReadShare<DesktopInvokeResult>();
     sessions.current.clear();
     successful.current.clear();
-    previewReads.current.clear();
     evidenceRef.current = {};
     maturityRef.current = {};
     timeBasesRef.current = [];
@@ -179,6 +177,9 @@ export function DeclarativeLiveDesktop({
     const run = async () => {
       setLoading(true);
       const nextPayloads: Record<string, DeclarativeSourcePayload> = {};
+      // 固化依据仅属于本轮，读取期间和断网后均不能沿用上轮证明。
+      const previewReads = new Set<string>();
+      if (previewManifest) onStatusUpdateRef.current({ previewReads: [], blockChecks: {} });
       const hostChecks: Record<string, DesktopBlockCheck> = {};
 
       await Promise.all(
@@ -241,7 +242,6 @@ export function DeclarativeLiveDesktop({
               readLogRef.current = [];
               onReadLogChangeRef.current?.([]);
               maturityRef.current = {};
-              previewReads.current.clear();
               onStatusUpdateRef.current({
                 source: undefined,
                 asOf: undefined,
@@ -264,13 +264,8 @@ export function DeclarativeLiveDesktop({
               error: data.error,
             };
 
-            if (previewManifest) {
-              if (previewHasData(data)) {
-                for (const id of [bindingId, ...(data.upstreamReads ?? [])]) previewReads.current.add(id);
-              } else {
-                previewReads.current.delete(bindingId);
-              }
-              onStatusUpdateRef.current({ previewReads: [...previewReads.current] });
+            if (previewManifest && previewHasData(data)) {
+              for (const id of [bindingId, ...(data.upstreamReads ?? [])]) previewReads.add(id);
             }
 
             if (data.ok) {
@@ -356,10 +351,10 @@ export function DeclarativeLiveDesktop({
             const basis = extractTimeBasis(data);
             if (basis) {
               timeBasesRef.current = mergeTimeBases(timeBasesRef.current, basis);
-              onStatusUpdate({ timeBases: timeBasesRef.current });
+              onStatusUpdateRef.current({ timeBases: timeBasesRef.current });
             } else if (data.ok && data.worldId) {
               timeBasesRef.current = timeBasesRef.current.filter((item) => item.worldId !== data.worldId);
-              onStatusUpdate({ timeBases: timeBasesRef.current });
+              onStatusUpdateRef.current({ timeBases: timeBasesRef.current });
             }
 
             if (!data.ok && data.code !== DESKTOP_WRITE_NOT_ENABLED_CODE) {
@@ -373,11 +368,9 @@ export function DeclarativeLiveDesktop({
         }),
       );
 
-      if (cancelled) return;
+      if (cancelled || runSessionId !== runSessionIdRef.current) return;
       setSourcePayloads(nextPayloads);
-      if (Object.keys(hostChecks).length > 0) {
-        onStatusUpdateRef.current({ blockChecks: hostChecks });
-      }
+      onStatusUpdateRef.current({ blockChecks: hostChecks, previewReads: [...previewReads] });
       setLoading(false);
       reportDesktopStage(canvasTraceId, 'canvas_ready', startedAt);
     };
@@ -396,7 +389,6 @@ export function DeclarativeLiveDesktop({
     effectiveManifest,
     layout,
     previewManifest,
-    onStatusUpdate,
   ]);
 
   if (!version || !layout) {

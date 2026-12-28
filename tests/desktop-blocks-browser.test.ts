@@ -20,7 +20,7 @@ const version = {id:'v1',manifest,html:'<script>window.injected = true</script>'
 window.mount = (seq, preview) => root.render(
   <DeclarativeLiveDesktop traceId="78200000-0000-4000-8000-000000000000" desktop={desktop} tabState={{desktopId:'desk'}} version={version}
     previewManifest={preview ? manifest : undefined} allDesktops={[]} refreshSeq={seq}
-    onStatusUpdate={noop} onNavigateDesktop={noop} onPickNavigationCandidate={noop} onNavigateError={noop}/>
+    onStatusUpdate={patch => { window.lastStatus = {...window.lastStatus, ...patch}; }} onNavigateDesktop={noop} onPickNavigationCandidate={noop} onNavigateError={noop}/>
 );
 `;
 
@@ -42,21 +42,30 @@ test('声明式桌面在 Chromium 中直接读数，限流重试、失败隐藏�
   });
   const calls: string[] = [];
   const sessions: string[] = [];
+  let disconnect!: () => void;
+  const offline = new Promise<void>(resolve => { disconnect = resolve; });
   const replies = [
     { ok: false, code: 'RATE_LIMITED', retry_after_sec: 0 },
     { ok: true, data: { qty: 782 } },
     { ok: false, error: '测试来源读取失败' },
     { ok: true, data: { qty: 0 } },
-    { ok: true, data: { qty: 964 } },
+    { ok: true, data: { qty: 964 }, upstreamReads: ['upstream'] },
+    null,
+    { ok: true, data: { qty: 963 } },
   ];
-  await page.route('**/*', (route: any) => {
+  await page.route('**/*', async (route: any) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main></main>' });
     if (!path.endsWith('invoke')) return route.abort();
     sessions.push(request.postDataJSON().runSessionId);
     calls.push(path + ':' + request.postDataJSON().bindingId);
-    return route.fulfill({ json: replies.shift() ?? { ok: false } });
+    const reply = replies.shift();
+    if (reply === null) {
+      await offline;
+      return route.abort();
+    }
+    return route.fulfill({ json: reply ?? { ok: false } });
   });
   await page.clock.install();
   await page.goto('http://desktop.test/');
@@ -83,5 +92,26 @@ test('声明式桌面在 Chromium 中直接读数，限流重试、失败隐藏�
   assert.ok(sessions[0]);
   assert.equal(new Set(sessions.slice(0, 4)).size, 1);
   assert.notEqual(sessions[4], sessions[0]);
+  const status = () => page.evaluate(() => (window as any).lastStatus);
+  assert.deepEqual((await status()).previewReads, ['read', 'upstream']);
+  assert.equal((await status()).blockChecks.qty.ok, true);
+  await page.clock.fastForward(61000);
+  await Promise.all([page.waitForRequest('**/preview-invoke'), mount(4, true)]);
+  assert.deepEqual((await status()).previewReads, []);
+  assert.deepEqual((await status()).blockChecks, {});
+  disconnect();
+  await visible('无法连接 AgentPod 读取接口');
+  assert.deepEqual((await status()).previewReads, []);
+  assert.deepEqual((await status()).blockChecks, {});
+  assert.equal(await value('964').count(), 0);
+  // 父组件重绘会产生新回调，不能因此重试失败的请求。
+  await mount(4, true);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(calls.length, 6);
+  await mount(5, true);
+  await visible('963');
+  assert.deepEqual((await status()).previewReads, ['read']);
+  assert.equal((await status()).blockChecks.qty.ok, true);
+  assert.equal(calls.length, 7);
   assert.deepEqual(errors, []);
 });
