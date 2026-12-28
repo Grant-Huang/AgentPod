@@ -450,3 +450,14 @@ it('长报告按全部分片估算预算，严格额度不足以留出汇总时�
   assert.throws(() => readingAllowance('甲'.repeat(5000), 1800, () => 8000), /全文审查未完成/);
   assert.equal(readingAllowance('甲'.repeat(5000), 1800, () => 20000), 1800);
 });
+
+it('整体分析附带章节重点、追问或同行附件名时仍要通读', async () => {
+  const { wantsFullReview } = await import('../server/exec/readingPlan.ts');
+  for (const q of ['分析整本书，重点讲第3章', '总结这份材料，并说明交付时间是什么时候？',
+    '附件：原文.docx 请分析并生成报告', '请就附件给一份研究报告', '分析这份合同，重点核对第3条']) {
+    assert.equal(wantsFullReview(q), true, q);
+  }
+  for (const q of ['附件：软件分析报告.docx 交付日期是什么时候？', '仅分析第3章', '只分析第3章，生成报告', '分析第三章的材料', '全文搜索 SL42']) {
+    assert.equal(wantsFullReview(q), false, q);
+  }
+});

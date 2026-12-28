@@ -1,3 +1,4 @@
+import { chapterEvidence } from './chapterEvidence.ts';
 import { reviewVersion, verifySections } from './factReview.ts';
 import { chapterReading, readingLayout, canResumeReading, readingAllowance } from './chapterReading.ts';
 import { writingForCall } from '../cognition.ts';
@@ -654,6 +655,7 @@ export async function writeChapters(p: {
   docs: UploadedDocumentContext[];
   /** 取材阶段的问题，写进交付说明 */
   sourceNotes?: string[];
+  cacheEvidence?: boolean;
   isolated?: boolean;
   /** draft 已是定稿，只按 plan 里的格式导出，不改正文也不再审核 */
   exportOnly?: boolean;
@@ -929,7 +931,10 @@ export async function writeChapters(p: {
   const gistFits = gistWindow ? tokensOf(totalChars) + 4000 <= gistWindow : totalChars <= GIST_CHARS;
   // 复核时能带多少原文，按窗口缩放
   const scale = (window?: number) => (window ? Math.max(0.3, Math.min(1, window / 16_000)) : 1);
-  const { read, supplement } = chapterReading(docs, blocks, prompt);
+  const evidenceLog = chapterEvidence(docs, p.exportOnly ? [] : blocks, state.readDone, emit,
+    p.cacheEvidence && !/重新(?:通读|阅读|分析|精读)|从头读/.test(prompt)
+      ? JSON.stringify(['native', stages.cards.endpoint.provider, stages.cards.endpoint.modelId, stages.cards.tier]) : undefined);
+  const { read, supplement } = chapterReading(docs, blocks, prompt, p.exportOnly ? undefined : evidenceLog.focus);
   if (!p.exportOnly && draft && state.readDone < read.length) draft = undefined;
   /** 资料全文不超过 limit 时整份给出（带行号），写作和审核都不必猜没看到的部分 */
   const wholeText = (limit: number) => totalChars > limit ? '' : docs.map((d, i) =>
@@ -1113,13 +1118,15 @@ export async function writeChapters(p: {
         () => null,
       );
       const name = '通读资料 ' + (i + 1) + '/' + read.length;
-      let result = await readBlock(name, '');
+      const prior = evidenceLog.cached.get(i);
+      let result = prior ? { cards: prior, misquoted: 0 } : await readBlock(name, '');
       // 大半引文对不上时，剩下的几条撑不起大纲：说明原因重读一次，取核对上的更多的一次
       if (!result || result.misquoted > result.cards.length) {
         const again = await readBlock(name + '（重试）', '上次多数 quote 在原文里找不到，已作废。这次先找到原句，再一字不差地复制。\n');
         if (again && again.cards.length > (result?.cards.length ?? 0)) result = again;
       }
       const found = result?.cards;
+      evidenceLog.check(i, found);
       if (!found && firstGap < 0) firstGap = i;
       for (const c of found ?? []) state.cards.push({ ...c, id: state.cards.length + 1 });
       state.readDone = i + 1;
@@ -1131,6 +1138,7 @@ export async function writeChapters(p: {
       if (firstGap < 0) save();
       else if (found) break;
     }
+    if (firstGap < 0) evidenceLog.save();
     if (firstGap >= 0) throw Error('全文审查未完成，已读 ' + firstGap + '/' + read.length + ' 段，已停止成稿。请重试补读。');
     // 每段最多提 12 条要点，信息密的段落装不下；前后改口又常隔着几段。带着全文各查一遍；与原文存疑检查一样以全文开头，可复用前缀缓存
     const scanner = stages.outline.review;
@@ -1456,6 +1464,7 @@ export async function writeChapters(p: {
       // 必讲的各项把原文带上，否则写不出来，写了也核对不过
       sources: [...linesAbout(docs, current.outline[i].must ?? [], 2), ...new Set([...fixes.map((f) => f.newer), ...own])],
       points: (points ? '本章要点与原文引文\n' + points + '\n' : '') +
+        evidenceLog.reminder + '\n' +
         supplement(current.outline[i].heading + ' ' + (current.outline[i].focus ?? '')),
       fixes: fixes.length
         ? '后文修正了前文，一律以后文为准，不要再当作现行说法\n' +
@@ -2405,6 +2414,7 @@ export async function writeChapters(p: {
   const start = Date.now();
   emit({ type: 'tool_call', traceId, step, tool: 'create_artifact', purpose: '检查章节、去重并组装文件' });
   try {
+    evidenceLog.audit(current.sections.map(s => [...s.paragraphs, s.takeaway].join('\n')).join('\n'));
     const artifact = await produce(plan.format);
     throwIfAborted(signal);
     emit({ type: 'artifact', artifact });

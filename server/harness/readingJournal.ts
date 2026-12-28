@@ -3,7 +3,7 @@ import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { loadAttachmentJson, saveAttachment } from '../attachmentStore.ts';
 
 export type Finding = { summary: string; quote: string };
-type RecordData = { version: string; prompt: string; size: number; total: number; findings: Finding[] };
+type RecordData = { version: string; model?: string; prompt: string; size: number; total: number; findings: Finding[] };
 
 export function journal(docs: UploadedDocumentContext[]) {
   const hash = createHash('sha256');

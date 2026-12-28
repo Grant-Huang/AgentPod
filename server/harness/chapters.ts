@@ -118,6 +118,7 @@ export async function runChapterDelivery(
       }
     }
     const steps = await (small ? writeSmallChapters : writeChapters)({
+      cacheEvidence: enterpriseAssets !== 'none',
       isolated: enterpriseAssets === 'none',
       plan, prompt: asked, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
       stages: source && (small ? smallStages : stagesFromDag)(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,

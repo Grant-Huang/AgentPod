@@ -63,6 +63,7 @@ export interface HarnessContext {
   session: ReturnType<typeof getWorkbookSession> | null;
   tables: TableProfile[];
   reading?: string;
+  auditReading?: (draft: string) => string[];
   pageEvidence?: string;
   docs: UploadedDocumentContext[];
   enabledSkills: SkillDefinition[];

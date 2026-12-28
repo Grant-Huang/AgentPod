@@ -983,7 +983,22 @@ export interface ConversationSnapshot {
   updatedAt: string;
 }
 
+export interface ReadingCell {
+  id: number;
+  file: string;
+  title: string;
+  range: string;
+  headings?: string[];
+  state: 'pending' | 'checked' | 'reused' | 'focused' | 'failed';
+  quote?: string;
+}
+export interface ReadingProgress {
+  cells: ReadingCell[];
+  checks?: string[];
+}
+
 export type StreamEvent =
+  | { type: 'reading_progress'; cells?: ReadingCell[]; update?: ReadingCell; checks?: string[] }
   | {
       type: 'route';
       intent: IntentKind;
@@ -1218,6 +1233,7 @@ export interface ChatAttachmentChip {
 }
 
 export interface ChatMessage {
+  readingProgress?: ReadingProgress;
   routeTraceId?: string;
   id: string;
   role: 'user' | 'assistant' | 'system';

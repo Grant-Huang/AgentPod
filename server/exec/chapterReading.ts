@@ -26,9 +26,9 @@ export function canResumeReading(saved: { readDone?: number; layout?: string; fa
 }
 
 /** 写作逐段阅读，额外索引用于按章节补读。 */
-export function chapterReading(docs: UploadedDocumentContext[], blocks: ReadBlock[], _prompt: string) {
+export function chapterReading(docs: UploadedDocumentContext[], blocks: ReadBlock[], prompt: string, onFocus?: (index: number, text: string) => void) {
   const fromSite = docs.some(d => d.web && !d.docId.startsWith('web_'));
-  const extra = fromSite || blocks.length > MAX_READ_BLOCKS;
+  const extra = fromSite || blocks.length > 1;
   const chunks = extra ? readBlocks(docs, 650) : [];
   const search = documentSearch(chunks.map((chunk, i) => ({
     id: i + 1, file: docs[chunk.doc - 1].fileName, text: chunk.text,
@@ -40,7 +40,10 @@ export function chapterReading(docs: UploadedDocumentContext[], blocks: ReadBloc
     read: blocks,
     supplement(topic: string) {
       if (!extra) return '';
-      const lines = related(topic).slice(0, 2).map(b => {
+      const lines = related(topic + ' ' + prompt.slice(0, 180)).slice(0, 2).map(b => {
+        const index = blocks.findIndex(block => block.doc === b.doc && block.start <= b.start &&
+          block.end >= b.start && block.text.includes(b.text.slice(0, 50)));
+        if (index >= 0) onFocus?.(index, b.text);
         const doc = docs[b.doc - 1];
         let { text, end } = b;
         // 网页硬换行可能把限定条件留在下一块。只沿同页连续行补到句末，保持行号可核对。

@@ -21,6 +21,7 @@ import { ArtifactCard } from './ArtifactCard';
 import { CorrectionAction } from './CorrectionAction';
 import { EvidenceManifestView } from './EvidenceManifestView';
 import { ExecutionTraceAccordion } from './ExecutionTraceAccordion';
+import { ReadingCoverage } from './ReadingCoverage';
 import { ReplyActions } from './ReplyActions';
 
 /**
@@ -127,6 +128,7 @@ export function AssistantMessageView({
       )}
 
       <TraceAccordion message={message} />
+      {message.readingProgress && <ReadingCoverage progress={message.readingProgress} />}
 
       {message.escalated && (
         <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">

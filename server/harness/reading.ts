@@ -1,3 +1,6 @@
+import { auditEvidence, evidenceLibrary, focusPassages } from './documentEvidence.ts';
+import type { ReadingCell } from '../../src/shared/types.ts';
+import { currentSharedScope } from '../sharedResults.ts';
 import { nativeBudget } from '../exec/dagBudget.ts';
 import { reviewContext, stateEvidence } from '../stateReview.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
@@ -17,7 +20,7 @@ export function partition(docs: UploadedDocumentContext[], size: number) {
   if (!Number.isSafeInteger(size) || size < 2) throw Error('批次大小无效');
   const parts: Part[] = [];
   for (const [docIndex, doc] of docs.entries()) {
-    const headings = [...doc.fullText.matchAll(/^#{1,6} .+$/gm)];
+    const headings = [...doc.fullText.matchAll(/^(?:#{1,6}\s+|第[一二三四五六七八九十百\d]+章[ \t]*).+$/gm)];
     let h = 0;
     for (let start = 0; start < doc.fullText.length;) {
       let end = Math.min(start + size, doc.fullText.length);
@@ -36,6 +39,43 @@ export function partition(docs: UploadedDocumentContext[], size: number) {
     }
   }
   return parts;
+}
+
+export function coverageDetails(docs: UploadedDocumentContext[], parts: Part[], count: number) {
+  const rows = docs.map(() => ({ chars: 0, next: 0 }));
+  for (const part of parts) {
+    const row = rows[part.docIndex];
+    if (part.id <= count) row.chars += part.text.length;
+    else if (!row.next) row.next = part.id;
+  }
+  return rows.map(({ chars, next }, i) =>
+    `资料${i + 1}《${docs[i].fileName}》已读 ${chars}/${docs[i].fullText.length} 字符` +
+    (next ? `，未读从第 ${next} 批开始` : '')).join('\n');
+}
+
+// Keep each verified source represented even if a rolling summary would omit it.
+function compactEvidence(parts: Part[], findings: Finding[], room: number) {
+  const limit = Math.floor(room / parts.length) - 1;
+  const cards = parts.map((part, i) => {
+    const { summary, quote } = findings[i];
+    const offset = part.start + part.text.indexOf(quote.trim());
+    const label = `#${part.id} 资料${part.docIndex + 1}@${offset}`;
+    const prefix = (text: string, n: number) => {
+      let value = '';
+      for (const char of text.trim()) {
+        n -= JSON.stringify(char).length - 2;
+        if (n < 0) break;
+        value += char;
+      }
+      return value;
+    };
+    const available = limit - JSON.stringify([label, '', '']).length;
+    if (available < 24) return '';
+    const excerpt = prefix(quote, Math.min(100, Math.floor(available / 2)));
+    const card = JSON.stringify([label, prefix(summary, available - (JSON.stringify(excerpt).length - 2)), excerpt]);
+    return card.length <= limit ? card : '';
+  });
+  return cards.every(Boolean) ? cards.join('\n') : '';
 }
 
 function source(part: Part) {
@@ -82,7 +122,8 @@ function relevantExcerpt(part: Part, query: string) {
 
 // 只允许从本轮快照按编号读取。检索命中只返回位置，不计入阅读记录。
 export async function review(parts: Part[], full: boolean, ask: Ask, room: number,
-  checkpoint?: { saved: Finding[]; commit: (result: Finding) => void }, query = '') {
+  checkpoint?: { saved: Finding[]; commit: (result: Finding) => void;
+    library?: Map<number, Finding>; checked?: (part: Part, finding: Finding, reused: boolean) => void }, query = '', extra = '') {
   const reviewed = new Map<number, string>();
   let hits = '';
   let search: ReturnType<typeof documentSearch> | undefined;
@@ -92,6 +133,7 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
   let cursor = 0;
   const catalog = parts.map(source);
   const excerpts: string[] = [];
+  const verified: Finding[] = [];
   let compacted = false;
   let failure = '';
   let notes = '';
@@ -137,7 +179,8 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
       }
       const label = source(part);
       const saved = checkpoint?.saved[turn];
-      const result = saved ?? await readPart(part, parts.length, ask, query);
+      const cached = checkpoint?.library?.get(part.id);
+      const result = saved ?? cached ?? await readPart(part, parts.length, ask, query);
       if (!result?.summary.trim() || !result.quote.trim() || !part.text.includes(result.quote))
         throw Error(`第 ${part.id} 批摘要或引文校验失败`);
       const offset = part.text.indexOf(result.quote);
@@ -148,7 +191,10 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
         if (hit && !context.includes(hit)) excerpts.push('#' + part.id + ' 问题相关原文：' + hit);
         excerpts.push('#' + part.id + ' 引文上下文：' + context);
       }
-      if (notes.length + finding.length > room && notes) {
+      if (full) {
+        verified.push(result);
+        if (notes.length + finding.length + 1 > room) compacted = true;
+      } else if (notes.length + finding.length > room && notes) {
         const reduced = await ask('合并各批证据，交叉核对矛盾，保留来源编号、文件名、金额和未决问题。用间接引述，不生成逐字引文。', notes, '汇总阶段证据');
         if (!reduced.trim() || reduced.length + finding.length > room) throw Error('证据汇总超出窗口');
         compacted = true;
@@ -156,8 +202,9 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
       }
       if (!saved) checkpoint?.commit({ summary: result.summary, quote: result.quote });
       reviewed.set(part.id, finding);
+      checkpoint?.checked?.(part, result, !!(saved || cached));
       nativeBudget()?.progress(result.quote, label);
-      notes += '\n' + finding;
+      if (!full || !compacted) notes += '\n' + finding;
       if (reviewed.size === parts.length) break;
     }
   } catch (error) {
@@ -165,7 +212,7 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
   }
   const missing = parts.filter(p => !reviewed.has(p.id));
   // 汇总后仍从已校验记录回填关键原句，不把二次生成的文本当成原始证据。
-  if (compacted) {
+  if (!full && compacted) {
     const cited = new Set(Array.from(notes.matchAll(/#(\d+)/g), m => Number(m[1])));
     for (const id of cited) {
       const record = reviewed.get(id);
@@ -177,8 +224,16 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
     if (notes.length + excerpt.length < room) notes += '\n' + excerpt;
   }
   const read = parts.filter(p => reviewed.has(p.id));
-  const review = reviewContext(stateEvidence(read.map(p => ({ id: source(p), text: p.text }))),
+  const review = (missing.length ? '' : extra) + reviewContext(stateEvidence(read.map(p => ({ id: source(p), text: p.text }))),
     read.map(p => reviewed.get(p.id)!));
+  if (full && read.length && (compacted || notes.length + review.length > room)) {
+    const files = new Map(read.map(p => [p.docIndex + 1, p.url || p.file]));
+    const header = '逐批证据节选 [批号 资料序号@字符偏移, 摘要开头, 引文开头]，截断处不推断后文。资料编号与来源 ' +
+      JSON.stringify([...files]) + '\n';
+    const cards = compactEvidence(read, verified, room - header.length - review.length);
+    if (!cards) failure ||= '窗口不足以保留所有批次的证据，请换用更大上下文窗口。';
+    notes = cards ? header + cards : '';
+  }
   if (review) notes += review;
   const readChars = read.reduce((n, p) => n + p.text.length, 0);
   const totalChars = parts.reduce((n, p) => n + p.text.length, 0);
@@ -191,21 +246,24 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   const tier = run.activeTier;
   const window = await resolveContextWindow(endpoint, tier) ?? 32000;
   const room = Math.min(batchChars, Math.max(1000, window - prompt.length - 5000));
-  const store = full && (ctx.enterpriseAssets !== 'none' || !!params.siteReview) ? journal(docs) : undefined;
+  const store = full && !currentSharedScope() && (ctx.enterpriseAssets !== 'none' || !!params.siteReview) ? journal(docs) : undefined;
   const resume = params.siteReview?.resume ?? resumeReading.test(prompt.trim());
   const status = params.siteReview?.status ?? readingStatus.test(prompt.trim());
-  const record = resume || status ? store?.read() : undefined;
+  const model = JSON.stringify([endpoint.provider, endpoint.modelId, tier]);
+  const record = store?.read();
   const previous = record && partition(docs, record.size);
   const prior = record && previous && previous.length === record.total &&
     record.findings.every((finding, i) => previous[i].text.includes(finding.quote)) ? record : undefined;
   if (status || (resume && (!prior || prior.size > room))) {
     emit({ type: 'text_delta', delta: !prior ? '没有匹配的阅读记录。请选回相同顺序和版本的附件，或重新发起通读。'
-      : status ? `上次阅读记录：已审阅 ${prior.findings.length}/${prior.total} 批。`
+      : status ? `上次阅读记录：已审阅 ${prior.findings.length}/${prior.total} 批。\n${coverageDetails(docs, previous!, prior.findings.length)}`
       : '当前模型窗口不足以恢复原批次，请切回原模型或重新通读。' });
     run.emitDone();
     return false;
   }
-  const saved = resume ? prior : undefined;
+  const retry = !params.siteReview && prior?.model === model && prior.prompt === prompt &&
+    prior.size <= room && prior.findings.length > 0 && prior.findings.length < prior.total;
+  const saved = resume || retry ? prior : undefined;
   const size = saved?.size ?? (full ? room : Math.min(room, 5000));
   const parts = saved && previous ? previous : partition(docs, size);
   // Check source intervals independently of the model and of the indexed search chunks.
@@ -222,11 +280,36 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   const findings = saved?.findings.slice() ?? [];
   if (saved) {
     emit({ type: 'text_delta', delta: `已恢复 ${findings.length}/${parts.length} 批阅读记录。\n\n` });
-    if (!params.siteReview) ctx.prompt = question + '\n' + prompt;
+    if (resume && !params.siteReview) ctx.prompt = question + '\n' + prompt;
   }
-  const persist = () => store?.save({ prompt: question, size, total: parts.length, findings });
+  const persist = () => store?.save({ model: saved && saved.model !== model ? undefined : model, prompt: question, size, total: parts.length, findings });
   if (!saved) persist();
   const recent = full ? '' : params.history.slice(-2).map(m => m.content.slice(-400)).join('\n');
+  const groups = docs.map((_, i) => parts.filter(part => part.docIndex === i));
+  const libraries = docs.map((doc, i) => store && !params.siteReview ? evidenceLibrary(doc, groups[i], model, question) : undefined);
+  const library = new Map<number, Finding>();
+  if (!saved) libraries.forEach((entry, i) => entry?.load()?.forEach((card, j) => library.set(groups[i][j].id, card)));
+  const cells: ReadingCell[] = parts.map(p => ({
+    id: p.id, file: '资料' + (p.docIndex + 1) + ' · ' + p.file,
+    headings: p.headings.map(h => h.slice(0, 100)),
+    title: p.headings.join(' / ').slice(0, 180) || '第 ' + p.id + ' 批',
+    range: '字符 ' + (p.start + 1) + '–' + (p.start + p.text.length), state: 'pending',
+  }));
+  if (full) emit({ type: 'reading_progress', cells });
+  const update = (part: Part, state: ReadingCell['state'], quote?: string) => {
+    const cell = { ...cells[part.id - 1], state, quote: quote?.slice(0, 180) };
+    emit({ type: 'reading_progress', update: cell });
+  };
+  const focus = full ? focusPassages(parts, question, Math.min(4, Math.floor(room / 2200))) : new Map<number, { start: number; text: string }>();
+  const checks = full ? auditEvidence(parts) : [];
+  // A new topic without any lexical hit needs fresh reading, not just old summaries.
+  if (library.size && !focus.size && !/^(?:请)?(?:全文)?(?:总结|概括|精读|分析|梳理|归纳)(?:全文|附件|材料)?[。！!]*$/.test(question.trim())) library.clear();
+  const supplemental = [
+    ...(focus.size ? ['按本轮目标二次精读以下原文，核对前提、反例和旧摘要遗漏。'] : []),
+    ...[...focus].map(([id, hit]) => JSON.stringify(['#' + id, hit.start, hit.text])),
+    ...checks.slice(0, 8).map(line => line.slice(0, 320)),
+  ];
+  const extra = supplemental.length ? '\n' + supplemental.join('\n').slice(0, Math.floor(room * 0.42)) + '\n' : '';
   let calls = 0;
   const result = await review(parts, full, async (instruction, data, label) => {
     signal?.throwIfAborted();
@@ -252,19 +335,32 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
       signal?.throwIfAborted();
       throw Error('阅读调用失败');
     }
-  }, room, store ? { saved: saved?.findings ?? [], commit(finding) {
+  }, room, full ? { saved: saved?.findings ?? [], library, checked(part, finding, reused) {
+    update(part, reused ? 'reused' : 'checked', finding.quote);
+  }, commit(finding) {
     findings.push(finding);
     persist();
-  } } : undefined, question);
+  } } : undefined, question, extra);
   signal?.throwIfAborted();
   const warnings = readingGaps(docs, params.enterpriseAssets === 'none' ? params.publicDocIds : params.docIds);
   if (params.siteReview && docs.filter(d => d.web).length !== params.siteReview.total) warnings.push('目录页与实际载入的网页数量不一致');
+  const details = () => coverageDetails(docs, parts, parts.length - result.missing.length);
   if (full && (!result.complete || result.readChars !== result.totalChars || warnings.length)) {
-    emit({ type: 'text_delta', delta: ['全文审查未完成', result.progress, '已读解析正文 ' + result.readChars + '/' + result.totalChars + ' 字符', result.failure, ...warnings,
+    if (result.missing.length) update(result.missing[0], 'failed');
+    emit({ type: 'text_delta', delta: ['全文审查未完成', result.progress, '已读解析正文 ' + result.readChars + '/' + result.totalChars + ' 字符', result.failure, ...warnings, details(),
       result.missing.length ? '未审阅范围从 ' + source(result.missing[0]) + ' 开始' : '', result.notes && '阶段性证据\n' + result.notes].filter(Boolean).join('\n\n') });
     emit({ type: 'error', message: ['全文审查未完成，已停止成稿。', result.progress, result.failure, ...warnings].filter(Boolean).join(' ') });
     run.emitDone(calls);
     return false;
+  }
+  if (full) {
+    if (!saved) libraries.forEach((entry, i) => entry?.save(groups[i].map(p => findings[p.id - 1])));
+    if (library.size) emit({ type: 'text_delta', delta: '已复核并复用 ' + library.size + ' 批原文证据。\n\n' });
+    for (const [id, hit] of focus) {
+      if (extra.includes(JSON.stringify(['#' + id, hit.start, hit.text]))) update(parts[id - 1], 'focused', hit.text);
+    }
+    ctx.auditReading = draft => auditEvidence(parts, draft);
+    emit({ type: 'reading_progress', checks });
   }
   const checked = params.siteReview && docs.filter(d => d.web).length === params.siteReview.total;
   const webScope = checked ? '本次已发现目录内页面均已审阅，仅限此快照，不代表未发现的页面。' : docs.some(d => d.web)
@@ -274,6 +370,7 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
     : webScope
     ? result.progress + '。仅覆盖已取得的材料，未确认网页全文或全站覆盖。\n\n'
     : '解析正文覆盖率 100%（' + docs.length + ' 份附件，' + result.progress + '）。\n\n' });
+  if (full && docs.length > 1 && !params.siteReview) emit({ type: 'text_delta', delta: details() + '\n\n' });
   if (!full && result.failure) {
     emit({ type: 'text_delta', delta: '按需阅读中断（' + result.progress + '，' + result.failure + '）。' +
       (result.notes ? '以下仅依据已审阅部分。' : '以下仅依据预算内摘录。') + '\n\n' });
