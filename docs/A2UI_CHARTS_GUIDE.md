@@ -1,6 +1,6 @@
 # A2UI 制造运营与精益分析图表使用指南（Agent & 开发者参考）
 
-> 本文档面向 **AgentPod 智能体（System Prompt / `excel-sql-analytics` / `emit_report_ui` / World 外部世界问答 / G-UI 桌面设计器）** 与前端开发工程师，完整定义全部 **26 类 A2UI 可视化图表** 与 **5 类制造运营分析预设（Preset）** 的适用场景、平铺数据契约（`xKey` / `labelKey` / `series` / `thresholds` / `meta`）、统计口径与常见避坑规则。主对话、A/B 对比会话与工作桌面浮动会话（[`src/components/DesktopFloatingChat.tsx`](../src/components/DesktopFloatingChat.tsx)）统一由 [`src/components/A2UISurfaceRenderer.tsx`](../src/components/A2UISurfaceRenderer.tsx) 与 [`src/shared/a2uiCharts.ts`](../src/shared/a2uiCharts.ts)（底层共用 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js)）渲染；G-UI 沙箱画布通过 [`src/shared/desktopWidgetRuntime.ts`](../src/shared/desktopWidgetRuntime.ts) 暴露的 `window.AgentPodDesktop.renderChart` / `renderWidget` 与会话报告共享同一套确定性统计引擎。
+> 本文档面向 **AgentPod 智能体（System Prompt / `excel-sql-analytics` / `emit_report_ui` / World 外部世界问答 / G-UI 桌面设计器）** 与前端开发工程师，完整定义全部 **26 类 A2UI 可视化图表** 与 **5 类制造运营分析预设（Preset）** 的适用场景、平铺数据契约（`xKey` / `labelKey` / `series` / `thresholds` / `meta`）、统计口径与常见避坑规则。主对话、A/B 对比会话与工作桌面浮动会话（[`src/components/DesktopFloatingChat.tsx`](../src/components/DesktopFloatingChat.tsx)）统一由 [`src/components/A2UISurfaceRenderer.tsx`](../src/components/A2UISurfaceRenderer.tsx) 与 [`src/shared/a2uiCharts.ts`](../src/shared/a2uiCharts.ts)（底层共用 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js)）渲染。声明式工作桌面的图型以布局清单支持范围为准。
 
 ---
 
@@ -230,7 +230,7 @@
 
 ### 3.2 D8 分析场景与现场能力依赖（对照 `docs/MOM_MCP_GAP.md`）
 
-上述 5 类预设在前端与 G-UI 沙箱的统计口径已全部就绪，但真实生产落地受站点接入的数据域范围约束（当前基线进度与已知缺口参见 [`docs/MOM_MCP_GAP.md`](MOM_MCP_GAP.md)）：
+上述 5 类预设在会话报告中的统计口径已全部就绪，但真实生产落地受站点接入的数据域范围约束（当前基线进度与已知缺口参见 [`docs/MOM_MCP_GAP.md`](MOM_MCP_GAP.md)）：
 - **`production_attainment`**：需 MES/MOM 暴露工单计划量、实际完工量与可信观测时间戳 `as_of`（缺计划量时仅呈现实际与差距缺口，不可用达成率）。
 - **`resource_load`**：需工单工序派工负荷与设备班次日历/可用工时 `capacity`；缺失日历接口时传 `capacity: null`，仅画负荷构成。
 - **`state_timeline`**：需设备状态事件流或区间日志及窗口截止时间 `as_of`；若 MOM 站点仅提供工单汇总未提供设备事件流，需用 `record_gap` 记录缺口。
@@ -241,7 +241,7 @@
 
 ## 4. 统一统计口径、样本分析与图表展示分离规范
 
-1. **会话报告与 G-UI 桌面统计同源**：两端的均值、样本标准差（`n - 1`）、SPC 7 点连串判异（Nelson 规则 2：严格同侧连串）、直方图 Sturges 分箱与 `Cp`/`Cpk`、以及 5 类制造预设均由 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js) 唯一实现，保证同一份数据在主对话、A/B 对照卡片与 G-UI 桌面沙箱里指标零偏差。
+1. **会话报告统计内核**：均值、样本标准差（`n - 1`）、SPC 7 点连串判异（Nelson 规则 2：严格同侧连串）、直方图 Sturges 分箱与 `Cp`/`Cpk`、以及 5 类制造预设均由 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js) 唯一实现，保证同一份数据在主对话、A/B 对照卡片与桌面专属会话里指标零偏差。
 2. **缺失值与规格限/控制限严格隔离**：
    - `null`、`""` 与非数值从样本统计中剔除并计入 `excludedCount`，**绝不静默强转为 `0`**；样本不足（`validCount < 2`）或零方差（`σ = 0`）会显式返回状态标签而不编造 `Cp/Cpk` 或控制限。
    - **直方图规格限**请使用 `thresholds.lsl` / `usl`（支持单边规格只传其中之一，仅输出 `Cpk`）；`thresholds.lcl` / `ucl` 仅供 `spc_control` 控制图使用。直方图只传了 `lcl`/`ucl` 时，按没有规格限处理：不算 `Cp` / `Cpk`，`limitSource` 为 `none`。
@@ -263,8 +263,5 @@
 9. **写坏时退回**：键名里混进引号、括号、逗号等 JSON 标点，或 `childrenJson` 不是合法 JSON（直接写成数组也接受）时，或服务商直接拒绝这次调用时，整个看板不显示，也不让模型用同一个工具重试，而是请它在正文里写 ` ```composite ` 看板；没写时只附查询明细。图表自带数据或横轴对得上查询列时仍能画对，不退回。规则在 `server/boardCheck.ts`。
 10. **按列写的数据**：约定仍是逐行数组；模型写成 `{labels, values}` 或 `{labels, series:[{name, values}]}`，或把内容整个包在 `chart` 字段里时，由 `src/shared/chartRows.ts` 转换，长度对不上就不猜。正文组合看板里仍画不出来的图表，换成一张提示卡。
 11. **工具参数**：`emit_report_ui` 只声明常用字段。图表和表格的数据都写在 `dataJson`，省略时用最近一次查询的结果；阈值和口径写在 `optionsJson`（`{"thresholds":{…},"meta":{…}}`）；试算字段只在能查询外部系统时声明。正文代码块的写法不变。
-12. **桌面沙箱的坐标与版面**（`src/shared/desktopWidgetRuntime.ts`，会话报告不受影响；必需区块的图由 `src/shared/desktopBlockRuntime.ts` 绘制，共用同一卡片外壳）：
-   - 纵轴刻度取整；柱、堆叠、折线、面积图始终包含 0，柱长与数值成正比，负值从零线向下画，堆叠图正负分开累加。
-   - `combo` 的柱用左轴，折线共用右轴并画出右轴刻度；右轴按折线的数据范围取整，不一定从 0 开始。
-   - 单位只在标题行右侧写一次，卡片不显示图型名；横轴标签放不下时按宽度抽稀。
+12. **桌面版面**：由 `src/components/DeclarativeDesktopView.tsx` 根据布局清单和容器宽度分配列数。桌面只展示宿主支持的可核验图型。
 

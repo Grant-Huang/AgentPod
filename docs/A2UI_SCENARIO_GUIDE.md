@@ -4,7 +4,7 @@
 > **实施进度**：
 > - 已落地：确定性计算内核、数据契约、验收用例（`tests/scenario-shift-capacity.test.ts`）；`emit_report_ui` 的 `scenario` 组件与**会话报告渲染**（`src/components/ScenarioCard.tsx`，`tests/scenario-card.test.ts`）。
 > - 输入契约（#112 收口）：快照是事实，不由模型书写——会话里模型只传 `snapshotId`，快照与基线由服务端从世界读取结果取出；人员默认用人数池；缺省按名义节拍并明说。见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)。内核版本 `shift_capacity@1.1.0`。
-> - 桌面沙箱渲染（#104 第三步）：`window.AgentPodDesktop.renderWidget` 支持 `scenario`（`widgetsVersion` 1.1），与会话报告共用同一份内核和展示构造器；基线只取快照的 `currentAllocation`，页面不得传基线。见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md) §4。
+> - 在桌面中通过专属会话使用试算，声明式画布不执行页面脚本。
 
 ## 1. 它是什么，不是什么
 
@@ -24,8 +24,8 @@
 | `src/shared/scenarioShiftCapacity.ts` | 类型与单例入口，不含计算逻辑 |
 | `tests/scenario-shift-capacity.test.ts` | issue 的固定验收用例与边界用例 |
 
-内核和 `a2uiStatsCore.js` 一样**必须保持自包含**（不得引用模块级变量或外部导入），这样会话报告、服务端和桌面沙箱 iframe 可以用同一份代码（沙箱里通过 `createShiftCapacityEngine.toString()` 注入）。
-测试里用 `vm` 隔离上下文验证了：沙箱做法下的结果与宿主**逐位一致**。相同快照 + 相同参数 + 相同模型版本 → 相同结果。
+计算内核保持自包含，供服务端和会话组件使用。
+相同快照、参数和模型版本应得出相同结果。
 
 ## 3. 输入：基线事实快照 `ShiftCapacitySnapshot`
 

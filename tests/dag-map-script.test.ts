@@ -1,3 +1,4 @@
+import { DagBudget, withDagBudget } from '../server/exec/dagBudget.ts';
 /**
  * DAG 通用引擎 M3：script 节点（白名单脚本，0 Token）、map 节点（有限并发逐条处理）、运行参数。
  * 用内置的「长文档分段精读」DAG 端到端验证：整份文档都被读到，而不是只看前几千字。
@@ -192,13 +193,13 @@ const digestOf = (user: string) => {
 describe('端到端：长文档分段精读 DAG', () => {
   const dag = BUILT_IN_DAGS.find((d) => d.id === LONG_DOC_DIGEST_DAG_ID)!;
 
-  async function run(opts: { prompt?: string; lightRespond?: (s: string, u: string) => string | number; delay?: number; signal?: AbortSignal } = {}) {
+  async function run(opts: { text?: string; prompt?: string; lightRespond?: (s: string, u: string) => string | number; delay?: number; signal?: AbortSignal } = {}) {
     const light = await fake(opts.lightRespond ?? ((_s, u) => digestOf(u)), opts.delay ?? 0);
     const big = await fake(() => '## 全文综述\n合并结果');
     const events: StreamEvent[] = [];
     try {
       await executeDagWorkflow({
-        dag, prompt: opts.prompt ?? '请通读全文并总结', tables: [], docs: [mkDoc('长文.txt', longText())], history: [],
+        dag, prompt: opts.prompt ?? '请通读全文并总结', tables: [], docs: [mkDoc('长文.txt', opts.text ?? longText())], history: [],
         settings: settingsOf(light, big), emit: (e) => events.push(e), signal: opts.signal,
       });
     } finally {
@@ -207,6 +208,31 @@ describe('端到端：长文档分段精读 DAG', () => {
     }
     return { events, light, big, peak: light.maxInFlight() };
   }
+
+  it('长文汇总能核对跨片状态，即使每片摘要遗漏最后的修订', async () => {
+    const { big } = await run({ text: '提交报告待办。' + longText() + '。报告已提交。最终确定延期三天。', lightRespond: () => '提交报告待办' });
+    assert.match(big.calls[0].user, /状态变化候选原文/);
+    assert.match(big.calls[0].user, /报告已提交/);
+    assert.match(big.calls[0].user, /最终确定延期三天/);
+  });
+
+  it('map 预检拒绝无力覆盖的批次，正常预算下每次调用只结算一次', async () => {
+    let remaining = 5000;
+    let calls = 0;
+    const budget = new DagBudget({
+      remaining: () => remaining, charge: usage => { remaining -= usage.totalTokens; },
+      extend: () => {}, stop: error => { throw error; },
+    });
+    await assert.rejects(withDagBudget(budget, () => run({
+      lightRespond: () => { calls++; return 'x'; },
+    })), /预计超出 Token 预算/);
+    assert.equal(calls, 0);
+    remaining = 80000;
+    const { light, big, events } = await withDagBudget(budget, () => run());
+    assert.equal(big.calls.length, 1);
+    assert.equal(80000 - remaining, (light.calls.length + big.calls.length) * 15);
+    assert.ok(events.some(e => e.type === 'step_done' && e.usage?.totalTokens === light.calls.length * 15));
+  });
 
   it('整份文档都被读到：头/中/尾三个标记分别出现在不同分段的调用里，汇总节点看到全部摘要', async () => {
     const { light, big, events } = await run();

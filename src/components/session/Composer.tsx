@@ -1,6 +1,6 @@
 /** 底部浮动输入区：附件、企业资产范围、输入框、待发队列和对照实验的变量抽屉。 */
 import { Loader2, PenLine, Plus, Send, SlidersHorizontal, Square, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { CHAT_FONT_SCALE } from '../../app/chatView';
 import type { Catalog } from '../../app/useCatalog';
 import type { ComposerState } from '../../app/useComposer';
@@ -41,17 +41,10 @@ export function Composer({
   const { experiments, activeDraft, setActiveDraft, activeDraftCheck, experimentSetupOpen, setExperimentSetupOpen } = draft;
   const composerWrapperRef = useRef<HTMLDivElement>(null);
 
-  const topRecommendedSuggestion = useMemo(() => {
-    // 对照实验之间互相独立，上一个实验的"追问建议"对下一个实验没有意义
-    if (isCompareSession) return '';
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m.role === 'assistant' && !m.isStreaming && m.suggestions && m.suggestions.length > 0) {
-        return m.suggestions[0];
-      }
-    }
-    return '';
-  }, [isCompareSession, messages]);
+  const latest = messages.at(-1);
+  const topRecommendedSuggestion = !isCompareSession && latest?.role === 'assistant' && !latest.isStreaming
+    ? latest.suggestions?.[0] ?? ''
+    : '';
 
   // Measure floating composer height dynamically across window resize, mobile keyboards, attachments & multiline input
   useEffect(() => {
@@ -204,13 +197,7 @@ export function Composer({
                   ? experiments.length > 0
                     ? '换个问题直接发送，即按当前 A/B 配置再跑一轮；需要改变量可点下方「调整 A/B 变量」'
                     : '输入提示并发送，即运行这一轮对照实验（A、B 收到同一条提示，只差上面选的变量）'
-                  : topRecommendedSuggestion
-                  ? topRecommendedSuggestion
-                  : workbook
-                    ? `向 ${workbook.fileName} 提问，或输入任意任务（搜新闻、做 PPT/Word/HTML、skills.sh 导入）...`
-                    : documents.length > 0
-                      ? `基于已上传文档提问，或搜索新闻、生成 MD/HTML/PPTX/DOCX...`
-                      : '输入任意问题、搜索新闻、生成文档、导入/创建 Skill，或点击左侧「+」附加文件...'
+                  : topRecommendedSuggestion || '输入问题或附加文件…'
               }
               className={`flex-1 resize-none bg-transparent ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 placeholder:text-slate-400 focus:outline-none max-h-36 py-1.5 leading-relaxed`}
             />

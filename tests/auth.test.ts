@@ -285,6 +285,104 @@ describe('HTTP：令牌与凭据绑定', () => {
   });
 });
 
+describe('HTTP：托管预览首次初始化与 iframe Cookie', () => {
+  it('未设环境变量时允许一次性认领并锁定；env 凭据优先；写请求校验 Origin', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-setup-'));
+    const authFile = path.join(dir, 'auth.json');
+    const a = await serve(createAuth({
+      config: null,
+      secret: SECRET,
+      failDelayMs: 0,
+      setupEnabled: true,
+      crossSiteIframeCookie: true,
+      authFile,
+    }));
+    try {
+      // 未初始化：/me 提示 needsSetup，受保护路由仍 401
+      assert.deepEqual(
+        await (await fetch(`${a.url}/api/auth/me`)).json(),
+        { authRequired: true, needsSetup: true, authenticated: false, user: null },
+      );
+      assert.equal((await fetch(`${a.url}/api/secret`)).status, 401);
+
+      // 密码太短拒绝
+      assert.equal(
+        (await fetch(`${a.url}/api/auth/setup`, json({ username: 'admin', password: 'short' }))).status,
+        400,
+      );
+
+      // 跨站 Origin 写请求被拒绝
+      assert.equal(
+        (await fetch(`${a.url}/api/auth/setup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: 'https://evil.invalid' },
+          body: JSON.stringify({ username: 'admin', password: PASSWORD }),
+        })).status,
+        403,
+      );
+
+      // 首次认领成功并下发 Partitioned SameSite=None Secure cookie
+      const setupRes = await fetch(`${a.url}/api/auth/setup`, json({ username: 'admin', password: PASSWORD }));
+      assert.equal(setupRes.status, 200);
+      const c = cookieOf(setupRes)!;
+      assert.match(c.raw, /HttpOnly/);
+      assert.match(c.raw, /SameSite=None/);
+      assert.match(c.raw, /Secure/);
+      assert.match(c.raw, /Partitioned/);
+
+      // 落盘仅含哈希，无明文
+      const saved = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+      assert.equal(saved.user, 'admin');
+      assert.ok(String(saved.passwordHash).startsWith('scrypt$'));
+      assert.ok(!JSON.stringify(saved).includes(PASSWORD));
+
+      // 再次调用 /setup 被锁定（409）
+      assert.equal(
+        (await fetch(`${a.url}/api/auth/setup`, json({ username: 'hacker', password: 'another-long-password' }))).status,
+        409,
+      );
+
+      // 带 cookie 正常访问；跨站 Origin 写操作被拒；同源 Origin 允许
+      assert.equal((await fetch(`${a.url}/api/secret`, { headers: { Cookie: c.pair } })).status, 200);
+      assert.equal(
+        (await fetch(`${a.url}/api/secret`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: c.pair, Origin: 'https://evil.invalid' },
+          body: '{}',
+        })).status,
+        403,
+      );
+      assert.equal(
+        (await fetch(`${a.url}/api/secret`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: c.pair, Origin: a.url },
+          body: '{}',
+        })).status,
+        200,
+      );
+
+      // 环境变量配置始终覆盖已认领的本地文件
+      const override = await serve(createAuth({
+        config: { user: 'envadmin', passwordHash: hashPassword('env-override-password') },
+        secret: SECRET,
+        failDelayMs: 0,
+        setupEnabled: true,
+        authFile,
+      }));
+      try {
+        assert.equal((await fetch(`${override.url}/api/secret`, { headers: { Cookie: c.pair } })).status, 401);
+        assert.equal((await login(override.url, 'admin', PASSWORD)).status, 401);
+        assert.equal((await login(override.url, 'envadmin', 'env-override-password')).status, 200);
+      } finally {
+        await override.close();
+      }
+    } finally {
+      await a.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 // ───────────── 真实 server.ts 子进程 ─────────────
 
 const ROOT = path.resolve(import.meta.dirname, '..');

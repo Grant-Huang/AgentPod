@@ -1,4 +1,6 @@
+import type { QueryAudit } from '../world/queryResolution.ts';
 /** 读数据与出看板的工具调用。它们会改变运行状态（查询结果、世界证据、看板），所以直接操作 HarnessRun。 */
+import { issueBindings } from '../componentBinding.ts';
 import type { A2UIComponent, A2UISurface } from '../../src/shared/types.ts';
 import { BOARD_IN_TEXT, findBrokenComponents } from '../boardCheck.ts';
 import { executeReadOnlySql } from '../excelToSql.ts';
@@ -109,9 +111,19 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
             : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
   });
   run.worldToolCalled = true;
-  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, routeSimulation: ctx.routeSimulation, acceptRoute: spec => { run.routeDiagram = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
+  if (toolName === 'world_query' || toolName === 'world_observe' || toolName === 'world_poll')
+    run.worldReadAttempted = true;
+  const regular = !deviceList && !ctx.routeSources && ctx.routeDecision.workflow === 'general_qa';
+  const draw = /图表|曲线|趋势图|控制图|折线图|绘图|画图|chart|plot/i.test(ctx.prompt) && !/(?:不要|无需|不必|不需要).{0,6}图/.test(ctx.prompt);
+  const worldRes = await runWorldTool(toolName, call.args, {
+    resolution: regular ? run.queryResolution : undefined,
+    canRetry: () => !ctx.signal?.aborted && (params.tokenLimit ?? 80000) - run.totalUsage.totalTokens >= 4096,
+    discoveryText: regular ? ctx.prompt : undefined,
+    projectSeries: regular ? (raw,args,source) => run.series.project(raw,args,source,draw) : undefined,
+    refs: run.worldRefs, onComponentRead: read=>run.componentReads.push(read), routeSimulation: ctx.routeSimulation, acceptRoute: spec => { run.routeDiagram = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
   run.gapEvidence.observe(toolName, call.args, worldRes);
-  const reusable = worldRecord(toolName, call.args, worldRes);
+  const audit = worldRes.query_audit as QueryAudit | undefined;
+  const reusable = worldRes.series_summary || audit?.empty || audit?.mapped || audit?.corrections ? undefined : worldRecord(toolName, call.args, worldRes);
   if (reusable) recordQuery(params.queryLog, reusable);
   const worldOk = worldRes.ok === true;
   if (deviceList && worldOk) {
@@ -129,6 +141,8 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
     traceId: toolTraceId,
     tool: toolName,
     ok: worldOk,
+    queryAudit: audit,
+    seriesEvidence: worldRes.series_summary ? run.series.lastRead : undefined,
     detail: worldOk
       ? toolName === 'world_list'
         ? `共 ${(worldRes.worlds as unknown[]).length} 个世界`
@@ -199,6 +213,19 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
       surfaceId: `surface_${Date.now()}`,
       components: normalized,
     };
+    if (run.componentReads.length) {
+      try {
+        const windows: NonNullable<A2UISurface['dateWindows']> = {};
+        const factory: NonNullable<A2UISurface['factoryWindows']> = {};
+        const bindings = issueBindings(normalized, run.componentReads, windows, factory);
+        if (bindings) {
+          surface.bindings = bindings;
+          surface.dateWindows = windows;surface.factoryWindows=factory;
+        }
+      } catch {
+        /* 本机凭据文件不可用时仍交付原始分析 */
+      }
+    }
     emit({ type: 'a2ui_surface', surface });
     run.emittedSurface = true;
 

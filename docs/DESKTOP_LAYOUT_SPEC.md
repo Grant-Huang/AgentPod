@@ -27,7 +27,7 @@
 
 这和[设计宪章](DESIGN_CHARTER.md)第 1 条的方向相反：“必须展示观测时间、未验证要提示、被截断要提示”现在仍然靠模型自觉写进页面。
 
-**同时有一个副产品**：现在桌面里有两套图表渲染——主应用里的 React 组件（`src/components/A2UISurfaceRenderer.tsx`），和注入内嵌页面的字符串脚本（`src/shared/desktopWidgetRuntime.ts`，1204 行）。声明式之后只需要一套。
+**同时有一个副产品**：现在桌面里有两套图表渲染——主应用里的 React 组件（`src/components/A2UISurfaceRenderer.tsx`），和注入内嵌页面的字符串脚本（`src/components/DeclarativeDesktopView.tsx`，1204 行）。声明式之后只需要一套。
 
 ## 3. 布局清单包含什么
 
@@ -112,23 +112,13 @@
 
 注意：`ArtifactCard` 里的“生成网页”预览仍然是模型写的 HTML，**继续留在沙箱里**，不受本文影响。
 
-## 7. 删除清单（只留激活方案）
+## 7. 清理状态
 
-实施的最后一步，**同一轮**删除，不留“以防万一”：
+旧桌面画布、脚本桥接及字符串组件运行库已移除。设计器仍保留静态 HTML 骨架用于区块占位与版本检查，不执行生成的脚本。彻底移除存储中的 HTML 字段需要另行调整设计与固化契约。
 
-- 模型自由写页面的整条路径：设计器里要求输出 `html` 的提示词、`DesktopVersion.html` 字段、预览和固化里对页面的处理、“桌面输出解析与页面校验”的提示文案；
-- 页面脚本语法检查（`server/pageScriptCheck.ts`）及其使用处、`tests/page-script-check.test.ts`；
-- 注入脚本的整套桥接：`src/shared/desktopTypes.ts` 里的 `buildDesktopBridgeScript`、`wrapDesktopHtmlWithBridge`、内容安全策略常量，`src/components/DesktopCanvas.tsx` 里的消息桥；
-- 字符串版的组件运行库 `src/shared/desktopWidgetRuntime.ts`（组件改用主应用已有的 React 组件）及相关测试，`tests/a2ui-stats-parity.test.ts` 里“运行库与主应用一致”的那部分只需保留一份实现的断言；
-- 各处“查看页面源码”的界面（版本检查、归档、预览面板里的 HTML 展示），改为展示清单。
+## 8. 安全与运行边界
 
-**已有桌面不做迁移**：按 [AGENTS.md](../AGENTS.md) 的“设计阶段不做向前兼容”，已固化的桌面直接删除重建（负责人此前已确认开发阶段损失可以忽略）。
-
-## 8. 对宪章和原则文档的修改（实施时同步，本文只列要点）
-
-- [设计宪章](DESIGN_CHARTER.md) 第 2 条“桌面页面运行在沙箱里”：改写为“**桌面是数据，不是代码**——清单由服务端校验，渲染只用受信任的宿主组件，模型文字一律按纯文本渲染”。沙箱规则只保留给“生成网页”的预览。第 1 条补充：诚实性标注（观测时间、时间基、未验证、截断）由宿主代码渲染。
-- [DESKTOP_ARCHITECTURE_PRINCIPLES.md](DESKTOP_ARCHITECTURE_PRINCIPLES.md)：原则 2 里“HTML5 + 清单”改为“布局清单”；反模式 6（桌面开启同源权限）改为适用于“生成网页”预览；反模式 7（高频轮询）改为“刷新档位固定”；新增反模式：“在清单里夹带可执行内容或外部地址”。
-- `OPERATIONS_DESKTOP_DESIGN.md` 第 3 节（沙箱与桥接）、第 4.2 节（结构化输出）整体重写；`OPERATIONS_DESKTOP_SPEC.md`、`FEATURE_MAP.md`、`README.md`、部署验收清单里涉及页面和沙箱的条目同步。
+见[设计宪章](DESIGN_CHARTER.md)第 2 条和[运行设计](OPERATIONS_DESKTOP_DESIGN.md)第 3 节。
 
 ## 9. 分步实施
 

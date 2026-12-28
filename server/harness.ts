@@ -6,6 +6,9 @@ import { desktopDeviceList } from './desktopDeviceList.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { getWorkbookSession } from './excelToSql.ts';
 import { throwIfAborted } from './exec/abort.ts';
+import { checkPages } from './harness/pageCheck.ts';
+import { prepareReading } from './harness/reading.ts';
+import { wantsFullReview } from './exec/readingPlan.ts';
 import { documentOutput, documentOutputs } from './exec/documentPlan.ts';
 import { prepareReuse, recordQuery, reuseSummary } from './exec/queryReuse.ts';
 import { runSplitAnalysis } from './harness/analysis.ts';
@@ -31,6 +34,8 @@ import { parseQueryArguments } from './world/tools.ts';
 import { routeSources, routeArtifact } from './world/approvedRoute.ts';
 import { hasConfiguredWorlds } from './world/index.ts';
 import {
+  claimsNoPlantData,
+  MISSING_READ_NUDGE,
   PLAN_ANSWER_NOTICE,
   PLAN_ANSWER_NUDGE,
   asksAboutWorld,
@@ -52,7 +57,9 @@ function compressHistoryTurn(text: string, idx: number, total: number): string {
 /** 多轮工具循环；模型调用失败且无法继续时返回 false（错误事件已发出） */
 async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolean> {
   const { prompt, emit, signal, routeDecision, output, outputs, pptxRequest, fixedBrand, longDelivery, maxSteps } = ctx;
-  while (run.stepCount < maxSteps + (run.escalated ? 3 : 0) || (run.boardStep = needsBoardStep(ctx, run))) {
+  // 最多两次成功的能力发现延后升级，仍沿用原来的总步数上界。
+  const discovery = new Set<string>();
+  while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
     throwIfAborted(signal);
     run.stepCount++;
     const stepTraceId = `trace_model_${run.stepCount}_${Date.now()}`;
@@ -70,6 +77,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
 
     const step = await planStep(ctx, run);
     const modelResp = await callStepModel(ctx, run, step, stepTraceId);
+    if (modelResp === 'synthesize') break;
     if (modelResp === 'retry') continue;
     if (modelResp === 'failed') return false;
 
@@ -80,22 +88,24 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact，使用 deck 对象，避免手写 JSON 字符串。' });
         continue;
       }
-      // 世界工具在工具面上、本次分析一次都没调、回答却像"计划/否认"：这不是答案（issue #79 会话 B）。
-      // 先重提示一次让模型直接执行；仍不执行就如实标注，绝不把没执行的计划当成外部系统的数据。
-      const worldOnSurface = step.stepTools.includes('world_list');
-      if (
-        worldOnSurface &&
-        !run.worldToolCalled &&
-        asksAboutWorld(prompt, ctx.tables.length + ctx.docs.length > 0) &&
-        looksLikeSkippedWorldTools(modelResp.text || '')
-      ) {
+      // 能力发现不等于业务读取。未查即答空和只写计划共用一次纠正机会。
+      const hasFiles = ctx.tables.length + ctx.docs.length > 0;
+      const answer = modelResp.text || '';
+      const missingRead = !run.worldReadAttempted && !hasFiles && routeDecision.workflow === 'general_qa' &&
+        step.stepTools.some(t => t === 'world_query' || t === 'world_observe') &&
+        claimsNoPlantData(answer);
+      const skipped = step.stepTools.includes('world_list') && !run.worldToolCalled && looksLikeSkippedWorldTools(answer);
+      const noLookup = /(?:不要|无需|禁止|不必|不需要).{0,10}(?:查|读取|调用|联网)/.test(prompt);
+      if ((missingRead || skipped) && !noLookup && asksAboutWorld(prompt, hasFiles)) {
         if (!run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
           run.planNudged = true;
           run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
-          run.conversation.push({ role: 'user', text: PLAN_ANSWER_NUDGE });
+          run.conversation.push({ role: 'user', text: missingRead ? MISSING_READ_NUDGE : PLAN_ANSWER_NUDGE });
           continue;
         }
-        run.finalAnswerText = `${PLAN_ANSWER_NOTICE}\n\n${modelResp.text || ''}`;
+        run.finalAnswerText = missingRead
+          ? '本轮未实际读取外部系统的业务记录，无法确认是否有数据。'
+          : `${PLAN_ANSWER_NOTICE}\n\n${modelResp.text || ''}`;
         break;
       }
       run.finalAnswerText = modelResp.text || '';
@@ -144,7 +154,13 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       break;
     }
 
-    if (!run.escalated && run.stepCount >= maxSteps) {
+    if (ctx.settings.autoEscalate && !run.escalated && discovery.size < 2 && maxSteps >= 4 &&
+        modelResp.toolCalls.every(c => c.name === 'world_list' || c.name === 'world_describe') &&
+        run.conversation.slice(-modelResp.toolCalls.length).every(m =>
+          m.role === 'tool' && (m.toolResult as {ok?: boolean})?.ok === true)) {
+      discovery.add(JSON.stringify(modelResp.toolCalls.map(c => [c.name, c.args])));
+    }
+    if (!run.escalated && run.stepCount >= maxSteps + discovery.size) {
       run.tryEscalate(
         'step_budget_exceeded',
         `推理步数达到起步模型上限 (${maxSteps} 步)，交接强模型收口`
@@ -158,7 +174,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
 export async function runHarnessSession(params: HarnessParams): Promise<void> {
   const { prompt, settings, contextConfig, emit, signal } = params;
   const workbookId = params.enterpriseAssets === 'none' ? undefined : params.workbookId;
-  const docIds = params.enterpriseAssets === 'none' ? [] : params.docIds ?? [];
+  const docIds = params.enterpriseAssets === 'none' ? params.publicDocIds ?? [] : params.docIds ?? [];
   const enterpriseAssets = params.enterpriseAssets === 'none' ? 'none' : 'auto';
   const history = historyForEnterpriseScope(params.history, enterpriseAssets);
 
@@ -196,7 +212,10 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     (settings.maxSteps || 4) >= 4 &&
     wantsDeviceList(prompt) && hasConfiguredWorlds() &&
     !shouldBypassSmallModelRouter(prompt, tables, docs, enabledSkills, history.length, skipDag);
-  const routeDecision: SmallModelRoutingResult = routeDrawing
+  const fullReview = docs.length > 0 && (params.siteReview || wantsFullReview(prompt)) && !documentOutputs(prompt).length && !routeDrawing;
+  const routeDecision: SmallModelRoutingResult = fullReview
+    ? { workflow: 'document_qa', matchedSkillIds: ['doc-context-reader'], reason: '按顺序分批通读附件并校验覆盖率' }
+    : routeDrawing
     ? { workflow: 'artifact_creation', matchedSkillIds: [], reason: '核实工艺路线后绘图' }
     : deviceList
     ? { workflow: 'general_qa', matchedSkillIds: [], reason: '设备清单先只读查询，生成可加入桌面的表格' }
@@ -298,9 +317,21 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     return;
   }
 
+  if (params.siteReview && !docs.length) {
+    emit({ type: 'text_delta', delta: '网站正文已不可用，未完成通读。请刷新文档。' });
+    run.emitDone();
+    return;
+  }
+  if (params.siteReview && !await prepareReading(ctx, run, true)) return;
   if (await runChapterDelivery(ctx, run, { history, checkpoint, matchedSkills, skipDag, disabledSet })) return;
 
-  if (await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
+  const canRead = ['document_qa', 'general_qa'].includes(routeDecision.workflow) ||
+    (routeDecision.workflow === 'artifact_creation' && docs.some(d => d.web));
+  if (!params.siteReview && (fullReview || (canRead && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000))) {
+    if (!await prepareReading(ctx, run, fullReview)) return;
+  }
+  if (['document_qa', 'general_qa'].includes(routeDecision.workflow)) await checkPages(ctx, run);
+  if (!ctx.pageEvidence && !ctx.reading && await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
 
   // 追问合并重做：沿用旧任务查到的数据（隔离模式不带；设备清单有自己的取数步骤，不带世界数据）
   const reused = await prepareReuse(enterpriseAssets === 'none' ? undefined : params.reusedQueries, {
@@ -349,5 +380,5 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     { role: 'user', text: enterpriseAssets === 'none' ? `${prompt}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : prompt },
   ];
 
-  if (await runToolLoop(ctx, run)) await finishRun(ctx, run);
+  if (await runToolLoop(ctx, run)) await finishRun(ctx, run, recentHistory);
 }

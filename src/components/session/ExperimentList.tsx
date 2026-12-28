@@ -67,6 +67,7 @@ export function ExperimentList({ store, draft, runs, catalog, settings, chatFont
               onOpenSkillsSettings={() => openSettings('skills')}
               onOpenDagSettings={() => openSettings('dag')}
               onOpenCognitionSettings={() => openSettings('cognition')}
+              hideCorrection
             />
           )}
         />

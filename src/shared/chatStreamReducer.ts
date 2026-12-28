@@ -88,7 +88,9 @@ function describeDirectRoute(event: DirectRouteEvent): string {
   const parts: string[] = [];
   if (d && DECISION_KIND_LABELS[d.kind]) {
     parts.push('处理方式：' + DECISION_KIND_LABELS[d.kind]);
-    const ceiling = d.ceiling ? `，Token 上限 ${d.ceiling.toLocaleString('zh-CN')}` : '';
+    const ceiling = d.hardTokens && d.ceiling
+      ? `，弹性预算目标 ${d.ceiling.toLocaleString('zh-CN')}，Token 上限 ${d.hardTokens.toLocaleString('zh-CN')}`
+      : d.ceiling ? `，Token 上限 ${d.ceiling.toLocaleString('zh-CN')}` : '';
     parts.push(`任务规模：${BUDGET_BAND_LABELS[d.band] ?? d.band}（${d.band} 档${ceiling}）`);
     if (d.deliverable) parts.push('交付物：' + (DELIVERABLE_LABELS[d.deliverable] ?? d.deliverable));
     if (d.confidence != null) parts.push(`模型判断把握：${Math.round(d.confidence * 100)}%`);
@@ -161,7 +163,7 @@ function reduceMessageCore(
         t.id === event.traceId
           ? {
               ...t,
-              label: finishedTraceLabel(t.label, ok, event.detail),
+              label: event.contextEstimate?.gate ? '预算检查（未调用模型）' : finishedTraceLabel(t.label, ok, event.detail),
               status: ok ? 'done' as const : 'error' as const,
               ok,
               detail: event.detail || t.detail,

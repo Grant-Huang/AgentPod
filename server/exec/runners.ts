@@ -103,12 +103,16 @@ export class NativeRunner implements AgentRunner {
       }
     };
 
+    const initialTokens = ctx.task.tokens - (ctx.input.attemptStartTokens ?? 0);
     try {
       await this.session({
+        suggestFollowUps: ctx.input.suggestFollowUps,
         workbookId: ctx.input.workbookId,
         docIds: ctx.input.docIds,
+        siteReview: ctx.input.siteReview,
+        publicDocIds: ctx.input.videoDocId ? [ctx.input.videoDocId] : ctx.input.siteDocIds,
         feedback: ctx.task.budget ? budgetFeedback(ctx) : undefined,
-        tokenLimit: ctx.task.budget ? ctx.task.budget.maxTokens - ctx.task.tokens + (ctx.input.attemptStartTokens ?? 0) : undefined,
+        get tokenLimit() { return ctx.task.budget ? ctx.task.budget.maxTokens - initialTokens : undefined; },
         checkpoint: ctx.input.checkpoint,
         exportAs: ctx.input.exportAs,
         editFinal: ctx.input.editFinal,

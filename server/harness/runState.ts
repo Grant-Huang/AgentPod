@@ -1,3 +1,5 @@
+import { QueryResolution } from '../world/queryResolution.ts';
+import { SeriesEvidence } from './seriesEvidence.ts';
 /** 一次 Native 运行里会变化的全部状态，以及改变模型档位、累计用量的方法。各阶段只通过它交换进度。 */
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import type {
@@ -38,6 +40,7 @@ export class HarnessRun {
   private readonly breakdownMap = new Map<string, ModelTokenRecord>();
 
   // ── 步数与对话 ──
+  readingCalls = 0;
   stepCount = 0;
   conversation: GatewayTurnMessage[] = [];
   finalAnswerText = '';
@@ -67,6 +70,10 @@ export class HarnessRun {
   /** 本轮分析里的世界调用证据：record_gap 要拿它核对"是不是真的查过、真的读不到" */
   readonly gapEvidence = new GapEvidenceCollector();
   /** world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值 */
+  readonly inputFactors = new Map<ModelEndpointConfig, number>();
+  readonly queryResolution = new QueryResolution();
+  readonly series = new SeriesEvidence();
+  readonly componentReads:import('../componentBinding.ts').ComponentRead[]=[];
   readonly worldRefs = new ReferenceLedger();
   /** 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md） */
   routeDiagram?: import('../../src/shared/diagramLayout.ts').DiagramSpec;
@@ -75,6 +82,7 @@ export class HarnessRun {
   readonly calendarStops = new Set<string>();
   /** 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次） */
   worldToolCalled = false;
+  worldReadAttempted = false;
   planNudged = false;
   deviceStage: 'list' | 'describe' | 'read' | 'present' = 'list';
 
@@ -92,6 +100,7 @@ export class HarnessRun {
     this.lastSqlQuery = reused.sql?.query;
     this.collectedSources = [...reused.sources];
     this.worldToolCalled = reused.usedWorld;
+    this.worldReadAttempted = reused.usedWorld;
   }
 
   readonly recordUsage = (
@@ -159,7 +168,7 @@ export class HarnessRun {
   }
 
   /** 发出收尾事件 */
-  emitDone(totalSteps = this.stepCount): void {
+  emitDone(totalSteps = this.stepCount + this.readingCalls): void {
     this.emit({
       type: 'done',
       totalSteps,

@@ -3,11 +3,9 @@
  *
  * - 对话在左（讨论、规格、「可生成」卡片、每个版本一张小卡片），桌面在右（本文件）；
  * - 面板顶部是版本切换条（v1、v2…），可预览的版本点一下就切过去，生成中的版本只显示占位；
- * - 预览就是真实的沙箱画布（`DesktopCanvas`）：绑定了世界的读操作直接读真数据，写操作只出 Dry-run，
- *   服务端的刷新频率下限照常生效——全屏只是放大，不放宽任何限制；
- * - 全屏用页面内覆盖层，不用浏览器的全屏接口：同一个根元素只切换样式，iframe 不会被重新挂载，
- *   页面里已读到的数据和滚动位置都保留。退出：右上角按钮，或焦点不在页面内时按 Esc
- *   （焦点在沙箱 iframe 内时按键事件到不了宿主，所以始终保留可见的退出按钮）；
+ * - 预览就是单一宿主 React 声明式实时渲染（`DeclarativeLiveDesktop`）：零 iframe、零 HTML 注入，
+ *   绑定了世界的读操作直接读真数据，写操作只出 Dry-run，服务端的刷新频率下限照常生效；
+ * - 全屏用页面内覆盖层，不用浏览器的全屏接口：同一个根元素只切换样式，已读到的数据和滚动位置都保留；
  * - 固化上线的入口也在这里（带权限审查弹窗），因为"这一版好不好"正是在这里看出来的。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -34,7 +32,22 @@ import {
   type OperationsDesktop,
 } from '../shared/desktopTypes';
 import { versionLabel } from '../shared/desktopConversation';
-import { DesktopCanvas } from './DesktopCanvas';
+import {
+  computeViewportFit,
+  LAYOUT_PRESETS,
+  PREVIEW_VIEWPORT_PRESETS,
+  type DesktopDesignBlueprint,
+  type PreviewViewportId,
+} from '../shared/desktopBlueprint';
+import { RuntimeGrid } from './LayoutPreview';
+import {useComponentDraft} from './ComponentDraft';
+import {
+  deriveDesktopManifestFromLayout,
+  deriveLayoutManifestFromBlueprint,
+  deriveLayoutManifestFromDesktopManifest,
+} from '../shared/desktopLayoutManifest';
+import { DeclarativeDesktopView } from './DeclarativeDesktopView';
+import { DeclarativeLiveDesktop } from './DeclarativeLiveDesktop';
 import { DesktopEvidenceTags } from './DesktopEvidenceTags';
 import { DesktopSolidifyModal } from './DesktopSolidifyModal';
 
@@ -47,6 +60,8 @@ interface DesktopDesignPreviewPanelProps {
   allDesktops: DesktopSummary[];
   /** 重设计目标桌面（用于固化 Diff 审查与版本号预估）；新桌面为 null */
   targetDesktop: OperationsDesktop | null;
+  /** 全局设计蓝图草稿（用于同步显示风格、预设与字号档位） */
+  blueprint?: DesktopDesignBlueprint;
   onSolidify: (
     round: DesktopDesignRound,
     opts: DesktopSolidifyOptions,
@@ -59,6 +74,7 @@ export function DesktopDesignPreviewPanel({
   onSelect,
   allDesktops,
   targetDesktop,
+  blueprint,
   onSolidify,
 }: DesktopDesignPreviewPanelProps) {
   const [fullscreen, setFullscreen] = useState(false);
@@ -66,7 +82,7 @@ export function DesktopDesignPreviewPanel({
   const selected = rounds.find((r) => r.id === selectedId && r.status === 'done' && r.candidate);
   const generating = rounds.find((r) => r.status === 'streaming');
 
-  // 全屏时 Esc 退出（焦点在沙箱 iframe 内时到不了这里，所以另有可见的退出按钮）
+  // 全屏时 Esc 退出（另有可见的退出按钮）
   useEffect(() => {
     if (!fullscreen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -141,10 +157,13 @@ export function DesktopDesignPreviewPanel({
           round={selected}
           allDesktops={allDesktops}
           targetDesktop={targetDesktop}
+          blueprint={blueprint}
           fullscreen={fullscreen}
           onToggleFullscreen={() => setFullscreen((v) => !v)}
           onSolidify={onSolidify}
         />
+      ) : blueprint ? (
+        <BlueprintDeclarativePreview blueprint={blueprint} />
       ) : (
         <div className="flex-1 flex items-center justify-center p-8 text-center">
           {generating ? (
@@ -166,26 +185,52 @@ interface PanelBodyProps {
   round: DesktopDesignRound;
   allDesktops: DesktopSummary[];
   targetDesktop: OperationsDesktop | null;
+  blueprint?: DesktopDesignBlueprint;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onSolidify: DesktopDesignPreviewPanelProps['onSolidify'];
 }
 
 /** 一个版本的预览主体。切换版本时由外层用 key 重新挂载，所以这里的状态天然是"这一版自己的" */
-function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFullscreen, onSolidify }: PanelBodyProps) {
+function PanelBody({ round, allDesktops, targetDesktop, blueprint, fullscreen, onToggleFullscreen, onSolidify }: PanelBodyProps) {
   const candidate = round.candidate!;
   const vLabel = versionLabel(round.versionNumber);
-  const [viewTab, setViewTab] = useState<'preview' | 'manifest' | 'html'>('preview');
+  const [viewTab, setViewTab] = useState<'preview' | 'declarative' | 'manifest' | 'json'>('preview');
+  const [viewportId, setViewportId] = useState<PreviewViewportId>('auto');
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const declarativeLayout = useMemo(
+    () =>
+      blueprint
+        ? deriveLayoutManifestFromBlueprint(blueprint, { title: candidate.name })
+        : deriveLayoutManifestFromDesktopManifest(candidate.manifest, { title: candidate.name, scopeHint: candidate.summary }),
+    [blueprint, candidate.name, candidate.manifest, candidate.summary],
+  );
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [liveStatus, setLiveStatus] = useState<DesktopLiveStatus>({});
-  const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
   const [dryRunPreview, setDryRunPreview] = useState<NonNullable<DesktopInvokeResult['payloadPreview']> | null>(null);
   const [navNotice, setNavNotice] = useState<string | null>(null);
   const [solidifyOpen, setSolidifyOpen] = useState(false);
   const [solidifyBusy, setSolidifyBusy] = useState(false);
   const [solidifyError, setSolidifyError] = useState<string | null>(null);
 
-  // 构造给 DesktopCanvas 和 DesktopSolidifyModal 使用的版本与虚拟桌面对象
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || viewTab !== 'preview') return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      setStageSize({ width: rect.width, height: rect.height });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewTab, fullscreen]);
+
+  const activeViewport = PREVIEW_VIEWPORT_PRESETS.find((p) => p.id === viewportId) ?? PREVIEW_VIEWPORT_PRESETS[0];
+  const viewportFit = computeViewportFit(stageSize.width, stageSize.height, activeViewport.widthPx, 16);
+
+  // 构造给 DeclarativeLiveDesktop 和 DesktopSolidifyModal 使用的版本与虚拟桌面对象
   const bundle = useMemo<{ desktop: OperationsDesktop; canvasDesktop: OperationsDesktop; version: DesktopVersion; tabState: DesktopTabState }>(() => {
     const previewVersionNumber =
       round.versionNumber ??
@@ -222,6 +267,13 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
 
   // 画布 ID 不再是目标桌面的 ID，跳转匹配须在这里排除目标桌面自己
   const targetId = targetDesktop?.id;
+  const priorVersion = targetDesktop?.versions.find((v) => v.id === targetDesktop.activeVersionId) ?? null;
+  const components = useComponentDraft(
+    targetId || '',
+    viewTab === 'preview' && !!priorVersion?.composition?.items.length,
+    true,
+    priorVersion?.id
+  );
   const otherDesktops = useMemo(() => allDesktops.filter((d) => d.id !== targetId), [allDesktops, targetId]);
 
   const unverified = candidate.manifest.operations.filter(op =>
@@ -229,10 +281,10 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
   // 必需业务区块：每块都要在预览里显示出真实数据（宿主按服务端回包核验），否则不能固化（#255）
   const requiredBlocks = candidate.manifest.blocks ?? [];
   const failedBlocks = requiredBlocks.filter((b) => !liveStatus.blockChecks?.[b.id]?.ok);
-  const previewBlocked = unverified.length > 0 || runtimeErrors.length > 0 || failedBlocks.length > 0 || requiredBlocks.length === 0;
+  const previewBlocked = unverified.length > 0 || failedBlocks.length > 0 || requiredBlocks.length === 0;
   const handleConfirmSolidify = async (opts: DesktopSolidifyOptions) => {
     if (previewBlocked) {
-      setSolidifyError('请先在实时预览完成数据读取、让每个必需区块显示真实数据，并排除脚本错误。');
+      setSolidifyError('请先在实时预览完成数据读取并让每个必需区块显示真实数据。');
       return;
     }
     setSolidifyBusy(true);
@@ -242,7 +294,14 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
       const vr = await fetch('/api/desktops/verify-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ spec: round.spec, manifest: candidate.manifest, html: candidate.html, blockChecks: liveStatus.blockChecks }),
+        body: JSON.stringify({
+          targetDesktopId: targetId,
+          baseActiveVersionId: round.baseActiveVersionId,
+          spec: round.spec,
+          manifest: candidate.manifest,
+          html: candidate.html,
+          blockChecks: liveStatus.blockChecks,
+        }),
       });
       const verified = await vr.json().catch(() => ({}));
       if (!vr.ok || typeof verified.previewEvidence !== 'string') {
@@ -336,12 +395,17 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
         )}
       </div>
 
-      {/* 视图切换 */}
-      <div className="shrink-0 px-3 py-1.5 border-b border-slate-200 bg-white text-xs">
+      {/* 视图切换 + 目标视口切换 */}
+      <div className="shrink-0 px-3 py-1.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100">
           <button type="button" onClick={() => setViewTab('preview')} className={tabBtn(viewTab === 'preview')}>
             实时预览
           </button>
+          {declarativeLayout && (
+            <button type="button" onClick={() => setViewTab('declarative')} className={tabBtn(viewTab === 'declarative')}>
+              声明式清单
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setViewTab('manifest')}
@@ -351,13 +415,51 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
           </button>
           <button
             type="button"
-            onClick={() => setViewTab('html')}
-            className={`inline-flex items-center gap-1 ${tabBtn(viewTab === 'html')}`}
+            onClick={() => setViewTab('json')}
+            className={`inline-flex items-center gap-1 ${tabBtn(viewTab === 'json')}`}
           >
             <Code2 className="w-3.5 h-3.5" />
-            <span>HTML 源码</span>
+            <span>清单 JSON</span>
           </button>
         </div>
+
+        {viewTab === 'preview' && (
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="目标视口宽度">
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 text-[11px]">
+              {PREVIEW_VIEWPORT_PRESETS.map((preset) => {
+                const active = preset.id === viewportId;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setViewportId(preset.id)}
+                    className={`px-2 py-0.5 rounded-md whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-white text-slate-900 font-medium shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            {viewportFit.widthPx !== null && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                {viewportFit.scaled ? `缩放 ${Math.round(viewportFit.scale * 100)}%` : '100%'}
+              </span>
+            )}
+            {blueprint && (
+              <span
+                className="text-[11px] text-slate-500 whitespace-nowrap border-l border-slate-200 pl-2 ml-1"
+                title="由顶部全局蓝图控制"
+              >
+                {LAYOUT_PRESETS[blueprint.layout.presetId].label} · {blueprint.typography.scale}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 预览：写操作 Dry-run 拦截、脚本异常、联动跳转提示 */}
@@ -387,17 +489,6 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
             </div>
           )}
 
-          {runtimeErrors.length > 0 && (
-            <div className="shrink-0 px-3 py-1.5 border-b border-red-200 bg-red-50 text-[11px] text-red-800 flex items-center justify-between gap-2">
-              <span className="truncate font-mono">
-                脚本异常 ({runtimeErrors.length})：{runtimeErrors[runtimeErrors.length - 1]}
-              </span>
-              <button type="button" onClick={() => setRuntimeErrors([])} className="text-red-700 hover:underline shrink-0">
-                清除
-              </button>
-            </div>
-          )}
-
           {navNotice && (
             <div className="shrink-0 px-3 py-1.5 border-b border-blue-200 bg-blue-50 text-[11px] text-blue-800 flex items-center justify-between gap-2">
               <span>{navNotice}</span>
@@ -407,38 +498,76 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
             </div>
           )}
 
-          {/* 画布占满面板剩余高度（不再是固定 480px）；全屏时就是整个视口 */}
-          <div className="flex-1 min-h-[320px] bg-slate-50">
-            <DesktopCanvas
-              desktop={bundle.canvasDesktop}
-              tabState={bundle.tabState}
-              version={bundle.version}
-              previewManifest={candidate.manifest}
-              allDesktops={otherDesktops}
-              refreshSeq={refreshSeq}
-              onStatusUpdate={(st) => setLiveStatus((prev) => ({ ...prev, ...st }))}
-              onRuntimeError={(msg) => setRuntimeErrors((prev) => [...prev.slice(-19), msg])}
-              onDryRunPreview={(p) => setDryRunPreview(p)}
-              onNavigateDesktop={(target, params) => {
-                const paramText = Object.entries(params)
-                  .map(([k, v]) => `${k}=${v}`)
-                  .join(', ');
-                setNavNotice(
-                  `原型触发联动跳转 → 目标桌面「${target.name}」${paramText ? `（参数：${paramText}）` : ''}；固化上线后将直接打开目标标签`,
-                );
-              }}
-              onPickNavigationCandidate={(cands, params) => {
-                const paramText = Object.entries(params)
-                  .map(([k, v]) => `${k}=${v}`)
-                  .join(', ');
-                setNavNotice(
-                  `原型触发联动跳转（匹配 ${cands.length} 个候选桌面：${cands.map((c) => c.name).join('、')}${paramText ? ` · ${paramText}` : ''}）`,
-                );
-              }}
-              onNavigateError={(msg) => setNavNotice(msg)}
-            />
+          {/* 画布占满面板剩余高度；选中固定目标视口时等比缩放显示，不重挂载画布 */}
+          <div
+            ref={stageRef}
+            className={`flex-1 min-h-[320px] overflow-hidden bg-slate-100/80 ${
+              viewportFit.widthPx !== null ? 'flex justify-center items-start p-2' : 'bg-slate-50'
+            }`}
+            data-preview-viewport={viewportId}
+          >
+            <div
+              className={
+                viewportFit.widthPx !== null
+                  ? 'shrink-0 bg-white shadow-sm ring-1 ring-slate-200 rounded-md overflow-hidden flex flex-col'
+                  : 'w-full h-full flex flex-col'
+              }
+              style={
+                viewportFit.widthPx !== null
+                  ? {
+                      width: `${viewportFit.widthPx}px`,
+                      height: viewportFit.heightPx !== null ? `${Math.max(320, viewportFit.heightPx)}px` : '100%',
+                      transform: viewportFit.scaled ? `scale(${viewportFit.scale})` : undefined,
+                      transformOrigin: 'top center',
+                    }
+                  : undefined
+              }
+            >
+              <RuntimeGrid state={components} version={priorVersion?.composition?.split || priorVersion?.composition?.componentQueries ? null : priorVersion}>
+              <DeclarativeLiveDesktop
+                desktop={bundle.canvasDesktop}
+                tabState={bundle.tabState}
+                version={bundle.version}
+                previewManifest={candidate.manifest}
+                allDesktops={otherDesktops}
+                refreshSeq={refreshSeq}
+                onStatusUpdate={(st) => setLiveStatus((prev) => ({ ...prev, ...st }))}
+                onDryRunPreview={(p) => setDryRunPreview(p)}
+                onNavigateDesktop={(target, params) => {
+                  const paramText = Object.entries(params)
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join(', ');
+                  setNavNotice(
+                    `原型触发联动跳转 → 目标桌面「${target.name}」${paramText ? `（参数：${paramText}）` : ''}；固化上线后将直接打开目标标签`,
+                  );
+                }}
+                onPickNavigationCandidate={(cands, params) => {
+                  const paramText = Object.entries(params)
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join(', ');
+                  setNavNotice(
+                    `原型触发联动跳转（匹配 ${cands.length} 个候选桌面：${cands.map((c) => c.name).join('、')}${paramText ? ` · ${paramText}` : ''}）`,
+                  );
+                }}
+                onNavigateError={(msg) => setNavNotice(msg)}
+              />
+              </RuntimeGrid>
+            </div>
           </div>
         </>
+      )}
+
+      {/* 声明式清单预览（单一宿主 React 渲染器，零 HTML/iframe） */}
+      {viewTab === 'declarative' && declarativeLayout && (
+        <div className="flex-1 min-h-0 overflow-auto bg-slate-50/60">
+          <DeclarativeDesktopView
+            layout={declarativeLayout}
+            onNavigate={(intent, params) => {
+              const paramText = Object.entries(params).map(([k, v]) => `${k}=${v}`).join(', ');
+              setNavNotice(`声明式联动 → 意图「${intent}」${paramText ? `（${paramText}）` : ''}`);
+            }}
+          />
+        </div>
       )}
 
       {/* Manifest 权限声明 */}
@@ -497,11 +626,11 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
         </div>
       )}
 
-      {/* HTML 源码 */}
-      {viewTab === 'html' && (
+      {/* 声明式清单 JSON */}
+      {viewTab === 'json' && (
         <div className="flex-1 min-h-0 overflow-auto p-3 bg-slate-50">
           <pre className="rounded-lg border border-slate-200 bg-white p-3 text-[11px] font-mono text-slate-800 overflow-auto">
-            {candidate.html}
+            {JSON.stringify(declarativeLayout, null, 2)}
           </pre>
         </div>
       )}
@@ -516,7 +645,7 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
         <DesktopSolidifyModal
           desktop={bundle.desktop}
           draft={bundle.version}
-          runtimeErrors={runtimeErrors}
+          runtimeErrors={[]}
           busy={solidifyBusy}
           confirmLabel={targetDesktop ? '确认固化并升级' : '确认新建并固化'}
           allowRename={!targetDesktop}
@@ -529,3 +658,45 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
     </>
   );
 }
+
+/** 尚未生成 HTML 版本时，直接从全局 7 步蓝图实时渲染声明式布局预览 */
+function BlueprintDeclarativePreview({ blueprint }: { blueprint: DesktopDesignBlueprint }) {
+  const [showJson, setShowJson] = useState(false);
+  const layout = useMemo(() => deriveLayoutManifestFromBlueprint(blueprint), [blueprint]);
+  const derivedManifest = useMemo(() => deriveDesktopManifestFromLayout(layout), [layout]);
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col">
+      <div className="shrink-0 px-3 py-1.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 text-slate-600 tabular-nums">
+          <span className="font-medium text-slate-900">声明式蓝图预览</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>{layout.rows.length} 行</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>{derivedManifest.operations.length} 个只读操作</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>{LAYOUT_PRESETS[blueprint.layout.presetId].label}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowJson((v) => !v)}
+          className="px-2 py-0.5 rounded-md border border-slate-200 bg-white text-[11px] text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+        >
+          {showJson ? '返回可视化预览' : '查看清单 JSON'}
+        </button>
+      </div>
+      {showJson ? (
+        <div className="flex-1 min-h-0 overflow-auto p-3 bg-slate-50">
+          <pre className="rounded-lg border border-slate-200 bg-white p-3 text-[11px] font-mono text-slate-800 overflow-auto">
+            {JSON.stringify({ layoutManifest: layout, derivedDesktopManifest: derivedManifest }, null, 2)}
+          </pre>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-auto bg-slate-50/60">
+          <DeclarativeDesktopView layout={layout} />
+        </div>
+      )}
+    </div>
+  );
+}
+

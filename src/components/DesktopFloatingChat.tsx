@@ -1,3 +1,4 @@
+import { HOME_ID } from '../shared/componentDraft';
 import { CollectComponents } from './ComponentDraft';
 import { ExecutionTraceAccordion } from './ExecutionTraceAccordion';
 import { desktopIntent, type LayoutCommand } from '../shared/desktopIntent';
@@ -31,6 +32,10 @@ import { ArtifactCard } from './ArtifactCard';
 export type FloatingChatMode = 'expanded' | 'compact' | 'minimized';
 
 interface DesktopFloatingChatProps {
+  allDesktops: import('../shared/desktopTypes').DesktopSummary[];
+  onContinue: (prompt: string) => void;
+  composerInput: string;
+  setComposerInput: (text: string) => void;
   desktop: OperationsDesktop;
   containerRef: RefObject<HTMLDivElement | null>;
   desktopSessions: ChatSession[];
@@ -40,7 +45,7 @@ interface DesktopFloatingChatProps {
   onModeChange: (mode: FloatingChatMode) => void;
   onDraggingChange?: (dragging: boolean) => void;
   onSelectDesktopSession: (sessionId: string) => void;
-  onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
+  onCreateDesktopSession: (desktop: OperationsDesktop, keepInput?: boolean) => ChatSession;
   onSendDesktopChat: (desktop: OperationsDesktop, session: ChatSession, prompt: string) => Promise<void>;
   /** 用户从画布引用的一段内容（划选文字或组件）；同一时刻最多一个，发送一次后由上层清除 */
   quote?: DesktopQuote | null;
@@ -93,6 +98,10 @@ function SixDotGripIcon() {
 }
 
 export function DesktopFloatingChat({
+  onContinue,
+  allDesktops,
+  composerInput,
+  setComposerInput,
   desktop,
   containerRef,
   desktopSessions,
@@ -114,7 +123,10 @@ export function DesktopFloatingChat({
   onDraftChanged,
   onLayoutRequest,
 }: DesktopFloatingChatProps) {
-  const [composerInput, setComposerInput] = useState('');
+  const [fullChat, setFullChat] = useState(false);
+  useEffect(() => {
+    if (mode !== 'expanded') setFullChat(false);
+  }, [mode]);
   const [position, setPosition] = useState<DockPosition | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
@@ -140,8 +152,7 @@ export function DesktopFloatingChat({
   const isExpanded = mode === 'expanded';
   const isMinimized = mode === 'minimized';
 
-  const activeVersion =
-    desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
+  const activeVersion = desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
   const boundWorlds = activeVersion?.manifest.worldIds ?? [];
 
   // 自动调节输入框高度（单行起，最高 120px）
@@ -172,7 +183,7 @@ export function DesktopFloatingChat({
 
     const handleOutsidePointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.('[data-desktop-chat-toggle]')) return;
+      if (target?.closest?.('[data-desktop-chat-toggle],[data-component-picker]')) return;
       if (panelRef.current && !panelRef.current.contains(target)) {
         setSessionMenuOpen(false);
         setHandleMenuOpen(false);
@@ -294,8 +305,8 @@ export function DesktopFloatingChat({
         cRect.width,
         cRect.height,
         pRect.width,
-        pRect.height,
-      ),
+        pRect.height
+      )
     );
   };
 
@@ -314,21 +325,24 @@ export function DesktopFloatingChat({
     }
   };
 
-  const [layoutNotice,setLayoutNotice]=useState('');
-  useEffect(()=>setLayoutNotice(''),[desktop.id]);
+  const [layoutNotice, setLayoutNotice] = useState('');
+  useEffect(() => setLayoutNotice(''), [desktop.id]);
   const sendPrompt = async (rawText: string) => {
     const text = rawText.trim();
     if (!text || chatBusy) return;
-    const intent=desktopIntent(text);
+    const intent = desktopIntent(text);
     setLayoutNotice('');
-    if(intent==='design'){
-      onStartDesignSession(desktop,text);
+    if (intent === 'design') {
+      onStartDesignSession(desktop, text);
       return;
     }
-    if(intent!=='chat'){
-      const notice=intent==='clarify'?'请指定操作和唯一组件标题，例如“放大趋势图”。':onLayoutRequest?.(intent) ?? '当前没有可编辑草稿';
+    if (intent !== 'chat') {
+      const notice =
+        intent === 'clarify'
+          ? '请指定操作和唯一组件标题，例如“放大趋势图”。'
+          : (onLayoutRequest?.(intent) ?? '当前没有可编辑草稿');
       setLayoutNotice(notice);
-      if(!notice)setComposerInput('');
+      if (!notice) setComposerInput('');
       return;
     }
     const targetSession = activeDesktopSession ?? onCreateDesktopSession(desktop);
@@ -345,7 +359,7 @@ export function DesktopFloatingChat({
 
   const handleUploadPick = async (files: File[]) => {
     if (files.length === 0) return;
-    const targetSession = activeDesktopSession ?? onCreateDesktopSession(desktop);
+    const targetSession = activeDesktopSession ?? onCreateDesktopSession(desktop, true);
     setUploading(true);
     if (!isExpanded) onModeChange('expanded');
     try {
@@ -392,11 +406,7 @@ export function DesktopFloatingChat({
   const attachedWorkbook = activeDesktopSession?.workbook;
   const sessionMessages = activeDesktopSession?.messages ?? [];
   const latestMessage = sessionMessages.length > 0 ? sessionMessages[sessionMessages.length - 1] : null;
-  const latestHistoryTag = !latestMessage
-    ? '历史'
-    : latestMessage.role === 'user'
-      ? '我'
-      : '助手';
+  const latestHistoryTag = !latestMessage ? '历史' : latestMessage.role === 'user' ? '我' : '助手';
   const latestHistoryText = (() => {
     if (!latestMessage) return '暂无对话记录，直接提问或点击展开';
     const normalized = latestMessage.content.replace(/\s+/g, ' ').trim();
@@ -426,7 +436,11 @@ export function DesktopFloatingChat({
     <div
       ref={panelRef}
       tabIndex={-1}
-      style={positionStyle}
+      style={
+        fullChat && isExpanded
+          ? { inset: 0, width: '100%', height: '100%', maxWidth: '100%', borderRadius: 0 }
+          : positionStyle
+      }
       className={`absolute z-30 ${
         isExpanded ? 'w-[520px] sm:w-[600px] h-[min(560px,calc(100%-24px))]' : 'w-[480px] sm:w-[520px]'
       } max-w-[calc(100%-24px)] rounded-[20px] border border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_18px_48px_-12px_rgba(15,23,42,0.18),0_4px_14px_-4px_rgba(15,23,42,0.08)] flex flex-col focus:outline-none ${isDragging ? 'select-none ring-2 ring-blue-500/20' : ''}`}
@@ -488,14 +502,10 @@ export function DesktopFloatingChat({
 
             {sessionMenuOpen && (
               <div className="absolute left-0 top-full mt-1.5 w-72 rounded-xl border border-slate-200 bg-white shadow-lg py-1.5 z-40">
-                <div className="px-3 py-1 text-[11px] font-medium text-slate-400">
-                  「{desktop.name}」专属会话
-                </div>
+                <div className="px-3 py-1 text-[11px] font-medium text-slate-400">「{desktop.name}」专属会话</div>
                 <div className="max-h-52 overflow-y-auto divide-y divide-slate-50">
                   {desktopSessions.length === 0 ? (
-                    <div className="px-3 py-2 text-xs text-slate-500">
-                      尚未创建会话，直接发送问题即可自动开启
-                    </div>
+                    <div className="px-3 py-2 text-xs text-slate-500">尚未创建会话，直接发送问题即可自动开启</div>
                   ) : (
                     desktopSessions.map((s) => {
                       const isCur = s.id === activeDesktopSession?.id;
@@ -566,8 +576,39 @@ export function DesktopFloatingChat({
             <SixDotGripIcon />
           </button>
 
+          {fullChat && (
+            <button className="text-xs shrink-0 text-blue-700" onClick={() => setFullChat(false)}>
+              返回桌面
+            </button>
+          )}
           {handleMenuOpen && (
             <div className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border border-slate-200 bg-white shadow-lg py-1 z-40 text-xs">
+              <button
+                className="w-full px-3 py-2 text-left hover:bg-slate-50"
+                onClick={() => {
+                  onModeChange('expanded');
+                  setFullChat(!fullChat);
+                  setHandleMenuOpen(false);
+                }}
+              >
+                {fullChat ? '返回桌面' : '展开为完整会话'}
+              </button>
+              <button
+                className="w-full px-3 py-2 text-left hover:bg-slate-50"
+                onClick={() => {
+                  setHandleMenuOpen(false);
+                  onContinue(
+                    composerInput.trim() ||
+                      sessionMessages
+                        .slice()
+                        .reverse()
+                        .find((m) => m.role === 'user')?.content ||
+                      ''
+                  );
+                }}
+              >
+                带问题到独立会话草稿
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -632,11 +673,10 @@ export function DesktopFloatingChat({
           {!activeDesktopSession || activeDesktopSession.messages.length === 0 ? (
             <div className="py-2 space-y-3">
               <div className="space-y-1">
-                <div className="text-xs font-semibold text-slate-800">
-                  {desktop.name} · 专属分析对话
-                </div>
+                <div className="text-xs font-semibold text-slate-800">{desktop.name} · 专属分析对话</div>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  对话与记忆仅归属于当前桌面，同时打通全局业务记忆与制造知识库；若需调整看板或表单界面，可点击右下调节按钮进入 G-UI 设计会话。
+                  对话与记忆仅归属于当前桌面，同时打通全局业务记忆与制造知识库；若需调整看板或表单界面，可点击右下调节按钮进入
+                  G-UI 设计会话。
                 </p>
               </div>
               <div className="space-y-1.5">
@@ -690,19 +730,36 @@ export function DesktopFloatingChat({
                         onDrillDown={(p) => void sendPrompt(p)}
                       />
                     )}
-                    {activeDesktopSession && desktop.activeVersionId && !desktop.archived && !m.error &&
-                      !m.isStreaming && m.surfaces?.some(s => s.components.length) && (
-                        <CollectComponents messages={sessionMessages} sessionId={activeDesktopSession.id}
-                          messageId={m.id} workbookId={attachedWorkbook?.workbookId}
-                          desktops={[desktop]} onDraftChanged={onDraftChanged} />
+                    {activeDesktopSession &&
+                      (desktop.activeVersionId || desktop.id === HOME_ID) &&
+                      !desktop.archived &&
+                      !m.error &&
+                      !m.isStreaming &&
+                      m.surfaces?.some((s) => s.components.length) && (
+                        <CollectComponents
+                          messages={sessionMessages}
+                          sessionId={activeDesktopSession.id}
+                          messageId={m.id}
+                          workbookId={attachedWorkbook?.workbookId}
+                          desktops={allDesktops}
+                          onDraftChanged={onDraftChanged}
+                        />
                       )}
                     {m.content && !m.isStreaming && <CorrectionAction />}
-                    {m.error && <div className="text-xs text-red-600">{m.error}
-                      {/Token 预算耗尽/.test(m.error) && <p>本轮累计用量已达上限。请展开路由与工具核对读取进度，再限定一条产线或一个组件重试。</p>}
-                    </div>}
+                    {m.error && (
+                      <div className="text-xs text-red-600">
+                        {m.error}
+                        {/Token 预算耗尽/.test(m.error) && (
+                          <p>本轮累计用量已达上限。请展开路由与工具核对读取进度，再限定一条产线或一个组件重试。</p>
+                        )}
+                      </div>
+                    )}
                     {m.taskId && m.taskState === 'failed' && activeDesktopSession && (
-                      <button type="button" onClick={() => onRetryDesktopTask(activeDesktopSession, m)}
-                        className="text-xs text-blue-700 font-medium hover:underline">
+                      <button
+                        type="button"
+                        onClick={() => onRetryDesktopTask(activeDesktopSession, m)}
+                        className="text-xs text-blue-700 font-medium hover:underline"
+                      >
                         重试
                       </button>
                     )}
@@ -769,7 +826,10 @@ export function DesktopFloatingChat({
         }}
         className={`shrink-0 px-3.5 pt-2 pb-2.5 ${isExpanded ? 'border-t border-slate-100' : 'border-t border-slate-100/80'}`}
       >
-        <p role="status" className="text-xs text-slate-500">运行版 · {desktop.name} · 布局仅调整组件草稿 {layoutNotice}</p>
+        <p role="status" className="text-xs text-slate-500">
+          {desktop.id === HOME_ID ? '首页 · 个人组件' : '运行版 · ' + desktop.name + ' · 布局验证并固化后生效'}{' '}
+          {layoutNotice}
+        </p>
         {(attachedWorkbook || attachedDocs.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 pb-2 text-[11px]">
             {attachedWorkbook && (

@@ -147,6 +147,29 @@ describe('区块核验内核', () => {
     assert.equal(normalizeBlocks([num('data.v', { derived: { agg: 'sd_ratio', parts: ['ev'] } })]).problems.length, 1);
   });
 
+  it('分量求和之比：返工成功率 = 通过 ÷ (通过 + 未通过)，待复检不计；没有返工时不给 0%', () => {
+    const rate = normalizeBlocks([num('data.v', { derived: { agg: 'sum_ratio', parts: ['passed'], whole: ['passed', 'failed'], scale: 100, unit: '%' } })]).blocks[0];
+    const at = (v: unknown) => desktopBlockEngine.evaluateBlock(rate, root({ v }));
+    assert.equal(at({ passed: 3, failed: 1, pending: 6 }).value, 75);
+    assert.match(at({ passed: 3, failed: 1 }).caption ?? '', /算法：\(passed\) ÷ \(passed \+ failed\) × 100/);
+    assert.equal(at({ passed: 0, failed: 0 }).state, 'zero_denominator');
+    assert.equal(at({ passed: 3, failed: null }).ok, false, '缺的分量不能当成 0');
+  });
+
+  it('来源代码换成说明文字，帕累托按“状态 · 原因”分类；没登记的代码照原样，没有原因的只写状态', () => {
+    const b = normalizeBlocks([{ ...num('data.items'), type: 'list',
+      columns: [{ key: 'state', label: '状态', values: { idle: '待机', fault: '故障' } }, { key: 'why', label: '原因', values: { no_order: '没有工单', bad: '' } }, { key: 'min' }],
+      chart: { kind: 'pareto', label: '状态', detail: '原因', value: 'min' } }]).blocks[0];
+    assert.deepEqual([b.chart?.label, b.chart?.detail, b.columns?.[1].values], ['state', 'why', { no_order: '没有工单' }], '列标题换回字段名，空说明去掉');
+    const r = desktopBlockEngine.evaluateBlock(b, root({ items: [
+      { state: 'idle', why: 'no_order', min: 9 }, { state: 'idle', why: 'no_order', min: 1 }, { state: 'idle', why: null, min: 5 },
+      { state: 'fault', why: null, min: 3 }, { state: 'idle', why: 'toString', min: 2 }] }));
+    assert.deepEqual((r.chart as { items?: Array<{ label: string; text: string }> }).items?.map((t) => [t.label, t.text]),
+      [['待机 · 没有工单', '10'], ['待机', '5'], ['故障', '3'], ['待机 · toString', '2']]);
+    assert.deepEqual(r.shown?.[0], { state: '待机', why: '没有工单', min: 9 });
+    assert.equal(r.shown?.[4].why, 'toString');
+  });
+
   it('同一区块既有统计又有展示列：两者都给出，缺列照样判为不合格', () => {
     const data = { items: [{ no: 'WO-1', status: 'released' }, { no: 'WO-2', status: 'blocked' }] };
     const both = desktopBlockEngine.evaluateBlock(list('data.items', ['no', 'status'], { derived: { agg: 'count' } }), root(data));

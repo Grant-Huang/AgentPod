@@ -2,7 +2,7 @@
  * 桌面外壳固定显示"时间基"（议题 151 的复测观察：设计器的提示词规则只有 2/3 次被模型遵守）。
  *
  * 做法：来源在读取结果的 data.time_base 里声明时间基（如 rfc3339）时，
- * 由宿主（DesktopCanvas）从服务端返回的结果里取出，按来源分别记，交给状态条显示，
+ * 由宿主（DeclarativeLiveDesktop）从服务端返回的结果里取出，按来源分别记，交给状态条显示，
  * 不依赖模型生成的页面有没有写出来，页面也伪造不了（宿主只看服务端结果，不看页面消息）。
  *
  * 这里守住纯函数的行为和"组件确实接上了"；状态条的实际渲染另用浏览器核对（见合并请求描述）。
@@ -118,11 +118,11 @@ describe('接线守卫：画布取值，工作区和设计预览面板都显示'
   // 组件没有渲染测试，这里只防"有人删掉接线却没发现"；实际渲染由浏览器核对。
   const read = (p: string) => readFileSync(new URL(`../src/components/${p}`, import.meta.url), 'utf8');
 
-  it('DesktopCanvas 从服务端结果取时间基并按来源累积，换版本时清空', () => {
-    const src = read('DesktopCanvas.tsx');
+  it('DeclarativeLiveDesktop 从服务端结果取时间基并按来源累积，换版本时清空', () => {
+    const src = read('DeclarativeLiveDesktop.tsx');
     assert.match(src, /extractTimeBasis\(data\)/);
     assert.match(src, /mergeTimeBases\(timeBasesRef\.current, basis\)/);
-    assert.match(src, /onStatusUpdate\(\{ timeBases: timeBasesRef\.current \}\)/);
+    assert.match(src, /onStatusUpdateRef\.current\(\{ timeBases: timeBasesRef\.current \}\)/);
     // 换桌面/版本时同时清空时间基和各操作的成熟度（旧版本读到的不能留在新版本的顶栏上）
     assert.match(src, /onStatusUpdateRef\.current\(\{[^}]*timeContext: undefined,[^}]*timeBases: \[\], readMaturity: \{\} \}\)/);
   });

@@ -337,7 +337,7 @@ one(
   'nexus',
   '帮我根据这个附件中的对话内容，整理4个讲座的内容，注意不是口语化的讲稿，而是讲座的分享内容干货。需要有svg图。每个讲座内容文字不少于5000字。html格式',
   ['评审', '同源|同根|同族', '知识|认知', 'AgentNexus'],
-  { route: 'native', artifact: 'html', visual: true, min: 20000, sections: 8, noSearch: true },
+  { route: 'native', artifact: 'html', visual: true, min: 20000, sections: 8, noSearch: true, quality: { pieces: { name: '讲座', count: 4, words: 5000, chapters: 2 } } },
   review,
   // 长文按章放宽到一小时以上，执行器默认的 10 分钟不够
   { timeoutMs: 5_400_000 },

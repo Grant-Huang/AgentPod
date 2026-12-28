@@ -112,7 +112,7 @@ export function bindingTimeBasisLabel(mode: string): string {
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-function instant(value: unknown): value is string {
+export function isWorldInstant(value: unknown): value is string {
   return typeof value === 'string'
     && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
     && Number.isFinite(Date.parse(value));
@@ -133,7 +133,7 @@ function readMetadata<T extends MetadataShape>(
     const valid = type === 'position' ? typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
       : type === 'flag' ? typeof value === 'boolean'
         : typeof value === 'string' && value.length <= 200 && Boolean(value.trim())
-          && !/[\u0000-\u001f\u007f]/.test(value) && (type !== 'instant' || instant(value));
+          && !/[\u0000-\u001f\u007f]/.test(value) && (type !== 'instant' || isWorldInstant(value));
     if (!valid) return reject(`${field}.${key}`);
     output[key] = value;
   }
@@ -317,7 +317,7 @@ export function checkSiteProjectionInstant(
 ): 'match' | 'conflict' | 'unknown' {
   const a = Date.parse(siteLocal);
   const b = Date.parse(utcIso);
-  if (!instant(siteLocal) || !instant(utcIso)) return 'unknown';
+  if (!isWorldInstant(siteLocal) || !isWorldInstant(utcIso)) return 'unknown';
   const fractional = (value: string) => value.match(/\.(\d+)/)?.[1].replace(/0+$/, '') ?? '';
   return a === b && fractional(siteLocal) === fractional(utcIso) ? 'match' : 'conflict';
 }

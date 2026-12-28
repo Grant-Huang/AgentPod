@@ -6,8 +6,10 @@ import { chapterBudget, FILE_FORMAT, FORMAT_NAME, formatsIn, writingPlan, type F
 import { editFinal } from '../exec/finalEdit.ts';
 import { exportPage, isPage } from '../exec/pageEdit.ts';
 import { CONTINUE, heldMessage, withoutContinue } from '../exec/heldMaterials.ts';
+import { gatherSmallMaterials, matchWriting, smallStages } from '../exec/small/flow.ts';
+import { writeChapters as writeSmallChapters } from '../exec/small/chapterWriter.ts';
 import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
-import { matchSourceWriting, stagesFromDag } from '../exec/sourceDag.ts';
+import { stagesFromDag } from '../exec/sourceDag.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
 import { buildSchemaPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
@@ -81,7 +83,9 @@ export async function runChapterDelivery(
   const { prompt, settings, contextConfig, emit, signal, enterpriseAssets, workbookId, session, tables, docs, promptSkills, routeDecision, enabledTools, cognitiveBlocks, params } = ctx;
   const asked = withoutContinue(prompt);
   // 有资料 + 交付讲稿/报告：按原文写作 DAG 的节点配置分步执行；未匹配则用普通分章写作
-  const source = matchSourceWriting({ prompt: asked, docs, tables: tables.length, maxSteps: settings.maxSteps, disabled: skipDag });
+  const source = matchWriting(settings, { prompt: asked, docs, tables: tables.length, maxSteps: settings.maxSteps, disabled: skipDag });
+  // 小模型写作流程依附原文写作 DAG：DAG 没匹配上时仍走原流程
+  const small = settings.writingFlow === 'small' && Boolean(source);
   const plan = source?.plan ?? writingPlan(prompt, docs, tables.length, settings.maxSteps);
   if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
       !isWriteBlockedInCompare('create_artifact')) {
@@ -96,7 +100,7 @@ export async function runChapterDelivery(
     if (sourcing && materials?.docs.length && await stillValid(materials, sourcing)) announce(materials, sourcing);
     else if (sourcing) {
       const outdated = materials;
-      materials = await gatherMaterials(sourcing);
+      materials = await (small ? gatherSmallMaterials : gatherMaterials)(sourcing);
       if (materials.held) {
         // 材料不够：不写也不出文件，按普通回答结束，等用户决定
         emit({ type: 'route', intent: 'document_qa', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
@@ -113,10 +117,10 @@ export async function runChapterDelivery(
         checkpoint.materials = materials.docs.length ? materials : undefined;
       }
     }
-    const steps = await writeChapters({
+    const steps = await (small ? writeSmallChapters : writeChapters)({
       plan, prompt: asked, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
-      stages: source && stagesFromDag(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
-      context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
+      stages: source && (small ? smallStages : stagesFromDag)(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
+      context: [ctx.reading?.slice(0, 1800), params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
       feedback: params.feedback,

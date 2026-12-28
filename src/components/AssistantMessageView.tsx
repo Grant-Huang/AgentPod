@@ -98,6 +98,7 @@ export function AssistantMessageView({
   onTaskAction,
   onOpenArtifact,
   openArtifactId,
+  hideCorrection = false,
 }: {
   message: ChatMessage;
   fontSize: ChatFontSize;
@@ -113,6 +114,8 @@ export function AssistantMessageView({
   /** 在右侧栏打开产物（对照会话不提供，仍在卡片内预览）；openArtifactId 是右侧栏正在显示的那份 */
   onOpenArtifact?: (artifactId: string) => void;
   openArtifactId?: string;
+  /** 隐藏「选段纠错」入口（对比测试里不使用） */
+  hideCorrection?: boolean;
 }) {
   return (
     <div>
@@ -129,9 +132,8 @@ export function AssistantMessageView({
         <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">
           <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.5} />
           <span>
-            轻量模型触发熔断策略，已由强推理模型{' '}
+            本轮触发模型升级，当前模型为{' '}
             <code className="font-mono font-semibold">{message.activeModel}</code>{' '}
-            读取交接包接管完成。
           </span>
         </div>
       )}
@@ -289,7 +291,7 @@ export function AssistantMessageView({
         onDrillDown={onDrillDown}
       />
 
-      {message.content && !message.isStreaming && <CorrectionAction />}
+      {!hideCorrection && message.content && !message.isStreaming && <CorrectionAction />}
       {!message.isStreaming && <GapChip message={message} />}
 
       {message.artifacts && message.artifacts.length > 0 && (

@@ -1,55 +1,20 @@
+import { nativeBudget, estimateDagInput } from '../exec/dagBudget.ts';
+import { evidenceGuide } from './seriesEvidence.ts';
+import { reviewDelivery } from './factDelivery.ts';
+import { planContext } from './contextBudget.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
-import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
+import type { StreamEvent } from '../../src/shared/types.ts';
 import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
 import { getStoredArtifact } from '../artifacts.ts';
 import { throwIfAborted } from '../exec/abort.ts';
+import { generateFollowUps } from '../followUps.ts';
 import { invokeGatewayModel } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
-import type { HarnessContext } from './context.ts';
+import type { HarnessContext, HarnessParams } from './context.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
 
-function buildFallbackSuggestions(
-  tables: TableProfile[],
-  docs: UploadedDocumentContext[],
-  workflow: IntentKind
-): string[] {
-  if (workflow === 'news_search') {
-    return [
-      '把刚才搜到的新闻要点整理成一份可下载的 Markdown 简报',
-      '针对其中最核心的行业变化，生成一份 5 页汇报 PPTX',
-    ];
-  }
-  if (workflow === 'artifact_creation') {
-    return [
-      '基于当前生成的内容再衍生一份不同格式的文件（如 DOCX 或 HTML）',
-      '根据本次历史会话写一段结构化工作总结',
-    ];
-  }
-  if (workflow === 'session_summary') {
-    return [
-      '将这份历史会话总结导出为可下载的 Markdown 或 Word 文档',
-      '把总结里的重点行动项转成一份汇报 PPTX',
-    ];
-  }
-  if (docs.length > 0) {
-    return [
-      `提炼 ${docs[0].fileName} 的核心观点并生成一份可下载的 PPTX 演示文稿`,
-      `把 ${docs[0].fileName} 整理为结构化 Markdown 摘要文档`,
-    ];
-  }
-  if (tables.length >= 2) {
-    return [
-      `按细分维度联动对比 ${tables[0].tableName} 与 ${tables[1].tableName} 的关键差异`,
-      `把当前分析结果生成一份可下载的 Word 报告或 PPTX 汇报`,
-    ];
-  }
-  return [
-    '搜索今日 AI 与科技领域重要新闻并整理成简报',
-    '根据本次历史会话写一段结构化总结文字',
-  ];
-}
 
 function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
   if (!text) return;
@@ -59,9 +24,27 @@ function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
   }
 }
 
+export function summaryRequest(ctx: HarnessContext, run: HarnessRun) {
+  const {prompt, contextConfig, tables, docs, promptSkills, routeDecision, cognitiveBlocks} = ctx;
+  const systemInstruction = buildHarnessSystemPrompt({
+    tools: [],
+    tables,
+    docs,
+    queryText: prompt,
+    workflow: routeDecision.workflow,
+    matchedSkills: promptSkills,
+    contextConfig,
+    cognitiveStableHeader: cognitiveBlocks.stableHeader,
+    cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
+  }) + (run.series.active ? '\n' + evidenceGuide : '');
+  const messages = [...run.conversation, {role: 'user' as const,
+    text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。证据不足时说明缺口，不得编造。'}];
+  return {systemInstruction,messages};
+}
+
 /** 没有正文、看板和文件时，再调一次模型写最终回答；失败或空回答时抛错，让任务如实失败 */
 async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<string> {
-  const { prompt, settings, contextConfig, emit, signal, tables, docs, promptSkills, routeDecision, cognitiveBlocks, maxSteps } = ctx;
+  const { settings, emit, signal, maxSteps } = ctx;
   const synthTraceId = `trace_synth_${Date.now()}`;
   const synthT0 = Date.now();
   emit({
@@ -75,28 +58,21 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     status: `正在汇总结果并生成回答（${run.activeEndpoint.modelId}）`,
   });
   try {
+    const {systemInstruction,messages} = summaryRequest(ctx,run);
+    if (run.totalUsage.totalTokens && ctx.params.tokenLimit != null) {
+      nativeBudget()?.provision(estimateDagInput(systemInstruction + JSON.stringify(messages)) + 4096);
+    }
+    const limit = ctx.params.tokenLimit;
+    const plan = limit == null ? undefined : planContext(messages, systemInstruction, [], limit - run.totalUsage.totalTokens, false,
+      undefined, undefined, Math.max(1,run.inputFactors.get(run.activeEndpoint) ?? 1));
+    if (limit != null && !plan) throw new Error('剩余 Token 预算无法容纳总结请求，请缩小查询范围');
     const synthResp = await invokeGatewayModel({
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,
-      systemInstruction: buildHarnessSystemPrompt({
-        tools: [],
-        tables,
-        docs,
-        queryText: prompt,
-        workflow: routeDecision.workflow,
-        matchedSkills: promptSkills,
-        contextConfig,
-        cognitiveStableHeader: cognitiveBlocks.stableHeader,
-        cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
-      }),
-      messages: [
-        ...run.conversation,
-        {
-          role: 'user',
-          text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。',
-        },
-      ],
+      systemInstruction,
+      messages: plan?.messages ?? messages,
+      maxOutputTokens: plan?.maxOutputTokens,
       allowTools: false,
       signal,
     });
@@ -104,7 +80,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     emit({
       type: 'step_done',
       traceId: synthTraceId,
-      detail: '已完成最终总结生成',
+      detail: '已完成最终总结生成', contextEstimate: plan?.estimate,
       usage: synthResp.usage,
       durationMs: Date.now() - synthT0,
     });
@@ -121,6 +97,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
       ok: false, detail: `最终回答生成失败：${reason}`,
       durationMs: Date.now() - synthT0,
     });
+    if (/预算/.test(reason)) nativeBudget()?.fail(reason);
     throw new Error(`前面的步骤已完成，但最终回答生成失败：${reason}`);
   }
 }
@@ -170,8 +147,8 @@ function emitFallbackSurface(ctx: HarnessContext, run: HarnessRun): void {
   }
 }
 
-export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<void> {
-  const { emit, tables, docs, routeDecision, pptxRequest, longDelivery } = ctx;
+export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: HarnessParams['history']): Promise<void> {
+  const { emit, settings, signal, docs, routeDecision, pptxRequest, longDelivery } = ctx;
   if (pptxRequest && !run.emittedPptx) {
     run.finalAnswerText = '这次没有生成通过校验的 PPTX。请查看出稿工具返回的错误。';
   }
@@ -189,6 +166,14 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<v
     }
   }
 
+  const components = run.series.charts();
+  if (components.length) emit({type:'a2ui_surface',surface:{surfaceId:'series_' + Date.now(),components}});
+  if (docs.length && !run.emittedArtifact && !run.emittedSurface && !run.lastSqlRows.length &&
+      !ctx.pageEvidence && !hasInlineVisual(run.finalAnswerText) &&
+      ['document_qa', 'general_qa', 'artifact_creation'].includes(routeDecision.workflow)) {
+    run.finalAnswerText = await reviewDelivery(ctx, run)(run.finalAnswerText);
+  }
+
   if (!run.emittedSurface && !hasInlineVisual(run.finalAnswerText) && run.lastSqlRows.length > 0) {
     emitFallbackSurface(ctx, run);
   }
@@ -198,8 +183,13 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<v
   const scrubbed = scrubDeadArtifactLinks(run.finalAnswerText, (id) => getStoredArtifact(id) !== null);
   streamTextChunks(scrubbed.text, emit);
 
-  if (run.emittedSuggestions.length === 0) {
-    run.emittedSuggestions = buildFallbackSuggestions(tables, docs, routeDecision.workflow);
+  if (ctx.params.suggestFollowUps && run.emittedSuggestions.length === 0) {
+    const result = await generateFollowUps({
+      settings, signal, history, prompt: ctx.prompt, answer: scrubbed.text,
+    });
+    run.recordUsage(settings.lightweight, 'lightweight', result.usage);
+    throwIfAborted(signal);
+    run.emittedSuggestions = result.items;
   }
   emit({ type: 'suggestions', items: run.emittedSuggestions });
 

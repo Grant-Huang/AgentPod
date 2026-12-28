@@ -197,6 +197,7 @@ export interface FactCluster {
 }
 
 export interface ValidatedAction {
+  review?: { subject: string; remaining: string; label: string; source: string; quote: string };
   id: string;
   item: string;
   /** 负责人只能来自说话人或原文点名；否则固定为"待认领"，绝不让模型猜 */

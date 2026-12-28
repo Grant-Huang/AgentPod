@@ -104,6 +104,6 @@ export async function runSplitAnalysis(
   }
   run.sqlExecutions = sql.length;
   run.finalAnswerText = text;
-  await finishRun(ctx, run);
+  await finishRun(ctx, run, history);
   return true;
 }

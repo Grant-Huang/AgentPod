@@ -139,6 +139,8 @@ export interface GatewaySettings {
   writingPromptOrder?: WritingPromptOrder;
   /** 分析原因、给建议和写短报告时，先取数并检查，再用不带工具的单独一次调用写分析。缺省关闭 */
   splitAnalysis?: boolean;
+  /** 分章写作用哪套流程：缺省为原流程；small 为针对自部署小模型调整的独立流程（server/exec/small/），评测中，默认关闭 */
+  writingFlow?: 'small';
 }
 
 export type WritingPromptOrder = 'task_first' | 'shared_first';
@@ -198,6 +200,9 @@ export interface KeyConnectionStatus {
   maskedPreview?: string;
   editableInUi: boolean;
   hint: string;
+  /** 最近一次保存前有效性测试是否通过（且与当前生效密钥指纹一致） */
+  verified?: boolean;
+  verifiedAt?: string;
 }
 
 export interface ProviderStatus {
@@ -240,7 +245,14 @@ export interface WorkbookSummary {
   initialSuggestions: string[];
 }
 
+export interface FinancialTable {
+  page: number;
+  columns: string[];
+  rows: { label: string; cells: ({ raw: string; value: number | null } | null)[] }[];
+}
+
 export interface UploadedDocumentContext {
+  financialTables?: FinancialTable[];
   docId: string;
   fileName: string;
   fileType: 'txt' | 'md' | 'docx' | 'pptx' | 'pdf' | 'csv' | 'json' | 'html';
@@ -452,6 +464,10 @@ export type A2UIComponent =
   | ScenarioComponent;
 
 export interface A2UISurface {
+  /** 服务端核实命名查询后按组件下标签发，内容不可由客户端修改。 */
+  bindings?: Record<number,string>;
+  factoryWindows?:Record<number,import('./componentDraft.ts').FactoryWindow[]>;
+  dateWindows?:Record<number,'single'|'range'|'fixed'>;
   surfaceId: string;
   components: A2UIComponent[];
 }
@@ -811,8 +827,21 @@ export interface AgentAction {
   requiresApproval?: boolean;
 }
 
-/** 执行预算 */
+/** 调用前估算，无请求正文。 */
+export interface ContextEstimate {
+  factor: number;
+  system: number;
+  tools: number;
+  messages: number;
+  remaining: number;
+  reserve: number;
+  compacted: number;
+  gate: boolean;
+}
+
 export interface ExecutionBudget {
+  softTokens?: number;
+  hardTokens?: number;
   maxSteps: number;
   maxTokens: number;
   timeoutMs: number;
@@ -900,7 +929,7 @@ export interface DeliveryShadow {
 export interface RouteLogEntry {
   deliveryShadow?: DeliveryShadow;
   piCost?: number;
-  decision?: {kind:string; band:string; ceiling?:number; samples:number; successRate?:number; confidence?:number; deliverable?:string; approval:boolean};
+  decision?: {kind:string; band:string; ceiling?:number; hardTokens?:number; samples:number; successRate?:number; confidence?:number; deliverable?:string; approval:boolean};
   ruleVersion?: string;
   ruleId?: RoutingRuleId;
   initialRuleId?: RoutingRuleId;
@@ -1019,6 +1048,7 @@ export type StreamEvent =
     }
   | {
       type: 'step_done';
+      contextEstimate?: ContextEstimate;
       cumulativeUsage?: TokenUsage;
       /** 本次任务的累计用量与上限（整个任务所有模型调用之和，不是模型的上下文窗口） */
       budget?: StepBudget;
@@ -1041,6 +1071,8 @@ export type StreamEvent =
     }
   | {
       type: 'tool_result';
+      queryAudit?: {mapped:number; corrections:number; empty:boolean; verified:boolean};
+      seriesEvidence?: {ref:string; points:number; autoChart:boolean};
       step: number;
       traceId?: string;
       tool?: SkillToolId;
@@ -1254,10 +1286,11 @@ export interface ChatMessage {
  *  - routing：整体路由策略（三阶段自动 / Direct 确认后转交 / 直接交给 Pi），可选单独覆盖本侧模型（不锁死，不同时提示）；
  *  - prompt：共享主体 + 两侧各自的追加内容（评审时再选按优劣还是按视角评）；
  *  - prompt_order：长文分章写作与逐句核对里，共用材料和任务说明谁在前（比缓存命中）；
+ *  - writing_flow：分章写作用原流程还是小模型流程，其余设置相同；
  *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素。
  *  视角差异属于 prompt 变量，评审口径（按优劣还是按视角）在评审时选。
  */
-export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'split_analysis' | 'whole';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'split_analysis' | 'writing_flow' | 'whole';
 
 /** 变量的展示名（界面、实验摘要、评审说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
 export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
@@ -1269,6 +1302,7 @@ export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
   prompt: '提示词',
   prompt_order: '写作请求顺序',
   split_analysis: '取数与分析分段',
+  writing_flow: '写作流程',
   whole: '整体配置',
 };
 
@@ -1288,6 +1322,7 @@ export type CompareVariantValue =
   | { variable: 'prompt'; addition: string }
   | { variable: 'prompt_order'; order: WritingPromptOrder }
   | { variable: 'split_analysis'; splitAnalysis: boolean }
+  | { variable: 'writing_flow'; flow: 'default' | 'small' }
   | { variable: 'whole'; settings: GatewaySettings; addition: string };
 
 /**

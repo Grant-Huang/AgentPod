@@ -76,6 +76,15 @@ export function looksLikeSkippedWorldTools(text: string): boolean {
   return TOOL_NAME.test(t) || DENIAL.some((re) => re.test(t));
 }
 
+// Discovery can establish capability, but cannot establish an empty measurement.
+export function claimsNoPlantData(text: string): boolean {
+  if (/请(?:先)?(?:提供|指定|确认|补充)|未接入|未授权|无权访问|没有权限|无法确认/.test(text)) return false;
+  return /(?:暂无|没有|无可用|未查到|未查询到|未找到|未获取到|查不到|无)(?:任何|相关|可用|对应|该产线|今日|今天|本班次|的){0,4}(?:产量|产出|产线|工单|测量|质量|SPC|生产|设备|班次)?(?:数据|记录|读数)|(?:产量|产出|工单|测量|SPC)(?:数据|记录)?(?:为空|为零|是零|暂无记录)/i.test(text);
+}
+
+export const MISSING_READ_NUDGE =
+  '本轮还没有实际读取业务数据。先核对可用操作，再按用户范围调用 world_query 或 world_observe。仅列出系统或能力不能证明没有记录。缺少必填条件请追问，未接入或无权访问请说明限制，不要猜测。';
+
 /** 重提示：追加在模型这轮回答之后，作为用户消息 */
 export const PLAN_ANSWER_NUDGE =
   '你的回答里没有调用任何工具，但外部系统（世界）的工具已经可用。请不要描述计划或让用户自己操作：' +

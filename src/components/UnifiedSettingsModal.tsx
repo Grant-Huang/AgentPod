@@ -751,6 +751,7 @@ export function UnifiedSettingsModal({
 
   // Runtime key drafts (never prefilled with plaintext secrets)
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
+  const [keyVerifyErrors, setKeyVerifyErrors] = useState<Partial<Record<RuntimeKeyId, string>>>({});
   const [showKeyText, setShowKeyText] = useState<Record<string, boolean>>({});
 
   // DAG states (inline create drawer instead of 3rd-level tab)
@@ -1226,27 +1227,36 @@ export function UnifiedSettingsModal({
     if (!clear && !val) return false;
     setBusyKey(`key_${keyId}`);
     setFeedback(null);
+    setKeyVerifyErrors((prev) => ({ ...prev, [keyId]: undefined }));
     try {
       const res = await fetch('/api/gateway/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ keys: { [keyId]: val } }),
+        body: JSON.stringify({ keys: { [keyId]: val }, verify: !clear }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '密钥保存失败');
+      if (!res.ok) {
+        const errMsg = data.error || (clear ? '清除密钥失败' : '密钥测试未通过，未保存');
+        if (!clear) {
+          setKeyVerifyErrors((prev) => ({ ...prev, [keyId]: errMsg }));
+        }
+        throw new Error(errMsg);
+      }
       if (Array.isArray(data.providers) && Array.isArray(data.keys)) {
         onKeysUpdated(data.providers, data.keys);
       }
       setKeyDrafts((prev) => ({ ...prev, [keyId]: '' }));
+      setKeyVerifyErrors((prev) => ({ ...prev, [keyId]: undefined }));
       setFeedback({
         type: 'ok',
         text: clear
           ? `已清除本地配置的 ${keyId}。`
-          : `已保存 ${keyId}（仅服务端持久化，前端不回显明文）。`,
+          : `测试通过，已保存 ${keyId}（仅服务端持久化，前端不回显明文）。`,
       });
       return true;
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '密钥更新失败' });
+      const errMsg = err instanceof Error ? err.message : '密钥更新失败';
+      setFeedback({ type: 'err', text: errMsg });
       return false;
     } finally {
       setBusyKey(null);
@@ -2398,16 +2408,29 @@ export function UnifiedSettingsModal({
                             </div>
                             <div className="flex items-center gap-1.5 text-xs shrink-0 whitespace-nowrap">
                               {item.configured ? (
-                                <>
-                                  <CheckCircle2
-                                    className="w-3.5 h-3.5 text-emerald-600"
-                                    strokeWidth={1.5}
-                                  />
-                                  <span className="text-emerald-700 font-medium">
-                                    已配置（{item.source === 'env' ? '环境变量' : '工作台已保存'}
-                                    {item.maskedPreview ? ` · ${item.maskedPreview}` : ''}）
-                                  </span>
-                                </>
+                                item.verified ? (
+                                  <>
+                                    <CheckCircle2
+                                      className="w-3.5 h-3.5 text-emerald-600"
+                                      strokeWidth={1.5}
+                                    />
+                                    <span className="text-emerald-700 font-medium">
+                                      已配置（已验证
+                                      {item.maskedPreview ? ` · ${item.maskedPreview}` : ''}）
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <CheckCircle2
+                                      className="w-3.5 h-3.5 text-slate-500"
+                                      strokeWidth={1.5}
+                                    />
+                                    <span className="text-slate-700 font-medium">
+                                      已配置（{item.source === 'env' ? '环境变量' : '待验证'}
+                                      {item.maskedPreview ? ` · ${item.maskedPreview}` : ''}）
+                                    </span>
+                                  </>
+                                )
                               ) : (
                                 <>
                                   <ShieldAlert
@@ -2428,12 +2451,19 @@ export function UnifiedSettingsModal({
                                 <input
                                   type={isVisible ? 'text' : 'password'}
                                   value={valDraft}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
                                     setKeyDrafts((prev) => ({
                                       ...prev,
-                                      [item.keyId]: e.target.value,
-                                    }))
-                                  }
+                                      [item.keyId]: nextVal,
+                                    }));
+                                    if (item.keyId !== 'GEMINI_API_KEY') {
+                                      setKeyVerifyErrors((prev) => ({
+                                        ...prev,
+                                        [item.keyId]: undefined,
+                                      }));
+                                    }
+                                  }}
                                   placeholder={
                                     item.configured
                                       ? `输入新 ${item.keyId} 覆盖当前密钥`
@@ -2471,7 +2501,7 @@ export function UnifiedSettingsModal({
                                 {isBusy && (
                                   <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                                 )}
-                                <span>保存密钥</span>
+                                <span>{isBusy && valDraft.trim() ? '测试并保存中…' : '保存密钥'}</span>
                               </button>
 
                               {item.source === 'settings' && (
@@ -2487,6 +2517,11 @@ export function UnifiedSettingsModal({
                                 </button>
                               )}
                             </div>
+                          )}
+                          {item.keyId !== 'GEMINI_API_KEY' && keyVerifyErrors[item.keyId] && (
+                            <p role="alert" className="text-xs text-red-600 leading-relaxed">
+                              {keyVerifyErrors[item.keyId]}
+                            </p>
                           )}
                         </div>
                       );

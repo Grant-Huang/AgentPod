@@ -1,5 +1,15 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+[用户分级与工作桌面规划](docs/USER_TIERS.md) · 用户能力对比、桌面数量限制建议、首页与设计桌面的区别
+
+Native 根据网站文档和附件作答、写作时，会在交付前检索本轮已取得的原文，核对关键陈述、数字、关系和出处。出现矛盾时会补查一次，能够定位证据时用原文修订。请留意未核实提示。阅读进度和事实核验分别记录。
+
+普通会话粘贴公开 HTTPS 文档入口（例如 https://orca.dev/docs ），可直接提问、追问或要求制作教程和 PPT。支持 docs 后紧接“公开文档”“为什么”等常见表达，遇到歧义请用空格分隔网址和问题。读取失败会提示原因，首次普通读取未取得正文时不沿用该入口。Native 和 Pi 共用网站文档来源。发送“刷新文档”重新取材，“清除文档源”停止沿用。开启附件落盘后，已取得的完整解析正文和会话目录（`<id>.site.json`）可在服务重启后恢复。可发送「通读全文」「查看阅读进度」「继续阅读」。覆盖率仅针对本次发现的目录快照。写作按章节主题回查原文并保留来源。进度查询与续读都会按快照复核批数和引文。覆盖率表示分批处理进度，摘要和结论仍需对照原文。
+
+普通会话支持 YouTube 视频链接。Native 和 Pi 优先读取人工字幕，再尝试自动字幕。读取失败时，用 Tavily 搜索替代资料（需配置 TAVILY_API_KEY），未取得可核实资料时提示上传文字稿。
+日常 Native 任务按路由分档采用弹性预算，L 档以 80,000 Token 为目标，最多 160,000。A/B 和显式上限保持严格。工具结果按需精简，剩余额度不足时优先总结。详见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#native-普通问答上下文)。
+普通会话的追问建议根据本轮问答和最近对话生成，生成失败时隐藏。通用推荐仅在新会话欢迎页展示。
+
 [AgentNexus 原始讨论与四组讲稿评测](docs/CHAT_DEPLOYMENT_TESTS.md#agentnexus)。Native 使用 JSON 大纲和 Markdown 正文，Pi 自主选择取材与写入顺序。两者都能看到已用和剩余时间、Token。
 
 [普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [97 例机器预期](datasets/chat/cases.json) · [测试附件](datasets/chat/files/) · [路由与交付需求题库](datasets/routing/cases.json)
@@ -45,10 +55,13 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类通用组件、只能在看板里与数据搭配的概念图示 `figure`，以及结构化试算组件 `scenario`（首版 `shift_capacity` 班次产能与人员配置试算，见 [A2UI_SCENARIO_GUIDE](docs/A2UI_SCENARIO_GUIDE.md)；快照是事实不是模型的产物，会话里模型只传引用，见 [SCENARIO_SNAPSHOT_CONTRACT](docs/SCENARIO_SNAPSHOT_CONTRACT.md)；桌面沙箱的 `renderWidget` 也支持 `scenario`，用同一份内核，页面经桥接读快照后原样传入）、**26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`）与 **5 类制造分析预设**（`energy_flow` / `production_attainment` / `resource_load` / `state_timeline` / `correlation_matrix`），并与 G-UI 沙箱共用同一套统计引擎（样本标准差、缺失值剔除、SPC 7 点规则、规格限 `lsl`/`usl` 分离、全量样本分析与保异常下采样），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
 
 ### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
+
+- **财报核验**　新上传的文本型 PDF 按坐标提取科目、列、原始金额和数值。问「分析财报并视觉核验第 3 页」可用当前 Native 模型核对原图。财务问题对已识别的视觉模型自动尝试，单轮最多四个候选页。模型需要支持图片输入。错位、跨页表头和合并单元格仍需人工核对。
+- **跨会话续读**　开启附件落盘后，在空白普通会话的上下文抽屉中选择「续读其他会话的文档」，沿用相同版本、顺序和 ID 的附件，发送「查看阅读进度」或「继续阅读」。首份附件的 `<id>.reading.json` 保留最近一次通读的原问题、批次大小、摘要及引句，重开通读会覆盖记录。重新上传会获得新 ID。
 - 支持解析 `.txt`、`.md`、`.docx`、`.pptx`、`.pdf`、`.csv`、`.json`、`.html`，并提供上下文抽屉支持**在线审阅、编辑文本与手动新增片段**。
   - **PDF**：读取文本层并按「### 第 N 页」分块。**不做 OCR**：扫描件/纯图片 PDF、加密 PDF、损坏文件都会明确报错，不会返回空内容。
-- 文档问答按模型窗口和剩余预算决定给全文还是摘录；其他大文档场景启用分片相关性检索与字符预算控制，避免重复轮次把整本长文档全量塞入 Prompt 造成 Token 暴涨。片段注入时先附完整章节大纲并标注每章正文是否已载入，总结类与产物生成任务按位置均匀取样，未载入的章节不得被编造；支持文档间对比矩阵以及文档与 Excel 数据的交叉核验。
-- **按格式溯源**：技能指令按格式规定出处写法——PDF 引用页码，DOCX / Markdown 引用标题，TXT 摘录原文短句，JSON 引用 JSONPath；只引用解析文本里真实存在的锚点。已知的解析限制会在指令里如实告知模型：DOCX 标题层级不保留、表格按单元格拆段（行列关系丢失）；PDF 无 OCR、表格被压成文字行；只注入了片段或已截断时，结论限定在已注入范围，JSON 的计数/求和/占比不给确定数字。
+- Native 文档问答复用附件存储中的完整解析正文，超过 14000 字时先看批次目录，再按需搜索、读取和续读；明确通读时顺序分批并检查引文与覆盖率。预算不足、正文缺失或空白 PDF 页会报告缺口。其他大文档场景启用分片相关性检索与字符预算控制，避免重复轮次把整本长文档全量塞入 Prompt 造成 Token 暴涨。片段注入时先附完整章节大纲并标注每章正文是否已载入，总结类与产物生成任务按位置均匀取样，未载入的章节不得被编造；支持文档间对比矩阵以及文档与 Excel 数据的交叉核验。
+- **按格式溯源**：技能指令按格式规定出处写法——PDF 引用页码，DOCX / Markdown 引用标题，TXT 摘录原文短句，JSON 引用 JSONPath；只引用解析文本里真实存在的锚点。已知的解析限制会在指令里如实告知模型：DOCX 标题层级不保留、表格按单元格拆段（行列关系丢失）；PDF 无 OCR，正文表格压成文字行，另按坐标提取候选财报表格；只注入了片段或已截断时，结论限定在已注入范围，JSON 的计数/求和/占比不给确定数字。
 
 ### 4. Tavily 联网检索与小模型摘要 (`server/gateway.ts`)
 - `web_search` 接入 Tavily Search API 获取实时新闻与公开网页正文，随后由系统配置的轻量小模型提炼带 `[1]`、`[2]` 编号与可点击外链的结构化简报。
@@ -70,7 +83,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **一份定稿输出多种格式**：写报告时可以一次要多种，例如“输出 HTML、Word、PPT 和 Excel”。文稿先评审定稿再分别输出（`server/exec/outputs.ts`）；Excel (`.xlsx`) 只作为文稿的配套，没有文稿时单独要 Excel 仍走原流程。交付后再说“再给我一份 PPT”或“加一章案例”，会沿用刚才的定稿；说“把报告里的并发数改成 20”，会先对照原资料核实，再只替换相关文字和图并重新导出（`server/exec/finalEdit.ts`）；其他流程生成的单个 HTML 也能这样改，图表脚本里的数据一并替换（`server/exec/pageEdit.ts`）。规则见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#一份定稿输出多种格式)。
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
-- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：每次选一个对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 取数与分析分段 / 整体配置），为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
+- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：每次选一个对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 取数与分析分段 / 写作流程 / 整体配置），为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
 - Thinking 策略直接复用系统规范，输出区通过 `ExperimentCard.tsx`（内置复用统一 `A2UIRichMessageBody` 内联图表/看板渲染器，与主对话及桌面浮窗保持一致）支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本，并可通过 `AdoptedBanner.tsx` 记录采纳结果。
 - **断流续传**：某一侧与服务端的连接中断时，任务仍在服务端执行，页面改订阅任务事件补齐结果（`src/shared/compareRecovery.ts`，细节见[终止与并行](docs/DIRECT_FIRST_ARCHITECTURE.md#终止与并行前端--服务端)）。
 - **评测模型分析**（`server/judge.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/JudgeReportView.tsx`）：[设计与实施计划](docs/AB_EVALUATION.md)。默认并行推荐，双方完成后确认再评分；支持模板、暂缓、调整权重和换位复评。模板存放在浏览器 agentpod-evaluation-templates-v1，草稿和历史报告随实验保存。
@@ -95,6 +108,8 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ---
 
 ### 9. Direct-first 三级执行架构（`server/exec/`）
+
+Native DAG 各节点共用任务额度。批处理按调用预留和结算，默认超时按并发批次延长，最长 15 分钟。会议长文会精简抽取并为归并和渲染预留额度，A/B 仅在实际命中时提示复用。详见 `server/exec/dagBudget.ts` 和 `docs/DIRECT_FIRST_ARCHITECTURE.md`。
 - 所有消息先进入 **Direct**：简单问答单次模型调用直接完成（不创建任务、不启动 Agent）；工具/业务类交给 **Native Agent**（复用现有 harness）；复杂自主执行（开发、构建测试、多步骤自主研究）交给 **Pi Agent**。
 - **Pi Agent**：接入官方 Pi SDK（`@earendil-works/pi-coding-agent`，可选依赖，Node ≥ 22.19）。每任务独立临时工作目录 + 路径约束；可选 Docker 沙箱执行 bash/Python（`AGENTPOD_PI_SANDBOX=docker`）；任务产出文件自动登记为可下载产物。SDK 不可用时自动降级为 Native 并如实告知。
 - Native 步数预算耗尽时可携带交接摘要升级到 Pi（用过 SQL 或外部世界工具的运行除外，由强模型继续收口）；写类操作（改生产参数、取消订单、控制设备）进入 **待审批** 状态，批准前不执行。
@@ -107,24 +122,25 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 长调研会议转写的确定性预处理，**不调用任何模型**，是后续"分片抽取 → 归并 → 按视角渲染"（M1）的地基。
 - **解析与切片**：识别"姓名 时间 + 换行正文""[时间] 姓名：内容""姓名：内容"三种常见转写格式（"姓名："需同名出现多次才认作说话人，避免把"结论：""问题："当成人）；无结构文本按段落切。按发言为单位切片，过长发言才在句末断开，相邻片带少量整发言重叠。所有片的核心区间恰好铺满原文，不丢不重。
 - **多格式转写（md / txt / docx / pdf / json）**：切片前先按上传格式把常见排版规范化成上面三种写法（`server/meeting/normalize.ts`，只改排版、不改发言内容，做了什么都写进清单告警）。
-  - JSON：自动找出"发言列表"（字段名如 speaker / start / text，兼容嵌套的 paragraphs→sentences，时间按字段名或数值大小判断秒或毫秒），展开成"说话人 时间 / 内容"；上传时被截断的 JSON 会恢复到最后一个完整结构；没有发言列表时只提取文本值并告警。展开后的文本就是纪要引用的"原文"，JSON 里的标题、参会人等其它字段不进入纪要。
+  - JSON：自动找出"发言列表"（字段名如 speaker / start / text，兼容嵌套的 paragraphs→sentences，时间按字段名或数值大小判断秒或毫秒），展开成"说话人 时间 / 内容"；带截断标记的 JSON 会恢复到最后一个完整结构；没有发言列表时只提取文本值并告警。展开后的文本就是纪要引用的"原文"，JSON 里的标题、参会人等其它字段不进入纪要。
   - Markdown：识别 **加粗说话人**、`` `时间` ``、引用块；普通的"- 结论：…"会议笔记不动。
   - DOCX：识别"时间 / 说话人 / 内容"分行的表格式转写，合并回带说话人的发言。
   - PDF：沿用页标题剥离；没有文本层（扫描件）的 PDF 在上传时就会报错，不支持 OCR。
   - txt 与「说话人（时间）：内容」写法也统一识别。
 - **词典标注**：全局词表 + 按客户隔离的专属词表，命中 ASR 谐音或简称时追加 `⟦原词→标准词⟧`，**标注而非替换**，`stripAnnotations` 可精确还原；只读已确认条目，**待确认词永远不参与**。
-- **清单 manifest**：切片范围、说话人、时间范围、词典命中统计，以及告警（上传解析已按 8 万字上限截断、无说话人/时间戳等）。
+- **清单 manifest**：切片范围、说话人、时间范围、词典命中统计，以及告警（原文带有截断标记、无说话人/时间戳等）。
 - 接口：`POST /api/meeting/preprocess`（`{docId, customerId?, maxChunkChars?, overlapChars?, includeText?}`）、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`。词典存于 `.agentpod_glossaries.json`（已加入 `.gitignore`）。管理界面与待确认区的晋升流程在后续阶段做。
 
 ### 11. 会议纪要流水线 · M1 抽取 → 归并 → 多视角渲染 (`server/meeting/`)
 在 M0 预处理之上，把长调研会转写整理成结构化纪要。载入转写后说"整理这次调研会的纪要"即触发内置 DAG `dag-meeting-minutes`（没有载入文档时不会触发）。
-- **分片抽取**（轻量模型，并发 3）：抽取输出预算 3500 Token，按能力表实际下发的思考设置切片，关闭思考最多 1900 字符，其他最多 800 字符（均含原文重叠）。额度耗尽且内容为空时，可关思考的模型最多重试一次。步骤详情展示结束原因和可用的输出、思考 Token。每片独立抽取事实、痛点/兴奋点线索、行动项、分歧、存疑词。每条必须附原文引文，**代码逐字核对**（忽略空白标点）；模型标成"陈述"却对不上原文的，降级为"推测"并标记。
-- **归并**（强模型，代码兜底）：模型只负责"哪些条目是同一件事"。引用的条目 id 必须真实存在、同一条只入一个簇；模型漏掉的条目由代码补成单条簇，不丢信息。簇强度（跨片段次数、已核对引文数）由代码统计。
+- **长转写预算模式**（启用 DAG 预算且超过 12,000 字符）每片最多 4,800 字符，按实际输入动态分配额度，预留 20,000 Token 给后续步骤。逐行解析，截断时保留完整行，有余量再补跑一次。有效片不足 95% 时停止。按内容去重，双视角共用一次渲染，正文缺失时明确提示降级。有效片数只反映解析情况，重要条款仍需对照原文。
+- **常规分片抽取**（轻量模型，并发 3）：抽取输出预算 3500 Token，按能力表实际下发的思考设置切片，关闭思考最多 1900 字符，其他最多 800 字符（均含原文重叠）。额度耗尽且内容为空时，可关思考的模型最多重试一次。步骤详情展示结束原因和可用的输出、思考 Token。每片独立抽取事实、痛点/兴奋点线索、行动项、分歧、存疑词。每条必须附原文引文，**代码逐字核对**（忽略空白标点）；模型标成"陈述"却对不上原文的，降级为"推测"并标记。
+- **常规归并**（强模型，代码兜底）：模型只负责"哪些条目是同一件事"。引用的条目 id 必须真实存在、同一条只入一个簇；模型漏掉的条目由代码补成单条簇，不丢信息。簇强度（跨片段次数、已核对引文数）由代码统计。
 - **行动项强校验**：负责人只能来自参会说话人或原文点名，"相关人员/团队/待定"等一律改成"待认领"；缺交付物/依赖/时间的标"未闭环"。第 6 节行动项表与"未闭环分歧"由代码生成，模型不参与。
 - **视角渲染**（强模型）：`presales`（售前/产品：痛点与 ROI）、`arch`（交付/架构：数据源、接口、脏数据）、`both`（两份，共用一张行动项表）。只加载被选中的视角块。提问里写明视角（"按售前视角"）优先，否则用工作区偏好 `meetingLens`（`PUT /api/workspace/prefs`，默认 `both`）。
 - **模板单一来源**：章节模板、视角块、行动项规则都在内置技能「长调研会议纪要（多视角）」里（`<lens id="presales|arch">` 包裹），可在技能管理里改写；改过就用改过的，缺视角块时回退到内置默认。
 - **可核查输出**：正文每个结论标 `〔F3〕` 指向事实簇；渲染后代码检查编号，不存在的会在文末标出；附录"证据索引"列出被引用簇的原文引文，带 ✓（已核对）/ ✗（未核对）。
-- **诚实边界**：情绪只作"文本线索"（重复提及、主动举例、耗时抱怨），不声称识别语气；没有说话人时负责人全部"待认领"；转写超过 8 万字被上传阶段截断时，在纪要顶部提示尾部缺失；单片抽取失败会列出片段编号，不让整份作废。
+- **诚实边界**：情绪只作"文本线索"（重复提及、主动举例、耗时抱怨），不声称识别语气；没有说话人时负责人全部"待认领"；转写含截断标记时，在纪要顶部提示尾部缺失；单片抽取失败会列出片段编号，不让整份作废。
 - **词典回写**：纪要里的存疑词/新术语（ASR 谐音、新系统/术语）会写入词典「待确认区」（只增不改；已知词与别名跳过；带出处会议与原话）。待确认条目**不参与标注**，所以模型认错词也不会污染下一次任务。
 - **演进状态**：通用 DAG 脚本与并发 map 节点能力已于下述 **M3** 落地；会议纪要流水线仍保留 `server/meeting/pipeline.ts` 专用实现。
 
@@ -141,17 +157,17 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **map 节点（`role: 'map'`）**：对上游脚本节点产出的条目逐条调用模型，有限并发（默认 3，范围 1～6），结果按原顺序汇总；单条失败只记录并在汇总里如实标出"这一段没有覆盖"，取消信号全程透传。
 - **运行参数（`params`）**：工作流可声明参数（如"输出风格"），节点文案里用 `{{id}}` 引用；值由提问里的关键词决定，没命中用默认，**多个选项同时命中（有歧义）也用默认，不猜**；步骤详情里会写明参数值及来源。
 - **配置校验**：脚本未注册、`map` 没有指向它依赖的脚本节点等，保存时直接报错（`PUT /api/dags/:id` 返回 400 与原因），不会静默改写成别的角色。LLM 自动编译 DAG 的提示词暂未开放这两种节点。
-- **内置示例：长文档分段精读**（`dag-long-doc-digest`）：脚本切段 → 并发摘要 → 强模型汇总。对话路径只看文档的"按需片段"，这个 DAG 才覆盖全文（上传上限 8 万字）。**仅在**文档总字数超过 1.2 万字、且提问明确要"全文/整份/通读/精读/逐段"类总结时自动触发（"总结这份文档"这类泛泛说法不触发，避免每次长文档问答都多出十几次模型调用）。
+- **内置示例：长文档分段精读**（`dag-long-doc-digest`）：脚本切段 → 并发摘要 → 强模型汇总。明确通读的 Native 问答优先使用带覆盖检查的阅读流程。**仅在**文档总字数超过 1.2 万字、且提问明确要"全文/整份/通读/精读/逐段"类总结时自动触发（"总结这份文档"这类泛泛说法不触发，避免每次长文档问答都多出十几次模型调用）。
 - **未迁移**：会议纪要 DAG 仍由 `meeting/pipeline.ts` 专用流水线执行（它的归并、校验、渲染是专用逻辑，已有完整测试），没有改写成通用节点。
 
 ### 14. 制造运营工作桌面（G-UI）与 World Protocol 接入 (`server/desktops.ts`, `server/desktopDesigner.ts`, `server/world/`)
 - **G-UI 设计态会话（`mode: 'desktop_design'`）**：支持基于真实 `WorldCard`、L1 术语表、参考文档与审美 Taste 多轮对话生成并实时预览单文件交互式 HTML5 桌面；每轮产出的候选原型可任意分叉修改，写操作在预览期强制服务端 **Dry-run 拦截**。
 - **字段与刷新**：设计器只为规格绑定展开完整字段，未声明的嵌套路径按数据缺口处理。生成规范要求临时刷新失败时保留上次成功数据，错误和重试等待时间单独显示。
 - **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
-- **桌面保存与引导**：设计 Agent 先查授权 MCP 能力卡，按目标只读试查，再用字段名复核需求。无数据、缺少必要参数或必需字段时不能生成。用户核对来源、接口与参数后点击「确认数据范围并生成」。规划阶段提出的疑点若不影响本轮已核验的区块，确认卡列出疑点及保留区块，用户须点击「已知晓，仅按核验范围生成」。预览读到数据后才开放固化，服务端重新检查范围和数据。生成后可续问检查缺口、指标口径或下钻机会。文件原子替换成功后才更新状态。
+- **桌面保存与引导**：设计 Agent 先查授权 MCP 能力卡，按目标只读试查，再用字段名复核需求。无数据、缺少必要参数或必需字段时不能生成。用户核对来源、接口与参数后点击「确认数据范围并生成」。规划阶段提出的疑点若不影响本轮已核验的区块，确认卡列出疑点及保留区块，用户须点击「已知晓，仅按核验范围生成」。每次刷新预览时清空上轮核验结果，待本轮读取完成且必需区块通过后才开放固化，服务端重新检查范围和数据。生成后可续问检查缺口、指标口径或下钻机会。文件原子替换成功后才更新状态。
 - **资产与能力中心**：会话右上角「资产与能力」打开全页，默认展示当前可做的分析，并管理业务连接、技能和工作流。只安装技能、尚未验证数据时，分析不会标成可用。「可以做成工作桌面」一栏随已接入的来源变化，每条都用真实数据试读过，选中后进入桌面设计会话并带上已核验的方案；没有工作桌面时，桌面首页也直接列出其中几条。点「让 AI 再想几项」可由桌面设计模型补充预设主题之外的分析，同样逐条试读，通过的标明 AI 提议。点击「开始分析」只把问题和范围写入空草稿，不覆盖已有输入，也不自动发送。会话可选择「不使用企业资产」，此时服务端不向外部世界发请求，也不从历史回答补入企业数据。模型、密钥、记忆和高级权限仍在侧栏设置。旧链接 `?settings=world`、`?settings=skills`、`?settings=dag` 进入中心对应页。
-- **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：进入工作桌面时先读取清单。加载中不展示首次建议；失败只提示重试。已有桌面按上次运行、置顶、清单首项恢复。没有正式桌面时只给一个建议，不自动新建设计会话。运行态把重新设计和源码收进「更多」，浮动会话仍可拖动、展开和最小化。运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK（含零 CDN 内置 `renderChart` / `renderWidget` 渲染 26 类图谱与 5 类组件）经服务端三重门禁直连 World/MCP 接口并支持跨桌面带参跳转联动；桌面内配备浮动、可拖拽移动的专属会话框（支持缩小到右下角会话图标、点击桌面其他区域自动收起正文仅保留输入框，并支持全部 A2UI 图表与 `[[comp_id]]` 富媒体渲染），与界面修改严格隔离；桌面顶部由外壳统一显示来源、观测时间、数据性质（仿真 / 实时 / 历史快照）、时间基与数据成熟度（非“已验证”时显示“数据未验证 / 原型数据”标签，悬停说明哪些操作、该怎么看），采集与接收时间、各项读取范围和导出证据在「数据范围」里点开查看，页面不再重复这些信息（`src/shared/desktopEvidenceView.ts`）；表格只显示部分数据时，系统固定写明条数和是否还有更多，例如“仅前 20 条，还有更多（来源未提供总数）”，读完整时不显示（`src/shared/desktopCoverage.ts`）；提问时自动附带画布最近读取的数据（由宿主从服务端返回结果记录：来源、参数、观测时间与时间基、范围限制、行数与按行截断的原始行，页面脚本无法改写），并支持把桌面上的内容“引用”进会话：划选文字后点选区旁的「问问这个」，或鼠标移到带标记的组件上点「问问这个」（同一时刻一个引用，上限 800 字，发送一次后清除），页面上筛选控件的当前值与跳转联动参数一并带入；这些页面内容均为页面自报、未验证，会在上下文中逐段标注，页面上显示的数值也视为页面自算、口径未验证，见 `src/shared/desktopReadLog.ts`、`src/shared/desktopQuote.ts`。
-- **只读看板刷新**：沙箱 SDK 的 `createReadRefresh` 统一处理页内按钮与宿主刷新。读取失败时保留已显示的 KPI、趋势和表格，在独立提示栏显示错误或限流等待时间，并恢复刷新按钮。同一页面 5 秒内的相同读取（例如区块与页面脚本各读一次）由宿主合并成一次请求，服务端限频不变。必需区块刷新时遇到限频，保留已显示的内容并注明多少秒后自动补读；来源真正读取失败时清掉旧数字。未填写的可选筛选省略，设备 OEE 缺失时显示「缺失」。
+- **声明式桌面与专属会话**：进入工作桌面时先读取清单。加载失败时提示重试。运行态与设计预览由 React 宿主根据清单读取并渲染，模型生成的 HTML 骨架仅用于设计与结构校验。服务端核对身份、操作白名单、参数与来源权限。桌面专属会话使用宿主记录的读取结果，界面变更在独立设计会话中进行。
+- **只读看板刷新**：同一读取会话中的短时间同参请求可合并。切换桌面、版本或预览模式时重建读取会话。短期限流按服务端提示补读一次，读取失败显示错误，隐藏受影响的旧值。
 - **接入职责与权限**：当前只支持可信单用户，操作开关全局生效，[员工级授权](docs/AUTH.md)尚未实现。AgentPod 是 World Client / World Registry，普通 MCP 仅供只读诊断。厂商映射、来源授权、运行绑定和 DES 控制归 MOM-MCP 等外部 World Adapter / World Service。实时桌面按当前授权读取并展示公开范围、时间窗及截断限制。历史试算保留原快照、指纹与证据版本，不跟随换源。
 - **世界接入与时钟**：基础卡片须在配置中声明业务域（如 `"domain": "mes"`），缺域仅供诊断。接入和重新启用会验证实际凭据、工具与能力卡片。同 ID 改绑或替换独占域来源时，先核对原来源和受影响桌面，再按 [切换规则](docs/WORLD_ADAPTER.md) 确认。模型和桌面保留来源声明的 `time_base`，分列业务截止、真实采集和本机接收。世界工具回包附带服务端解析的 `relative_window`；同一次分析读到第二个世界后附带 `reconcile`。桌面可导出读取证据，时间列沿用来源投影。MOM-MCP 回包保留类型化水位、窗口端点、一致性令牌、历史原观测以及冻结站点规则。 [World 时间契约](docs/WORLD_PROTOCOL.md)
 - **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员策略收窄（`server/world/policy.ts`）、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。只读调用共享重试预算，连接测试分开显示连通、工具验证和能力可用；`GET /api/world/call-metrics` 返回脱敏的首次/最终成功率、拒绝、空集、超时、P95 和样本量。每个业务域同一时刻只绑定一个外部来源（没有“对照源”这种例外），多个连接可以配在清单里、已连接的才算绑定，部署阶段用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md) §9.1。
@@ -233,6 +249,8 @@ npm run start    # 生产模式运行 server.ts
 npm run check:start # 用 node 直接启动服务并请求 /api/health，确认能启动后自动退出
 ```
 
+桌面混排浏览器回归可单独运行 `node_modules/.bin/tsx --test tests/component-layout-browser.test.ts`。需要可选的 Playwright（支持 page.clock）和 Chromium（Playwright 安装版或 /usr/bin/chromium），缺少依赖时跳过。测试使用模拟接口和浏览器时钟，覆盖改窗口后重新验证、拆分固化、暂停恢复、跨班次刷新、失败隐藏、窄屏单列和恢复整页。真实数据对账另行验收。
+
 本地部署循环可用 `scripts/deploy-monitor.mjs` 记录停摆并检查模型网关档位。接入方式见[部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#本地部署循环监控)。
 
 ---
@@ -259,6 +277,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |
 | `NGINX_PORT` / `DEFAULT_APP_PORT` | 托管平台用：`PORT` 与 `NGINX_PORT` 相同时忽略 `PORT`，改用 `DEFAULT_APP_PORT`（未设则 `3000`）。自行部署不用设置 | 环境变量 |
+| `APP_URL` / `K_SERVICE` | 托管预览平台自动注入的运行环境标识；与 `NGINX_PORT` 一同用于识别托管预览，在未配登录环境变量时启用首次管理员设置页与 iframe 兼容 Cookie（`SameSite=None; Secure; Partitioned`） | 托管平台注入 |
 | `DISABLE_HMR` | 设为 `true` 关闭开发模式的热更新，启动检查时使用 | 环境变量 |
 | `AGENTPOD_USER` / `AGENTPOD_PASSWORD_HASH` | 登录凭据，必须同时设置，用 `npm run auth:hash` 生成；对外访问前必配，见 [AUTH](docs/AUTH.md) | 环境变量 |
 | `AGENTPOD_HOST` | 监听地址（默认 `127.0.0.1`）；非本机地址且没配登录时拒绝启动 | 环境变量 |
@@ -281,6 +300,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSIONS_DIR` | 会话记录的存储目录（默认 `.agentpod_sessions`） | 环境变量 |
 | `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
 | `AGENTPOD_WORLDS_FILE` | 外部世界清单文件路径（未设时自动探测当前目录、`config/`、应用根目录及 `/data` 下的 `.agentpod_worlds.json`） | 环境变量 |
+| `AGENTPOD_QUERY_DICTIONARY_FILE` | 普通问答的可选只读参数字典 JSON 路径。按世界、来源实例、卡片修订、操作和字段隔离，格式见 [World 协议](docs/WORLD_PROTOCOL.md)。不设置时使用来源声明。 | 环境变量 |
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
 | `AGENTPOD_WORLD_POLICY_FILE` | 外部世界策略收窄与停用状态文件路径（默认跟随 `AGENTPOD_WORLDS_FILE` 或探测目录的 `.agentpod_world_policy.json`） | 环境变量 |
 | `AGENTPOD_SITE_CALENDAR_FILE` | 站点班次配置路径（默认跟随世界清单目录下的 `.agentpod_site_calendar.json`）。缺配置时停止班次判断 | 环境变量 |
@@ -309,6 +329,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ├── server.ts                  # Express 入口、监听端口解析、鉴权门挂载与 Vite 中间件
 ├── server/
 │   ├── appRoutes.ts           # API 路由与重型依赖异步注册入口（避免阻塞冷启动）
+│   ├── followUps.ts           # 根据最近对话和本轮问答生成追问建议
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
 │   ├── thinking.ts            # 模型 Thinking 能力声明匹配、降级与推理内容回传规则
 │   ├── auth.ts                # 单用户登录门与监听主机安全检查
@@ -329,10 +350,12 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── modelContext.ts        # 模型上下文窗口
 │   ├── observability.ts       # 追踪编号与阶段日志
 │   ├── sharedResults.ts       # A/B 对照两侧共用工具结果与前段产出
+│   ├── stateReview.ts         # 会议与长文共用的状态证据、范围和冲突核对
 │   ├── evaluation.ts          # 对比评测的方案规划与检查
-│   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
+│   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁受控读取
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
 │   ├── boardCheck.ts          # 看板参数检查：键名写坏时不显示，改在正文里写
+│   ├── componentBinding.ts    # 会话只读查询凭据、字段校验和动态重读
 │   ├── componentDraft.ts      # 会话组件收集草稿的存储与接口
 │   ├── desktopAudit.ts        # 桌面规格复核项目与缺口代码
 │   ├── desktopDataCheck.ts    # 桌面规格试读核验与范围凭证
@@ -349,7 +372,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── pageScriptCheck.ts     # 桌面页面内联脚本语法检查（只解析不执行，固化前闸门）
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
 │   ├── world/                 # World Protocol 客户端、Registry、策略收窄、部署锁（lock.ts）、Query 护栏、GapLedger、试算快照账本（snapshotLedger.ts）与分析内时间截面对账（timeSliceLedger.ts）
-│   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
+│   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等；small/ 是评测中的小模型写作流程（默认关闭）
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
 │   ├── harness.ts             # Native 主流程：路由 → 分章写作 / DAG / 多轮工具循环 → 收尾
 │   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ a2ui（看板组件归一化）/ chapters（分章写作）/ analysis（取数后单独写分析，默认关闭）/ finalAnswer（收尾）
@@ -366,6 +389,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── sqlWorker.ts           # 只读 SQL 执行线程（超时可中止，不阻塞主线程）
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
+│   ├── pdfFinance.ts         # 按坐标恢复财报行列并渲染原页 PNG
 │   ├── sessionStore.ts        # 会话记录落盘：每个会话一个文件，全量保存（浏览器侧见 src/app/sessionSync.ts）
 │   ├── attachmentStore.ts     # 会话附件落盘：文档、PDF 原件与工作簿，重启后可恢复
 │   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成、XLSX 登记与内存下载缓存
@@ -378,7 +402,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopSuggestions / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / desktopCoverage / worldTime / instant / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / knowledgeCandidates / totalRows / workflowTemplates 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopLayoutManifest / desktopSpec / desktopEligibility / desktopBlueprint / desktopSuggestions / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / desktopCoverage / worldTime / instant / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / knowledgeCandidates / totalRows / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 组合层：创建各份状态、接好依赖，分给侧栏、会话区、工作桌面和弹窗
 │   ├── app/                   # 页面状态与逻辑，每份数据只有一个持有者
@@ -388,14 +412,15 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   └── components/
 │       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / EvaluationPlan / AdoptedBanner）
 │       ├── session/           # 会话工作区（SessionWorkspace / SessionTitle / HeaderActions / MessageList / WelcomePanel / ExperimentList / Composer / SendQueueChips / SessionContextDrawer）
+│       ├── HomeBoard.tsx      # 首页快照与拖动排序
 │       ├── DesktopPane.tsx    # 把桌面数据与操作接到 DesktopWorkspace；含草稿与布局预览浮层
 │       ├── SettingsSurfaces.tsx # 资产中心与设置弹窗的接线
 │       ├── FileDropZone.tsx   # 整页拖放上传
 │       ├── AssistantMessageView.tsx # 一条助手消息：思考轨迹、正文、看板、来源与产物
 │       ├── EvidenceManifestView.tsx # 回复下方的证据清单：报告用了哪些数据
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
-│       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
-│       ├── DesktopCanvas.tsx            # 桌面沙箱画布、宿主桥接与区块核验
+│       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、声明式画布与固化入口
+│       ├── DeclarativeLiveDesktop.tsx    # 单一宿主 React 实时声明式桌面运行器（零 iframe/postMessage，直连服务端读取与核验）
 │       ├── DesktopEvidenceTags.tsx      # 桌面副顶栏的成熟度、时间基与数据范围（运行态与设计预览共用）
 │       ├── ComponentDraft.tsx           # 把会话组件收集到桌面草稿
 │       ├── LayoutPreview.tsx            # 已收集组件的本机网格预览
@@ -407,7 +432,9 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── DesktopSuggestionPicker.tsx  # 已核验的分析建议与带示例的补充信息表单（设计会话首屏、工作桌面首页、资产中心共用）
 │       ├── DesktopDesignOfferCard.tsx   # 对话里的「可生成 / 还差什么」卡片（确认数据范围并生成，只有点它才触发生成）
 │       ├── DesktopDesignRoundCard.tsx   # 对话流里「一个版本」的小卡片（需求、构建过程、摘要与警告、在右侧预览 / 基于此版继续改）
-│       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、实时沙箱预览、全屏、Manifest/HTML 源码、固化入口）
+│       ├── DesktopBlueprintBar.tsx       # 设计会话顶部全局 7 步设计蓝图折叠条（目标/主题/布局模式/风格/字号/Taste 快照/校验）
+│       ├── DeclarativeDesktopView.tsx    # 单一宿主 React 声明式桌面渲染器（零 HTML/iframe，支持 9 类可核验图型）
+│       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、声明式预览、目标视口缩放、全屏、Manifest/HTML 源码、固化入口）
 │       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
@@ -461,6 +488,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
     ├── DESKTOP_LAYOUT_SPEC.md             # 声明式桌面设计草案（尚未实现）
+    ├── DESKTOP_DATA_GOAL_COMPONENT_SPEC.md # 数据源×设计目标×可用组件拉通契约与需求规划（尚未实现）
     ├── FRONTEND_UPGRADE.md                # v1.1 前端升级设计提案
     ├── FRONTEND_UPGRADE_PLAN.md           # v1.1 开发与验收计划
     ├── AB_EVALUATION.md                   # 对比评测契约
@@ -470,6 +498,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
     ├── SHIFT_ATTAINMENT_SCENARIO.md       # 场景设计：班次达成偏差分析（服务端已实现）
+    ├── USER_TIERS.md                      # 用户能力、桌面数量和首页规划
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 
@@ -500,7 +529,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 
 ## 核心 API 速览
 
-- **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
+- **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/setup`（仅托管预览且未配登录环境变量时用于首次初始化管理员密码，完成后或配置环境变量后自动锁定返回 409）、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
 - **会话记录**：`GET /api/sessions` 读出全部会话（另返回损坏文件数 `damaged` 和附件占用提示 `attachmentWarning`）；`PUT /api/sessions/:id` 保存整个会话，上限 64MB；`DELETE /api/sessions/:id` 删除会话，附件保留
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach` / `supersedes`（追问合并重做要取代的任务 ID）；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
@@ -513,7 +542,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **桌面复核（#254）** 按当前规格逐项核验。必要数据不足时阻止生成。额外维度等建议需要用户明确知晓，仅按核验范围生成。更新后请重新核对旧确认卡。详见 [桌面设计](docs/OPERATIONS_DESKTOP_DESIGN.md)。
 - **分析建议**：`GET /api/desktops/suggestions` 返回设计会话首屏、工作桌面首页和资产中心共用的建议，每条都已用当前来源的真实数据按固化标准试读（短缓存）；`POST /api/desktops/suggestions/propose` 由模型根据接口说明补充分析，逐条试读后返回通过的和未通过的原因（只在用户点击时调用）；`POST /api/desktops/suggestions/start` 点开一条建议，用户填的值直接作为读取参数，返回已核验规格，不调用模型。
 - **设计纠错（#293）**：调用 `POST /api/desktops/design-turn` 时可原样带回上轮 `readiness.planningFeedback`。服务端核对规格、修订号及可见能力后才采用该摘要。反馈有效时不再重复试读。反馈缺失、过期或服务重启后，服务端才按当前规格补读一次，并把接口、区块路径和失败原因交给规划器。字段摘要最多 24 项。`diagnostics` 区分候选变化、截断重试、解析回退、规范化、规划备注和复核新增缺口。客户端自报的 `readiness` 不能放行。生成和固化仍独立校验。
-- **制造工作桌面（G-UI）**：设计会话使用「设置 → 模型 → 模型选择与调度」里的桌面设计模型（`settings.desktop`，未指定时跟随复杂任务模型），全程保持高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`GET/PATCH/DELETE /api/desktops/:id`、`POST /api/desktops/telemetry`（宿主上报的固定事件与耗时）、`GET/POST /api/desktops/component-draft`（组件草稿，见[收集会话组件](#收集会话组件)）
+- **制造工作桌面（G-UI）**：设计会话使用「设置 → 模型 → 模型选择与调度」里的桌面设计模型（`settings.desktop`，未指定时跟随复杂任务模型），全程保持高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`GET /api/desktops/taste-rules`（当前启用的 Taste 规范快照）、`POST /api/desktops/resolve-seed-refs`（验票解析会话组件绑定引用，不含历史数值）、`POST /api/desktops/blueprint/validate`（服务端独立复核蓝图与 Taste 反模式）、`POST /api/desktops/layout-manifest/derive`（由全局蓝图确定性派生声明式布局清单与 `DesktopManifest`）、`POST /api/desktops/layout-manifest/validate`（校验声明式布局清单红线边界并推导能力清单）、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`GET/PATCH/DELETE /api/desktops/:id`、`POST /api/desktops/telemetry`（宿主上报的固定事件与耗时）、`GET/POST /api/desktops/component-draft`（组件草稿，见[收集会话组件](#收集会话组件)）
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值；整页 HTML 被模型多转义一层时还原一次。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`PUT /api/world/:worldId/single-line`（`{line}` 确认 / `{line:null}` 撤销，受部署锁约束）、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
@@ -531,8 +560,9 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ### 1. 制造工作桌面（G-UI）与安全边界
 - **[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)**（**核心必读**）：设计原则、推荐模式（Patterns）、严禁反模式（Anti-Patterns）、设计态 vs 运行态会话对比、员工自建桌面风险控制，以及三端 Token 映射与用户态业务子集引导方案。
 - **[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md)**：制造运营工作桌面的顶层业务场景与需求规格说明书。
-- **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、沙箱 SDK 协议、服务端三重门禁及 Phase 2 预留契约。
+- **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、声明式渲染与读取协议、服务端三重门禁及 Phase 2 预留契约。
 - **[`docs/DESKTOP_LAYOUT_SPEC.md`](docs/DESKTOP_LAYOUT_SPEC.md)**：声明式桌面（布局清单）**设计草案，尚未实现**：去掉模型自由写页面，改由宿主按清单渲染；含删除清单、宪章修改要点与分步实施。
+- **[`docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md`](docs/DESKTOP_DATA_GOAL_COMPONENT_SPEC.md)**：数据源×设计目标×可用组件拉通契约与需求规划**（设计草案，尚未实现）**：含字段语义角色、组件资格矩阵、结构化设计目标、三向对齐账本、会话→设计无损手递的类型草案与分期验收。
 
 ### 2. World Protocol 与外部系统接入（MES / QMS / ERP）
 - **[`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md)**：AgentPod 与外部世界服务之间的 MCP 规范性协议契约。
@@ -590,11 +620,41 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 
 ### 收集会话组件
 
-在含结构化组件的回复下选择「加入工作桌面」，勾选本会话中的组件，填写对象、窗口或粒度，保存后可撤销。多桌面须选目标。工作桌面显示已收集数量或待加入提示。单用户草稿保存在本地 .agentpod_component_drafts.json，包含用户选择的静态数据，请按工作数据保护。历史快照不自动执行查询，不影响运行版本。
+在含结构化组件的回复下点「加入首页」，或点「选择组件」在成果右栏勾选本次回复或整个会话的组件。首页按顺序追加静态快照，支持拖动、前移、后移、移除与撤销。静态组件选择其他目标只写入组件草稿，可填写对象、窗口和粒度。设计器可查看目标草稿和预览布局，已固化页面不变。
 
-登录保护下的 GET /api/desktops/component-draft?target= 返回无目标草稿，已有桌面传入目标 ID。POST 同一路径，传 base、revision 与 add 或 remove。修订或基础版本冲突返回 409。每份草稿最多 50 项，单项最多 400000 字节。
+侧栏首行切换会话与工作桌面。「我的桌面」下按桌面展开历史会话，设计按钮可新建或继续设计，专注模式临时收起左栏。搜索（Ctrl/⌘ + K）按两个区域折叠，当前区域优先。桌面浮窗选项支持展开完整面板、把问题带到独立会话草稿，发送前可修改。
 
-工作桌面收集组件后，可选择「自动布局」。使用方向调整按钮、缩放和固定预览结果，取消放弃本次调整。「保留本机布局」按屏幕宽度保存，切换断点前请先保存，不影响运行桌面。
+需要自动更新时，在「选择组件」中勾选「验证并绑定只读查询」。仅同轮 world_query 完整返回、字段和值可唯一匹配的表格、图表或指标组支持绑定。服务端试读通过后，首页就地展示，已有工作桌面先保存为设计草稿，仅允许该版本已授权的读取操作，布局固化后随版本运行。未勾选、无匹配、历史文件或试算保留快照。
+
+**从会话创建第一个工作桌面**。选择「新桌面 · 组件草稿」，勾选「验证并绑定只读查询」，点击「验证并加入」→「自动布局并创建桌面」。输入桌面名称，调整位置，点击「验证当前布局」，检查读数后点「创建并固化桌面」。只有最后一步复读成功才创建并打开首版。静态快照保留在草稿中。首版只允许凭据对应的只读来源与操作，不开放页面直接调用。后续可从「组件布局」调整并归档旧版。
+
+打开桌面时重读，页面可见时每次完成后等待一分钟再刷新，可暂停、恢复或立即刷新。核验时间与业务截止时间分开显示。默认保留原参数。选择滚动日期后，每次先用原查询获取来源的站点日期，再按站点今天、昨天、近 7 天或近 30 天重读。多日区间含当天和首日。自然日单日期参数支持今天或昨天。快照时间基或无法识别的参数不滚动。来源变化、字段不兼容、结果截断或权限失效时隐藏数值，修复后可重试，契约变化需要重新分析。
+
+POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{"refresh":true}` 仅读取和核验，不修改修订号。编辑时附带 refreshAfter 可在响应中返回核验结果 live 或问题 issue。GET 不重放动态查询。凭据密钥 `.agentpod_component_key` 首次签发时生成（权限 0600），请妥善保管、单独备份，遗失后需重新分析绑定。
+
+单用户草稿保存在本地 .agentpod_component_drafts.json，包含原始快照和可选的加密查询凭据，请按工作数据保护。历史快照不自动执行查询，不影响运行版本。
+
+登录保护下的 GET /api/desktops/component-draft?target= 返回新桌面草稿。首次固化在同一路径传 base=null、非空 name（最多 64 字符）和下述布局验证参数，改名须重新验证。发布成功返回 desktopId 和 version。已有桌面传入目标 ID，个人首页使用保留目标 `personal:home`。POST 同一路径，传 base、revision 与 add 或 remove。首页还可单独传 order（完整、不重复的原组件 ID 排列），撤销移除可随单项 add 传 insertAt。修订或基础版本冲突返回 409。移除时也必须传入读取草稿时返回的 base，固化前打开的旧标签页需重新读取。每份草稿最多 50 项，单项最多 400000 字节。
+
+**按班历滚动**。在成果栏或拆分后的业务区块中选择兼容的窗口。当前班次和上一班次使用含偏移的起止时间戳，或班次编号加日期。夜班的 shift_date 取开班日期，production_date 按生产日起点归属。本生产日、上一生产日按连续生产日期切换。最近工作日包含当前生产日，前一工作日从昨天开始回溯。时间戳窗口含开始、不含结束。来源必须提供站点投影，或提供可按配置偏移换算的业务截止时间。缺失、配置冲突、跨窗口或来源换线时停止显示受影响的数值。
+
+在 `.agentpod_site_calendar.json` 的对应 sites 条目内配置可选的 workCalendar。周一至周日用 1 至 7 表示。holidays 停工，makeupDays 补班，不能重复指定同一天。未配置工作日历时按每日班表解析班次，不推测法定假期，也不提供工作日选项。
+
+```json
+{
+  "workCalendar": {
+    "weekdays": [1, 2, 3, 4, 5],
+    "holidays": ["2026-01-05"],
+    "makeupDays": ["2026-01-03"]
+  }
+}
+```
+
+**发布工作桌面布局**。在桌面设计右栏打开「组件 → 布局预览」，也可从运行版「组件布局 → 自动布局」进入。默认整页保留。对已有确认清单、只读绑定与 data-ap-block 占位一一对应的桌面，点「拆为 N 个业务组件」，可独立移动、缩放、固定区块，与会话组件混排。支持的查询可分别设置时间窗口。拆分只使用已确认的指标、表格和图表映射，原页面脚本、导航和筛选不执行。需要这些交互时点「恢复整页」并重新固化。无结构化映射或含写操作的旧桌面保留整页。调整后点「验证当前布局」，检查重读结果，再点「固化为新版本并归档原版」。当前 4、8 或 12 列布局随版本保存，窄屏依次堆叠。静态快照只供预览。移除动态组件同样需要重新固化，后续 HTML 迭代会保留已发布布局并按新权限复核。
+
+组件接口 POST 的 add 项可传 rolling（today、yesterday、7d、30d、currentShift、previousShift、productionDay、previousProductionDay、workday、previousWorkday）。拆分时传 split=true 和 windows（区块 ID 如 block:stat 到班历窗口的映射）。传 layoutAction=verify、base、revision、columns 和 tiles 获取五分钟有效的单次 proof，保持同一布局并改为 layoutAction=publish 携带 proof 再次核验和归档。refresh=true 配合 version 仅读取匹配的运行版本。桌面版本的 composition 保存布局、原始组件及加密绑定，按工作数据保护，刷新结果不写入版本。
+
+仅需保留本机草稿时，选择「自动布局」。使用方向调整按钮、缩放和固定预览结果，取消放弃本次调整。「保留本机布局」按屏幕宽度保存，切换断点前请先保存，不影响运行桌面。
 
 空桌面可用置顶和重复标题的本机会话建议整理。关闭“使用本机会话摘要建议桌面”后不再主动建议。在普通会话输入“帮我创建一个工作桌面”仅整理当前会话。
 
@@ -611,3 +671,11 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 设计历史裁剪保留用户原话。预算按设置里填写的模型上下文窗口计算，未填且服务未自报时按 32768。若保留后仍超出，本轮不发模型请求，保留旧规格和修订号。接 MOM-MCP 标准五域来源并使用云端模型时，请填写实际窗口。
 
 独立工艺图复用 World 只读查询和 SVG 关系布局，正式批准路线和线束仿真分别核验。见[接入验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验)及 scripts/check-process-route.ts。
+
+Native 长附件按需搜索使用本轮内存索引。页码匹配解析标题，其他查询结合标题、完整短语和 BM25 词项排序。结果仅用于选择阅读批次，全文审阅仍顺序遍历。
+
+普通问答在未读取业务记录就回答“暂无产量数据”等情况时，最多提醒模型补查一次。空查询的时间窗超过来源业务截止时，提示核对同源时间，不自动平移用户指定的日期。详见 [World 协议](docs/WORLD_PROTOCOL.md)。
+
+普通问答对结构化序列保留完整点列用于图表，模型接收统计摘要。第二阶段验证脚本 `scripts/verify-spc-live.mjs` 的执行与隐私要求见 [部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md)。
+
+普通问答遇到混合规格或不可比样本时，要求模型说明指标限制并避免跨口径估算。完成前端构建后，安装可选测试依赖 `npm install --no-save --package-lock=false playwright-core@1.66.1`，可用 `node scripts/verify-series-render.mjs` 在本机 Chromium（默认 `/usr/bin/chromium`，其他位置用 `CHROME_BIN` 指定）验证双图、控制线和异常点。

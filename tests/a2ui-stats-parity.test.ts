@@ -1,15 +1,13 @@
 /**
  * Issue #101 & #102 全量验收测试：
- *  - #101：会话报告 (a2uiCharts / A2UIRichMessageBody / normalizeA2UIComponents) 与
- *          G-UI 桌面沙箱 (desktopWidgetRuntime) 共用同一确定性统计引擎、缺失值规则、
+ *  - #101：会话报告与服务端共享统计内核，覆盖缺失值规则、
  *          样本标准差 (n-1)、Nelson Rule 2 (连续7点严格同侧)、规格限 lsl/usl 分离、
  *          以及全量样本分析与展示抽样解耦。
  *  - #102：五类制造运营分析预设 (energy_flow / production_attainment / resource_load /
- *          state_timeline / correlation_matrix) 在会话与沙箱两端独立可跑、口径正确，
+ *          state_timeline / correlation_matrix) 的计算与展示口径，
  *          并校验未知 preset 显式告警、metadata 透传及缺失/异常边界行为。
  */
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
 import { describe, it } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -26,95 +24,25 @@ import {
   resolveA2UIChartSpec,
   toFiniteNumber,
 } from '../src/shared/a2uiCharts.ts';
-import { wrapDesktopHtmlWithBridge } from '../src/shared/desktopTypes.ts';
+import { createA2UIStatsEngine } from '../src/shared/a2uiStatsCore.js';
 import { A2UIRichMessageBody } from '../src/components/A2UISurfaceRenderer.tsx';
 import { normalizeA2UIComponents } from '../server/harness/a2ui.ts';
 
-interface MockEl {
-  nodeType: number;
-  id: string;
-  className: string;
-  innerHTML: string;
-  children: MockEl[];
-  appendChild: (ch: MockEl) => MockEl;
-  querySelector: (sel: string) => MockEl | null;
+function bootCoreStats() {
+  return createA2UIStatsEngine() as unknown as Record<string, (...args: any[]) => any>;
 }
 
-function makeMockElement(): MockEl {
-  const el: MockEl = {
-    nodeType: 1,
-    id: '',
-    className: '',
-    innerHTML: '',
-    children: [],
-    appendChild(ch: MockEl) {
-      el.children.push(ch);
-      return ch;
-    },
-    querySelector(sel: string) {
-      if (sel.startsWith('.')) {
-        const cls = sel.slice(1);
-        for (const c of el.children) {
-          if (c.className.split(/\s+/).includes(cls)) return c;
-        }
-      }
-      return null;
-    },
-  };
-  return el;
-}
-
-function bootSandboxSdk() {
-  const wrapped = wrapDesktopHtmlWithBridge('<!DOCTYPE html><html><head></head><body><div id="app"></div></body></html>', {
-    desktopId: 'desk_parity',
-    bridgeToken: 'tok_parity',
-    mode: 'preview',
-  });
-  const m = wrapped.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(m, 'wrapDesktopHtmlWithBridge 应注入脚本');
-  const headEl = makeMockElement();
-  const docEl = makeMockElement();
-  const mockDocument = {
-    head: headEl,
-    documentElement: docEl,
-    getElementById: () => null,
-    querySelector: () => null,
-    createElement: () => makeMockElement(),
-  };
-  const sandbox: Record<string, unknown> = {
-    window: undefined as unknown,
-    document: mockDocument,
-    parent: { postMessage: () => {} },
-    addEventListener: () => {},
-    Math,
-    Number,
-    String,
-    Array,
-    Object,
-    Date,
-    JSON,
-    RegExp,
-    Error,
-    isFinite: Number.isFinite,
-    RTCPeerConnection: function () {},
-    webkitRTCPeerConnection: function () {},
-  };
-  sandbox.window = sandbox;
-  vm.runInNewContext(m[1], sandbox);
-  return (sandbox.window as any).AgentPodDesktop;
-}
-
-describe('Issue #101：会话报告与 G-UI 沙箱统计计算一致性及分析/展示解耦', () => {
-  it('样本标准差使用 n-1，SPC 检测 Nelson 规则 2（7点严格同侧偏移），两端零偏差', () => {
-    const sdk = bootSandboxSdk();
+describe('Issue #101：会话报告与共享统计引擎一致性及分析/展示解耦', () => {
+  it('样本标准差使用 n-1，SPC 检测 Nelson 规则 2（7点严格同侧偏移），核心引擎零偏差', () => {
+    const core = bootCoreStats();
     const runSamples = [11, 11, 11, 11, 11, 11, 11].map((v, i) => ({ seq: `P${i + 1}`, val: v }));
     const sessionSpc = analyzeSpcSeries(runSamples, 'seq', 'val', { target: 10, lcl: 0, ucl: 20 });
-    const vmSpc = sdk.__stats.analyzeSpcSeries(runSamples, 'seq', 'val', { target: 10, lcl: 0, ucl: 20 });
+    const coreSpc = core.analyzeSpcSeries(runSamples, 'seq', 'val', { target: 10, lcl: 0, ucl: 20 });
 
     assert.equal(sessionSpc.outOfControlCount, 0);
     assert.equal(sessionSpc.runRule7Count, 7);
-    assert.equal(vmSpc.outOfControlCount, 0);
-    assert.equal(vmSpc.runRule7Count, 7);
+    assert.equal(coreSpc.outOfControlCount, 0);
+    assert.equal(coreSpc.runRule7Count, 7);
     assert.equal(sessionSpc.sigma, 0);
     assert.equal(sessionSpc.status, 'ok');
 
@@ -129,25 +57,9 @@ describe('Issue #101：会话报告与 G-UI 沙箱统计计算一致性及分析
     // 检验 n-1 样本标准差（[2, 4, 4, 4, 5, 5, 7, 9] -> 样本方差 = 32/7 => std ≈ 2.138）
     const stdRows = [2, 4, 4, 4, 5, 5, 7, 9].map((v, i) => ({ id: `S${i}`, v }));
     const spcStd = analyzeSpcSeries(stdRows, 'id', 'v');
-    const vmStd = sdk.__stats.analyzeSpcSeries(stdRows, 'id', 'v');
-    assert.equal(spcStd.sigma, vmStd.sigma);
+    const coreStd = core.analyzeSpcSeries(stdRows, 'id', 'v');
+    assert.equal(spcStd.sigma, coreStd.sigma);
     assert.ok(Math.abs(spcStd.sigma - 2.138) < 0.005, `期望样本标准差 ~2.138，实际 ${spcStd.sigma}`);
-
-    // G-UI renderChart 输出 7 点同侧偏移预警（不误报为超限）
-    const el = makeMockElement();
-    assert.equal(
-      sdk.renderChart(el, {
-        chartType: 'spc_control',
-        title: '7点偏移测试',
-        xKey: 'seq',
-        series: [{ dataKey: 'val', name: '尺寸' }],
-        thresholds: { target: 10, lcl: 0, ucl: 20 },
-        data: runSamples,
-      }),
-      true
-    );
-    assert.ok(el.innerHTML.includes('超限点数 0'));
-    assert.ok(el.innerHTML.includes('连续 7 点同侧偏移预警 (7点)'));
   });
 
   it('缺失值/null/空串不静默转为 0，准确统计 excludedCount 与 insufficient_data 边界', () => {
@@ -312,8 +224,8 @@ describe('Issue #101：会话报告与 G-UI 沙箱统计计算一致性及分析
 });
 
 describe('Issue #102：五类制造运营分析预设语义、异常边界与两端同构', () => {
-  it('1) energy_flow：区分未平衡量与损耗，支持混合单位与缺失表计告警，两端结果一致', () => {
-    const sdk = bootSandboxSdk();
+  it('1) energy_flow：区分未平衡量与损耗，支持混合单位与缺失表计告警', () => {
+    const core = bootCoreStats();
     const spec = {
       preset: 'energy_flow' as const,
       title: '车间电能流向',
@@ -328,8 +240,8 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     };
 
     const ef = analyzeEnergyFlow(spec.data, spec.xKey, spec.labelKey, spec.series, undefined, spec.meta);
-    const vmEf = sdk.__stats.analyzeEnergyFlow(spec.data, spec.xKey, spec.labelKey, spec.series, undefined, spec.meta);
-    assert.deepEqual(ef.unbalancedResidual, vmEf.unbalancedResidual);
+    const coreEf = core.analyzeEnergyFlow(spec.data, spec.xKey, spec.labelKey, spec.series, undefined, spec.meta);
+    assert.deepEqual(ef.unbalancedResidual, coreEf.unbalancedResidual);
     assert.equal(ef.totalInput, 100);
     assert.equal(ef.allocatedOutput, 80);
     assert.equal(ef.unbalancedResidual, 20);
@@ -339,21 +251,16 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     assert.ok(ef.notes.some((n) => n.includes('多种能量单位')));
     assert.ok(ef.notes.some((n) => n.includes('未平衡量')));
 
-    // 验证会话渲染与 G-UI 沙箱都不把未平衡量标为“损耗”
+    // 验证会话渲染不把未平衡量标为“损耗”
     const html = renderToStaticMarkup(
       React.createElement(A2UIRichMessageBody, { content: `\`\`\`chart\n${JSON.stringify(spec)}\n\`\`\`` })
     );
     assert.ok(html.includes('未平衡量'));
     assert.ok(!html.includes('电表损耗 20'));
-
-    const el = makeMockElement();
-    assert.equal(sdk.renderChart(el, spec), true);
-    assert.ok(el.innerHTML.includes('未平衡量 20'));
-    assert.ok(el.innerHTML.includes('(20%)'));
   });
 
   it('2) production_attainment：cumActual 在最近观测桶截断，区分确认 0 与 null，plan=0 标不可用', () => {
-    const sdk = bootSandboxSdk();
+    const core = bootCoreStats();
     const spec = {
       chartType: 'production_attainment',
       title: '日达成进度',
@@ -375,7 +282,7 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     assert.equal(resolved.chartType, 'combo');
 
     const pa = analyzeProductionAttainment(spec.data, spec.xKey, spec.series, undefined, spec.meta);
-    const vmPa = sdk.__stats.analyzeProductionAttainment(spec.data, spec.xKey, spec.series, undefined, spec.meta);
+    const corePa = core.analyzeProductionAttainment(spec.data, spec.xKey, spec.series, undefined, spec.meta);
     assert.equal(pa.observedActualTotal, 80);
     assert.equal(pa.observedPlanTotal, 100);
     assert.equal(pa.fullWindowPlanTotal, 200);
@@ -389,7 +296,7 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     assert.equal(pa.points[2].cumActual, null);
     assert.equal(pa.points[2].cumPlan, 200);
     assert.equal(pa.points[2].isAfterCutoff, true);
-    assert.deepEqual(pa.attainmentPct, vmPa.attainmentPct);
+    assert.deepEqual(pa.attainmentPct, corePa.attainmentPct);
 
     // 当观测窗口内总计划为 0 时，整体达成率明确标为不可用
     const zeroPlanPa = analyzeProductionAttainment(
@@ -401,15 +308,10 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     );
     assert.equal(zeroPlanPa.planZeroUnavailable, true);
     assert.equal(zeroPlanPa.attainmentPct, null);
-
-    const el = makeMockElement();
-    assert.equal(sdk.renderChart(el, spec), true);
-    assert.ok(el.innerHTML.includes('80%'));
-    assert.ok(el.innerHTML.includes('累计偏差 -20件'));
   });
 
   it('3) resource_load：7h vs 6h 同轴显示超载与 116.7%，capacity=null 时隐藏利用率', () => {
-    const sdk = bootSandboxSdk();
+    const core = bootCoreStats();
     const spec = {
       preset: 'resource_load' as const,
       title: 'CNC 负荷与可用产能',
@@ -428,7 +330,7 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     };
 
     const rl = analyzeResourceLoad(spec.data, spec.xKey, spec.series, undefined, spec.meta);
-    const vmRl = sdk.__stats.analyzeResourceLoad(spec.data, spec.xKey, spec.series, undefined, spec.meta);
+    const coreRl = core.analyzeResourceLoad(spec.data, spec.xKey, spec.series, undefined, spec.meta);
     assert.equal(rl.buckets[0].load, 7);
     assert.equal(rl.buckets[0].capacity, 6);
     assert.equal(rl.buckets[0].overload, 1);
@@ -437,17 +339,11 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     assert.equal(rl.buckets[1].utilizationPct, null);
     assert.equal(rl.buckets[1].status, 'missing_capacity');
     assert.equal(rl.buckets[2].status, 'planned_downtime');
-    assert.equal(rl.yMax, vmRl.yMax);
-
-    const el = makeMockElement();
-    assert.equal(sdk.renderChart(el, spec), true);
-    assert.ok(el.innerHTML.includes('116.7%'));
-    assert.ok(el.innerHTML.includes('超载 1h'));
-    assert.ok(el.innerHTML.includes('可用产能 (h, 同左轴)'));
+    assert.equal(rl.yMax, coreRl.yMax);
   });
 
   it('4) state_timeline：单设备单轨状态轴、空档补未知、as_of 封口、重叠仲裁与时间窗裁剪', () => {
-    const sdk = bootSandboxSdk();
+    const core = bootCoreStats();
     const spec = {
       preset: 'state_timeline' as const,
       title: '注塑机状态轴',
@@ -470,9 +366,9 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     };
 
     const tl = buildStateTimeline(spec.data, spec.xKey, spec.labelKey, spec.series, undefined, spec.meta);
-    const vmTl = sdk.__stats.buildStateTimeline(spec.data, spec.xKey, spec.labelKey, spec.series, undefined, spec.meta);
+    const coreTl = core.buildStateTimeline(spec.data, spec.xKey, spec.labelKey, spec.series, undefined, spec.meta);
     assert.equal(tl.tracks.length, 1);
-    assert.equal(tl.tracks[0].segments.length, vmTl.tracks[0].segments.length);
+    assert.equal(tl.tracks[0].segments.length, coreTl.tracks[0].segments.length);
     assert.equal(tl.overlapResolvedCount >= 1, true);
     assert.equal(tl.openIntervalsClosedCount, 1);
 
@@ -482,20 +378,15 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     assert.equal(tl.tracks[0].segments[3].endDisplay, '11:30');
     assert.equal(tl.tracks[0].segments[3].category, 'planned_downtime');
 
-    // SSR 与 G-UI 均包含设备单轨与 as_of 线
     const html = renderToStaticMarkup(
       React.createElement(A2UIRichMessageBody, { content: `\`\`\`chart\n${JSON.stringify(spec)}\n\`\`\`` })
     );
     assert.ok(html.includes('as_of 11:30'));
     assert.ok(html.includes('未知'));
-
-    const el = makeMockElement();
-    assert.equal(sdk.renderChart(el, spec), true);
-    assert.ok(el.innerHTML.includes('as_of 11:30'));
   });
 
   it('5) correlation_matrix：Pearson r (+1 / -1 / 不可用)、固定 [-1, +1] 对称色阶与因果提示', () => {
-    const sdk = bootSandboxSdk();
+    const core = bootCoreStats();
     const spec = {
       chartType: 'correlation_matrix',
       title: '参数相关性矩阵',
@@ -515,7 +406,7 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     };
 
     const cm = buildCorrelationMatrix(spec.data, '', undefined, spec.series);
-    const vmCm = sdk.__stats.buildCorrelationMatrix(spec.data, '', undefined, spec.series);
+    const coreCm = core.buildCorrelationMatrix(spec.data, '', undefined, spec.series);
     assert.equal(cm.cells[0][1], 1);
     assert.equal(cm.cells[0][2], -1);
     assert.equal(cm.cells[0][3], null);
@@ -525,7 +416,7 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     assert.equal(cm.min, -1);
     assert.equal(cm.max, 1);
     assert.ok(cm.notes.some((n) => n.includes('不代表因果')));
-    assert.deepEqual(JSON.parse(JSON.stringify(cm.cells)), JSON.parse(JSON.stringify(vmCm.cells)));
+    assert.deepEqual(JSON.parse(JSON.stringify(cm.cells)), JSON.parse(JSON.stringify(coreCm.cells)));
 
     const html = renderToStaticMarkup(
       React.createElement(A2UIRichMessageBody, { content: `\`\`\`chart\n${JSON.stringify(spec)}\n\`\`\`` })
@@ -533,15 +424,9 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     assert.ok(html.includes('n=4'));
     assert.ok(html.includes('不可用'));
     assert.ok(html.includes('[-1, +1]'));
-
-    const el = makeMockElement();
-    assert.equal(sdk.renderChart(el, spec), true);
-    assert.ok(el.innerHTML.includes('不可用'));
-    assert.ok(el.innerHTML.includes('n=4'));
   });
 
-  it('未知 preset 在服务端、SSR 会话渲染与 G-UI 沙箱均显式发出警告并降级渲染', () => {
-    const sdk = bootSandboxSdk();
+  it('未知 preset 在服务端与 SSR 会话渲染均显式发出警告并降级渲染', () => {
     const spec = {
       preset: 'future_magic_preset' as any,
       chartType: 'bar' as const,
@@ -560,11 +445,6 @@ describe('Issue #102：五类制造运营分析预设语义、异常边界与两
     );
     assert.ok(html.includes('future_magic_preset'));
     assert.ok(html.includes('降级'));
-
-    const el = makeMockElement();
-    assert.equal(sdk.renderChart(el, spec), true);
-    assert.ok(el.innerHTML.includes('apw-warn-banner'));
-    assert.ok(el.innerHTML.includes('future_magic_preset'));
   });
 
   it('buildChartAnalysisSnapshot 与服务端/前端契约一致输出 methodVersion', () => {

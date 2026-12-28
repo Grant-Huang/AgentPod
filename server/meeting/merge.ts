@@ -1,3 +1,4 @@
+import { currentDagBudget, estimateDagInput } from '../exec/dagBudget.ts';
 /**
  * M1 · Node 3 前半：全局归并（Reduce）。
  *
@@ -132,6 +133,17 @@ export function mergeSameTitleClusters(clusters: FactCluster[], items: Clusterab
   );
 }
 
+/** 长文已逐条精简，仅合并相同陈述，保留各片来源。 */
+export function deduplicateItems(items: Clusterable[]) {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const ids = groups.get(item.content) ?? [];
+    ids.push(item.id);
+    groups.set(item.content, ids);
+  }
+  return reconcileClusters({ clusters: [...groups.values()].map(itemIds => ({ itemIds })) }, items);
+}
+
 /** 调用模型归并；任何失败都退化为"每条自成一簇"，不让整份纪要作废 */
 export async function mergeItems(params: {
   items: Clusterable[];
@@ -148,13 +160,20 @@ export async function mergeItems(params: {
 
   const partial: FactCluster[] = [];
   for (const [bi, batch] of batches.entries()) {
+    const messages = [{ role: 'user' as const, text: batch.map(describeItemForMerge).join('\n') }];
+    const budget = currentDagBudget();
+    if (budget && estimateDagInput(MERGE_SYSTEM_PROMPT + JSON.stringify(messages)) + 1000 > budget.available()) {
+      warnings.push(`第 ${bi + 1} 批归并额度不足，按单条成簇，保留纪要生成额度。`);
+      partial.push(...reconcileClusters(null, batch));
+      continue;
+    }
     let raw: { clusters?: unknown } | null = null;
     try {
       const resp = await invokeGatewayModel({
         endpoint: withBatchReasoning(endpoint, 'escalation'),
         tier: 'escalation',
         systemInstruction: MERGE_SYSTEM_PROMPT,
-        messages: [{ role: 'user', text: batch.map(describeItemForMerge).join('\n') }],
+        messages,
         allowTools: false,
         jsonMode: true,
         maxOutputTokens: 4000,

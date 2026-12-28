@@ -1,3 +1,4 @@
+import { extractTables } from './pdfFinance.ts';
 import crypto from 'crypto';
 import path from 'path';
 import JSZip from 'jszip';
@@ -49,8 +50,8 @@ function findDocument(docId: string): UploadedDocumentContext | undefined {
   return saved;
 }
 
-const MAX_STORED_DOCS = 60;
-const MAX_DOC_TEXT_CHARS = 80_000;
+// Keep an 80-page site batch available even with attachment persistence disabled.
+const MAX_STORED_DOCS = 120;
 
 function decodeXmlEntities(text: string): string {
   return text
@@ -168,7 +169,8 @@ async function parsePptxBuffer(buffer: Buffer): Promise<{ text: string; sectionC
  */
 const PDF_MIN_CHARS_PER_PAGE = 5; // 平均每页少于此字数，视为"几乎没有文本层"（疑似扫描件）
 
-async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text: string; sectionCount: number }> {
+async function parsePdfBuffer(buffer: Buffer, fileName: string) {
+  const financialTables: NonNullable<UploadedDocumentContext['financialTables']> = [];
   let pages: string[];
   try {
     // pdf.js 会接管并"分离"传入的 ArrayBuffer，所以必须拷贝一份，避免影响调用方持有的 buffer。
@@ -178,6 +180,10 @@ async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text:
     try {
       const res = await extractText(pdf, { mergePages: false });
       pages = res.text;
+      for (let i = 0; i < pages.length; i++) {
+        if (!/\d/.test(pages[i])) continue;
+        financialTables.push(...await extractTables(pdf, i + 1));
+      }
     } finally {
       // 释放 pdf.js 的 worker/内存：销毁加载任务（PDFDocumentProxy 本身没有 destroy 方法）
       await pdf.loadingTask.destroy().catch(() => undefined);
@@ -208,7 +214,7 @@ async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text:
   }
 
   const blocks = cleaned.map((t, i) => `### 第 ${i + 1} 页\n${t || '（本页无文字）'}`);
-  return { text: blocks.join('\n\n'), sectionCount: cleaned.length };
+  return { text: blocks.join('\n\n'), sectionCount: cleaned.length, financialTables };
 }
 
 function stripHtmlToText(html: string): string {
@@ -241,6 +247,7 @@ export async function ingestDocumentBuffer(
   const ext = path.extname(safeFileName).toLowerCase().replace(/^\./, '');
 
   let fileType: UploadedDocumentContext['fileType'] = 'txt';
+  let financialTables: UploadedDocumentContext['financialTables'];
   let extractedText = '';
   let sectionCount: number | undefined;
 
@@ -252,6 +259,7 @@ export async function ingestDocumentBuffer(
   } else if (ext === 'pdf') {
     fileType = 'pdf';
     const parsed = await parsePdfBuffer(buffer, safeFileName);
+    financialTables = parsed.financialTables;
     extractedText = parsed.text;
     sectionCount = parsed.sectionCount;
   } else if (ext === 'pptx') {
@@ -293,11 +301,6 @@ export async function ingestDocumentBuffer(
     throw new Error(`文件 ${safeFileName} 未提取到有效文本内容。`);
   }
 
-  const fullText =
-    trimmed.length > MAX_DOC_TEXT_CHARS
-      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（文档较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
-      : trimmed;
-
   const docId = crypto.randomUUID();
   const docCtx: UploadedDocumentContext = {
     docId,
@@ -307,7 +310,8 @@ export async function ingestDocumentBuffer(
     charCount: trimmed.length,
     sectionCount,
     excerpt: trimmed.slice(0, 240).replace(/\s+/g, ' '),
-    fullText,
+    financialTables,
+    fullText: trimmed,
     uploadedAt: new Date().toISOString(),
   };
 
@@ -378,13 +382,11 @@ export function updateDocumentContent(
   // 正文改过后，PDF 原件与内容不再一致
   forgetPdf(docId);
   removeAttachment(docId, 'pdf');
+  removeAttachment(docId, 'reading.json');
+  delete doc.financialTables;
   const trimmed = nextText.trim();
-  const fullText =
-    trimmed.length > MAX_DOC_TEXT_CHARS
-      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（文档较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
-      : trimmed;
 
-  doc.fullText = fullText;
+  doc.fullText = trimmed;
   doc.charCount = trimmed.length;
   doc.sizeBytes = Buffer.byteLength(trimmed, 'utf8');
   doc.excerpt = trimmed.slice(0, 240).replace(/\s+/g, ' ');
@@ -397,7 +399,8 @@ export function updateDocumentContent(
 
 export function createManualDocumentContext(
   title: string,
-  content: string
+  content: string,
+  web?: UploadedDocumentContext['web']
 ): UploadedDocumentSummary {
   const trimmed = content.trim();
   if (!trimmed) {
@@ -405,20 +408,17 @@ export function createManualDocumentContext(
   }
   const safeName = (title.trim() || '自定义文本上下文').replace(/[/\\]/g, '_') + '.md';
   const docId = crypto.randomUUID();
-  const fullText =
-    trimmed.length > MAX_DOC_TEXT_CHARS
-      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（内容较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
-      : trimmed;
 
   const docCtx: UploadedDocumentContext = {
     docId,
+    ...(web ? { web } : {}),
     fileName: safeName,
     fileType: 'md',
     sizeBytes: Buffer.byteLength(trimmed, 'utf8'),
     charCount: trimmed.length,
     sectionCount: trimmed.split(/\n#{1,4}\s+/).length,
     excerpt: trimmed.slice(0, 240).replace(/\s+/g, ' '),
-    fullText,
+    fullText: trimmed,
     uploadedAt: new Date().toISOString(),
   };
 

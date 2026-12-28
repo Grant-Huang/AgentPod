@@ -1,14 +1,20 @@
 /**
- * A2UI 统一视觉令牌（前后端/沙箱/React 渲染器共享，纯数据无 DOM / Node 依赖）。
+ * A2UI 统一视觉令牌（前后端/React 渲染器共享，纯数据无 DOM / Node 依赖）。
  *
  * 设计原则：
  *  1. 分类色板（A2UI_SERIES_COLORS）与语义状态色（A2UI_STATUS_COLORS）分离，
  *     兼顾色觉无障碍与白底 WCAG AA 对比度。
- *  2. 字体栈与 index.html / src/index.css 对齐：
- *     Plus Jakarta Sans（标题）、DM Sans（正文与坐标轴）、JetBrains Mono（等宽数字与指标）。
- *  3. React 渲染器（A2UISurfaceRenderer.tsx）与 G-UI 沙箱运行态（desktopWidgetRuntime.ts）
- *     共用同一套色板、字号、边框与阴影令牌，保证两套渲染链路风格一致。
+ *  2. 字体栈与字号阶梯与 index.css / desktopBlueprint.ts 单源对齐：
+ *     Plus Jakarta Sans（标题）、DM Sans（正文与坐标轴）统一追加中文字体回退栈，JetBrains Mono（等宽数字与指标）。
+ *  3. 会话与工作桌面共享视觉令牌。
  */
+import {
+  DENSITY_TOKENS,
+  RECOMMENDED_FONT_STACK,
+  TYPOGRAPHY_SCALES,
+  type DensityMode,
+  type TypographyScalePreset,
+} from './desktopBlueprint.ts';
 
 export const A2UI_SERIES_COLORS = [
   '#1D4ED8', // Deep Cobalt（主系列，白底对比度 6.7:1）
@@ -71,10 +77,21 @@ export const A2UI_SURFACE = {
 } as const;
 
 export const A2UI_FONTS = {
-  display: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  sans: '"DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  display: `"Plus Jakarta Sans", ${RECOMMENDED_FONT_STACK}`,
+  sans: `"DM Sans", ${RECOMMENDED_FONT_STACK}`,
   mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
 } as const;
+
+export const A2UI_TYPOGRAPHY_SCALES = TYPOGRAPHY_SCALES;
+export const A2UI_DENSITY_TOKENS = DENSITY_TOKENS;
+
+export function a2uiTypeScale(scale: TypographyScalePreset = 'standard') {
+  return TYPOGRAPHY_SCALES[scale];
+}
+
+export function a2uiDensityTokens(density: DensityMode = 'comfortable') {
+  return DENSITY_TOKENS[density];
+}
 
 export const A2UI_TOOLTIP_STYLE = {
   backgroundColor: A2UI_SURFACE.card,

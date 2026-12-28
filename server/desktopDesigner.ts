@@ -58,7 +58,6 @@ import { paramsFingerprint } from './desktopThrottle.ts';
 import { resolveContextWindow } from './modelContext.ts';
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
-import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import { isQueryStringArray } from './world/queryGuard.ts';
 import type { WorldOverview, WorldRegistry } from './world/registry.ts';
 
@@ -618,7 +617,7 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
         layoutBlocks(blocks).map((row) => `<div class="ap-row">${row.map((b) => `<div class="${b.width}" data-ap-block="${b.id}"></div>`).join('')}</div>`).join('\n') + '\n</div>'
       : '',
     blocks?.length && pageReads.length === 0
-      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写一个简短标题和上面的排布骨架，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。\n'
+      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写一个简短标题和上面的排布骨架，不写脚本，跳转通过清单声明。直接输出，不必推敲数据处理。\n'
         + '数据优先：标题下面立即是业务区块，单值区块并排放成一行紧凑指标，再放图，明细放最后；1366×768 的首屏里必须能看到全部单值和第一张图的开头。排布骨架已满足这些要求，不要另写网格 CSS。宿主渲染的区块自带名称、边框和内边距，不要重复写标题，也不要再给占位元素套卡片、边框或内边距。不要写判读步骤、使用方法、行动建议一类的说明卡片，每个区块最多一句不超过 30 字的说明，没有必要就不写。页面文字只用业务名称，不出现英文字段名、操作编号，也不解释系统如何取数。'
       : '',
     list('假设', plan.assumptions),
@@ -807,6 +806,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
   - 数值随时间变化：{ kind:"trend", label:时间字段, series:[{ key, label }], unit }。横轴必须是时间，不能是工单号或设备号
   - 按流经顺序看加工、等待和在制（价值流图）：{ kind:"vsm", label:工序, process:加工时间, wait:等待时间, move:搬运时间（可选）, wip:在制数（可选）, count:经过数量（可选）, order:顺序字段, takt:节拍的完整路径如 data.takt_minutes（可选）, unit }。每行必须是一道工序；供应商、客户频次和信息流来源没有时由宿主标“未提供”，不要编造
   - alert 写视为异常的状态原值，只用卡片字段说明里列出的值或用户说过的值；拿不准就作为一个 decisive=false 的问题问用户，不要猜。unit 只在卡片写明单位时填。
+  - 当前规格的区块里已有的 expand、columns[].values、chart.detail 和 derived 的 parts、whole、scale、floor，区块保留时原样照抄，不要删改，也不要自行新增。
   - 需要逐条核对时，在同一区块加 columns，图下面会显示明细；用户明确只要表格时不加 chart。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - 用户问“能分析什么”“推荐一个桌面”或还没有明确目标时：按「按已接入能力可做的分析」分方向列出可做的问题，说明各自帮谁做什么决定，并推荐一个先做；同时说明接入了不等于有数据，要以试读为准。清单之外的分析只在卡片确有对应读取时才提。此时 reply 可到 400 字。
@@ -1578,56 +1578,19 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
   });
 
   const systemInstruction = `你是 AgentPod 制造运营工作桌面的 G-UI 架构设计师。
-你的任务是根据用户需求，生成一个**自包含的、生产级浅色高对比单文件 HTML5 交互桌面**与对应的 **Manifest 能力清单**。
+你的任务是根据用户需求，生成声明式桌面的 **Manifest 能力清单**及静态区块骨架。
 
 ${cognition.stableHeader}
 ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 
-## 宿主机受控桥接 SDK（运行在 sandbox="allow-scripts" iframe 中，已自动注入 window.AgentPodDesktop）
-1. \`await window.AgentPodDesktop.invoke(bindingId, params)\`：
-   - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, scope, pageLimit, truncated, as_of, time_base, clock, source, maturity, data, objects, events, code, error, retry_after_sec }\`。
+## 声明式工作桌面
+- 宿主根据清单读取和渲染，负责计算、刷新、限流与导航。html 仅提供静态标题和规格要求的 data-ap-block 占位骨架，每个区块恰好出现一次。禁止脚本、事件处理器、内嵌框架、外部资源、表单或自绘数据。
+- 未选择的可选筛选（如空的 \`equipment_id\`）必须省略。保留数值 0 和 false。百分比列用 \`format: 'percent'\`，仅接受原始有限数值或 null。
    - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。
    - **桌面外壳的顶栏已经固定显示：数据来源、观测时间 (as_of)、时间基、范围与时间窗声明、数据成熟度（未验证/原型）。页面不要在标题区或 chips 里再画一遍这些全局信息**（重复会让界面拥挤，还可能与外壳不一致）。页面只在对应的数据块旁标注**这一块数据**自己的局限：字段缺失或为 null、这一块用了哪些筛选。列表只读到一部分时，外壳会固定提示条数和是否还有更多，页面不要重复，也不要把已读条数写成总数。
    - 公开范围、时间窗和执行方式（scope.limits）由外壳顶栏的「数据范围」统一展示，未公开值不推断，页面不要重复；页面只提示这一块数据自己的缺失，不得把局部证据写成全厂。
    - **时间**：res.time_base 为 rfc3339 时，时刻都是带时区偏移的文本（如 2026-12-24T15:00:00-08:00），仿真和实时来源写法相同。按来源给出的钟点显示并保留偏移，不用浏览器时区换算；查询窗口参数 from、to 也用这种写法，左闭右开，不传时由来源取最近一段。数据是仿真、实时还是历史快照，看 res.time_context.kind（run / live_source / snapshot），不要从日期猜，也不得把仿真说成实时；外壳顶栏已固定显示这一标识，页面标题区不要再写一遍。计算“现在”用 time_context.business_as_of，实时来源没有时用 captured_at，不用 Date.now()。time_base 是其他值时它说明来源时钟的单位，适用于 res.clock 和事件的 clock；缺失时不推断 UTC。返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「墙钟」「UTC」「按运行虚拟分钟计」；RFC3339 时刻自带偏移，不必另写），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。以分钟计的时刻不要换算成日期或钟点，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
-   - 若提交写操作处于开发态预览（\`res.dryRun === true\`），在界面内清晰展示 \`res.payloadPreview\` 供人工核对字段映射。
-   - **沙箱没有 allow-forms**：浏览器会拦截 \`<form>\` 的提交，\`submit\` 事件不会触发。表单一律用 \`type="button"\` 的按钮和点击事件处理，输入校验自己写，不要依赖 \`<form>\` 提交或 \`required\` 的原生校验。
-   - 运行态的写操作目前一律被拒绝，返回 \`{ ok: false, code: 'WRITE_NOT_ENABLED', error }\`。这是产品当前不支持，不是故障：把 \`res.error\` 原样展示给用户，不要重试，也不要把按钮显示成已提交成功。
-   - 宿主对读调用有服务端频率限制：相同调用（同一操作、同一参数）至少间隔 5 秒，且每个操作每分钟总调用数有上限。**不要写小于 5 秒的定时轮询**；需要自动刷新时用 \`setInterval\` 不小于 30 秒，或监听 \`onEvent\` 的 \`refresh\` 事件。若返回 \`code === 'RATE_LIMITED'\`，按 \`res.retry_after_sec\` 秒后再试，不要立刻重试。
-   - **只读看板统一使用 \`createReadRefresh\`**：\`const refresh = sdk.createReadRefresh({ button, notice, reads: [{ bindingId, params, filters }], render(replies) { /* 用成功回包更新各区块 */ } }); refresh();\`（\`sdk = window.AgentPodDesktop\`）。\`button\` 和 \`notice\` 是 DOM 元素，提示栏用 \`role="status"\`，放在图表和表格的渲染目标外。SDK 自带按钮点击和宿主 refresh 监听、防重入、失败等待提示和按钮恢复。\`replies\` 与 \`reads\` 同序，只有所有读取成功才调用 render；检查返回结构后再更新 KPI、图表和表格。不要另写清空内容的错误分支。
-   - \`params\` 放查询必需参数，\`filters\` 放可选参数。未选择的可选筛选（如空的 \`equipment_id\`）必须省略。SDK 会从 \`filters\` 排除空字符串、纯空白和 null，保留数值 0 和 false。直接调用 invoke 时也要省略未填写的可选筛选。
-2. \`await window.AgentPodDesktop.navigate({ targetDesktopId?, intent?, params })\`：
-   - 必须在用户手动点击行/按钮时调用，用于带标量参数跳转到其他桌面 Tab（如 \`{ intent: 'work_order_report', params: { work_order_no } }\`）。
-3. \`window.AgentPodDesktop.getInitialParams()\` 与 \`window.AgentPodDesktop.onEvent((ev) => ...)\`：
-   - 页面初始化读取联动传入参数；监听 \`ev.type === 'params_changed'\` 局部刷新/预填表单，监听 \`ev.type === 'refresh'\` 重新拉取数据。
-4. \`window.AgentPodDesktop.reportStatus({ asOf, source })\`：向宿主工具栏上报最新观测时间。
-5. **内置 A2UI 图表与组件渲染 SDK（零外链，优先调用，禁止从零手写复杂统计 SVG）**：
-   - \`window.AgentPodDesktop.renderChart(targetElOrSelector, spec)\`：
-     * \`spec = { chartType, preset?, title, subtitle?, xKey, labelKey?, series: [{ dataKey, name, color? }], data: [...], thresholds?: { target?, xTarget?, yTarget?, lsl?, usl?, ucl?, lcl?, min?, max?, unit? }, meta?: { source?, unit?, asOf?, timezone?, energyBasis?, totalInput?, capacityKey?, windowStart?, windowEnd?, correlationMethod?, missingStrategy? }, height? }\`
-     * 图表按容器实际宽度绘制并随宽度变化自动重画；\`height\` 是绘图区像素高度，默认 200，一般不用传。\`combo\` 的第一个系列是左轴柱，其余系列是右轴折线。
-     * 统计口径硬规范（与主对话严格一致）：缺失值请保留 \`null\`（绝不填成 \`0\`）；直方图规格限用 \`thresholds.lsl\` / \`usl\`，SPC 控制限用 \`lcl\` / \`ucl\`；SPC 自动检测 Nelson 规则2（连续 7 点严格同侧偏移）。
-     * 支持全部 **26 种专业图表**：
-       - 通用(10)：\`bar\` / \`horizontal_bar\` / \`stacked_bar\` / \`combo\` / \`line\` / \`area\` / \`pie\` / \`scatter\` / \`radar\` / \`funnel\`
-       - 制造运营一档(5)：\`pareto\`(80/20帕累托+累计线)、\`waterfall\`(OEE损耗瀑布)、\`spc_control\`(CL/UCL/LCL及超限标红/7点偏移)、\`heatmap\`(xKey×labelKey或宽表多列)、\`gauge\`(仪表盘/子弹对比)
-       - 精益分析一档(5)：\`yamazumi\`(工位堆叠+Takt节拍线+LOB%)、\`histogram\`(自动分箱+Cp/Cpk)、\`dumbbell\`(改善前后对比)、\`boxplot\`(波动箱线)、\`quadrant\`(xTarget/yTarget四象限)
-       - 制造&精益二档(6)：\`gantt\`(xKey=任务,labelKey=状态,series=[start,end/duration]支持HH:mm/ISO)、\`treemap\`(层级矩形树)、\`tornado\`(敏感性龙卷风)、\`vsm\`(series=[va,nva,wip]算LT/PCE%)、\`andon\`(机台安灯健康墙)、\`sankey\`(xKey=源,labelKey=目标,series=[流量])
-     * 支持 **5 类制造分析预设（传 \`preset\` 或直接填作 \`chartType\`）**：
-       - \`energy_flow\`（能源流向桑基图，显式计算总输入/已分配/未平衡量与占比）
-       - \`production_attainment\`（计划/实际/累计达成组合图，\`cumActual\` 在 \`asOf\`/\`latestObservedBucket\` 截断）
-       - \`resource_load\`（设备/产线负荷与同轴产能线，显式计算利用率与超载量）
-       - \`state_timeline\`（单设备单轨状态时间轴，支持时间窗裁剪、未闭合按 \`asOf\` 封口、空档标「未知」）
-       - \`correlation_matrix\`（多变量 Pearson 相关系数矩阵 \`[-1,+1]\` 固定对称色阶，零方差或 \`n<3\` 标不可用）
-   - \`window.AgentPodDesktop.renderWidget(targetElOrSelector, component)\`：
-     * 支持 **5 类结构组件**：\`{ kind: 'metric_grid', title?, items: [{ label, value, delta?, tone?, sparkline? }] }\`、\`{ kind: 'chart', ... }\`、\`{ kind: 'table', title, columns, rows }\`、\`{ kind: 'insight', title, summary, tone: 'info'|'positive'|'warning' }\`、\`{ kind: 'composite', title, layout: 'bento'|'split_2'|'master_detail', children: [...] }\`。
-     * 表格 \`columns\` 支持字符串键或 \`{ key, label, format? }\`。\`key\` 对应扁平行对象中的键，\`label\` 是表头。比例列用 \`format: 'percent'\`，行值传原始有限数值或 null（例如设备 OEE 取卡片声明的标量子路径）。SDK 显示百分比或「缺失」，不要提前乘 100 或用 0 补 null。
-     * 另支持只读的 **班次产能试算** \`{ kind: 'scenario', scenarioType: 'shift_capacity', title?, snapshot }\`：**仅当**已绑定操作的 \`produces\` 为 \`shift_capacity_snapshot@2\` 时才可使用；\`snapshot\` 必须是页面经 \`AgentPodDesktop.invoke\` 读到的该操作返回值，**原样传入**，不得写死、补全或估算任何字段，**不得传 baseline**（基线只取快照里的 currentAllocation）；没有这样的操作就不要做试算，改用普通指标卡并如实说明缺口。
-
-## 严格约束
-- 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
-- 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（仅使用 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
-- 用户可以把桌面上的某个块"引用"到专属会话里提问（鼠标移上去出现「问问这个」）。\`renderChart\` / \`renderWidget\` 渲染的组件会自动带上可引用标记（用它的 \`title\`，指标卡用卡片标签）；组件可选传 \`bindingId\`（它的数据来自哪个已绑定操作，逐字照抄 operationId），宿主会用服务端读取记录核对，核对不了会如实告知会话，所以不要乱填。自己手写的关键区块（如自绘的表格、自定义卡片）请加 \`data-apw-ref="块的名称"\`，数据来自某个操作时再加 \`data-apw-binding="operationId"\`。筛选控件（input / select / textarea）请写清楚可见标签（\`<label>\` 或 \`aria-label\`），页面会把它们的当前值报给会话；不想上报的控件加 \`data-apw-private\`，密码框不会上报。
-- **版面**：外壳已内置排版类，不要自己写网格 CSS。全部内容放进一个 \`<div class="ap-page">\`（已带四周留白，body 不再加 padding）；页头用 \`<div class="ap-head"><h1>标题</h1>…筛选、刷新…</div>\`，只占一行，不写导语；下面每行一个 \`<div class="ap-row">\`，直接子元素用宽度类：单个指标 \`ap-stat\`（每行最多 4 个），分类图、帕累托、占比图 \`ap-w4\`，趋势图和时间轴 \`ap-w8\`，两张同等重要的图各 \`ap-w6\`，明细表和安灯墙不写宽度类即占整行。一行合计 12 份；同一行自动等高，窄屏自动换行。自上而下：页头一行（标题加筛选、刷新）→ 指标 → 异常与主图 → 原因 → 明细表。铺满宽度，不设 max-width；不要大横幅、整屏标题区或只起装饰作用的卡片。组件自带卡片和标题，外面不要再套卡片或重复写标题；不写章节编号、阅读步骤、口径说明、要领卡这类说明文字，也不向使用者提“宿主”、操作 ID 或字段路径；图高用默认值，不传 \`height\`。
-- 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
+- 运行态禁止写操作，不承诺提交成功。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
 - 只为已启用且未被管理员关闭的操作提供控件。按卡片的 enum 生成下拉选项，发送原值并保留原类型；数值框使用 minValue / maxValue，文本框使用 maxLength。单对象读取先收集对象 ID，引用参数先查询卡片声明的来源操作，订阅先获取有效游标。前置条件未满足时解释下一步，不发送空参或伪造值。
 - **字段路径只以卡片的 fields[].name 为准**。本次规格绑定展开完整字段，其他操作只提供摘要，摘要可用于前置查询和了解参数，不能据此接入新的业务字段。卡片漏写的路径标记为数据缺口。严禁猜测或回退到未声明的别名，例如 *_count、status；也不能从旧版页面、需求或返回 JSON 猜键名。
@@ -1648,7 +1611,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       { "id": "绑定 ID（规格里的绑定用「绑定 ID」一节给定的值；规格外自己加的操作才自拟）", "worldId": "...", "operationId": "...", "label": "操作中文名", "mode": "observe_list|observe_get|query|subscribe|write", "objectType": "可选", "access": "read|write" }
     ],
     "intents": ["例如 oee_overview 或 work_order_report"],
-    "acceptsParams": ["仅填绑定卡片实际声明的参数名，如 order_number；页面 invoke 同样使用卡片参数名"]
+    "acceptsParams": ["仅填绑定卡片实际声明的参数名，如 order_number；使用卡片参数名"]
   },
   "html": "<!DOCTYPE html>..."
 }`;
@@ -1835,11 +1798,6 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   const readded = excludedInPage(html, approvedSpec.decisions, approvedSpec.blocks);
   if (readded.length > 0) {
     warnings.push(`页面仍包含已排除的内容（${readded.join('、')}），固化会被拒绝，请让设计助手移除。`);
-  }
-  // 页面脚本语法错误会让整页卡在“正在初始化…”：这里只提示（草稿仍可查看），固化时由服务端拒绝（#152）
-  const scriptProblems = checkPageScripts(html);
-  if (scriptProblems.length > 0) {
-    warnings.push(`页面脚本有语法错误，固化会被拒绝，请让设计助手修正：${describePageScriptProblems(scriptProblems)}`);
   }
   emit({
     id: 'desktop_step_manifest',

@@ -1,3 +1,4 @@
+import type { QueryResolution, QueryAudit } from './queryResolution.ts';
 import { APPROVED_ROUTE, SIM_ROUTE, matchesRoute, processRoute } from './approvedRoute.ts';
 import { createHash } from 'node:crypto';
 import {
@@ -33,6 +34,7 @@ export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe'
  * 由调用方（harness）每次分析创建一份；不持久化，下一次分析从头开始。
  */
 export interface WorldToolContext {
+  onComponentRead?: (read:import('../componentBinding.ts').ComponentRead)=>void;
   refs?: ReferenceLedger;
   /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@2 的查询，其返回值只存这里，不整份交给模型 */
   snapshots?: SnapshotLedger;
@@ -42,6 +44,12 @@ export interface WorldToolContext {
   timeSlices?: TimeSliceLedger;
   /** 本轮已对某世界的班次快照做过一次读取。班历缺口不再重复查询 */
   calendarStops?: Set<string>;
+  /** world_query 的结果体积上限；缺省 MAX_RESULT_CHARS。只给不把结果直接交给模型的调用方放宽，例如先由代码精简的写作取材 */
+  maxResultChars?: number;
+  projectSeries?: (data: Record<string, unknown>, args: Record<string, unknown>, source: string) => Record<string, unknown>;
+  discoveryText?: string;
+  resolution?: QueryResolution;
+  canRetry?: () => boolean;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -107,8 +115,9 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
   name: 'world_query',
   description:
     'Run one named, read-only query offered by a connected world (an operation of kind "query" in its capability card, e.g. "find a work order", "read why it was late"). ' +
-    'Call world_describe first to see which query operations exist and their parameters. Pass the operation id as `operation` and its parameters as a JSON object string in `arguments_json`. ' +
+    'Use complete matched_cards from world_list, otherwise call world_describe first to see query operations and parameters. Pass the operation id as `operation` and its parameters as a JSON object string in `arguments_json`. ' +
     'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
+    'For relative windows use the same source’s business cutoff, never the host clock. If the user specified no dates and the card permits a default window, omit optional from/to. Preserve explicit dates and all filters. ' +
     'When time_context is present, report business_as_of / captured_at / received_at and site_time separately; only a cutoff with a complete business watermark can establish freshness. If only as_of is present, say "source time, semantics undeclared" and do not treat wall-clock age as stale business data. Snapshot data is NOT real-time. ' +
     'For run evidence, verify matching timeline_version and coverage.consistency_token before exact reconciliation. Check actual coverage and endpoint_policy separately. Disclose separate reads or incomplete evidence when they cannot be verified. ' +
     'Relative dates for THIS world ("today", "previous shift", "last 24 hours") follow the server-resolved relative_window from the source binding time basis and site calendar — never the server news date alone, and never invent a previous-shift window when relative_window says it is unavailable. After this analysis has read a second world, follow reconcile: only treat worlds as exactly reconcilable when status is comparable; otherwise state the gap. ' +
@@ -249,19 +258,31 @@ export function capQueryData(
 ): { data: Record<string, unknown>; truncated: boolean; omitted: boolean } {
   const size = (o: unknown) => JSON.stringify(o).length;
   if (size(data) <= budget) return { data, truncated: false, omitted: false };
-  const copy: Record<string, unknown> = { ...data };
-  // 每轮至少让某个数组变短，所以必然收敛；64 轮是兜底
+  // 嵌套对象也可能包含很长的序列。只改副本，保留标量统计、限制与时间基。
+  const copy = structuredClone(data);
+  const arrays: unknown[][] = [];
+  function collect(value: unknown, depth: number) {
+    if (!value || typeof value !== 'object' || depth > 16) return;
+    if (Array.isArray(value) && value.length > 1) {
+      arrays.push(value);
+      return;
+    }
+    for (const child of Object.values(value)) collect(child, depth + 1);
+  }
   for (let i = 0; i < 64 && size(copy) > budget; i++) {
-    let target: string | null = null;
-    let targetSize = -1;
-    for (const [k, v] of Object.entries(copy)) {
-      if (Array.isArray(v) && v.length > 1) {
-        const sz = size(v);
-        if (sz > targetSize) (target = k), (targetSize = sz);
+    arrays.length = 0;
+    collect(copy, 0);
+    if (!arrays.length) break;
+    let largest = arrays[0];
+    let chars = size(largest);
+    for (const candidate of arrays.slice(1)) {
+      const length = size(candidate);
+      if (length > chars) {
+        largest = candidate;
+        chars = length;
       }
     }
-    if (!target) break;
-    copy[target] = (copy[target] as unknown[]).slice(0, Math.floor((copy[target] as unknown[]).length / 2));
+    largest.length = Math.floor(largest.length / 2);
   }
   if (size(copy) <= budget) return { data: copy, truncated: true, omitted: false };
   return { data: {}, truncated: true, omitted: true };
@@ -283,6 +304,23 @@ export function parseQueryArguments(args: Record<string, unknown>): { ok: true; 
   return { ok: true, value: raw as Record<string, string | number | boolean | string[]> };
 }
 
+
+// Rank only enabled operations from the registry's permission-filtered view.
+// Never infer arguments or execute a query from a match.
+export function matchVisibleQueries(prompt: string, operations: CardOperation[]) {
+  const tokens = new Set(prompt.slice(0,2000).toLowerCase().match(/[a-z0-9]{3,}/g));
+  const text = prompt.slice(0,2000);
+  return operations.filter(o => o.kind === 'query' && o.status === 'enabled').map(op => {
+    const words = (op.id + ' ' + op.capability + ' ' + op.label).toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+    const ascii = words.some(w => !['get','list','read','query'].includes(w) && tokens.has(w));
+    const matches = new Set<string>();
+    for (let i=1;i<op.label.length;i++) {
+      const part = op.label.slice(i-1,i+1);
+      if (/^[一-龥]{2}$/.test(part) && text.includes(part)) matches.add(part);
+    }
+    return {op, score:matches.size + (ascii ? 4 : 0)};
+  }).filter(x => x.score >= 2).sort((a,b) => b.score - a.score).slice(0,3);
+}
 
 /**
  * 给模型的卡片视图：只含模型做决策需要的部分。
@@ -415,8 +453,22 @@ export async function runWorldTool(
   try {
     if (name === 'world_list') {
       const worlds = await reg.list();
+      const prompt = ctx.discoveryText;
+      const ranked = prompt ? (await Promise.all(worlds.slice(0,8).map(async w => {
+        if ('unavailable' in w) return [];
+        try {
+          const {caps,operations} = await reg.visibleOperations(w.worldId);
+          return matchVisibleQueries(prompt,operations).map(({op,score}) => ({
+            score, card:describeForModel(w.worldId,caps,[op],{operationId:op.id})
+          }));
+        } catch { return []; }
+      }))).flat().sort((a,b) => b.score - a.score) : [];
+      const cards = ranked.filter(x => !x.card.truncated && JSON.stringify(x.card).length <= 5000)
+        .slice(0,3).map(x => x.card);
       return {
         ok: true,
+        ...(cards.length ? {matched_cards:capByChars(cards,6000).kept,
+          hint:'匹配到的可用查询，可直接按参数调用。多对象按相同窗口分别取数，口径冲突时只用声明的过滤字段。其余操作按需查卡。'} : {}),
         worlds: worlds.map((w) =>
           'unavailable' in w
             ? { world_id: w.worldId, label: w.label, unavailable: true, ...(w.reason ? { reason: w.reason } : {}) }
@@ -447,7 +499,8 @@ export async function runWorldTool(
       const operation = String(args.operation ?? '');
       const parsed = parseQueryArguments(args);
       if (!parsed.ok) return { ok: false, code: 'INVALID_ARGUMENT', error: 'arguments_json 必须是 JSON 对象字符串（例如 {"order_number":"WO-1"}），且不能过长' };
-      const caps = await reg.capabilities(worldId);
+      const visible = ctx.resolution ? await reg.visibleOperations(worldId) : undefined;
+      const caps = visible?.caps ?? await reg.capabilities(worldId);
       const cardBefore = caps.card;
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const calendar = lookupCalendarForWorld(worldId);
@@ -476,7 +529,25 @@ export async function runWorldTool(
           && (!opBefore || !matchesRoute(opBefore, virtual, simulation))) {
         return { ok: false, code: 'UNSUPPORTED_CAPABILITY', error: '路线来源与请求类型不符' };
       }
-      const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
+      const refs = ctx.refs;
+      const read = (values: typeof parsed.value) => reg.query(worldId, {operation,arguments:values},
+        {refs, expectedCard:ctx.resolution ? cardBefore : undefined});
+      let audit: QueryAudit | undefined;
+      let windowMismatch = false;
+      const original = parsed.value;
+      let r: Awaited<ReturnType<typeof read>>;
+      if (ctx.resolution && cardBefore && opBefore?.status === 'enabled' &&
+          ![APPROVED_ROUTE,SIM_ROUTE,SHIFT_CAPACITY_SNAPSHOT_CONTRACT].includes(opBefore.produces ?? '')) {
+        if (!visible?.operations.some(o=>o.id===operation)) {
+          return {ok:false,code:'ACCESS_DENIED',error:'卡片已改变或查询不可用，请重新确认权限。'};
+        }
+        const resolved = await ctx.resolution.execute(worldId,cardBefore,opBefore,parsed.value,
+          read,ctx.canRetry ?? (()=>false));
+        parsed.value = resolved.args;
+        audit = resolved.audit;
+        windowMismatch = resolved.windowMismatch;
+        r = resolved.result;
+      } else r = await read(parsed.value);
       const card = cardBefore ?? await reg.card(worldId);
       const op = opBefore ?? card?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const sourceLabel = card ? sourceLabelOf(card) : null;
@@ -519,7 +590,34 @@ export async function runWorldTool(
         }
         return snapshotResult;
       }
-      const { data, truncated, omitted } = capQueryData(r.data);
+      const restricted = ctx.projectSeries && [r.data, ...Object.values(r.data)].some(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+        const obj = item as Record<string,unknown>;
+        const reasons = [obj.status, ...(Array.isArray(obj.limitations) ? obj.limitations : [])];
+        return obj.mixed === true || obj.comparable === false || obj.calculable === false ||
+          reasons.some(v => typeof v === 'string' &&
+            /(?:^|_)(mixed|incompatible|conflict|not_comparable|not_calculable)(?:_|$)/i.test(v));
+      });
+      const groups = restricted ? op?.parameters?.filter(p => p.type === 'string' && !p.from && !(p.name in parsed.value))
+        .map(p => p.name).slice(0,12) : undefined;
+      const view = !r.truncated && !r.sourceChanged && ctx.projectSeries
+        ? ctx.projectSeries(r.data, parsed.value, worldId + ' · ' + r.operation) : r.data;
+      let body = view;
+      const nested = view.chart && typeof view.chart === 'object' && !Array.isArray(view.chart);
+      const chart = (nested ? view.chart : view) as Record<string,unknown>;
+      const summary = view !== r.data ? chart.points : undefined;
+      if (summary) {
+        const small = {...chart,points:null};
+        body = nested ? {...view,chart:small} : small;
+      }
+      const budget = (ctx.maxResultChars ?? MAX_RESULT_CHARS) - (summary ? JSON.stringify(summary).length : 0);
+      const { data, truncated, omitted } = capQueryData(body, budget);
+      if (summary) {
+        if (nested) data.chart = {...(data.chart as Record<string,unknown>),points:summary};
+        else data.points = summary;
+      }
+      if (op && !truncated && !omitted && !r.truncated && !r.sourceChanged)
+        ctx.onComponentRead?.({worldId,request:{operation,arguments:parsed.value},result:r,op});
       const sessionTime = await sessionTimeFields(worldId, {
         source: sourceLabel ?? undefined,
         truncated: Boolean(truncated || r.truncated),
@@ -528,8 +626,19 @@ export async function runWorldTool(
       return {
         ...head,
         ...sessionTime,
+        ...(audit ? {query_audit:audit} : {}),
+        ...(audit?.mapped || audit?.corrections ? {resolved_filters:Object.fromEntries(Object.entries(parsed.value).filter(([k,v])=>original[k]!==v))} : {}),
+        ...(windowMismatch ? {empty_hint:
+          '查询窗口超出来源业务截止 ' + r.timeContext?.businessAsOf +
+          '，空结果不能证明没有数据，不登记缺口。若用户要求相对时间，按同源 relative_window 核对，最近 24 小时使用 last_24h 的 from、to，保留其他筛选。用户指定的绝对范围不得平移，缺少依据请追问。'
+        } : audit?.empty ? {empty_hint:audit.verified
+          ? '已核验筛选编码，在当前范围无记录。勿重复查询。仅确属缺口时指定该操作登记。'
+          : '筛选条件未核实，不能登记缺口。核对卡片、单位与时间窗。只有明确的同字段名称和编码对应关系才可纠正，不猜测、不删条件；无依据请用户确认。'} : {}),
+        ...(restricted ? {scope_hint:{available_filters:groups ?? [],
+          note:'计算条件不满足。说明原因，禁止用不兼容样本补算或估算受限指标。仅按已声明、符合用户范围的条件分组复查，条件不足请用户确认。'}} : {}),
+        ...(view !== r.data ? {series_summary: true, evidence_version: createHash('sha256').update(JSON.stringify([head,r.data])).digest('hex')} : {}),
         ...(truncated || r.truncated
-          ? { truncated: true, note: omitted ? '结果太大，未返回内容；请换更具体的参数。' : '结果过长已截断，只给了前面部分；如需完整内容请换更具体的参数。' }
+          ? { truncated: true, note: omitted ? (summary ? '只保留了系列统计，其他内容超限，请缩小范围。' : '结果太大，未返回内容；请换更具体的参数。') : '结果过长已截断，只给了前面部分；如需完整内容请换更具体的参数。' }
           : {}),
         data,
       };

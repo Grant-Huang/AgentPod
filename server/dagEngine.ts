@@ -1,3 +1,5 @@
+import { reviewContext, stateEvidence } from './stateReview.ts';
+import { startDagBudget, currentDagBudget, estimateDagInput } from './exec/dagBudget.ts';
 import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
 import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
@@ -114,7 +116,7 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
     id: LONG_DOC_DIGEST_DAG_ID,
     name: '长文档分段精读 · 分段摘要与汇总',
     description:
-      '脚本把已载入文档按段落切段（0 Token）→ 对每段并发提取要点（轻量模型）→ 强模型汇总成覆盖全文的综述。解决"文档很长时只看到前几千字"的问题（上传上限 8 万字）。',
+      '脚本把已载入文档按段落切段（0 Token）→ 对每段并发提取要点（轻量模型）→ 强模型汇总成覆盖全文的综述。解决"文档很长时只看到前几千字"的问题。',
     triggers: ['全文总结', '通读', '精读', '逐段', '整份总结'],
     params: [
       {
@@ -1210,6 +1212,7 @@ export async function executeDagWorkflow(params: {
   queryLog?: QueryRecord[];
 }) {
   const { dag, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit, signal } = params;
+  startDagBudget();
   // 同意“按现有数据继续写”的那一行只影响取数时停不停，不是写作内容
   const prompt = withoutContinue(params.prompt);
 
@@ -1297,6 +1300,11 @@ export async function executeDagWorkflow(params: {
   );
 
   for (const node of orderedNodes) {
+    const active = currentDagBudget();
+    if (active) {
+      active.keep = 0;
+      if (node !== orderedNodes.at(-1)) active.keep = Math.min(16000, Math.floor(active.available() / 5));
+    }
     throwIfAborted(signal);
     const endpoint = node.tier === 'escalation' ? settings.escalation : settings.lightweight;
     lastTier = node.tier;
@@ -1341,6 +1349,7 @@ export async function executeDagWorkflow(params: {
         throw new Error(`map 节点「${node.name}」收到 ${items.length} 个条目，超过上限 ${MAX_MAP_ITEMS}。请让上游脚本放大分段，而不是只处理前 ${MAX_MAP_ITEMS} 个。`);
       }
       const concurrency = Math.max(1, Math.min(6, node.concurrency || 3));
+      currentDagBudget()?.planBatch(items.length, concurrency);
       emit({
         type: 'step',
         step: stepIndex,
@@ -1360,6 +1369,20 @@ export async function executeDagWorkflow(params: {
 节点职责：${node.description}
 执行规约：${node.promptTemplate}
 只依据当前条目的文本作答，不要引用其他条目，也不要补充条目里没有的信息；输出尽量简短。`;
+      const messagesFor = (item: DagItem, i: number) => [{ role: 'user' as const, text: `用户需求：${prompt}\n\n当前条目（第 ${i + 1}/${items.length} 个）《${item.title}》：\n${item.text}` }];
+      const budget = currentDagBudget();
+      let mapLimit = 1200;
+      if (budget) {
+        const inputs = items.reduce((sum, item, i) =>
+          sum + estimateDagInput(mapSys + JSON.stringify(messagesFor(item, i))), 0);
+        // Leave room for downstream synthesis and its copy of the map outputs.
+        const downstream = orderedNodes.at(-1) !== node;
+        if (!downstream) budget.keep = 0;
+        budget.provision(inputs + items.length * (downstream ? 1200 : 600));
+        mapLimit = Math.min(mapLimit, Math.floor((budget.available() - inputs) / items.length / (downstream ? 2 : 1)));
+        if (mapLimit < 256) budget.fail(`DAG 节点「${node.name}」预计超出 Token 预算，请减少条目或缩短输入。`);
+      }
+      let mapUsage: TokenUsage | undefined;
       let finished = 0;
       const results = await runPool(
         items,
@@ -1370,12 +1393,14 @@ export async function executeDagWorkflow(params: {
               endpoint,
               tier: node.tier,
               systemInstruction: mapSys,
-              messages: [{ role: 'user', text: `用户需求：${prompt}\n\n当前条目（第 ${i + 1}/${items.length} 个）《${item.title}》：\n${item.text}` }] as never,
+              messages: messagesFor(item, i),
               allowTools: false,
-              maxOutputTokens: 1200,
+              maxOutputTokens: mapLimit,
               signal,
             });
             recordUsage(endpoint, node.tier, resp.usage);
+            if (resp.usage) mapUsage = sumUsage(mapUsage, resp.usage);
+            if (dag.id === LONG_DOC_DIGEST_DAG_ID && resp.text) budget?.progress(resp.text, item.id);
             finished++;
             return { ok: true as const, text: (resp.text || '').trim() || '（模型返回空内容）' };
           } catch (err) {
@@ -1387,16 +1412,21 @@ export async function executeDagWorkflow(params: {
         },
         signal
       );
+      if (budget) budget.keep = 0;
       const failed = results.filter((r) => !r.ok).length;
+      const review = dag.id === LONG_DOC_DIGEST_DAG_ID
+        ? reviewContext(stateEvidence(items.map((item, i) => results[i].ok ? item : { ...item, text: '' })),
+          results.map(r => r.ok ? r.text : '')) : '';
       nodeOutputs.set(
         node.id,
         items
           .map((it, i) => `### ${it.title}\n${results[i].ok ? results[i].text : `（该条处理失败：${results[i].text}。这一段的内容没有进入汇总。）`}`)
-          .join('\n\n')
+          .join('\n\n') + review
       );
       emit({
         type: 'step_done',
         traceId,
+        usage: mapUsage,
         detail: `完成 ${finished}/${items.length} 个条目${failed ? ` · 失败 ${failed} 个` : ''}${!paramNoteShown && paramNote ? ` · ${paramNote}` : ''}`,
         durationMs: Date.now() - t0,
       });
@@ -1873,6 +1903,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
       tier: node.tier,
       systemInstruction: sysPrompt,
       messages: messagesForNode as never,
+      signal,
       allowTools: nodeTools.length > 0,
       enabledTools: nodeTools,
     });

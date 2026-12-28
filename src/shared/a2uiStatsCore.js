@@ -3,10 +3,7 @@
  *
  * 设计约束：
  *  - `createA2UIStatsEngine()` 必须保持 100% 自包含（不得引用任何模块级变量或外部导入），
- *    以便同时被：
- *      1) `src/shared/a2uiCharts.ts`（会话报告 / React 渲染器 / 服务端 harness）直接调用；
- *      2) `src/shared/desktopWidgetRuntime.ts` 通过 `createA2UIStatsEngine.toString()`
- *         原样注入到受控 G-UI iframe 沙箱，保证两套渲染链路统计口径零漂移。
+ *    供会话渲染器和服务端通过 a2uiCharts.ts 调用。
  */
 
 export function createA2UIStatsEngine() {

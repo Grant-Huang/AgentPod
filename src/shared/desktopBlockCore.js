@@ -2,17 +2,18 @@
  * 桌面「必需业务区块」的确定性取值与校验内核（#255）。ES Module，零外部依赖。
  *
  * 与 a2uiStatsCore.js 同一套做法：`createDesktopBlockEngine()` 必须 100% 自包含（不引用模块级变量），
- * 这样服务端、前端和沙箱 iframe 里的运行时可以用同一份代码判定同一个区块，口径不会漂移。
+ * 服务端和声明式渲染器使用同一套区块计算规则。
  *
  * 区块声明（由用户确认的规格给出，页面和模型改不了）：
  *   { id, label, worldId, operationId, type: 'list'|'number'|'string'|'boolean', path,
- *     columns?: [{ key, label? }],          // list：每行里要展示的字段子路径
+ *     columns?: [{ key, label?, values? }], // list：每行里要展示的字段子路径；values 把来源代码换成说明文字，没列出的代码照原样显示
  *     derived?: { agg, field?, denominator?, unit?, window?, grain?, zeroDenominator? },  // 可与 columns 并存：统计值和明细表都显示
- *     chart?: { kind: 'timeline'|'andon'|'pareto'|'trend'|'vsm', label, ... },   // list：由宿主绘制的图，字段见 checkChart；可与统计、明细并存
+ *     chart?: { kind: 'timeline'|'andon'|'pareto'|'trend'|'vsm'|'spc_control'|'histogram'|'scatter'|'combo', ... },   // list：由宿主绘制的图，字段见 checkChart；可与统计、明细并存
  *     expand?: 'maintenance.preventive_backlog',  // list：每行里的嵌套数组，逐项展开成一行，仍可用原路径取父行字段
  *     allowEmpty?: { confirmed: true, reason } }  // 用户明确确认的可选空状态
- * 例外：derived.agg 为 sd_ratio 时 type 是 number，path 指向含各方差分量的对象，
- *   结果 = √(Σparts ÷ Σwhole) × scale，floor 为 true 时向下取整（量具能力的 %GRR 与可区分类别数）。
+ * 例外：derived.agg 为 sd_ratio 或 sum_ratio 时 type 是 number，path 指向含各分量的对象。
+ *   sd_ratio = √(Σparts ÷ Σwhole) × scale，floor 为 true 时向下取整（量具能力的 %GRR 与可区分类别数）；
+ *   sum_ratio = Σparts ÷ Σwhole × scale（如返工成功率 = 通过 ÷ (通过 + 未通过)）。
  *
  * 路径以回包根为起点：命名查询是 `data.xxx`；Observe 是 `objects.xxx`（objects 为各对象的 state 数组）。
  * 路径点号分隔；list 的 path 指向数组本身（如 `data.items`），columns/field 是相对每一行的子路径。
@@ -36,8 +37,19 @@ export function createDesktopBlockEngine() {
   var MAX_TILES = 60;
   var MAX_BARS = 15;
   var MAX_STEPS = 24;
+  var MAX_SCATTER = 120;
   // 每种图必须声明的字段；都是相对每一行的子路径
-  var CHART_FIELDS = { timeline: ['label', 'state', 'start', 'end'], andon: ['label', 'state'], pareto: ['label'], trend: ['label'], vsm: ['label', 'process', 'wait'] };
+  var CHART_FIELDS = {
+    timeline: ['label', 'state', 'start', 'end'],
+    andon: ['label', 'state'],
+    pareto: ['label'],
+    trend: ['label'],
+    vsm: ['label', 'process', 'wait'],
+    spc_control: ['label', 'value'],
+    histogram: ['value'],
+    scatter: ['x', 'y'],
+    combo: ['label', 'value'],
+  };
 
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function isBlank(v) { return v == null || (typeof v === 'string' && v.trim() === ''); }
@@ -53,6 +65,15 @@ export function createDesktopBlockEngine() {
       cur = cur[k];
     }
     return { found: true, value: cur };
+  }
+
+  /** 由一个对象里的几个分量直接算比值的两种算法 */
+  function isPartRatio(d) { return !!d && (d.agg === 'sd_ratio' || d.agg === 'sum_ratio'); }
+
+  /** 来源代码 → 说明文字。没有登记的代码照原样显示，不猜 */
+  function codeText(columns, key, v) {
+    var col = (columns || []).filter(function (c) { return c && c.key === key; })[0];
+    return col && col.values && Object.prototype.hasOwnProperty.call(col.values, String(v)) ? col.values[String(v)] : v;
   }
 
   function lastKey(path) {
@@ -105,8 +126,8 @@ export function createDesktopBlockEngine() {
         problems.push('明细区块需要至少一个展示列');
       }
       if (block.chart) problems = problems.concat(checkChart(block.chart));
-    } else if (block.type === 'number' && !block.chart && block.derived && block.derived.agg === 'sd_ratio') {
-      if (!(block.derived.parts || []).length || !(block.derived.whole || []).length) problems.push('标准差之比需要声明 parts 和 whole');
+    } else if (block.type === 'number' && !block.chart && isPartRatio(block.derived)) {
+      if (!(block.derived.parts || []).length || !(block.derived.whole || []).length) problems.push('分量之比需要声明 parts 和 whole');
     } else if (block.derived || block.chart) {
       problems.push((block.derived ? '派生指标' : '图表') + '的区块类型必须是 list（对明细行' + (block.derived ? '聚合' : '绘制') + '）');
     }
@@ -119,6 +140,7 @@ export function createDesktopBlockEngine() {
     if (!need) return ['图表类型必须是 ' + Object.keys(CHART_FIELDS).join('、')];
     var missing = need.filter(function (k) { return !c[k]; });
     if (c.kind === 'trend' && (!Array.isArray(c.series) || !c.series.length)) missing.push('series');
+    if (c.kind === 'combo' && (!Array.isArray(c.series) || !c.series.length) && !c.line) missing.push('series');
     if (missing.length) return ['图表「' + c.kind + '」缺少字段声明 ' + missing.join('、')];
     // 节拍是整条价值流的一个值，不在明细行里，所以写从回包根开始的路径
     return c.kind === 'vsm' && c.takt && !/^data(\.[A-Za-z_][\w-]*)+$/.test(c.takt) ? ['价值流图的 takt 要写回包路径，如 data.takt_minutes'] : [];
@@ -185,7 +207,7 @@ export function createDesktopBlockEngine() {
       var o = {};
       cols.forEach(function (c) {
         var x = pick(r, c.key);
-        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? cellValue(x.value) : null;
+        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? cellValue(codeText(cols, c.key, x.value)) : null;
       });
       return o;
     });
@@ -216,7 +238,7 @@ export function createDesktopBlockEngine() {
     var v = hit.value;
     var allowEmpty = block.allowEmpty && block.allowEmpty.confirmed === true;
 
-    if (block.derived && block.derived.agg === 'sd_ratio') return evaluateSdRatio(block, v);
+    if (isPartRatio(block.derived)) return evaluatePartRatio(block, v);
     if (block.type !== 'list') {
       if (v == null || (typeof v === 'string' && !v.trim())) return fail('all_null', '路径「' + path + '」的值为空');
       var okType = block.type === 'number' ? isNum(v) : block.type === 'string' ? typeof v === 'string' : typeof v === 'boolean';
@@ -284,19 +306,20 @@ export function createDesktopBlockEngine() {
     }, []);
   }
 
-  /** 方差分量 → 标准差之比。任何一个分量缺失都不算，不能把缺的当成 0 */
-  function evaluateSdRatio(block, v) {
+  /** 分量之比；sd_ratio 的分量是方差，要再开方。任何一个分量缺失都不算，不能把缺的当成 0 */
+  function evaluatePartRatio(block, v) {
     var d = block.derived;
     if (v == null) return fail('all_null', '路径「' + block.path + '」的值为空');
     var absent = d.parts.concat(d.whole).filter(function (k) { var x = pick(v, k); return !x.found || !isNum(x.value) || x.value < 0; });
-    if (absent.length) return fail('missing_path', '方差分量「' + absent.join('、') + '」缺失或不是有效数值');
+    if (absent.length) return fail('missing_path', '分量「' + absent.join('、') + '」缺失或不是有效数值');
     var total = function (list) { return list.reduce(function (s, k) { return s + pick(v, k).value; }, 0); };
     var den = total(d.whole);
     if (den === 0) return fail('zero_denominator', '分母「' + d.whole.join(' + ') + '」合计为 0，无法计算');
     var scale = isNum(d.scale) ? d.scale : 1;
-    var out = Math.sqrt(total(d.parts) / den) * scale;
+    var ratio = total(d.parts) / den;
+    var out = (d.agg === 'sd_ratio' ? Math.sqrt(ratio) : ratio) * scale;
     if (d.floor) out = Math.floor(out);
-    return { ok: true, state: 'ok', value: out, visible: [fmtScalar(out)], caption: derivedCaption(block), signature: 'ok|derived|sd_ratio' };
+    return { ok: true, state: 'ok', value: out, visible: [fmtScalar(out)], caption: derivedCaption(block), signature: 'ok|derived|' + d.agg };
   }
 
   /** 时间位置：数值或带日期的时间文本。只用来定位，显示一律用来源给出的钟点，不换算时区 */
@@ -323,13 +346,20 @@ export function createDesktopBlockEngine() {
     var titleOf = function (key) { var hit = (columns || []).filter(function (x) { return x.key === key; })[0]; return (hit && hit.label) || key; };
     var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
     if (c.kind === 'andon' && c.order) keys.push(c.order);
-    if (c.kind === 'pareto' && c.value) keys.push(c.value);
+    if (c.kind === 'pareto') ['value', 'detail'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'vsm') ['move', 'wip', 'count', 'order'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'trend') keys = keys.concat(c.series.map(function (s) { return s.key; }));
+    if (c.kind === 'spc_control') ['ucl', 'lcl', 'usl', 'lsl', 'target'].forEach(function (k) { if (c[k] && !/^data\./.test(c[k])) keys.push(c[k]); });
+    if (c.kind === 'histogram') ['usl', 'lsl', 'target'].forEach(function (k) { if (c[k] && !/^data\./.test(c[k])) keys.push(c[k]); });
+    if (c.kind === 'scatter' && c.label) keys.push(c.label);
+    if (c.kind === 'combo') {
+      if (Array.isArray(c.series) && c.series.length) keys = keys.concat(c.series.map(function (s) { return s.key; }));
+      else if (c.line) keys.push(c.line);
+    }
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
     if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在' + availableColumns(rows));
-    var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend, vsm: vsm }[c.kind];
-    var out = draw(c, rows, root, titleOf);
+    var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend, vsm: vsm, spc_control: spcControl, histogram: histogram, scatter: scatter, combo: combo }[c.kind];
+    var out = draw(c, rows, root, titleOf, columns);
     if (!out.ok) return out;
     var notes = out.notes;
     if (c.alert && c.alert.length) notes.push('异常状态：' + c.alert.join('、'));
@@ -469,7 +499,7 @@ export function createDesktopBlockEngine() {
       visible: [summary].concat(sorted.slice(0, 2).reduce(function (a, t) { return a.concat([t.label, t.text]); }, [])) };
   }
 
-  function pareto(c, rows, root, titleOf) {
+  function pareto(c, rows, root, titleOf, columns) {
     var sums = {};
     var order = [];
     var skipped = 0;
@@ -478,6 +508,10 @@ export function createDesktopBlockEngine() {
       if (!isNum(v)) { skipped++; continue; }
       if (v < 0) return fail('type_error', '帕累托图的数值不能为负');
       var label = textAt(rows[i], c.label);
+      if (label !== null) label = codeText(columns, c.label, label);
+      // detail 有值才细分（如“待机 · 没有可派工单”），没有值就只写大类
+      var detail = c.detail && label !== null ? textAt(rows[i], c.detail) : null;
+      if (detail !== null) label += ' · ' + codeText(columns, c.detail, detail);
       var key = label === null ? '' : 'l:' + label;
       if (!Object.prototype.hasOwnProperty.call(sums, key)) { sums[key] = 0; order.push(key); }
       sums[key] += v;
@@ -613,6 +647,293 @@ export function createDesktopBlockEngine() {
       visible: summary.concat([taktText, model[0].label, model[0].process, model[0].wait]) };
   }
 
+  /** 读取可选界限值：支持 data.xxx 回包根路径，或明细行内首个有效数值 */
+  function limitValueOf(spec, rows, root) {
+    if (!spec) return null;
+    if (/^data(\.[A-Za-z_][\w-]*)+$/.test(spec)) {
+      var h = pick(root, spec);
+      return h.found && isNum(h.value) ? h.value : null;
+    }
+    for (var i = 0; i < rows.length; i++) {
+      var r = pick(rows[i], spec);
+      if (r.found && isNum(r.value)) return r.value;
+    }
+    return null;
+  }
+
+  /** SPC 个体控制图（I-MR）：优先使用来源声明控制限，缺失时按 X̄ ± 2.66·MR̄ 估算并明确标注 */
+  function spcControl(c, rows, root) {
+    var pts = [];
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var lbl = textAt(rows[i], c.label);
+      var y = pick(rows[i], c.value).value;
+      if (lbl === null || !isNum(y)) { skipped++; continue; }
+      pts.push({ label: timeText(lbl), y: y });
+    }
+    if (!pts.length) return fail('all_null', '字段「' + c.value + '」没有有效数值');
+    var sum = pts.reduce(function (s, p) { return s + p.y; }, 0);
+    var mean = sum / pts.length;
+    var mrSum = 0;
+    for (var m = 1; m < pts.length; m++) mrSum += Math.abs(pts[m].y - pts[m - 1].y);
+    var mrBar = pts.length >= 2 ? mrSum / (pts.length - 1) : 0;
+    var srcUcl = limitValueOf(c.ucl, rows, root);
+    var srcLcl = limitValueOf(c.lcl, rows, root);
+    var usl = limitValueOf(c.usl, rows, root);
+    var lsl = limitValueOf(c.lsl, rows, root);
+    var target = limitValueOf(c.target, rows, root);
+    var estimated = srcUcl === null || srcLcl === null;
+    var ucl = srcUcl !== null ? srcUcl : mean + 2.66 * mrBar;
+    var lcl = srcLcl !== null ? srcLcl : mean - 2.66 * mrBar;
+    var oocCount = 0;
+    var oosCount = 0;
+    var runSide = 0;
+    var runLen = 0;
+    var maxRun = 0;
+    var unit = c.unit ? ' ' + c.unit : '';
+    var points = pts.map(function (p) {
+      var ooc = (ucl !== null && p.y > ucl) || (lcl !== null && p.y < lcl);
+      var oos = (usl !== null && p.y > usl) || (lsl !== null && p.y < lsl);
+      if (ooc) oocCount++;
+      if (oos) oosCount++;
+      var side = p.y > mean ? 1 : p.y < mean ? -1 : 0;
+      if (side !== 0 && side === runSide) runLen++;
+      else { runSide = side; runLen = side === 0 ? 0 : 1; }
+      if (runLen > maxRun) maxRun = runLen;
+      return { label: p.label, v: p.y, text: p.label + '：' + fmtScalar(p.y) + unit, outOfControl: ooc, outOfSpec: oos };
+    });
+    var bounds = points.map(function (p) { return p.v; }).concat([mean, ucl, lcl]);
+    if (usl !== null) bounds.push(usl);
+    if (lsl !== null) bounds.push(lsl);
+    if (target !== null) bounds.push(target);
+    var yMin = Math.min.apply(null, bounds);
+    var yMax = Math.max.apply(null, bounds);
+    var pad = (yMax - yMin) * 0.08 || 1;
+    var lo = yMin - pad;
+    var hi = yMax + pad;
+    var span = hi - lo || 1;
+    var n = points.length;
+    var normPoints = points.map(function (p, i) {
+      return {
+        label: p.label, v: p.v, text: p.text, outOfControl: p.outOfControl, outOfSpec: p.outOfSpec,
+        x: n <= 1 ? 0.5 : i / (n - 1), y: (p.v - lo) / span,
+      };
+    });
+    var notes = [];
+    if (estimated) notes.push('未声明控制限，按 I-MR（均值 ± 2.66 × 平均移动极差）估算');
+    else notes.push('使用来源声明的控制限');
+    if (n < 5) notes.push('样本量不足 5（当前 ' + n + '），控制限仅供参考');
+    if (mrBar === 0 && n >= 2) notes.push('所有观测值相同，波动为 0');
+    if (maxRun >= 7) notes.push('存在连续 ' + maxRun + ' 点位于均值同侧');
+    if (skipped) notes.push('缺少标签或数值的 ' + skipped + ' 行未计入');
+    var summary = '样本 ' + n + ' · 均值 ' + fmtScalar(mean) + unit + ' · 超控制限 ' + oocCount + (usl !== null || lsl !== null ? ' · 超规格 ' + oosCount : '');
+    var axis = [points[0].label, points[n - 1].label];
+    return {
+      ok: true, notes: notes,
+      model: {
+        points: normPoints, mean: mean, ucl: ucl, lcl: lcl, usl: usl, lsl: lsl, target: target, mrBar: mrBar,
+        meanY: (mean - lo) / span, uclY: (ucl - lo) / span, lclY: (lcl - lo) / span,
+        uslY: usl !== null ? (usl - lo) / span : null, lslY: lsl !== null ? (lsl - lo) / span : null,
+        targetY: target !== null ? (target - lo) / span : null,
+        range: [fmtScalar(lo), fmtScalar(hi)], axis: axis, oocCount: oocCount, oosCount: oosCount,
+        limitSource: estimated ? 'estimated_imr' : 'declared', summary: summary,
+      },
+      visible: [summary, '均值 ' + fmtScalar(mean) + unit, '超控制限 ' + oocCount, axis[0]],
+    };
+  }
+
+  /** 分布直方图：等宽分箱（Sturges 规则），支持可选规格限与 Cpk 参考估算 */
+  function histogram(c, rows, root) {
+    var vals = [];
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var v = pick(rows[i], c.value).value;
+      if (!isNum(v)) { skipped++; continue; }
+      vals.push(v);
+    }
+    if (!vals.length) return fail('all_null', '字段「' + c.value + '」没有有效数值');
+    var n = vals.length;
+    var min = Math.min.apply(null, vals);
+    var max = Math.max.apply(null, vals);
+    var mean = vals.reduce(function (s, x) { return s + x; }, 0) / n;
+    var variance = n >= 2 ? vals.reduce(function (s, x) { return s + (x - mean) * (x - mean); }, 0) / (n - 1) : 0;
+    var std = Math.sqrt(variance);
+    var usl = limitValueOf(c.usl, rows, root);
+    var lsl = limitValueOf(c.lsl, rows, root);
+    var target = limitValueOf(c.target, rows, root);
+    var unit = c.unit ? ' ' + c.unit : '';
+    var binCount = isNum(c.bins) && c.bins >= 3 && c.bins <= 20 ? Math.floor(c.bins)
+      : Math.max(4, Math.min(12, Math.ceil(1 + 3.322 * (Math.log(Math.max(1, n)) / Math.LN10))));
+    var bins = [];
+    var notes = [];
+    if (min === max) {
+      bins.push({ lo: min, hi: max, count: n, h: 1, label: fmtScalar(min) + unit, ratio: 1 });
+      notes.push('所有观测值相同，仅展示单柱');
+    } else {
+      var width = (max - min) / binCount;
+      var counts = [];
+      for (var b = 0; b < binCount; b++) counts.push(0);
+      for (var j = 0; j < n; j++) {
+        var idx = Math.floor((vals[j] - min) / width);
+        if (idx >= binCount) idx = binCount - 1;
+        if (idx < 0) idx = 0;
+        counts[idx]++;
+      }
+      var maxCount = Math.max.apply(null, counts) || 1;
+      for (var k = 0; k < binCount; k++) {
+        var lo = min + k * width;
+        var hi = k === binCount - 1 ? max : min + (k + 1) * width;
+        bins.push({
+          lo: lo, hi: hi, count: counts[k], h: counts[k] / maxCount,
+          ratio: counts[k] / n, label: fmtScalar(lo) + '–' + fmtScalar(hi),
+        });
+      }
+    }
+    var cpk = null;
+    if (std > 0 && usl !== null && lsl !== null && usl > lsl) {
+      cpk = Math.min((usl - mean) / (3 * std), (mean - lsl) / (3 * std));
+      if (n < 30) notes.push('样本量 ' + n + ' < 30，Cpk 仅供参考');
+    }
+    var oosCount = 0;
+    if (usl !== null || lsl !== null) {
+      oosCount = vals.filter(function (v) { return (usl !== null && v > usl) || (lsl !== null && v < lsl); }).length;
+    }
+    if (skipped) notes.push('缺少数值的 ' + skipped + ' 行未计入');
+    var summary = '样本 ' + n + ' · 均值 ' + fmtScalar(mean) + unit + ' · 标准差 ' + fmtScalar(std) + (cpk !== null ? ' · Cpk ' + fmtScalar(cpk) : '');
+    return {
+      ok: true, notes: notes,
+      model: { bins: bins, count: n, min: min, max: max, mean: mean, std: std, usl: usl, lsl: lsl, target: target, cpk: cpk, oosCount: oosCount, summary: summary },
+      visible: [summary, '均值 ' + fmtScalar(mean) + unit, bins[0].label],
+    };
+  }
+
+  /** 散点相关性图：双数值字段坐标点与 Pearson 相关系数 r */
+  function scatter(c, rows, root, titleOf) {
+    var pts = [];
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var xv = pick(rows[i], c.x).value;
+      var yv = pick(rows[i], c.y).value;
+      if (!isNum(xv) || !isNum(yv)) { skipped++; continue; }
+      var lbl = c.label ? textAt(rows[i], c.label) : null;
+      pts.push({ x: xv, y: yv, label: lbl });
+    }
+    if (!pts.length) return fail('all_null', '字段「' + c.x + '」与「' + c.y + '」没有同时有效的数值对');
+    var n = pts.length;
+    var xs = pts.map(function (p) { return p.x; });
+    var ys = pts.map(function (p) { return p.y; });
+    var xMin = Math.min.apply(null, xs), xMax = Math.max.apply(null, xs);
+    var yMin = Math.min.apply(null, ys), yMax = Math.max.apply(null, ys);
+    var xSpan = xMax - xMin || 1;
+    var ySpan = yMax - yMin || 1;
+    var r = null, slope = null, intercept = null;
+    var notes = [];
+    if (n >= 3 && xMax !== xMin && yMax !== yMin) {
+      var xm = xs.reduce(function (s, v) { return s + v; }, 0) / n;
+      var ym = ys.reduce(function (s, v) { return s + v; }, 0) / n;
+      var num = 0, dx2 = 0, dy2 = 0;
+      for (var j = 0; j < n; j++) {
+        var dx = pts[j].x - xm, dy = pts[j].y - ym;
+        num += dx * dy; dx2 += dx * dx; dy2 += dy * dy;
+      }
+      var den = Math.sqrt(dx2 * dy2);
+      if (den > 0) {
+        r = num / den;
+        slope = num / dx2;
+        intercept = ym - slope * xm;
+      }
+    } else {
+      notes.push('有效点不足 3 个或存在常数轴，不计算相关系数');
+    }
+    if (skipped) notes.push('缺少配对数值的 ' + skipped + ' 行未计入');
+    if (n > MAX_SCATTER) notes.push('只画出前 ' + MAX_SCATTER + ' 个点，共 ' + n + ' 个点，统计含全部');
+    var shownPts = pts.slice(0, MAX_SCATTER).map(function (p) {
+      return {
+        nx: xMax === xMin ? 0.5 : (p.x - xMin) / xSpan,
+        ny: yMax === yMin ? 0.5 : (p.y - yMin) / ySpan,
+        text: (p.label ? p.label + ' · ' : '') + titleOf(c.x) + ' ' + fmtScalar(p.x) + '，' + titleOf(c.y) + ' ' + fmtScalar(p.y),
+      };
+    });
+    var rText = r === null ? '样本不足' : 'r = ' + r.toFixed(3);
+    var summary = '样本 ' + n + ' · ' + rText;
+    return {
+      ok: true, notes: notes,
+      model: {
+        points: shownPts, count: n, r: r, slope: slope, intercept: intercept,
+        xTitle: titleOf(c.x), yTitle: titleOf(c.y),
+        xRange: [fmtScalar(xMin), fmtScalar(xMax)], yRange: [fmtScalar(yMin), fmtScalar(yMax)],
+        lineStart: slope !== null ? (slope * xMin + intercept - yMin) / ySpan : null,
+        lineEnd: slope !== null ? (slope * xMax + intercept - yMin) / ySpan : null,
+        summary: summary,
+      },
+      visible: [summary, rText],
+    };
+  }
+
+  /** 柱折组合图：主轴柱状度量 + 次轴折线指标（独立量纲，均含 0） */
+  function combo(c, rows, root, titleOf) {
+    var lineDefs = Array.isArray(c.series) && c.series.length ? c.series : c.line ? [{ key: c.line }] : [];
+    if (!lineDefs.length) return fail('missing_path', '柱折组合图缺少折线系列声明');
+    var rawItems = [];
+    var seen = {};
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var lbl = textAt(rows[i], c.label);
+      if (lbl === null) { skipped++; continue; }
+      if (seen['l:' + lbl]) return fail('type_error', '横轴「' + lbl + '」有多条记录，请先汇总或筛选');
+      seen['l:' + lbl] = true;
+      var bv = pick(rows[i], c.value).value;
+      var lv = lineDefs.map(function (s) { var y = pick(rows[i], s.key).value; return isNum(y) ? y : null; });
+      rawItems.push({ label: timeText(lbl), bar: isNum(bv) ? bv : null, lines: lv });
+    }
+    if (!rawItems.length) return fail('all_null', '横轴「' + c.label + '」没有有效类别');
+    var notes = [];
+    if (rawItems.length > MAX_BARS) {
+      notes.push('只显示前 ' + MAX_BARS + ' 项，共 ' + rawItems.length + ' 项');
+      rawItems = rawItems.slice(0, MAX_BARS);
+    }
+    var barVals = rawItems.map(function (t) { return t.bar; }).filter(function (v) { return v !== null; });
+    if (!barVals.length) return fail('all_null', '柱状字段「' + c.value + '」没有有效数值');
+    var emptyLines = lineDefs.filter(function (s, k) { return !rawItems.some(function (t) { return t.lines[k] !== null; }); });
+    if (emptyLines.length) return fail('all_null', '折线字段「' + emptyLines.map(function (s) { return s.key; }).join('、') + '」没有有效数值');
+    var barMin = Math.min.apply(null, barVals.concat([0]));
+    var barMax = Math.max.apply(null, barVals.concat([0]));
+    var barSpan = barMax - barMin || 1;
+    var allLine = rawItems.reduce(function (a, t) { return a.concat(t.lines.filter(function (v) { return v !== null; })); }, []);
+    var lineMin = Math.min.apply(null, allLine.concat([0]));
+    var lineMax = Math.max.apply(null, allLine.concat([0]));
+    var lineSpan = lineMax - lineMin || 1;
+    var unit = c.unit ? ' ' + c.unit : '';
+    var lineUnit = c.lineUnit ? ' ' + c.lineUnit : '';
+    var n = rawItems.length;
+    var items = rawItems.map(function (t, i) {
+      return {
+        label: t.label, bar: t.bar,
+        barH: t.bar === null ? 0 : (t.bar - barMin) / barSpan,
+        barText: t.bar === null ? '—' : fmtScalar(t.bar) + unit,
+        x: (i + 0.5) / n,
+      };
+    });
+    var lineSeries = lineDefs.map(function (s, k) {
+      var pts = rawItems.map(function (t, i) {
+        return t.lines[k] === null ? null : { x: (i + 0.5) / n, y: (t.lines[k] - lineMin) / lineSpan, text: t.label + '：' + fmtScalar(t.lines[k]) + lineUnit };
+      });
+      var have = rawItems.filter(function (t) { return t.lines[k] !== null; });
+      return { label: s.label || titleOf(s.key), latestText: (s.label || titleOf(s.key)) + ' 最新 ' + fmtScalar(have[have.length - 1].lines[k]) + lineUnit, points: pts };
+    });
+    if (skipped) notes.push('缺少横轴标签的 ' + skipped + ' 行未计入');
+    var barTotal = barVals.reduce(function (s, v) { return s + v; }, 0);
+    var summary = titleOf(c.value) + ' 合计 ' + fmtScalar(barTotal) + unit + ' · ' + lineSeries.length + ' 条折线';
+    return {
+      ok: true, notes: notes,
+      model: {
+        items: items, barTitle: titleOf(c.value), barRange: [fmtScalar(barMin), fmtScalar(barMax)],
+        lineSeries: lineSeries, lineRange: [fmtScalar(lineMin), fmtScalar(lineMax)], summary: summary,
+      },
+      visible: [summary, items[0].label, items[0].barText],
+    };
+  }
+
   /** 统计值：按声明对明细行做受控计算 */
   function evaluateDerived(block, rows) {
     var d = block.derived;
@@ -657,7 +978,7 @@ export function createDesktopBlockEngine() {
 
   function derivedCaption(block) {
     var d = block.derived;
-    var f = d.agg === 'sd_ratio' ? '√((' + d.parts.join(' + ') + ') ÷ (' + d.whole.join(' + ') + '))' + (isNum(d.scale) ? ' × ' + d.scale : '') + (d.floor ? '，向下取整' : '')
+    var f = isPartRatio(d) ? (d.agg === 'sd_ratio' ? '√(' : '') + '(' + d.parts.join(' + ') + ') ÷ (' + d.whole.join(' + ') + ')' + (d.agg === 'sd_ratio' ? ')' : '') + (isNum(d.scale) ? ' × ' + d.scale : '') + (d.floor ? '，向下取整' : '')
       : d.agg === 'count' ? '行数' : d.agg === 'ratio' ? 'Σ' + d.field + ' ÷ Σ' + d.denominator : d.agg + '(' + d.field + ')';
     return '算法：' + f + (d.unit ? '；单位：' + d.unit : '') + (d.window ? '；时间范围：' + d.window : '') + (d.grain ? '；粒度：' + d.grain : '');
   }

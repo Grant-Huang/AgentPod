@@ -1,3 +1,5 @@
+import { DagBudget, withDagBudget } from '../server/exec/dagBudget.ts';
+import { withSharedRun } from '../server/sharedResults.ts';
 /**
  * 会议纪要流水线 M1：抽取（引文核对）→ 归并（代码兜底）→ 行动项校验 → 视角渲染。
  *
@@ -15,7 +17,7 @@ import { after, before, describe, it } from 'node:test';
 import type { GatewaySettings, StreamEvent, UploadedDocumentContext } from '../src/shared/types.ts';
 import type { ChunkExtraction, ExtractedAction, ExtractedFact, FactCluster } from '../src/shared/meeting.ts';
 import { BUILT_IN_DAGS, executeDagWorkflow, matchDagForPrompt, MEETING_MINUTES_DAG_ID } from '../server/dagEngine.ts';
-import { parseExtraction, verifyQuote } from '../server/meeting/extract.ts';
+import { parseRows, parseExtraction, verifyQuote } from '../server/meeting/extract.ts';
 import { buildFactBase, reconcileClusters, resolveOwner, validateActions } from '../server/meeting/merge.ts';
 import { runMeetingMinutes } from '../server/meeting/pipeline.ts';
 import { loadGlossaryStore } from '../server/meeting/glossary.ts';
@@ -222,12 +224,12 @@ const mkDoc = (text: string): UploadedDocumentContext => ({
 
 interface Fake {
   url: string;
-  calls: Array<{ system: string; user: string }>;
+  calls: Array<{ system: string; user: string; limit: number }>;
   close: () => void;
 }
 
 /** 按请求内容应答的假 OpenAI 兼容端点；respond 返回字符串则作为 content，返回数字则作为 HTTP 状态码 */
-async function fake(respond: (system: string, user: string, n: number) => string | number): Promise<Fake> {
+async function fake(respond: (system: string, user: string, n: number) => string | number | { clipped: string }): Promise<Fake> {
   const calls: Fake['calls'] = [];
   const server = http.createServer((req, res) => {
     let b = '';
@@ -236,7 +238,7 @@ async function fake(respond: (system: string, user: string, n: number) => string
       const body = JSON.parse(b);
       const system = String(body.messages.find((m: any) => m.role === 'system')?.content ?? '');
       const user = String(body.messages.filter((m: any) => m.role === 'user').at(-1)?.content ?? '');
-      calls.push({ system, user });
+      calls.push({ system, user, limit: body.max_tokens });
       const out = respond(system, user, calls.length);
       if (typeof out === 'number') {
         res.statusCode = out;
@@ -244,7 +246,7 @@ async function fake(respond: (system: string, user: string, n: number) => string
         return;
       }
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ choices: [{ message: { content: out } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      res.end(JSON.stringify({ choices: [{ message: { content: typeof out === 'string' ? out : out.clipped }, finish_reason: typeof out === 'string' ? 'stop' : 'length' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -420,6 +422,106 @@ describe('端到端：runMeetingMinutes', () => {
       const r = await runMeetingMinutes({ docs: [], prompt: '整理纪要', settings: settingsOf(light, big), emit: (e) => events.push(e) });
       assert.match(r.markdown, /缺少会议转写/);
       assert.equal(light.calls.length + big.calls.length, 0);
+    } finally {
+      light.close();
+      big.close();
+    }
+  });
+
+  it('截断时只接受完整行，拒绝空记录，保留核对与降级', () => {
+    const c = { ...chunk('c001', '本周完成数据核对'), text: '本周完成数据核对' };
+    const r = parseRows('事实|数据|核对|本周完成数据核对\n事实|计划|未证实|编造引文\n待办|张三|残缺|截断', c, true);
+    assert.deepEqual(r.items.map(i => i.kind === 'fact' && i.basis), ['stated', 'inferred']);
+    assert.ok(parseRows('待办|张三|残缺', c, true).failed);
+    assert.equal(parseRows('｜事实｜数据｜核对｜本周完成数据核对｜', c, false).items.length, 1);
+  });
+
+  it('没有可用条目必须失败，401 中止后续分片', async () => {
+    await assert.rejects(run({ extractFail: () => true }), /抽取不足/);
+    const light = await fake(() => 401);
+    try {
+      await assert.rejects(runMeetingMinutes({ docs: [mkDoc(makeTranscript())], prompt: '会议纪要',
+        extractConcurrency: 1, settings: settingsOf(light, light), emit: () => {} }), /401/);
+      assert.equal(light.calls.length, 1);
+    } finally { light.close(); }
+  });
+
+  it('双视角正文为空时降级为事实摘要并显示原文结论', async () => {
+    const light = await fake(extractor);
+    const big = await fake((s, u) => isMerge(s) ? merger(u) : '');
+    try {
+      const r = await runMeetingMinutes({ docs: [mkDoc(makeTranscript())], prompt: '会议纪要',
+        lens: 'both', settings: settingsOf(light, big), emit: () => {} });
+      assert.match(r.markdown, /视角叙述生成失败/);
+      assert.match(r.markdown, /议题核对清单[\s\S]*手工导出报表/);
+    } finally { light.close(); big.close(); }
+  });
+
+  it('长文按实际用量回收额度、补跑截断空片、双视角共用输入，覆盖不足不得成功', async () => {
+    let broken = false;
+    const light = await fake((_s, u, n) => n === 1 ? { clipped: '事实|截断' }
+      : broken && u.includes('c002') ? '格式错误' : '事实|现场|讨论生产计划|现场讨论生产计划');
+    const big = await fake(() => '售前结论〔F1〕\n<<<ARCH>>>\n交付建议〔F1〕');
+    const events: StreamEvent[] = [];
+    const execute = () => {
+      let left = 80000;
+      const budget = new DagBudget({
+        remaining: () => left, charge: u => { left -= u.totalTokens; },
+        extend: () => {}, stop: e => { throw e; },
+      });
+      return withDagBudget(budget, () => executeDagWorkflow({
+        dag: BUILT_IN_DAGS.find(d => d.id === MEETING_MINUTES_DAG_ID)!,
+        prompt: '整理会议纪要', tables: [], history: [], settings: settingsOf(light, big),
+        docs: [mkDoc('现场讨论生产计划。'.repeat(5100))], emit: e => events.push(e),
+      }));
+    };
+    try {
+      await execute();
+      const attempts = events.find(e => e.type === 'step_done' && e.attempts?.length);
+      assert.ok(attempts?.type === 'step_done');
+      assert.equal(attempts.attempts!.filter(a => a.chunkId === 'c001').length, 2);
+      assert.equal(attempts.usage?.totalTokens, light.calls.length * 15);
+      assert.ok(light.calls[4].limit > light.calls[0].limit);
+      assert.equal(big.calls[0].limit, 16000);
+      assert.equal(big.calls.length, 1);
+      assert.ok(events.some(e => e.type === 'step_done' && e.detail?.includes('纪要完成')));
+      broken = true;
+      await assert.rejects(execute(), /抽取不足/);
+      assert.equal(big.calls.length, 1);
+    } finally { light.close(); big.close(); }
+  });
+
+  it('长转写预检、精简抽取和 A/B 命中提示与实际调用一致', async () => {
+    const light = await fake(() => '事实|现场|讨论生产计划|现场讨论生产计划');
+    const big = await fake((s, u) => isMerge(s) ? merger(u) : '## 纪要〔F1〕');
+    const run = async (modelId: string, amount = 80000) => {
+      const events: StreamEvent[] = [];
+      const budget = new DagBudget({
+        remaining: () => amount, charge: usage => { amount -= usage.totalTokens; },
+        extend: () => {}, stop: error => { throw error; },
+      });
+      const settings = settingsOf(light, big);
+      settings.lightweight.modelId = modelId;
+      await withSharedRun('meeting-budget', () => withDagBudget(budget, () => executeDagWorkflow({
+        dag: BUILT_IN_DAGS.find(d => d.id === MEETING_MINUTES_DAG_ID)!,
+        prompt: '按售前视角整理纪要', tables: [], history: [], settings,
+        docs: [mkDoc(LINE_A + '现场讨论生产计划。'.repeat(4900))],
+        emit: e => events.push(e),
+      })));
+      assert.equal(events.at(-1)?.type, 'done');
+      return events.flatMap(e => e.type === 'step_done' ? [e.detail] : []).join(' ');
+    };
+    try {
+      await assert.rejects(run('a', 30000), /抽取预算/);
+      assert.equal(light.calls.length, 0);
+      assert.match(await run('a'), /未命中共享结果/);
+      const count = light.calls.length;
+      assert.ok(count >= 7 && count < 12 && light.calls.every(c => c.system.includes('合计最多')));
+      assert.match(await run('a'), /复用对照另一侧的事实库/);
+      assert.equal(light.calls.length, count);
+      assert.match(await run('b'), /未命中共享结果/);
+      assert.equal(light.calls.length, count * 2);
+      assert.equal(big.calls.filter(c => isRender(c.system)).length, 3);
     } finally {
       light.close();
       big.close();

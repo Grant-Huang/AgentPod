@@ -1,3 +1,4 @@
+import { reviewFields, reviewHtml } from './factDelivery.ts';
 /** 联网检索、生成文件与记录缺口的工具调用。各函数自行发出事件并把结果写回对话，失败不外抛。 */
 import type {
   GatewaySettings,
@@ -126,6 +127,7 @@ export async function runWebSearchCall(ctx: ToolCallContext & {
 
 /** 生成文件；返回是否出了文件、是否出了 PPTX，由主循环决定何时收尾 */
 export async function runCreateArtifactCall(ctx: ToolCallContext & {
+  review?: (text: string) => Promise<string>;
   params: { saveDraft?: (content: string) => void };
   output: ReturnType<typeof documentOutput>;
   outputs: ReturnType<typeof documentOutputs>;
@@ -160,23 +162,30 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
   });
 
   try {
-    if (typeof call.args.content === 'string') params.saveDraft?.(call.args.content);
     // 参数被截断或不是合法 JSON 时直接报错让模型重试，不能拿空参数去生成一份空白文件
     const svgs = await traceStage('artifact.arguments', () => {
       if (call.argsError) throw new Error(call.argsError);
       if (output === 'html' && format !== 'html' && outputs.length < 2) throw new Error('请按要求使用 html 格式生成文件');
       return parseInlineSvgsArg(call.args.svgs);
     }, { format });
+    let content = typeof call.args.content === 'string' ? call.args.content : undefined;
+    let sectionsJson = typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined;
+    let slidesJson: unknown = pptxToolInput(call.args);
+    if (ctx.review) {
+      if (content && format === 'html') content = await reviewHtml(content, ctx.review);
+      if (content && (format === 'markdown' || format === 'docx')) content = await ctx.review(content);
+      if (format === 'docx' && sectionsJson) sectionsJson = String(await reviewFields(sectionsJson, ctx.review));
+      if (format === 'pptx') slidesJson = await reviewFields(slidesJson, ctx.review);
+    }
+    if (content !== undefined) params.saveDraft?.(content);
     const artifact = await traceStage('artifact.create', () => createArtifactFile({
       format,
       title,
       fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
-      content: typeof call.args.content === 'string' ? call.args.content : undefined,
+      content,
       svgs,
       diagram: call.args.diagram,
-      sectionsJson:
-        typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
-      slidesJson: pptxToolInput(call.args),
+      sectionsJson, slidesJson,
       pptxRequest,
     }), { format });
 
