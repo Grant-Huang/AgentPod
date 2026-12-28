@@ -816,6 +816,8 @@ export interface ContextEstimate {
 }
 
 export interface ExecutionBudget {
+  softTokens?: number;
+  hardTokens?: number;
   maxSteps: number;
   maxTokens: number;
   timeoutMs: number;
@@ -903,7 +905,7 @@ export interface DeliveryShadow {
 export interface RouteLogEntry {
   deliveryShadow?: DeliveryShadow;
   piCost?: number;
-  decision?: {kind:string; band:string; ceiling?:number; samples:number; successRate?:number; confidence?:number; deliverable?:string; approval:boolean};
+  decision?: {kind:string; band:string; ceiling?:number; hardTokens?:number; samples:number; successRate?:number; confidence?:number; deliverable?:string; approval:boolean};
   ruleVersion?: string;
   ruleId?: RoutingRuleId;
   initialRuleId?: RoutingRuleId;

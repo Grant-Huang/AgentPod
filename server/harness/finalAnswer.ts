@@ -1,3 +1,4 @@
+import { nativeBudget, estimateDagInput } from '../exec/dagBudget.ts';
 import { evidenceGuide } from './seriesEvidence.ts';
 import { reviewDelivery } from './factDelivery.ts';
 import { planContext } from './contextBudget.ts';
@@ -58,6 +59,9 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
   });
   try {
     const {systemInstruction,messages} = summaryRequest(ctx,run);
+    if (run.totalUsage.totalTokens && ctx.params.tokenLimit != null) {
+      nativeBudget()?.provision(estimateDagInput(systemInstruction + JSON.stringify(messages)) + 4096);
+    }
     const limit = ctx.params.tokenLimit;
     const plan = limit == null ? undefined : planContext(messages, systemInstruction, [], limit - run.totalUsage.totalTokens, false,
       undefined, undefined, Math.max(1,run.inputFactors.get(run.activeEndpoint) ?? 1));
@@ -93,6 +97,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
       ok: false, detail: `最终回答生成失败：${reason}`,
       durationMs: Date.now() - synthT0,
     });
+    if (/预算/.test(reason)) nativeBudget()?.fail(reason);
     throw new Error(`前面的步骤已完成，但最终回答生成失败：${reason}`);
   }
 }
