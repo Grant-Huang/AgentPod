@@ -207,9 +207,10 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
   const { runHarnessSession } = await import('../server/harness.ts');
   const cases = [
     { format: 'markdown', prompt: delivery + '生成 MD 文件。', lead: '本月未达标', action: '建议逐单核对延期原因', expected: /90%.*95%.*未达标/ },
+    { format: 'html', prompt: tasks.html, lead: '今日A线停机100分钟', action: '建议补报B线记录', expected: /今日A线停机/ },
     { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
     { format: 'docx', prompt: tasks.docx, lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
-    { format: 'pptx', prompt: tasks.pptx, lead: '剩余计划量 200 件', action: '建议明确判定时间', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间/s },
+    { format: 'pptx', prompt: tasks.pptx, lead: '剩余计划量 200 件', action: '建议明确判定时间，先集中判定待判品，根据结果核对合格数量，再由现场决定是否调整投产节奏', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间.*投产节奏/s },
   ];
   let current = cases[0];
   const calls: string[] = [];
@@ -248,6 +249,11 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
       }
       const artifact = events.find(e => e.type === 'artifact')?.artifact;
       assert.ok(artifact, JSON.stringify(events.filter(e => e.type === 'tool_result')));
+      assert.equal(events.filter(e => e.type === 'artifact').length, 1);
+      if (current.lead.includes('今日')) {
+        assert.match(artifact.warnings?.join() ?? '', /时段/);
+        assert.equal(calls.length, 2);
+      } else if (!artifact.warnings?.length) assert.equal(calls.length, 1, current.format);
       const { buffer } = getStoredArtifact(artifact.artifactId)!;
       let body = buffer.toString();
       if (current.format.endsWith('x')) {
@@ -466,4 +472,26 @@ test('缺报不能证明全厂损失被低估，单线事实与限制须保持�
   assert.match(body, /<h1>A线停机合计 100 分钟，设备故障占60%<\/h1>/);
   assert.ok(body.includes(lead) && body.indexOf('B线未上报') < body.indexOf('<details>'));
   assert.match(check(loss, 'B线未上报，全厂停机损失被低估。').join(), /偏差方向/);
+});
+
+test('#451 R3 达标门槛、缺口和实绩独立核对', () => {
+  assert.deepEqual(check(delivery, '达标线换算：按期率95%对应按期约 **190 单**。距达标差10单。'), []);
+  assert.deepEqual(check(delivery, '达成95%按期率需按期约190单。'), []);
+  assert.throws(() => check(delivery, '本月缺5单即达标，实际差10单。'), /10单/);
+  assert.throws(() => check(delivery, '达标线换算：按期率95%对应按期180单。'), /190单/);
+  assert.throws(() => check(delivery.replace('200单', '201单'), '达成95%按期率需按期190单。'), /191单/);
+  assert.throws(() => check(delivery, '实际按期190单。'), /180单/);
+});
+
+test('#451 R4 区分未提供的时段、进度判断和原始限制', () => {
+  assert.match(check(loss, '今日A线停机100分钟，B线未上报。').join(), /时段/);
+  assert.deepEqual(check('今日'+loss, '今日A线停机100分钟，B线未上报。'), []);
+  assert.match(check(shift, '进度达标，班次尚未结束。').join(), /判断依据/);
+  assert.deepEqual(check(handover, handover.replace('未完成','尚未完成')), []);
+});
+
+test('#451 R4 续页不能撤销已确认数量，面向现场负责人不等于授权', () => {
+  assert.match(check(shift, '班次尚未结束。合格数据（760件）均为临时结果，未做最终判定。').join(), /已确认合格量/);
+  assert.deepEqual(check(shift, '班次尚未结束，760件合格，40件待判尚未判定。'), []);
+  assert.match(check('面向制造运营现场负责人。'+handover, handover+'\n|批次放行|制造运营现场负责人|签字完成后|').join(), /授权/);
 });

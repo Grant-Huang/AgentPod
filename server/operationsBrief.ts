@@ -56,7 +56,7 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
         const headline = fit(lead, 30, caption);
         const subtitle = [headline === caption ? '' : caption, ...limits,
           fit(field('limit'), 24, '')].filter((v, i, all) => v && all.indexOf(v) === i).join('　');
-        const quote = fit(action, 40, '行动建议见后页');
+        const quote = fit(action, 76, '行动建议见后页');
         const slides = [{ title: headline, subtitle, layout: 'stats', items: rows, quote }];
         const extra = [];
         for (let i = 0; i < overflow.length; i += 5)

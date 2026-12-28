@@ -134,6 +134,13 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       continue;
     }
     for (const call of modelResp.toolCalls) await runToolCall(ctx, run, step, call);
+    // 仅单次、单文件的短简报无警告交付后停止，保留多工具和纠错流程。
+    const [only] = modelResp.toolCalls;
+    if (step.brief && outputs.length === 1 && modelResp.toolCalls.length === 1 &&
+        only.name === 'create_artifact' && only.args.brief != null) {
+      const result = run.conversation.at(-1)?.toolResult as { ok?: boolean; warnings?: unknown[] } | undefined;
+      if (result?.ok && !result.warnings?.length) break;
+    }
 
     if (fixedBrand && run.emittedPptx) break;
     if (longDelivery && run.emittedArtifact && output === 'html' && outputs.length < 2) break;

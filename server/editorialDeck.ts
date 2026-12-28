@@ -970,8 +970,10 @@ export async function buildEditorialDeck(title: string, input: unknown, fallback
           x += w;
         });
       }
-      rule(slide, LEFT, 6.74, W - LEFT, 6.74, true);
-      text(slide, page.quote, { x: LEFT, y: bar ? 6.85 : 6.87, w: WIDTH - 1, h: bar ? 0.45 : 0.26 },
+      // 构成条下方留两行，避免完整行动句被挤到下一页。
+      const footer = bar && i === 0 ? 6.22 : 6.74;
+      rule(slide, LEFT, footer, W - LEFT, footer, true);
+      text(slide, page.quote, { x: LEFT, y: bar ? footer + 0.13 : 6.87, w: WIDTH - 1, h: bar ? (i === 0 ? 0.9 : 0.45) : 0.26 },
         { color: bar ? theme.accent : MUTED, fontSize: bar ? 18 : 10 });
       text(slide, String(i + 1).padStart(2, '0'), { x: W - LEFT - 0.75, y: 6.87, w: 0.75, h: 0.26 }, { color: MUTED, fontSize: 10, align: 'right' });
     }
