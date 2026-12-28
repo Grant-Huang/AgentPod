@@ -30,6 +30,7 @@ export function ExperimentList({ store, draft, runs, catalog, settings, chatFont
     <>
       {experiments.map((exp, idx) => (
         <ExperimentCard
+          onTasteRefresh={catalog.refreshCognition}
           key={exp.id}
           index={idx + 1}
           experiment={exp}

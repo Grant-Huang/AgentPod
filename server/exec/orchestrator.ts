@@ -413,6 +413,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
             d={target:'complete' as const,modelCalls:0,firstOutputMs:Date.now()-t0,
               text:question,decision:{task_type:'clarify' as const,reason:'缺少业务对象或必要材料',confidence:.5,needs_approval:false,budget_class:'XS' as const,text:question}};
           } else d = await collectRouteMetrics(directMetrics, () => runDirect({
+            isolated,
             prompt,
             history,
             rollingSummary,

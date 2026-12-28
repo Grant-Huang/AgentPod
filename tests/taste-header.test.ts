@@ -20,6 +20,21 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taste-header-'));
 process.chdir(dir);
 const cognition = await import('../server/cognition.ts');
 
+it('已有快照应用新出厂文案，保留已编辑的内置规范', (t) => {
+  const original = cognition.DEFAULT_TASTE_RULES.find(r => r.dimension === 'html_ui')!;
+  t.after(() => { cognition.toggleOrUpdateTasteRule(original.id, { rule: original.rule }); });
+  const rules = cognition.DEFAULT_TASTE_RULES.map((rule) => {
+    if (rule.dimension === 'charts') return { ...rule, rule: '旧出厂图表规则' };
+    if (rule.dimension === 'html_ui') return { ...rule, rule: '我的 HTML 规则', updatedAt: '2026-03-01T00:00:00.000Z' };
+    return rule;
+  });
+  fs.writeFileSync(path.join(dir, '.agentpod_cognition.json'), JSON.stringify({ tasteRules: rules }));
+  const active = cognition.getCognitionSnapshot().tasteRules;
+  assert.match(active.find(r => r.dimension === 'charts')!.rule, /单值用文字/);
+  assert.equal(active.find(r => r.dimension === 'html_ui')!.rule, '我的 HTML 规则');
+  assert.doesNotMatch(cognition.DEFAULT_TASTE_RULES.find(r => r.dimension === 'html_ui')!.rule, /必须.*导出/);
+});
+
 after(() => {
   process.chdir(origCwd);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -173,8 +188,12 @@ describe('buildDirectHeader（Direct 路径的头部）', () => {
   });
 
   it('只放得下 Soul 时不留空的 Taste 标题', () => {
-    const h = direct(400);
-    assert.ok(!h.includes('Taste'), '一条规范都放不下，就不放标题');
+    // 明确的开篇顺序可能使默认 Soul 变短。以首条完整规范的实际边界验证。
+    const [soul, rest] = direct(100000).split('\n## 审美与品味契约 (Taste)\n');
+    const first = rest.split('\n')[0];
+    const exact = soul + '\n## 审美与品味契约 (Taste)\n' + first;
+    assert.equal(direct(exact.length - 1), soul);
+    assert.equal(direct(exact.length), exact);
   });
 
   it('自动蒸馏的规则再多，内置规范也排在前面（以前 3 条蒸馏规则就让 Direct 只剩 1 条被截断的内置）', () => {

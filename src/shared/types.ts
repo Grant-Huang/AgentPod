@@ -559,12 +559,17 @@ export interface TasteRule {
   rule: string;
   antiPatterns: string[];
   source: 'built_in' | 'manual' | 'ab_compare';
+  scope?: { include: string; exclude: string; feedbackId: string; validatedCase: string; reviewedAt: string };
   weight: number;
   enabled: boolean;
   updatedAt: string;
 }
 
 export interface TasteFeedbackRecord {
+  candidate?: Pick<TasteRule, 'dimension' | 'rule' | 'antiPatterns'> & {
+    status: 'pending' | 'approved' | 'rejected';
+  };
+  comparison?: { preferred: string; alternative: string };
   id: string;
   winner: 'a' | 'b';
   winnerModel?: string;
@@ -587,6 +592,7 @@ export interface MemoryCandidate {
 }
 
 export interface CognitionSnapshot {
+  writingStyle?: import('./writingCalibration.ts').StoredWritingStyle;
   memories: MemoryEntry[];
   soul: SoulCharter;
   proposals: SoulProposal[];
@@ -744,7 +750,7 @@ export interface GeneratedArtifact {
   createdAt: string;
   /** 同一份定稿的其他格式：不抢占右侧已打开的主文件 */
   companion?: true;
-  /** 仅 svg：净化时发现的布局 / 属性问题（不拒绝，随工具结果回给模型） */
+  /** 文件核对提示或图示净化时发现的布局 / 属性问题 */
   warnings?: string[];
 }
 
