@@ -3,7 +3,7 @@
  *
  * 原先的做法是把资料拆成要点、分到各章、逐章写，再反复审核改写。各章只看得到片段，容易重复、跑题，
  * 改写又会带来新问题。这里改为：先定各篇分工，再列各篇要点，然后由强模型看着资料全文把一篇一次写完。
- * 字数和漏项由代码查，缺的只补一次，并且只往稿子里加段落，不改已经写好的内容；仍不够的如实标明。
+ * 写完一篇马上由代码数字数、查漏项，不够就当场续写完整的小节；仍不够的如实标明。全部写完后才核对（finalCheck.ts）。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
 import { stripCitations } from './citations.ts';
@@ -16,7 +16,7 @@ export type PiecePart = { title: string; question: string; covers: string[]; lea
 export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[] };
 export type PiecePlan = PiecePart & { chapters: PieceChapter[] };
 type Section = { paragraphs: string[]; takeaway: string };
-/** 补写的一段：插到 chapter 章第 after 段之后（从 1 数，0 是开头） */
+/** 续写的一节：插到 chapter 章第 after 段之后（从 1 数），总在两节之间或章末 */
 export type Addition = { chapter: number; after: number; text: string };
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -148,20 +148,36 @@ export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; 
   };
 }
 
+/** 模型实际写出的字数约为要求的 77%（2026 年 12 月两次试跑反推），按这个比例多要 */
+export const askedWords = (floor: number, words: number) => Math.round(Math.max(floor * 1.4, words));
+/** 每章分多少字：要点多的多分，但不让任何一章太短 */
+export function shareWords(chapters: PieceChapter[], words: number): number[] {
+  const weight = chapters.map((c) => c.points.length + 3);
+  const total = weight.reduce((a, b) => a + b, 0);
+  return weight.map((w) => Math.round((words * w) / total / 50) * 50);
+}
+
+/** 谈讲座本身的话要从源头避免，事后改容易断 */
+const PLAIN = '直接讲内容，像一篇写给读者的文章：不提“资料”“附件”“对话”“讨论中”“提问者”，也不提讲座本身（“这场讲座”“讲者”“听众”“现场”“本讲将”“前面几场”“上一章讲过”）。' +
+  '说“第几条”“这个框架”“上述几点”之前，前文必须已经列出来；说了有几项就逐项写全。';
+
 /** written：前面各篇的成稿，放在请求里避免重复 */
 export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; written: string; cautions: string; visual: boolean; process: boolean }) {
   const { pieces, index, plans } = p;
   const label = pieces.name + (index + 1);
-  const each = Math.round(p.words / plans[index].chapters.length);
+  const own = plans[index].chapters;
+  const each = shareWords(own, p.words);
   return intro(p.source) + '全文大纲\n' + planLines(plans, pieces) + '\n\n' +
     (p.written ? '前面已经写好的内容，不要重复里面讲过的研究、例子和结论，需要时一句话带过\n' + p.written + '\n\n' : '') + p.cautions +
-    '现在一次写完整个' + label + '《' + plans[index].title + '》，正文不少于 ' + p.words + ' 字，每章约 ' + each + ' 字。每个要点都展开讲清楚是什么、为什么、对读者意味着什么，不要压缩成提纲，也不要空话凑字数。' +
+    '现在一次写完整个' + label + '《' + plans[index].title + '》，正文不少于 ' + p.words + ' 字。篇幅按下面分配，写完一章对照一次，不够就把要点再展开，不要提前收尾：\n' +
+    own.map((c, k) => '- 「' + c.heading + '」约 ' + each[k] + ' 字，' + (each[k] > 1500 ? '3 到 4' : '2 到 3') + ' 节，共约 ' + Math.max(6, Math.round(each[k] / 150)) + ' 段').join('\n') +
+    '\n每个要点至少写两段：是什么、为什么这样、具体例子或数字、在什么条件下不成立、读者可以怎么用。不要压缩成提纲，也不要用空话和重复凑字数。' +
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
     '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
-    (p.process ? '' : OFFSTAGE) +
-    '人物、产品和专有名称第一次出现时，用一句话交代是谁、是什么；资料没说明的改成一般说法，不直接用名字。个人经历要说清是谁的，说不清就改成一般说法，不写“最初以为”“有一个习惯”这样没有主语的话。除专有名称和通用缩写外都用中文，不写半中半英的词。直接写给听众看：不提“资料”“附件”“对话”“讨论中”“提问者”，不写“本讲将”“上一章讲过”。\n' +
-    '格式为纯 Markdown。每章以“## 章名”开头，章名与大纲完全一致，顺序不变：' + plans[index].chapters.map((c) => '## ' + c.heading).join(' / ') +
-    '。每章用“### 小标题”分成 2 到 4 节，每段只讲一件事、不超过 200 字；并列三项以上的用列表，几个对象按同样几方面比较的用表格。每章最后单独一行“> 结论：一句话”。不写' + label + '的总标题，不写 JSON' + (p.visual ? '，不画图，不写 SVG 和代码块（图另行生成）' : '') + '。';
+    (p.process ? '' : OFFSTAGE + PLAIN) +
+    '人物、产品和专有名称第一次出现时，用一句话交代是谁、是什么；资料没说明的改成一般说法，不直接用名字。个人经历要说清是谁的，说不清就改成一般说法，不写“最初以为”“有一个习惯”这样没有主语的话。除专有名称和通用缩写外都用中文，不写半中半英的词。\n' +
+    '格式为纯 Markdown。每章以“## 章名”开头，章名与大纲完全一致，顺序不变：' + own.map((c) => '## ' + c.heading).join(' / ') +
+    '。节用“### 小标题”，每段只讲一件事，120 到 200 字；并列三项以上的用列表，几个对象按同样几方面比较的用表格。每章最后单独一行“> 结论：一句话”。不写' + label + '的总标题，不写 JSON' + (p.visual ? '，不画图，不写 SVG 和代码块（图另行生成）' : '') + '。';
 }
 
 /** 按“## 章名”切成各章；章数对不上就要求改，不猜 */
@@ -184,35 +200,43 @@ export const wordsIn = (sections: { paragraphs: string[] }[]) => sections.reduce
 
 /** 字数差多少、哪些必讲项没有讲；都不缺时返回空 */
 export function pieceLacks(sections: Section[], floor: number, must: string[]): { words: number; missing: string[] } | undefined {
-  // 后面还要去重、核对补写的句子，多留 8%
-  const words = Math.max(0, Math.ceil(floor * 1.08) - wordsIn(sections));
+  // 核对时改写会有增减，多留 6%
+  const words = Math.max(0, Math.ceil(floor * 1.06) - wordsIn(sections));
   const whole = normalizeQuote(sections.map((s) => [...s.paragraphs, s.takeaway].join('\n')).join('\n'));
   const missing = must.filter((x) => !whole.includes(normalizeQuote(x)));
   return words || missing.length ? { words, missing } : undefined;
 }
 
-export const topUpRequest = (source: string, headings: string[], sections: Section[], lacks: { words: number; missing: string[] }, written: string, cautions: string) =>
-  intro(source) + (written ? '别处已经写好的内容，不要重复\n' + written + '\n\n' : '') + cautions + '下面是已经写好的稿子，段落前是编号。\n' +
-  sections.map((s, i) => '第 ' + (i + 1) + ' 章 ' + headings[i] + '\n' + s.paragraphs.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n')).join('\n\n') +
-  '\n\n补写：原稿一个字都不改，只往里加段落。' +
-  // 模型一向写不够，按差额的 1.4 倍要
-  (lacks.words ? '还差约 ' + lacks.words + ' 字，合计补写不少于 ' + Math.max(300, Math.round(lacks.words * 1.4)) + ' 字，分到几处写。' : '') +
-  (lacks.missing.length ? '这些还没有讲，逐项补上名称和说明：' + lacks.missing.join('、') + '。' : '') +
-  '内容必须出自资料、稿子里还没有：没讲透的原因、机制、例子、限定条件或做法。要接得上前后文，不写小结，不重复，不提“资料”“讨论中”。\n' +
-  '返回单个 JSON 对象，after 是插在第几段之后：{"add":[{"chapter":1,"after":3,"text":"补写的段落，可用换行分段"}]}。文字里引用用「」，不要用英文双引号。';
+/** 写完一篇当场续写。只给与要点有关的原文，别的篇只给要点：整份资料再读一遍要多花几倍用量 */
+export const extendRequest = (source: string, plans: PiecePlan[], pieces: Pieces, index: number, sections: Section[], lacks: { words: number; missing: string[] }, cautions: string, process: boolean) =>
+  '以下是资料里与本篇有关的内容。\n' + source + '\n\n别的' + pieces.name + '要讲的，不要写\n' + plans.flatMap((_, i) => (i === index ? [] : [planLines(plans, pieces, i)])).join('\n') + '\n\n' + cautions +
+  '下面是刚写好的' + pieces.name + (index + 1) + '，段落前是编号。\n' +
+  sections.map((s, i) => '第 ' + (i + 1) + ' 章 ' + plans[index].chapters[i].heading + '\n' + s.paragraphs.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n')).join('\n\n') +
+  '\n\n续写：原稿一个字都不改，只增加完整的小节，插在两节之间或章末。每节以“### 小标题”开头，写 3 到 5 段，每段 120 到 200 字，单独看也完整，不用“上面这个”“其中第几条”指代别处。' +
+  // 模型只写出要求的一半左右
+  (lacks.words ? '还差约 ' + lacks.words + ' 字，合计续写不少于 ' + Math.max(400, Math.round(lacks.words * 1.8)) + ' 字，需要几节就写几节，分到不同的章。' : '') +
+  (lacks.missing.length ? '这些还没有讲，逐项写上名称和说明：' + lacks.missing.join('、') + '。' : '') +
+  '内容必须出自资料、稿子里还没有：没讲透的原因、机制、例子、限定条件或做法。不写小结，不重复。' + (process ? '' : PLAIN) + '\n' +
+  '返回单个 JSON 对象，after 是插在第几段之后：{"add":[{"chapter":1,"after":3,"text":"### 小标题\\n\\n第一段\\n\\n第二段"}]}。文字里引用用「」，不要用英文双引号。';
 
-/** 位置不对的不要；与原稿雷同的段落不要 */
-export function parseTopUp(data: any, sections: Section[]): Addition[] {
+/** 位置对到两节之间；不成一节的、小标题重名的、与原稿雷同的不要 */
+export function parseExtend(data: any, sections: Section[]): Addition[] {
   if (!Array.isArray(data?.add)) throw Error('缺少 add');
   const old = normalizeQuote(sections.flatMap((s) => s.paragraphs).join('\n'));
+  const titles = new Set(sections.flatMap((s) => s.paragraphs.flatMap((p) => p.split('\n').filter((l) => /^#{3,6}\s/.test(l)).map((l) => normalizeQuote(l.replace(/^#+/, ''))))));
   const out = data.add.flatMap((x: any): Addition[] => {
     const chapter = Number(x?.chapter) - 1;
-    const after = Number(x?.after);
+    const at = Number(x?.after);
     const text = str(x?.text, 6000);
-    if (!sections[chapter] || !Number.isInteger(after) || after < 0 || after > sections[chapter].paragraphs.length || !text || old.includes(normalizeQuote(text))) return [];
-    return [{ chapter, after, text }];
+    const title = normalizeQuote((/^###\s+([^\n]+)\n/.exec(text)?.[1] ?? ''));
+    const own = sections[chapter]?.paragraphs;
+    const first = normalizeQuote(text.split('\n').slice(1).join('\n')).slice(0, 40);
+    if (!own || !Number.isInteger(at) || at < 0 || at > own.length || !title || titles.has(title) || first.length < 20 || old.includes(first)) return [];
+    titles.add(title);
+    const next = own.findIndex((p, k) => k >= Math.max(1, at) && /^\s*#{3,6}\s/.test(p));
+    return [{ chapter, after: next < 0 ? own.length : next, text }];
   });
-  if (!out.length) throw Error('没有可用的补写内容');
+  if (!out.length) throw Error('没有可用的续写内容');
   return out;
 }
 

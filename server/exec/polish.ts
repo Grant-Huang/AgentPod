@@ -167,7 +167,7 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
 }
 
 /** 从成稿里删掉的一句；chapter 从 0 起 */
-export type Dropped = { chapter: number; text: string; /** 被删句的前一句 */ after?: string; /** 改正句里与本章别处重复的一段话 */ echo?: string };
+export type Dropped = { chapter: number; text: string; /** 被删句的前一句 */ after?: string };
 const all = (s: string, pattern: RegExp) => (s.match(pattern) ?? []).sort().join('|');
 
 /** 改写一句能不能采用：长短相近，不冒出新数字、新序号，引文和来源标注不变，限定词还在 */

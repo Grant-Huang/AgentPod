@@ -5,7 +5,7 @@
 import type { FactIssue } from '../factCheck.ts';
 
 const TYPES: Record<FactIssue['type'], string> = {
-  conflict: '与原文冲突', unsupported: '全文没有依据', speaker: '发言归属没有依据', inconsistent: '与别章不一致', aside: '写给策划者而不是读者', unclear: '没有交代清楚',
+  conflict: '与原文冲突', unsupported: '全文没有依据', speaker: '发言归属没有依据', inconsistent: '与别章不一致',
 };
 
 /** 写给修改模型看的一条意见 */

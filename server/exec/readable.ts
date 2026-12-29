@@ -1,99 +1,15 @@
 /**
- * 整篇写作的成稿整理：查换了说法的跨章重复和病句，把段落和小标题整理到好读，清理残留的星号。
- *
- * 模型只指出位置、给出短句，由代码核实后执行；不重写段落，也不带进新的数字和引语。
+ * 整篇写作的排版整理：拆开过长的段落、补小标题、清理落单的星号。只动排版，不改文字。
  */
-import { normalizeQuote } from './sourceFidelity.ts';
-import { bodyText, safeRewrite } from './polish.ts';
-import { replaceSentence, sentenceUnits } from './grounding.ts';
+import { bodyText } from './polish.ts';
 
 type Section = { paragraphs: string[]; takeaway: string };
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const numbersIn = (s: string): string[] => s.match(/\d+(?:\.\d+)?/g) ?? [];
 const FENCE = /^\s*(?:`{3,}|~{3,})/;
 /** 小标题、列表、表格、引用和代码块：不拆，也不在它们前面直接加小标题 */
 const BLOCK = /^\s*(?:`{3,}|~{3,}|\||#{1,6}\s|>|[-*+]\s|\d+[.、)]\s?)/;
 const isHeading = (p: string) => /^\s*#{3,6}\s+\S[^\n]*$/.test(p.trim());
-
-// —— 跨章重复与病句 ——
-
-export const finalReadRequest = (headings: string[], sections: Section[]) =>
-  '通读成稿，段落前是编号。只查两件事：\n' +
-  '一、换了说法的重复：不同章节把同一个研究、概念、原因或例子各完整讲了一遍，读者读到后面会觉得“前面讲过了”。先写的保留，后写的那几段换成一句话带过。' +
-  '后文只是简短回顾、换个角度得出新结论、或是在前文基础上往下讲的，都不算。\n' +
-  '二、读不通的句子：语病、缺字多字、搭配不当，以及没有交代是谁的个人经历（例如“最初以为……”“有一个习惯”却没说是谁），改成通顺的一般说法。只改这一句，意思、数字、引语和限定词不变。\n' +
-  '拿不准的不报，措辞和文风不报。\n' +
-  '返回单个 JSON 对象，没有就返回空数组：{"repeats":[{"chapter":7,"from":3,"to":5,"first":1,"brief":"代替这几段的一句话，接得上前后文，不写“前面讲过”"}],"edits":[{"chapter":2,"old":"原句，逐字复制整句","new":"改正后的整句"}]}。' +
-  'repeats 最多 6 处，edits 最多 12 处。引用文字用「」，不要用英文双引号。\n\n' +
-  sections.map((s, i) => '第 ' + (i + 1) + ' 章 ' + headings[i] + '\n' + s.paragraphs.map((p, k) => '[' + (k + 1) + '] ' + p).join('\n')).join('\n\n');
-
-export type Repeat = { chapter: number; from: number; to: number; first: number; brief: string };
-export type FinalRead = { repeats: Repeat[]; edits: { chapter: number; old: string; next: string }[] };
-
-const pairsOf = (s: string) => { const t = normalizeQuote(s); return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2))); };
-const numbersIn = (s: string): string[] => s.match(/\d+(?:\.\d+)?/g) ?? [];
-/** 说是重复的几段，用字至少要有这么多在前面那一章出现过；完全讲别的事的不删 */
-const MIN_SHARED = 0.25;
-
-export function parseFinalRead(data: any, sections: Section[]): FinalRead {
-  if (!Array.isArray(data?.repeats) || !Array.isArray(data?.edits)) throw Error('缺少 repeats 或 edits');
-  const repeats = data.repeats.slice(0, 6).flatMap((x: any): Repeat[] => {
-    const r = { chapter: Number(x?.chapter) - 1, from: Number(x?.from), to: Number(x?.to), first: Number(x?.first) - 1, brief: str(x?.brief, 200) };
-    const own = sections[r.chapter]?.paragraphs;
-    if (!own || !sections[r.first] || r.first >= r.chapter || !(Number.isInteger(r.from) && Number.isInteger(r.to) && r.from >= 1 && r.to >= r.from && r.to <= own.length)) return [];
-    const gone = own.slice(r.from - 1, r.to).join('\n');
-    // 带小标题的一起换掉没关系，但不能只删小标题，也不能把整章换成一句话
-    if (!r.brief || r.brief.includes('\n') || r.to - r.from + 1 >= own.length || normalizeQuote(gone).length < r.brief.length) return [];
-    if (numbersIn(r.brief).some((n) => !numbersIn(gone).includes(n))) return [];
-    const [mine, before] = [pairsOf(gone), pairsOf(bodyText(sections[r.first]))];
-    return [...mine].filter((p) => before.has(p)).length >= mine.size * MIN_SHARED ? [r] : [];
-  });
-  const edits = data.edits.slice(0, 12).flatMap((x: any) => {
-    const e = { chapter: Number(x?.chapter) - 1, old: str(x?.old, 600), next: str(x?.new, 900) };
-    return sections[e.chapter] && e.old.length >= 6 && e.next && e.next !== e.old && safeRewrite(e.old, e.next) ? [e] : [];
-  });
-  return { repeats, edits };
-}
-
-/**
- * 先改病句，再把重复的几段换成一句话（段落编号按原稿，所以同一章从后往前换）。
- * allowed 判断换掉之后行不行，例如会不会丢掉必讲内容；返回做了哪些、哪些没做
- */
-export function applyFinalRead(found: FinalRead, sections: Section[], allowed: (chapter: number, next: Section, removed: string) => boolean) {
-  let edited = 0;
-  for (const e of found.edits) if (replaceSentence(sections[e.chapter], e.old, e.next)) edited++;
-  const cut: Repeat[] = [];
-  const left: Repeat[] = [];
-  const touched = new Map<number, number>();
-  for (const r of [...found.repeats].sort((a, b) => a.chapter - b.chapter || b.from - a.from)) {
-    const s = sections[r.chapter];
-    // 两处重叠时只换后面的一处
-    if (r.to >= (touched.get(r.chapter) ?? Infinity)) continue;
-    const removed = s.paragraphs.slice(r.from - 1, r.to);
-    // 这几段开头的小标题留着，免得后面的内容归到上一节
-    const paragraphs = [...s.paragraphs.slice(0, r.from - 1), ...(isHeading(removed[0]) ? [removed[0]] : []), r.brief, ...s.paragraphs.slice(r.to)];
-    if (!allowed(r.chapter, { ...s, paragraphs }, removed.join('\n'))) { left.push(r); continue; }
-    s.paragraphs = paragraphs;
-    touched.set(r.chapter, r.from);
-    cut.push(r);
-  }
-  return { edited, cut, left };
-}
-
-/** 改正后的句子里，有没有一段话在本章别处原来就有：改句时看不到上下文，容易把旁边的话又说一遍 */
-export function echoedPhrase(section: Section, old: string, next: string, min = 8): string {
-  const rest = normalizeQuote(sentenceUnits(section).map((u) => u.text).filter((t) => normalizeQuote(t) !== normalizeQuote(next)).join('\n'));
-  const [own, before] = [normalizeQuote(next), normalizeQuote(old)];
-  let best = '';
-  for (let i = 0; i + min <= own.length; i++)
-    for (let len = Math.max(min, best.length + 1); i + len <= own.length; len++) {
-      const part = own.slice(i, i + len);
-      if (!rest.includes(part) || before.includes(part)) break;
-      best = part;
-    }
-  return best;
-}
-
-// —— 好读 ——
 
 /** 单段最多这么多字；每章至少这么多个小标题 */
 export const MAX_PARAGRAPH = 250;
