@@ -3,7 +3,7 @@
  *
  *   node datasets/chat/quality.mjs 成品1.html 成品2.html --pieces 讲座:4:5000:2
  *   可选：--facts 必讲内容.json（{"说明":"正则"}，私人资料的必讲项放在本机，不提交）
- *        --judge 再请审核模型查前后矛盾和图文不符，需要 QUALITY_URL、QUALITY_MODEL，密钥放 QUALITY_KEY。
+ *        --judge 再请审核模型查前后矛盾、跨章重复和图文不符，需要 QUALITY_URL、QUALITY_MODEL，密钥放 QUALITY_KEY。
  *        思考过长会很慢，建议用 QUALITY_BODY 设低档，例如智谱 {"reasoning_effort":"low"}
  *        加 --request 用户原话 --audience 目标读者，再做读者验收：审核模型扮演没看过附件的读者，查对读者没用、看不懂的段落
  *
@@ -34,7 +34,10 @@ export function chapters(html) {
     const heading = text(/<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(rest)?.[1] ?? '');
     const takeaway = [...rest.matchAll(/<aside\b[^>]*>([\s\S]*?)<\/aside>/gi)].map((m) => text(m[1])).join('\n');
     const body = text(rest.replace(/<h2\b[\s\S]*?<\/h2>/i, '').replace(/<aside\b[\s\S]*?<\/aside>/gi, ''));
-    return { heading, body, takeaway, figures: figures.map((f) => [...f.matchAll(/<(?:text|tspan)\b[^>]*>([^<]+)</gi)].map((m) => unescape(m[1]).trim()).filter(Boolean).join(' / ')) };
+    // 可读性只看版式：小标题个数和最长一段的字数
+    const subheads = (rest.match(/<h[34]\b/gi) ?? []).length;
+    const longest = Math.max(0, ...[...rest.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => countWords(text(m[1]))));
+    return { heading, body, takeaway, subheads, longest, figures: figures.map((f) => [...f.matchAll(/<(?:text|tspan)\b[^>]*>([^<]+)</gi)].map((m) => unescape(m[1]).trim()).filter(Boolean).join(' / ')) };
   });
 }
 
@@ -46,6 +49,7 @@ const NOTES = /此处(?:列全|列出其中|不(?:再|做)?(?:作|做)?补全)|�
 const RESIDUE = [
   ['图形源码', /<svg|<rect|viewBox=|```/],
   ['没渲染的标题', /^#{1,6}\s*\S/m],
+  ['没渲染的加粗', /\*\*/],
   ['内部行号', /(?<![A-Za-z0-9])L\d{2,}(?![A-Za-z0-9])|\[资料[-–]\d+\]/],
   // 清理行号时留下的短横；破折号“——”和“1–2”这样的范围不算
   ['多出的短横', /[\u4e00-\u9fa5）)”」][-–][。；，、]/],
@@ -87,6 +91,9 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
     if (!c.figures.length) add('figure', where, '没有 SVG 图');
     const all = c.body + '\n' + c.takeaway;
     for (const [name, re] of RESIDUE) if (re.test(all)) add('residue', where, name + '：' + re.exec(all)[0].trim());
+    // 分篇长文要便于浏览：长章没有小标题、一段写到三百多字都算不合格
+    if (pieces && countWords(c.body) >= 800 && c.subheads < 2) add('layout', where, '小标题 ' + c.subheads + ' 个，长章至少 2 个');
+    if (pieces && c.longest > 300) add('layout', where, '最长一段 ' + c.longest + ' 字，不宜超过 300');
     const note = NOTES.exec(all);
     if (note) add('notes', where, note[0]);
     // 同一句话出现两次，包括整句被嵌进另一句里；结论概括正文，不比对
@@ -148,14 +155,15 @@ async function ask(prompt, { url, model, key = 'none', body = {} }) {
 
 const REPLY = '拿不准的不报，措辞、文风、详略不报。只返回一个 JSON 对象 {"issues":[{"chapter":1,"quote":"有问题的文字，逐字复制 6 到 40 个字","against":"与它不符的正文，逐字复制 6 到 40 个字","why":"一句话"}]}，没有问题时 issues 为空数组。引用文字用「」，不要用英文双引号。';
 
-/** 请审核模型查代码判断不了的两类问题；引用的句子由代码核实，成品里找不到的不采用 */
+/** 请审核模型查代码判断不了的问题；引用的句子由代码核实，成品里找不到的不采用 */
 export async function judge(html, options) {
   const list = chapters(html);
   const name = (c, i) => '第' + (i + 1) + '章 ' + c.heading;
   const jobs = list.flatMap((c, i) => (c.figures.length ? [{ check: 'judge-figure', prompt: name(c, i) + '\n' + c.body + '\n\n配图文字（按出现顺序）：\n' + c.figures.join('\n') +
-    '\n\n逐个核对配图里每个名称和它下面的内容，在正文里是不是说的同一件事。只报配图与正文不符，例如把甲的内容标成乙；简写、概括不算。quote 填配图文字，against 填正文。' + REPLY }] : []));
+    '\n\n逐个核对配图里每个名称和它下面的内容，在正文里是不是说的同一件事。只报配图与正文不符，例如把甲的内容标成乙；把“可能”画成确定、连线指向错的对象也算；简写、概括不算。quote 填配图文字，against 填正文。' + REPLY }] : []));
   jobs.unshift({ check: 'judge-contradiction', prompt: list.map((c, i) => name(c, i) + '\n' + c.body + '\n结论：' + c.takeaway).join('\n\n') +
-    '\n\n以上是一份成品。只报两类问题：前后说法互相矛盾；后文说前文讲过某内容，实际没有讲。后一类 against 留空。' + REPLY });
+    '\n\n以上是一份成品。只报三类问题：一、前后说法互相矛盾；二、后文说前文讲过某内容，实际没有讲，against 留空；' +
+    '三、两个不同的章把同一组内容（例如同样几条原因、同样几个概念的解释）都完整展开讲了一遍，换了措辞也算，quote 和 against 各填一章里的一句，同一组只报一次。后文用一两句话回扣前文不算。' + REPLY });
   // 读者验收：给出用户原话和受众时才查。审核模型只看成品，不看附件，和真正的读者一样
   if (options.request) jobs.push({ check: 'judge-reader', prompt: '用户的要求：' + options.request + '\n目标读者：' + (options.audience || '按用户的要求判断') + '\n\n' +
     list.map((c, i) => name(c, i) + '\n' + c.body + '\n结论：' + c.takeaway).join('\n\n') +

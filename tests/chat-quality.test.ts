@@ -44,6 +44,18 @@ test('缺图、源码外露、行号残留、写作备注都算不合格', () =>
   assert.deepEqual(checks(page(chapter('一', '团队在讨论中容易忽略少数意见。'))), []);
 });
 
+test('分篇长文的长章要有小标题，单段不能太长；残留的加粗符号要报', () => {
+  const one = { ...pieces, count: 1, chapters: 1 };
+  // 约 900 字分成 5 段，每段约 180 字
+  const paras = ['甲', '乙', '丙', '丁', '戊'].map((k) => words(45, k)).join('</p><p>');
+  const subheads = '</p><h3>小标题一</h3><h3>小标题二</h3><p>';
+  assert.deepEqual(checks(page(chapter('讲座一', paras)), { pieces: one }), ['layout'], '没有小标题');
+  assert.deepEqual(checks(page(chapter('讲座一', subheads + paras)), { pieces: one }), []);
+  assert.deepEqual(checks(page(chapter('讲座一', words(80, '长段'))), { pieces: one }), ['layout'], '一段四百多字');
+  assert.deepEqual(checks(page(chapter('一', words(80, '长段')))), [], '不是分篇长文时不要求');
+  assert.deepEqual(checks(page(chapter('一', '机制三。**思想本身可能完整。'))), ['residue']);
+});
+
 test('同章重复和大段跨章照搬要报，偶尔回扣核心观点不报', () => {
   const s = (k: string) => k + '原始信息的价值不仅取决于今天能发现什么也取决于未来。';
   assert.deepEqual(checks(page(chapter('一', s('甲') + '中间。' + '理由是' + s('甲')))), ['repeat'], '嵌在另一句里也算');
