@@ -1,0 +1,17 @@
+{
+ "label": "PPTX-off-r2",
+ "appPort": 8094,
+ "t0": "2026-12-29T20:52:38.317Z",
+ "tSent": "2026-12-29T20:52:39.767Z",
+ "tDone": "2026-12-29T20:52:43.784Z",
+ "tFile": "2026-12-29T20:52:44.963Z",
+ "genMs": 4017,
+ "totalMs": 6646,
+ "poll": "DONE",
+ "sessionInfo": [
+  "agentpod_sessions_v1=[{\"id\":\"sess_1798577558333_pyifn\",\"title\":\"新会话\",\"pinned\":fal"
+ ],
+ "pageTitle": "生产班前会进度简报PPT",
+ "taskPreview": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待",
+ "downloaded": "PPTX-off-r2.pptx"
+}

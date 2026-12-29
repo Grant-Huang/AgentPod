@@ -1,0 +1,77 @@
+{
+ "on-8093": {
+  "enabled": true,
+  "revision": "c2d8173a",
+  "maxAnchors": 0,
+  "questionnaireVersion": "v7",
+  "input": {
+   "answers": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "reversed": [
+    true,
+    false,
+    true,
+    false,
+    false,
+    true
+   ],
+   "detail": "按任务决定",
+   "words": [],
+   "patterns": []
+  },
+  "dimensions": {
+   "opening": -1,
+   "density": -1,
+   "voice": -1,
+   "support": 1,
+   "rhetoric": -1,
+   "layout": 1
+  },
+  "scope": "跨场景商务写作",
+  "detail_preference": "按任务决定"
+ },
+ "off-8094": {
+  "enabled": false,
+  "revision": "412a7911",
+  "maxAnchors": 0,
+  "questionnaireVersion": "v7",
+  "input": {
+   "answers": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "reversed": [
+    true,
+    false,
+    true,
+    false,
+    false,
+    true
+   ],
+   "detail": "按任务决定",
+   "words": [],
+   "patterns": []
+  },
+  "dimensions": {
+   "opening": -1,
+   "density": -1,
+   "voice": -1,
+   "support": 1,
+   "rhetoric": -1,
+   "layout": 1
+  },
+  "scope": "跨场景商务写作",
+  "detail_preference": "按任务决定"
+ },
+ "note": "8093 经 UI 问卷校准并启用；8094 以与 8093 完全相同的问卷 input 经 POST /api/cognition/writing-style （action=save，等价于 UI 提交路径）校准后经 action=disable 停用。双臂画像六轴得分一致，唯一差异为 enabled 标志。校准状态在 24 样本采样前后经 GET 核验一致。"
+}

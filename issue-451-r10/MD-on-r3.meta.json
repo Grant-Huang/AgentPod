@@ -1,0 +1,17 @@
+{
+ "label": "MD-on-r3",
+ "appPort": 8093,
+ "t0": "2026-12-29T20:52:50.029Z",
+ "tSent": "2026-12-29T20:52:51.476Z",
+ "tDone": "2026-12-29T20:52:55.492Z",
+ "tFile": "2026-12-29T20:52:56.667Z",
+ "genMs": 4016,
+ "totalMs": 6638,
+ "poll": "DONE",
+ "sessionInfo": [
+  "agentpod_sessions_v1=[{\"id\":\"sess_1798577570044_imnoa\",\"title\":\"新会话\",\"pinned\":fal"
+ ],
+ "pageTitle": "制造交付月报与达标分析",
+ "taskPreview": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少",
+ "downloaded": "MD-on-r3.md"
+}

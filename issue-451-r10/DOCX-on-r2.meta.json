@@ -1,0 +1,17 @@
+{
+ "label": "DOCX-on-r2",
+ "appPort": 8093,
+ "t0": "2026-12-29T20:51:33.384Z",
+ "tSent": "2026-12-29T20:51:34.845Z",
+ "tDone": "2026-12-29T20:51:54.859Z",
+ "tFile": "2026-12-29T20:51:56.048Z",
+ "genMs": 20014,
+ "totalMs": 22664,
+ "poll": "DONE",
+ "sessionInfo": [
+  "agentpod_sessions_v1=[{\"id\":\"sess_1798577493411_pe7db\",\"title\":\"新会话\",\"pinned\":fal"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。",
+ "downloaded": "DOCX-on-r2.docx"
+}
