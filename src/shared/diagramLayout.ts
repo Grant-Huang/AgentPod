@@ -33,6 +33,8 @@ export interface DiagramSpec { views?: DiagramView[]; title: string; subtitle: s
 
 /** 节点宽度按最长的一行文字收缩，全图节点等宽；这里是上下限，文字按上限折行 */
 const NODE_MAX_W = 184;
+/** 加宽一点就能避免末行只剩一个字、栏宽又有余量时，框最多加宽到这里 */
+const NODE_WIDE_W = 220;
 const NODE_MIN_W = 112;
 const NODE_PAD_X = 12;
 const NODE_MIN_H = 56;
@@ -226,8 +228,20 @@ function reject(errors: string[]): SvgRejectedError {
 /** 估算宽度留 6% 余量，抵消不同设备字体的差异 */
 export const textWidth = (text: string, size: number): number => estimateTextWidth(text, size) * 1.06;
 
-/** 按宽度折行：英文单词和数字尽量不拆，标点不放行首 */
+/** 末行只剩一个字（标点不算） */
+const orphaned = (lines: string[]): boolean => lines.length > 1 && lines[lines.length - 1].replace(/[^\p{L}\p{N}]/gu, '').length === 1;
+
+/** 按宽度折行；末行只剩一个字时，从上一行匀一个字下来，不增加行数。上一行以英文单词结尾或太短时不动 */
 export function wrap(text: string, size: number, width: number): string[] {
+  const lines = breakLines(text, size, width);
+  if (!orphaned(lines)) return lines;
+  const [above, last] = lines.slice(-2);
+  const tail = /^(.*[\p{L}\p{N}].*?)(\p{Script=Han}[，。、；：！？）」》]*)$/u.exec(above);
+  return tail && textWidth(tail[2] + last, size) <= width ? [...lines.slice(0, -2), tail[1].trimEnd(), tail[2] + last] : lines;
+}
+
+/** 按宽度折行：英文单词和数字尽量不拆，标点不放行首 */
+function breakLines(text: string, size: number, width: number): string[] {
   const tokens = text.match(/[A-Za-z0-9_.%+\-/]+|\s+|[^\sA-Za-z0-9_.%+\-/]/g) ?? [];
   const lines: string[] = [];
   let line = '';
@@ -519,7 +533,14 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
   }
 
   // —— 节点与标题列的宽度：先按上限折行，再收缩到最长的一行。所有节点等宽，行列才能对齐 ——
-  const nodeMax = Math.max(nodeMin, Math.min(NODE_MAX_W, Math.floor(room)));
+  const orphans = (w: number): number => spec.zones.flatMap((z) => z.nodes).reduce((sum, n) => sum +
+    Number(orphaned(breakLines(n.title, SIZE.main, w - NODE_PAD_X * 2))) + Number(orphaned(breakLines(n.detail ?? '', SIZE.note, w - NODE_PAD_X * 2))), 0);
+  let nodeMax = Math.max(nodeMin, Math.min(NODE_MAX_W, Math.floor(room)));
+  // 栏宽有余量时先加宽框，取孤字最少的宽度；仍有的由 wrap 从上一行匀字
+  for (let w = nodeMax + 4, least = orphans(nodeMax); least && w <= Math.min(NODE_WIDE_W, room); w += 4) {
+    const left = orphans(w);
+    if (left < least) [nodeMax, least] = [w, left];
+  }
   const innerMax = nodeMax - NODE_PAD_X * 2;
   const nodeText = new Map(spec.zones.flatMap((z) => z.nodes).map((n) =>
     [n.id, { title: wrap(n.title, SIZE.main, innerMax), detail: n.detail ? wrap(n.detail, SIZE.note, innerMax) : [] }] as const));
@@ -787,7 +808,7 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
   // —— 纵向位置 ——
   const headingW = Math.max(width, HEADING_W);
   const titleLines = spec.title ? wrap(spec.title, SIZE.title, headingW) : [];
-  const subtitleLines = spec.subtitle ? wrap(spec.subtitle, 15, headingW) : [];
+  const subtitleLines = spec.subtitle ? wrap(spec.subtitle, SIZE.note, headingW) : [];
   let y = titleLines.length * 28 + subtitleLines.length * 22 + (titleLines.length + subtitleLines.length > 0 ? 16 : 0);
   const laneTop: number[] = [];
   const rowY: number[] = [];

@@ -8,7 +8,7 @@ import { DIAGRAM_SCHEMA } from '../server/gateway.ts';
 import { SVG_INLINE_BRIEF } from '../server/svgRules.ts';
 import { checkMarkdownSvgs } from '../server/svgSanitize.ts';
 import { createArtifactFile } from '../server/artifacts.ts';
-import { BODY, CANVAS_W, SIZE } from '../src/shared/diagramLayout.ts';
+import { BODY, CANVAS_W, SIZE, textWidth, wrap } from '../src/shared/diagramLayout.ts';
 import { FIGURE_NAMES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
@@ -106,6 +106,20 @@ describe('多图型排版', () => {
     assert.deepEqual(parseFigureSpec({ ...base, columns: ['维度', '甲', '乙'] }), good);
     assert.deepEqual(parseFigureSpec({ ...base, rows: base.rows.map((r) => ({ ...r, cells: [r.title, ...r.cells] })) }), good);
     assert.match(errorsOf({ ...base, columns: ['丙', '甲', '乙'] }), /第 1 行有 2 个单元格/);
+  });
+
+  it('末行不留孤字：从上一行匀一个字，不丢字、不超宽；关系图的框有余量时先加宽', () => {
+    for (const s of ['元认知与表达控制', '按需管理上下文', '一二三四五六七八九十甲乙丙', '调用 API 前先核对，再写。'])
+      for (let w = 60; w <= 200; w += 7) {
+        const lines = wrap(s, SIZE.main, w);
+        assert.equal(lines.join('').replace(/\s/g, ''), s.replace(/\s/g, ''));
+        assert.ok(lines.length < 2 || lines.at(-1)!.replace(/[^\p{L}\p{N}]/gu, '').length > 1, `${s} ${w}：${lines.join('/')}`);
+        assert.ok(lines.every((l) => textWidth(l.replace(/[，。]$/, ''), SIZE.main) <= Math.max(w, textWidth('API', SIZE.main))));
+      }
+    // 十个字按平常的上限会剩下一个字，栏宽有余量：加宽后一行放下
+    const name = '元认知与表达控制能力';
+    const svg = figureToSvg({ zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: name }, { id: 'b', title: '乙' }] }], edges: [{ from: 'a', to: 'b' }] });
+    assert.ok(svg.includes(`>${name}<`));
   });
 
   it('内联到页面时字号按正文比例显示：疏密各图的同级文字一样大，都不超过正文栏宽', () => {
