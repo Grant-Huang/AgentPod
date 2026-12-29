@@ -1,8 +1,9 @@
-import { readingReport, reportInstruction } from './readingReport.ts';
+import { boundaryNotes, changeNotes } from '../exec/semanticEvidence.ts';
+import { readingReport, reportInstruction, referenceGap } from './readingReport.ts';
 import { runCreateArtifactCall } from './contentTools.ts';
 import { nativeBudget } from '../exec/dagBudget.ts';
 import { evidenceGuide } from './seriesEvidence.ts';
-import { reviewDelivery } from './factDelivery.ts';
+import { createReviewer, reviewDelivery } from './factDelivery.ts';
 import { planContext } from './contextBudget.ts';
 import { writingForCall } from '../cognition.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
@@ -53,7 +54,7 @@ export function summaryRequest(ctx: HarnessContext, run: HarnessRun, reading = c
 }
 
 /** 没有正文、看板和文件时，再调一次模型写最终回答；失败或空回答时抛错，让任务如实失败 */
-async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<string> {
+async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun, retry = ''): Promise<string> {
   const { settings, emit, signal, maxSteps } = ctx;
   const synthTraceId = `trace_synth_${Date.now()}`;
   const synthT0 = Date.now();
@@ -73,6 +74,8 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     const factor = run.inputFactors.get(run.activeEndpoint) ?? 1;
     const desired = htmlDelivery(ctx) ? 8192 : 4096;
     let {systemInstruction, messages} = summaryRequest(ctx, run);
+    const guidance = retry ? '\n上轮' + retry + '。请根据完整证据重新生成报告，补充对应原文分析，不得只追加批号。' : '';
+    systemInstruction += guidance;
     const fit = (remaining: number) => planContext(messages, writingInstruction(systemInstruction, writing), [], remaining, false,
       undefined, undefined, factor);
     const remaining = () => (ctx.params.tokenLimit ?? Infinity) - run.totalUsage.totalTokens;
@@ -85,6 +88,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
         const packed = ctx.readingDelivery.compact(room);
         if (!packed || packed.length >= (ctx.reading?.length ?? 0)) continue;
         const candidate = summaryRequest(ctx, run, packed);
+        candidate.systemInstruction += guidance;
         const next = planContext(candidate.messages, writingInstruction(candidate.systemInstruction, writing), [], remaining(), false,
           undefined, undefined, factor);
         if (!next || (plan && next.maxOutputTokens <= plan.maxOutputTokens)) continue;
@@ -108,21 +112,27 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     });
     run.recordUsage(run.activeEndpoint, run.activeTier, synthResp.usage);
     const truncated = ctx.readingDelivery && synthResp.finishReason === 'length';
-    const failure = truncated ? '最终交付内容被截断，未完成成稿。' : !synthResp.text?.trim() ? '模型没有给出最终回答' : '';
+    let gap = '';
+    if (htmlDelivery(ctx) && !truncated && synthResp.text?.trim()) {
+      try { gap = referenceGap(synthResp.text,ctx.readingDelivery!.count); }
+      catch { gap = '结构化报告格式错误'; }
+    }
+    const failure = truncated ? '最终交付内容被截断，未完成成稿。' : !synthResp.text?.trim() ? '模型没有给出最终回答' : gap;
     // Charge synthesis before file review can consume any remaining budget.
     emit({ type: 'step_done', traceId: synthTraceId, usage: synthResp.usage,
       durationMs: Date.now() - synthT0, contextEstimate: plan.estimate, ok: !failure,
       detail: failure ? '最终回答生成失败：' + failure : ctx.readingDelivery ? '已汇总全部 ' + ctx.readingDelivery.count + ' 批证据' : '已完成最终总结生成' });
     charged = true;
     throwIfAborted(signal);
+    if (gap && !retry) return synthesizeAnswer(ctx, run, gap);
     if (failure) throw Error(failure);
     if (htmlDelivery(ctx)) {
-      const reviewed: string[] = [];
-      const check = reviewDelivery(ctx, run, true);
-      const content = await readingReport(synthResp.text, ctx.readingDelivery!.sources, async text => {
-        reviewed.push(text);
-        return check(text);
-      });
+      const check = createReviewer(ctx, run, true);
+      const content = await readingReport(synthResp.text, ctx.readingDelivery!.sources, check.review, async fields => {
+        const reviewed = await check.reviewMany(fields);
+        if (ctx.auditReading) emit({ type: 'reading_progress', checks: ctx.auditReading(reviewed.join('\n')) });
+        return reviewed;
+      }, changeNotes(ctx.docs,ctx.prompt), boundaryNotes(ctx.docs));
       const title = content.match(/<title>([^<]+)<\/title>/i)?.[1] ?? '长文分析';
       const result = await runCreateArtifactCall({
         call: { id: synthTraceId, name: 'create_artifact', args: { format: 'html', title, content } },
@@ -132,7 +142,6 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
       });
       if (!result.emittedArtifact) throw Error('HTML 文件生成失败。');
       run.emittedArtifact = true;
-      if (ctx.auditReading) emit({ type: 'reading_progress', checks: ctx.auditReading(reviewed.join('\n')) });
     }
     return run.emittedArtifact ? '已生成 HTML 文件，可预览或下载。' : synthResp.text;
   } catch (error) {

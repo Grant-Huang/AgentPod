@@ -1,3 +1,4 @@
+import { semanticEvidence, type SemanticEvidence } from '../exec/semanticEvidence.ts';
 import { createHash } from 'node:crypto';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { loadAttachmentJson, saveAttachment } from '../attachmentStore.ts';
@@ -7,20 +8,29 @@ import type { Finding } from './readingJournal.ts';
 import { documentSearch } from './documentSearch.ts';
 
 export type Passage = { id: number; docIndex: number; file: string; start: number; text: string; headings: string[] };
-type Stored = { version: string; goal: string; cards: (Finding & { start: number; end: number })[] };
+type Stored = { version: string; goal: string; cards: (Finding & { start: number; end: number; semantics: SemanticEvidence[] })[] };
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // One complete, locally versioned collection per attachment. Never store a conversation or credentials.
 export function evidenceLibrary(doc: UploadedDocumentContext, parts: Passage[], model: string, goal: string) {
   if (currentSharedScope() || !parts.length || doc.web || doc.data) return;
-  const version = digest(JSON.stringify([1, doc.docId, doc.fileName, model, doc.fullText]));
+  const version = digest(JSON.stringify([2, doc.docId, doc.fileName, model, doc.fullText]));
   const key = digest(goal);
+  const semantics = semanticEvidence(doc.fullText);
+  const byPart: SemanticEvidence[][] = parts.map(() => []);
+  let cursor = 0;
+  for (const row of semantics) {
+    while (cursor+1 < parts.length && row.offset >= parts[cursor+1].start) cursor++;
+    byPart[cursor].push(row);
+  }
   const valid = (cards: Stored['cards']) => Array.isArray(cards) && cards.length === parts.length &&
     cards.every((c, i) => c && c.start === parts[i].start && c.end === c.start + parts[i].text.length &&
       c.start === (i ? cards[i - 1].end : 0) && typeof c.summary === 'string' && c.summary.trim() &&
-      typeof c.quote === 'string' && c.quote.trim() && parts[i].text.includes(c.quote)) &&
+      typeof c.quote === 'string' && c.quote.trim() && parts[i].text.includes(c.quote) &&
+      JSON.stringify(c.semantics) === JSON.stringify(byPart[i])) &&
     cards.at(-1)?.end === doc.fullText.length;
   return {
+    semantics,
     load() {
       const saved = loadAttachmentJson<Stored>(doc.docId, 'evidence.json');
       if (saved?.version !== version || saved.goal === key || /重新(?:阅读|通读|精读|分析)|从头读|不用缓存/.test(goal) || !valid(saved.cards)) return;
@@ -28,7 +38,8 @@ export function evidenceLibrary(doc: UploadedDocumentContext, parts: Passage[], 
     },
     save(findings: Finding[]) {
       if (findings.length !== parts.length) return;
-      const cards = findings.map(({ summary, quote }, i) => ({ summary, quote, start: parts[i].start, end: parts[i].start + parts[i].text.length }));
+      const cards = findings.map(({ summary, quote }, i) => ({ summary, quote, semantics: byPart[i],
+        start: parts[i].start, end: parts[i].start + parts[i].text.length }));
       if (valid(cards)) saveAttachment(doc.docId, 'evidence.json', JSON.stringify({ version, goal: key, cards }));
     },
   };

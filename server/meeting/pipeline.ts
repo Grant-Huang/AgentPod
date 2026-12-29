@@ -1,3 +1,4 @@
+import { overstates } from '../exec/semanticEvidence.ts';
 import { stateEvidence, reconcileAction } from '../stateReview.ts';
 import { currentDagBudget } from '../exec/dagBudget.ts';
 import { nativeRuntime } from '../thinking.ts';
@@ -221,6 +222,11 @@ export async function runMeetingMinutes(params: {
     const clusterable = extractions.flatMap((e) =>
       e.items.filter((i): i is Extract<typeof i, { kind: 'fact' | 'signal' }> => i.kind === 'fact' || i.kind === 'signal')
     );
+    for (const item of clusterable) {
+      if (item.kind === 'fact' && item.verified && overstates(item.content,item.quote)) {
+        item.content = item.quote;
+      }
+    }
     if (budget) budget.keep = compact ? 20000 : 12000;
     // Avoid a second lossy compression of already condensed decisions.
     const merged = compact ? {
@@ -229,6 +235,10 @@ export async function runMeetingMinutes(params: {
     } : await mergeItems({ items: clusterable, endpoint: settings.escalation, signal });
     merged.usage.forEach((u) => record(settings.escalation, 'escalation', u));
     notes.push(...merged.warnings);
+    for (const cluster of merged.clusters) {
+      const cited = clusterable.filter(item => item.verified && cluster.itemIds.includes(item.id));
+      if (cited.length === 1 && overstates(cluster.summary,cited[0].quote)) cluster.summary = cited[0].quote;
+    }
     const base = buildFactBase(extractions, merged.clusters, manifest.structure.speakers);
     const ledger = stateEvidence(chunks.map(c => ({ id: c.id, text: c.rawText })));
     for (const action of base.actions) {

@@ -24,7 +24,7 @@ it('对照默认弹性，严格设置随实验保存，安全上限不得小于�
 it('严格 80K，9 批已用 63K，最终请求保留所有证据并交付真实 HTML 文件', async () => {
   const labels = Array.from({ length:9 }, (_,i) => '证据标记'+i);
   const doc = await ingestDocumentBuffer(Buffer.from(labels.map((s,i)=>s.padEnd(i===8?2000:12000,'甲')).join('')), 'reading.md');
-  let reads = 0, final = '';
+  let summaries = 0, reads = 0, final = '';
   const server = createServer((req,res) => {
     let body = '';
     req.on('data', chunk => body += chunk);
@@ -35,7 +35,7 @@ it('严格 80K，9 批已用 63K，最终请求保留所有证据并交付真实
         content = JSON.stringify({summary:'观点'.repeat(490), quote:labels[reads++]});
       } else if (body.includes('直接输出完整的独立 HTML')) {
         final = body;
-        content = JSON.stringify({title:'观点演进',thesis:'要点',stages:[{name:'转折',turn:'原因',analysis:'内容',refs:labels.map((_,i)=>i+1)}],limits:'条件',conclusion:'启示'});
+        content = JSON.stringify({title:'观点演进',thesis:'要点',stages:[{name:'转折',turn:'原因',analysis:'内容',refs:labels.slice(0, ++summaries === 1 ? 8 : 9).map((_,i)=>i+1)}],limits:'条件',conclusion:'启示'});
       }
       res.setHeader('content-type','application/json');
       res.end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}], usage:{prompt_tokens:reading?6000:20,completion_tokens:reading?1000:10,total_tokens:reading?7000:30}}));
@@ -50,6 +50,9 @@ it('严格 80K，9 批已用 63K，最终请求保留所有证据并交付真实
     await runHarnessSession({prompt,history:[],docIds:[doc.docId],tokenLimit:80000,
       settings:{lightweight:ep,escalation:ep,maxSteps:4,sqlErrorThreshold:2,autoEscalate:false}, emit:e=>events.push(e)});
     assert.equal(reads,9);
+    assert.equal(summaries,2);
+    assert.match(final,/缺少第 9 批/);
+    assert.equal(events.filter(e=>e.type==='step_done' && e.usage?.totalTokens===30).length,2);
     assert.doesNotMatch(final,/按相关性提取|正文未载入/);
     for (const label of labels) assert.ok(final.includes(label),label);
     const artifact = events.find(e=>e.type==='artifact');

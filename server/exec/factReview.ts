@@ -1,3 +1,5 @@
+import { semanticReviewer } from './semanticReview.ts';
+import { nativeBudget } from './dagBudget.ts';
 import { createHash } from 'node:crypto';
 import type { GatewaySettings, ModelEndpointConfig, StreamEvent, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { invokeGatewayModel } from '../gateway.ts';
@@ -83,7 +85,7 @@ function numericEvidence(claim: string, anchor: string, matches: number[], candi
 }
 
 // 证据来自本轮冻结的解析正文。模型不能提供新网址、改写原句或自行指定附件路径。
-export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, chapter = false, file = false) {
+export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, chapter = false, file = false, checkedSemantic?: (sentence:string)=>string|undefined) {
   const blocks = readBlocks(docs, 650);
   const search = documentSearch(blocks.map((b, i) => ({
     id: i + 1, file: docs[b.doc - 1].fileName, headings: [], text: b.text,
@@ -105,6 +107,8 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     return '原文记载“' + quote + '”' + ref;
   }
   async function check(sentence: string) {
+    const reviewed = checkedSemantic?.(sentence);
+    if (reviewed !== undefined) return reviewed;
     const claim = clean(sentence);
     if (!keyClaim(sentence)) return sentence;
     const cited = [...sentence.matchAll(/\[资料(\d+)\]/g)].map(m => Number(m[1]));
@@ -218,31 +222,53 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
 export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointConfig; tier: Tier }, chapter = false, file = false) {
   const { endpoint, tier } = stage;
   let count = 0;
-  return factReviewer(p.docs, async (text, label) => {
-    const systemInstruction = p.writingSystem ?? instruction;
-    if (p.writingSystem) text = instruction + '\n' + text;
-    const cost = text.length + systemInstruction.length + 900;
+  const ask = async (text:string, label:string, semantic?:string) => {
+    if (count >= maxChecks) throw Error('已达到交付核验调用上限');
+    const systemInstruction = semantic ?? p.writingSystem ?? instruction;
+    if (!semantic && p.writingSystem) text = instruction + '\n' + text;
+    // Reasoning tokens share the provider's output allowance with the JSON verdicts.
+    const output = semantic ? 1600 : 500;
+    const cost = text.length + systemInstruction.length + output + 400;
+    if (semantic && cost <= (endpoint.contextWindow ?? 32000)) nativeBudget()?.provision(cost);
     if (cost > Math.min(p.remaining(), endpoint.contextWindow ?? 32000)) throw Error('核验预算不足');
     const traceId = 'fact_' + Date.now() + '_' + ++count;
     const start = Date.now();
     p.emit({ type: 'step', traceId, phase: 'model', modelId: endpoint.modelId, status: label, step: count, maxSteps: maxChecks });
     try {
       const r = await invokeGatewayModel({ endpoint, tier, signal: p.signal, timeouts: p.settings.timeouts,
-        allowTools: false, jsonMode: true, systemInstruction, messages: [{ role: 'user', text }], maxOutputTokens: 500 });
+        allowTools: false, jsonMode: true, systemInstruction, messages: [{ role: 'user', text }], maxOutputTokens: output });
       p.record(r.usage, endpoint, tier);
+      if (semantic && r.finishReason === 'length') {
+        p.emit({ type: 'step_done', traceId, durationMs: Date.now() - start, usage: r.usage,
+          ok: false, detail: label + '（回包截断）' });
+        return '';
+      }
       p.emit({ type: 'step_done', traceId, durationMs: Date.now() - start, usage: r.usage, detail: label });
       return r.text;
     } catch (error) {
       p.emit({ type: 'step_done', traceId, durationMs: Date.now() - start, ok: false, detail: '未完成事实核验' });
       throw error;
     }
-  }, p.signal, chapter, file);
+  };
+  const semantic = semanticReviewer(p.docs, ask, p.signal, chapter);
+  const base = factReviewer(p.docs, ask, p.signal, chapter, file, semantic.get);
+  return {
+    reviewMany: semantic.reviewMany,
+    async review(text:string) {
+      await semantic.reviewMany([text]);
+      return semantic.owner(await base.review(text));
+    },
+    stats() {
+      const a = base.stats(), b = semantic.stats();
+      return {calls:a.calls+b.calls,corrected:a.corrected+b.corrected,unresolved:a.unresolved+b.unresolved};
+    },
+  };
 }
 
 // 只在来源、顺序和定稿文字均未改变时复用已完成的交付核验。
 export function reviewVersion(docs: Source[], sections: Section[]) {
   const hash = createHash('sha256');
-  for (const d of docs) hash.update(JSON.stringify([d.docId, d.fileName, d.web?.url, d.fullText]));
+  for (const d of docs) hash.update(JSON.stringify(["semantic-v1",d.docId, d.fileName, d.web?.url, d.fullText]));
   for (const s of sections) hash.update(JSON.stringify([s.paragraphs, s.takeaway, s.flow]));
   return hash.digest('hex');
 }
@@ -250,6 +276,8 @@ export function reviewVersion(docs: Source[], sections: Section[]) {
 export async function verifySections(p: Options, stage: { endpoint: ModelEndpointConfig; tier: Tier },
   sections: Section[], locked: (i: number) => boolean) {
   const reviewer = deliveryReviewer(p, stage, true);
+  await reviewer.reviewMany(sections.flatMap((section,i) => locked(i) ? [] :
+    [...section.paragraphs, ...section.flow ?? [], section.takeaway]));
   for (const [i, section] of sections.entries()) {
     if (locked(i)) continue;
     const before = JSON.stringify([section.paragraphs, section.takeaway, section.flow]);
