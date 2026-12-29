@@ -13,7 +13,8 @@ type Section = { paragraphs: string[]; takeaway: string };
 export type Doubt = { chapter: number; text: string };
 export type FactIssue = {
   chapter: number;
-  type: 'conflict' | 'unsupported' | 'speaker' | 'inconsistent';
+  /** aside：说的是稿子或讲座怎么安排，不是讲给读者的；unclear：读者看不懂 */
+  type: 'conflict' | 'unsupported' | 'speaker' | 'inconsistent' | 'aside' | 'unclear';
   /** 稿件里的原句 */
   text: string;
   /** 冲突时为资料原文，不一致时为另一章的原句 */
@@ -32,22 +33,29 @@ export type Coined = { head: string; list: string };
 export type FactResult = { issues: FactIssue[]; cleared: number[]; unproven: Doubt[] };
 
 const TYPES: Record<FactIssue['type'], string> = {
-  conflict: '与原文冲突', unsupported: '全文没有依据', speaker: '发言归属没有依据', inconsistent: '与别章不一致',
+  conflict: '与原文冲突', unsupported: '全文没有依据', speaker: '发言归属没有依据', inconsistent: '与别章不一致', aside: '写给策划者而不是读者', unclear: '没有交代清楚',
 };
-/** 改不好时要从成稿里删掉的两类；另外两类删了会误伤，只如实说明 */
-export const mustRemove = (x: FactIssue) => !x.listed && !x.coined && (x.type === 'conflict' || x.type === 'unsupported');
+/** 改不好时要从成稿里删掉的；其余几类删了会误伤，只如实说明 */
+export const mustRemove = (x: FactIssue) => !x.listed && !x.coined && (x.type === 'conflict' || x.type === 'unsupported' || x.type === 'aside');
+/** 核对时说的话，不能写进给读者看的句子 */
+const REVIEW_TALK = /原文|稿件|(?:资料|材料|附件)[^，。；]{0,4}(?:没有|未|并未)|逐项对应|无法核实|有待核实/;
+/** 改正句里带进了原句没有的核对用语 */
+export const reviewTalk = (x: { text: string; next: string }) => REVIEW_TALK.test(x.next) && !REVIEW_TALK.test(x.text);
 
-export function factRequest(source: string, d: Parameters<typeof chainText>[0], sections: Section[], chapters: number[], doubts: Doubt[], hints: string[] = []) {
+export function factRequest(source: string, d: Parameters<typeof chainText>[0], sections: Section[], chapters: number[], doubts: Doubt[], hints: string[] = [], readers = false) {
   return '以下是资料全文。\n' + source + '\n\n以下是待核对的成稿，不是依据。\n' +
     chapters.map((i) => '第' + (i + 1) + '章 ' + d.outline[i].heading + '\n' + sections[i].paragraphs.join('\n') + '\n结论：' + sections[i].takeaway).join('\n\n') +
     '\n\n定稿核对：资料是全文，逐条核对成稿的关键论断，只报影响结论或会误导读者的，最多 12 条，措辞和文风不报，标明“本文建议”“本文判断”的个人看法不报“没有依据”。' +
     '重点查：全文立论所依赖的“矛盾、冲突、因果”在原文里是否成立，两段话说的是不是同一件事；数字、时间、范围、谁负责；' +
     '原文没标说话人却写成“客户原话”，或把成稿自己的归纳说成某人的说法；同一份清单、数量、时长在各章是否一致。标明“本文建议”“本文归纳”或“推断”的内容不报。原文只说有几种、没有列出是哪几种，稿件却列出了名单的，也要报，在 fix 里写明原文没有列出。\n' +
+    // 大纲审核只看得到要点，这两类只有读正文才查得出
+    (readers ? '另外单独查两类，不占上面的条数，各最多 4 条：aside 是谈稿子或讲座本身怎么安排的话（用什么形式讲、哪些材料适合放进来、这一场怎么分），new 改成直接讲内容的说法，没有内容可讲就留空；给听众做的现场小实验、提问和练习不算。' +
+      'unclear 是没看过资料就看不懂的：产品、人物、项目第一次出现没交代是什么（资料里有就补一句，没有就改成一般说法），以及半中半英的残词。\n' : '') +
     (hints.length ? '代码查到以下线索，确属用错或前后矛盾才报：' + hints.join('；') + '\n' : '') +
     (doubts.length ? '另外逐条裁定下面的疑点：全文里有依据，或稿件里已经没有这个问题的，把编号写进 cleared；确有问题的写进 issues。\n' +
       doubts.map((x, k) => '[' + (k + 1) + '] 第' + (x.chapter + 1) + '章：' + x.text).join('\n') + '\n' : '') +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
-    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"一句话说明错在哪","new":"改正后的整句，直接替换原句，只用资料里的内容；只错几个字或一处说法的，只改错的地方，其余照抄；整句都站不住才留空"}],"cleared":[1]}，' +
+    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"' + (readers ? 'aside|unclear|' : '') + 'conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"一句话说明错在哪","new":"改正后的整句，直接替换原句，只用资料里的内容；只错几个字或一处说法的，只改错的地方，其余照抄；改之前先看前后各一句，改完不能与它们矛盾或重复，前后句要跟着改时把相邻的句子一起写进 text 和 new；new 是给读者看的，不写原文有没有、是否对应这类核对的话；整句都站不住才留空"}],"cleared":[1]}，' +
     '没有问题时 issues 为空数组。引用文字用「」，不要用英文双引号。';
 }
 
@@ -147,16 +155,16 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
   };
   const issues: FactIssue[] = [];
   const unproven: Doubt[] = [];
-  for (const x of data.issues.slice(0, 12)) {
+  for (const x of data.issues.slice(0, 20)) {
     const chapter = Number(x?.chapter) - 1;
-    const issue: FactIssue = { chapter, type: x?.type, text: str(x?.text, 300), evidence: '', fix: str(x?.fix, 200), next: str(x?.new, 600) };
+    const issue: FactIssue = { chapter, type: x?.type, text: str(x?.text, 600), evidence: '', fix: str(x?.fix, 200), next: str(x?.new, 900) };
     if (!drafts[chapter] || !Object.hasOwn(TYPES, issue.type) || !has([drafts[chapter]], issue.text)) continue;
     const found = coinedList(issue.text, shown);
     const coined = found && { head: found.head, list: found.list };
     if (issue.type === 'unsupported' && coined) issues.push({ ...issue, coined });
     else if (issue.type === 'unsupported') {
       if (!has([...raw, ...shown], issue.text)) issues.push(issue);
-    } else if (issue.type === 'speaker') issues.push(issue);
+    } else if (issue.type === 'speaker' || issue.type === 'aside' || issue.type === 'unclear') issues.push(issue);
     else {
       const given = str(x?.evidence, 400);
       const original = proven(given, raw);
@@ -178,7 +186,7 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
 
 /** 与原文冲突、却没给出可用改法的：删句前再要一次改法。只错几个字就删整句，会把同句里正确的内容一起删掉 */
 export const rewriteRequest = (issues: FactIssue[]) =>
-  '返回单个 JSON 对象 {"fixes":[{"n":1,"new":"改正后的整句"}]}。下面每句稿件里有一处与资料不符。只改错的那几个字，其余照抄，不加新内容；资料原句已经能说明该怎么改。整句都站不住的不写。引用文字用「」，不要用英文双引号。\n' +
+  '返回单个 JSON 对象 {"fixes":[{"n":1,"new":"改正后的整句"}]}。下面每句稿件里有一处与资料不符。只改错的那几个字，其余照抄，不加新内容，不写“原文没有”这类核对的话；资料原句已经能说明该怎么改。整句都站不住的不写。引用文字用「」，不要用英文双引号。\n' +
   issues.map((x, k) => '[' + (k + 1) + '] 稿件：' + x.text + '\n资料原句：' + x.evidence + (x.fix ? '\n问题：' + x.fix : '')).join('\n');
 export function parseRewrites(data: any, count: number): Map<number, string> {
   if (!Array.isArray(data?.fixes)) throw Error('缺少 fixes');

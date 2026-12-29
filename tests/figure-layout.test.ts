@@ -8,7 +8,7 @@ import { DIAGRAM_SCHEMA } from '../server/gateway.ts';
 import { SVG_INLINE_BRIEF } from '../server/svgRules.ts';
 import { checkMarkdownSvgs } from '../server/svgSanitize.ts';
 import { createArtifactFile } from '../server/artifacts.ts';
-import { CANVAS_W, SIZE } from '../src/shared/diagramLayout.ts';
+import { BODY, CANVAS_W, SIZE } from '../src/shared/diagramLayout.ts';
 import { FIGURE_NAMES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
@@ -95,26 +95,41 @@ describe('多图型排版', () => {
     assert.equal(figureType(parseFigureSpec(relation)), 'relation');
     assert.equal(figureToSvg({ type: 'relation', ...relation }), figureToSvg(relation));
     assert.match(errorsOf({ type: 'pie' }), /不支持的图型「pie」.*timeline/);
-    assert.match(errorsOf({ type: 'compare', columns: ['甲', '乙'], rows: [{ title: '一', cells: ['1'] }, { title: '', cells: ['1', '2'] }], highlight: '丙' }), /highlight「丙」[\s\S]*第 1 行有 1 个单元格[\s\S]*第 2 行的 title不能为空/);
+    assert.match(errorsOf({ type: 'compare', columns: ['甲', '乙'], rows: [{ title: '一', cells: ['1'] }, { title: '', cells: ['1', '2'] }] }), /第 1 行有 1 个单元格[\s\S]*第 2 行的 title不能为空/);
     assert.match(errorsOf({ type: 'cycle', steps: [{ title: '甲' }] }), /3–6 个，现在是 1 个/);
   });
 
-  it('内联到页面时按原尺寸显示：疏密各图的同级文字一样大，都不超过正文栏宽', () => {
+  it('对照表：无效的突出列、误算进列名的“维度”、重复写进第一格的行名由代码改好；拿不准的仍退回', () => {
+    const base = { type: 'compare', title: '对照', columns: ['甲', '乙'], rows: [{ title: '成本', cells: ['高', '低'] }, { title: '周期', cells: ['长', '短'] }] };
+    const good = parseFigureSpec(base);
+    assert.deepEqual(parseFigureSpec({ ...base, highlight: '丙' }), good);
+    assert.deepEqual(parseFigureSpec({ ...base, columns: ['维度', '甲', '乙'] }), good);
+    assert.deepEqual(parseFigureSpec({ ...base, rows: base.rows.map((r) => ({ ...r, cells: [r.title, ...r.cells] })) }), good);
+    assert.match(errorsOf({ ...base, columns: ['丙', '甲', '乙'] }), /第 1 行有 2 个单元格/);
+  });
+
+  it('内联到页面时字号按正文比例显示：疏密各图的同级文字一样大，都不超过正文栏宽', () => {
     // 疏、密两端各取一张，加上两种步骤图；宽窄屏都不缩放，所以 SVG 里的字号就是读者看到的字号
     const dense = { type: 'relation', title: '密', zones: times(3, (z) => ({ id: 'z' + z, title: long(10), nodes: times(5, (i) => ({ id: 'n' + z + i, title: long(12), detail: long(30) })) })), edges: times(5, (i) => ({ from: 'n0' + i, to: 'n1' + (4 - i), label: '传递' })) };
     const sparse = { type: 'relation', title: '疏', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }, { id: 'b', title: '乙' }] }], edges: [{ from: 'a', to: 'b' }] };
     const specs = [dense, sparse, ...Object.entries(makers).flatMap(([type, m]) => [{ type, title: '图名', ...m.make(m.min, false) }, { type, title: '图名', ...m.make(m.max, true) }])];
     const pages = [...specs.map((x) => figureHtml(parseFigureSpec(x), '1')), stepsHtml(['提问', '作答'], '2'), stepsHtml([long(60), long(50)], '3', true)];
     for (const [i, html] of pages.entries()) {
-      const [, max, min] = html.match(/max-width:(\d+)px;min-width:(\d+)px/)!;
+      const [, max, min] = html.match(/max-width:([\d.]+)em;min-width:([\d.]+)em/)!;
       assert.equal(max, min, '不缩放');
-      assert.ok(Number(max) <= CANVAS_W, `第 ${i + 1} 张宽 ${max}`);
-      assert.equal(html.match(/viewBox="\S+ \S+ ([\d.]+)/)![1], max);
+      const width = Number(max) * BODY;
+      assert.ok(width <= CANVAS_W + 0.1, `第 ${i + 1} 张宽 ${width}`);
+      assert.ok(Math.abs(Number(html.match(/viewBox="\S+ \S+ ([\d.]+)/)![1]) - width) < 0.1, '图里的 1 单位等于正文的 1/18');
       const sizes = [...html.matchAll(/<text [^>]*font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
       assert.ok(sizes.length && sizes.every((x) => Object.values(SIZE).includes(x)), `第 ${i + 1} 张字号 ${[...new Set(sizes)]}`);
     }
-    // 正文 18px：说明不小于 14，框内标题与说明相差不超过 1.25 倍，图标题不比正文大太多
-    assert.ok(SIZE.small >= 14 && SIZE.head / SIZE.small <= 1.25 && SIZE.title <= 18 * 1.25);
+    // 主体文字比正文略小；说明再小一级但不低于 14；图标题不压过正文；最大最小同级差不超过 1.25 倍
+    assert.ok(SIZE.main >= BODY * 0.85 && SIZE.main <= BODY * 0.95, '主体 ' + SIZE.main);
+    assert.ok(SIZE.note < SIZE.main && SIZE.small >= 14 && SIZE.main / SIZE.small <= 1.25 && SIZE.title <= BODY * 1.1);
+    // 对照表的单元格、两种步骤图的文字都是主体文字
+    const cells = figureHtml(parseFigureSpec({ type: 'compare', title: '图名', columns: ['甲', '乙'], rows: [{ title: '成本', cells: ['单元格', '低'] }, { title: '周期', cells: ['长', '短'] }] }), '1');
+    for (const [html, word] of [[cells, '单元格'], [stepsHtml(['提问', '作答'], '2'), '提问'], [stepsHtml(['短语', '另一条'], '3', true), '短语']])
+      assert.match(html, new RegExp(`font-size="${SIZE.main}"[^>]*>${word}<`));
   });
 
   it('聊天与产物：参数覆盖每种图型的全部字段；提示里的 JSON 示例结构可用；代码块和 svg 产物都能画', async () => {

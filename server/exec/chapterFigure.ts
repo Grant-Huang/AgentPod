@@ -4,7 +4,7 @@
  *
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
-import { FONT, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
+import { BODY, FONT, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
 import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 
@@ -155,12 +155,15 @@ export function parseChapterFigure(data: unknown, chapter: string): FigureSpec {
 
 /**
  * 排版并净化成可内联的 SVG，id 加前缀避免同页多图串用。
- * 图始终按原尺寸显示，不放大也不缩小：各图共用一套字号，一缩放字就大小不一。窄屏放不下时由外层横向滚动。
+ * 图宽写成正文字号的倍数（em）：字号始终是正文的固定比例，不随图宽或屏幕缩放，各图一致。窄屏放不下时由外层横向滚动。
  */
 export function figureSvg(spec: FigureSpec, idPrefix: string): string {
   return fixedSize(sanitizeSvg(layoutFigure(spec), { idPrefix }).svg);
 }
-const fixedSize = (svg: string): string => svg.replace(/max-width:(\d+)px;/, (rule, w) => rule + 'min-width:' + w + 'px;');
+const fixedSize = (svg: string): string => svg.replace(/max-width:(\d+)px;/, (_, w) => {
+  const em = Math.round(Number(w) / BODY * 1000) / 1000 + 'em;';
+  return 'max-width:' + em + 'min-width:' + em;
+});
 
 /** HTML 成品里的图；id 在同一页面里不能重复 */
 export function figureHtml(spec: FigureSpec, id: string): string {
@@ -172,7 +175,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 export function stepsHtml(items: string[], id: string, parallel = false): string {
   // 带说明的各项靠左排，读起来像对照卡片；只有短语时居中
   const wordy = items.some((x) => x.length > 32);
-  const size = wordy ? SIZE.text : SIZE.head;
+  const size = SIZE.main;
   const line = Math.round(size * 1.5);
   // 竖排的图窄一点不影响阅读，宽度按手机正文栏（约 350）定，手机上不用横向滚动
   const texts = items.map((x) => wrap(x, size, 296));

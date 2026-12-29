@@ -169,7 +169,7 @@ it('关系图一直画不成时，由代码画 SVG 步骤图', async (t) => {
   assert.ok(html.includes('先听') && !html.includes('<ol class="flow">'));
 });
 
-it('连续几章画图失败后不再让模型画，后面缺步骤的章节仍有 SVG', async (t) => {
+it('连续几章画图失败后，后面每章仍各试一次强模型，总次数不超过章数的两倍，缺图的章节由代码画', async (t) => {
   const heads = ['甲', '乙', '丙', '丁'];
   const { html, calls } = await run(t, '乙方案边听边想。', true, '根据附件写一份深度报告，html格式，约8000字，要有svg配图', (text) =>
     text.includes('配图，只返回') ? '不是 JSON'
@@ -178,7 +178,9 @@ it('连续几章画图失败后不再让模型画，后面缺步骤的章节仍�
   const chapters = html.match(/<section id/g)!.length;
   assert.ok(chapters >= 3);
   assert.equal(html.match(/<svg/g)?.length, chapters);
-  assert.ok(calls.filter((c) => c.includes('配图，只返回')).length <= 4, '只在前两章试过');
+  const asked = calls.filter((c) => c.includes('配图，只返回'));
+  assert.ok(asked.length <= chapters * 2, '画图请求 ' + asked.length);
+  for (let i = 1; i <= chapters; i++) assert.ok(asked.some((c) => c.includes('为第 ' + i + ' 章')), '第 ' + i + ' 章没有试过');
 });
 
 it('没有关系图时，图里写的是各项的说明，不是把小标题列一遍', () => {

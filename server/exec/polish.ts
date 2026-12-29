@@ -171,10 +171,10 @@ export type Dropped = { chapter: number; text: string; /** 被删句的前一句
 const all = (s: string, pattern: RegExp) => (s.match(pattern) ?? []).sort().join('|');
 
 /**
- * 删句之后修补断开的上下文（例如后文还在说“第三种思路”，介绍它的那句已经删了），返回改了几处。
- * 只改删过句子的章节里的叙述句；冒出新数字、新序号、改动引文或来源标注、丢了限定、把删掉的话写回来的都不采用。
+ * 删句或改句之后修补断开的上下文（例如后文还在说“第三种思路”，介绍它的那句已经删了；或改过的句子与下一句矛盾、重复），返回改了几处。
+ * 只改动过的章节里的叙述句，只改过句子的章节限于改动处前后一段；冒出新数字、新序号、改动引文或来源标注、丢了限定、把删掉的话写回来的都不采用。
  */
-export function applyMends(data: any, sections: Section[], dropped: Dropped[]): number {
+export function applyMends(data: any, sections: Section[], dropped: Dropped[], revised: Dropped[] = []): number {
   let changed = 0;
   for (const edit of Array.isArray(data?.edits) ? data.edits.slice(0, 12) : []) {
     const i = Number(edit?.n) - 1;
@@ -182,24 +182,41 @@ export function applyMends(data: any, sections: Section[], dropped: Dropped[]): 
     const next = text(edit?.new, 1000);
     const gone = dropped.filter((x) => x.chapter === i).map((x) => normalizeQuote(x.text)).filter((x) => x.length >= 6);
     const section = sections[i];
-    if (!section || !gone.length || old.length < 6 || next === old || next.includes('\n')) continue;
+    const own = revised.filter((x) => x.chapter === i);
+    if (!section || !(gone.length || own.length) || old.length < 6 || next === old || next.includes('\n')) continue;
     if (!next) {
       // 只删确实以指代开头、不带数字的整句，避免借修补删掉正常内容
       if (/^(?:这|该|此|其|上述|前者|后者)/.test(old) && /[。！？]$/.test(old) && !numbers(old).size && dropClaims(section, [old]) === 1) changed++;
+      // 与刚改过的那句说的是同一件事
+      else if (own.some((x) => x.text !== old && alike(x.text, old)) && dropClaims(section, [old]) === 1) changed++;
       continue;
     }
     if (next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) continue;
     const at = section.paragraphs.flatMap((p, k) => (plain(p) && p.includes(old) ? [k] : []));
     // 出现不止一次时分不清该改哪一处
     if (at.length !== 1 || section.paragraphs[at[0]].split(old).length !== 2) continue;
+    if (!gone.length && !nearRevised(section.paragraphs, own).has(at[0])) continue;
+    const allowed = new Set([old, ...own.map((x) => x.text)].flatMap((x) => [...numbers(x)]));
     const ordinals = next.match(/第\s*[一二两三四五六七八九十\d]+/g) ?? [];
-    if (ordinals.some((x) => !old.includes(x)) || [...numbers(next)].some((x) => !numbers(old).has(x))) continue;
+    if (ordinals.some((x) => !old.includes(x)) || [...numbers(next)].some((x) => !allowed.has(x))) continue;
     if (all(next, /「[^」]*」|“[^”]*”|\[资料\d+\]/g) !== all(old, /「[^」]*」|“[^”]*”|\[资料\d+\]/g)) continue;
     if ((HEDGE.test(old) && !HEDGE.test(next)) || gone.some((x) => normalizeQuote(next).includes(x))) continue;
     section.paragraphs[at[0]] = section.paragraphs[at[0]].replace(old, () => next);
     changed++;
   }
   return changed;
+}
+
+/** 改过的句子所在段及其前后各一段 */
+export function nearRevised(paragraphs: string[], revised: { text: string }[]): Set<number> {
+  const keys = revised.map((x) => normalizeQuote(x.text)).filter(Boolean);
+  return new Set(paragraphs.flatMap((p, k) => (keys.some((x) => normalizeQuote(p).includes(x)) ? [k - 1, k, k + 1] : [])).filter((k) => k >= 0 && k < paragraphs.length));
+}
+/** 两句用字是否大半相同（按相邻两字比较） */
+function alike(a: string, b: string): boolean {
+  const pairs = (s: string) => { const t = normalizeQuote(s); return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2))); };
+  const [x, y] = [pairs(a), pairs(b)];
+  return Math.min(x.size, y.size) >= 6 && [...y].filter((v) => x.has(v)).length >= Math.min(x.size, y.size) * 0.6;
 }
 
 /** 括号里交代资料情况的写作备注，例如“（原文未标注说话人，据上下文推断）”；不属于成稿 */

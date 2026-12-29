@@ -1024,7 +1024,7 @@ it('全文核对删句后修补上下文，并去掉写作备注', async (t) => 
   const text = JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[1].paragraphs.join('');
   assert.doesNotMatch(text, /一个小时|这个时长|未标注/);
   assert.match(text, /会前准备充分/);
-  assert.match(logOf(events), /修补了 1 处删句后断开的上下文/);
+  assert.match(logOf(events), /修补了 1 处删改后断开、矛盾或重复的上下文/);
   assert.match(delta, /写作备注已从正文去掉，归属请核对：原文未标注说话人/);
 });
 

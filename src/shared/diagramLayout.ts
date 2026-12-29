@@ -48,13 +48,15 @@ const LANE_H = 30;
 /** 同一通道里两条竖线的最小间距 */
 const LINE_GAP = 14;
 const LABEL_H = 22;
+/** 排版时假定的正文字号；成品里图按 em 显示（见 chapterFigure.ts），正文字号变了图跟着变 */
+export const BODY = 18;
 /**
- * 各图型共用的字号。成品里图按原尺寸显示、不缩放，这里写多大读者就看到多大：
- * 框内标题接近正文（18px），说明略小，编号、连线文字和图例最小。
+ * 各图型共用的字号，按正文的比例定：主体文字（框内标题、单元格、步骤）比正文略小，约 0.89 倍；
+ * 说明再小一级；编号、连线文字和图例最小；图名略大于正文。成品里图不单独缩放，各图的字一样大。
  */
-export const SIZE = { title: 20, head: 17, text: 15, small: 14 };
-/** 整张图（含留白）的宽度上限，等于成品正文栏宽（48em × 18px）。内容太密就换行、多排几行，不靠缩小字塞下 */
-export const CANVAS_W = 864;
+export const SIZE = { title: Math.round(BODY * 1.06), main: Math.round(BODY * 0.89), note: Math.round(BODY * 0.83), small: Math.round(BODY * 0.78) };
+/** 整张图（含留白）的宽度上限，等于成品正文栏宽（48em）。内容太密就换行、多排几行，不靠缩小字塞下 */
+export const CANVAS_W = 48 * BODY;
 /** 图四周的留白 */
 export const PAD = 28;
 /** 内容较窄时，图名和副标题最多占这么宽，再长就折行，不把画布撑得太宽 */
@@ -314,7 +316,8 @@ function ordered(zone: ZoneSpec, edges: EdgeSpec[]): boolean {
 
 /**
  * 各分区之间只有一一对应时，每组对应占一行，分区从左到右各成一列，连线全是水平直线。
- * 只处理 2～4 个分区、连线都在相邻分区之间的图；其他情况返回 undefined。
+ * 只处理 2～4 个分区、节点连线都在相邻分区之间的图；其他情况返回 undefined。
+ * 分区整体之间的连线（例如“下一层反哺上一层”）不影响成对，走线时从分区下方绕。
  */
 function pairedRows(spec: DiagramSpec): Placement | undefined {
   const { zones, edges } = spec;
@@ -324,7 +327,9 @@ function pairedRows(spec: DiagramSpec): Placement | undefined {
   /** 节点 → 右边（左边）分区里与它对应的节点 */
   const right = new Map<string, string>();
   const left = new Map<string, string>();
+  const zoneIds = new Set(zones.map((z) => z.id));
   for (const e of edges) {
+    if (zoneIds.has(e.from) && zoneIds.has(e.to)) continue;
     const a = zoneOf.get(e.from);
     const b = zoneOf.get(e.to);
     if (a === undefined || b === undefined || Math.abs(a - b) !== 1) return undefined;
@@ -333,6 +338,7 @@ function pairedRows(spec: DiagramSpec): Placement | undefined {
     right.set(l, r);
     left.set(r, l);
   }
+  if (!right.size) return undefined;
   const chains: Array<Array<string | undefined>> = [];
   zones.forEach((z, i) => z.nodes.forEach((n) => {
     if (left.has(n.id)) return;
@@ -458,7 +464,7 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     ? [{ zones: spec.zones.map((_, i) => i), rows: Math.max(...pairs.values()) + 1, cols: spec.zones.map(() => 1) }]
     : planBands(spec.zones, maxCols);
   // 成对排时分区标题放在本列最上面：放左侧会被水平的连线穿过
-  const titleCol = pairs ? 0 : widest(spec.zones.map((z) => wrap(z.title, SIZE.text, TITLE_COL_MAX)), SIZE.text, TITLE_COL_MAX);
+  const titleCol = pairs ? 0 : widest(spec.zones.map((z) => wrap(z.title, SIZE.note, TITLE_COL_MAX)), SIZE.note, TITLE_COL_MAX);
   /** 标题列连同右侧间距；全图都没有分区标题时不占位置 */
   const titleSpace = titleCol > 0 ? titleCol + TITLE_GAP : 0;
   // 连线多的节点要留出接线位置，否则竖线会挤在一起
@@ -471,10 +477,10 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     cell.set(n.id, { zone: zi, row: pairs?.get(n.id) ?? Math.floor(j / band.cols[k]), col: j % band.cols[k] }))));
   const directPairs = new Set<string>();
   const isDirect = (e: EdgeSpec): boolean => {
-    // 成对排时每条线都连着同一行的左右两列
-    if (pairs) return true;
     const a = cell.get(e.from);
     const b = cell.get(e.to);
+    // 成对排时节点之间的线都连着同一行的左右两列
+    if (pairs) return Boolean(a && b);
     if (!a || !b || a.zone !== b.zone || a.row !== b.row || Math.abs(a.col - b.col) !== 1) return false;
     if (e.label && labelWidth(e.label) + 40 > MAX_GAP_X) return false;
     // 同一间隙只放一条，其余改走通道，避免叠在一起
@@ -516,13 +522,13 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
   const nodeMax = Math.max(nodeMin, Math.min(NODE_MAX_W, Math.floor(room)));
   const innerMax = nodeMax - NODE_PAD_X * 2;
   const nodeText = new Map(spec.zones.flatMap((z) => z.nodes).map((n) =>
-    [n.id, { title: wrap(n.title, SIZE.head, innerMax), detail: n.detail ? wrap(n.detail, SIZE.text, innerMax) : [] }] as const));
+    [n.id, { title: wrap(n.title, SIZE.main, innerMax), detail: n.detail ? wrap(n.detail, SIZE.note, innerMax) : [] }] as const));
   const texts = [...nodeText.values()];
   const nodeW = Math.min(nodeMax, Math.max(
     nodeMin,
-    NODE_PAD_X * 2 + Math.max(widest(texts.map((t) => t.title), SIZE.head, innerMax), widest(texts.map((t) => t.detail), SIZE.text, innerMax)),
+    NODE_PAD_X * 2 + Math.max(widest(texts.map((t) => t.title), SIZE.main, innerMax), widest(texts.map((t) => t.detail), SIZE.note, innerMax)),
   ));
-  const headLines = pairs ? spec.zones.map((z) => (z.title ? wrap(z.title, SIZE.text, nodeW) : [])) : [];
+  const headLines = pairs ? spec.zones.map((z) => (z.title ? wrap(z.title, SIZE.note, nodeW) : [])) : [];
   const headH = Math.max(0, ...headLines.map((l) => l.length * 20 + (l.length ? 8 : 0)));
 
   // —— 横向位置 ——
@@ -543,7 +549,7 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     band.zones.forEach((zi, k) => {
       const z = spec.zones[zi];
       const w = zoneWidth(band.cols[k]) + extra;
-      const titleLines = headLines[k] ?? wrap(z.title, SIZE.text, TITLE_COL_MAX);
+      const titleLines = headLines[k] ?? wrap(z.title, SIZE.note, TITLE_COL_MAX);
       if (!pairs) rowHeights[row] = Math.max(rowHeights[row], titleLines.length * 20);
       zones.push({ id: z.id, spec: z, titleLines, band: bi, x0: x, x1: x + w, rowTop: row, rowBot: row + band.rows - 1, y0: 0, y1: 0, zone: zi, isZone: true });
       const contentX = x + ZONE_PAD + titleSpace;
@@ -942,9 +948,9 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     });
     const h = n.titleLines.length * 23 + (n.detailLines.length > 0 ? 4 + n.detailLines.length * 21 : 0);
     let ny = (n.y0 + n.y1) / 2 - h / 2;
-    for (const l of n.titleLines) { out.push(text(center(n), ny + 17, l, SIZE.head, '#0f172a', middle + bold)); ny += 23; }
+    for (const l of n.titleLines) { out.push(text(center(n), ny + 17, l, SIZE.main, '#0f172a', middle + bold)); ny += 23; }
     ny += 4;
-    for (const l of n.detailLines) { out.push(text(center(n), ny + 15, l, SIZE.text, '#475569', middle)); ny += 21; }
+    for (const l of n.detailLines) { out.push(text(center(n), ny + 15, l, SIZE.note, '#475569', middle)); ny += 21; }
   }
   for (const l of labels) {
     const k = KINDS[spec.edges[l.edge].kind];
@@ -978,7 +984,7 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
   }
 
   // 图名、编号说明可能比内容宽，画布要一并容纳
-  const headHalf = Math.max(widest([titleLines], SIZE.title), widest([subtitleLines], SIZE.text)) / 2;
+  const headHalf = Math.max(widest([titleLines], SIZE.title), widest([subtitleLines], SIZE.note)) / 2;
   const xs = [0, width, width / 2 - headHalf, width / 2 + headHalf, notesRight, ...nets.flatMap((n) => n.stubs.map((s) => s.x)), ...labels.flatMap((l) => [l.x - l.w / 2, l.x + l.w / 2])];
   const pad = PAD;
   const left = Math.floor(Math.min(...xs) - pad);

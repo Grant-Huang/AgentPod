@@ -1,4 +1,7 @@
 /** 整篇写作：定分工、列要点、审核跑题、整篇写、只补一次。模型用本地假服务代替，不验证写作质量 */
+import { reviewTalk } from '../server/exec/factCheck.ts';
+import { figureObject } from '../server/exec/modelOutput.ts';
+import { applyMends } from '../server/exec/polish.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { it } from 'node:test';
@@ -60,7 +63,7 @@ const prompt = '根据附件整理2个讲座，每个讲座不少于2000字，ht
 const mark = (i: number) => String.fromCharCode(0x4e00 + i * 7) + String.fromCharCode(0x5200 + i * 11);
 const filler = (tag: string, n: number) => Array.from({ length: n }, (_, i) => tag + mark(i) + '说明：甲方案先听完再回答，延迟较高，叫作' + mark(i + 200) + '。').join('');
 
-async function run(t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined, draft?: string) {
+async function run(t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined, draft?: string, ask = prompt, byModel: (model: string, text: string) => string | undefined = () => undefined) {
   const calls: { model: string; text: string }[] = [];
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
@@ -70,7 +73,7 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
     const text = messages.at(-1).content as string;
     calls.push({ model, text });
     const names = [['方案', '延迟'], ['检验', '数据']];
-    const reply = own(text) ?? groundingReply(text) ?? (text.includes('检查资料本身') ? '{"doubts":[]}'
+    const reply = byModel(model, text) ?? own(text) ?? groundingReply(text) ?? (text.includes('检查资料本身') ? '{"doubts":[]}'
       : text.includes('确定分工：') ? JSON.stringify({ title: '两讲', parts: [{ title: '选方案', question: '怎么选', covers: ['两种方案'], leaves: '检验' }, { title: '做检验', question: '怎么验', covers: ['独立数据'], leaves: '' }] })
       : text.includes('列出要点：') ? JSON.stringify({ parts: names.map((x, i) => ({ part: i + 1, chapters: x.map((h) => chapter(h)) })) })
       : text.includes('审核下面的大纲') ? '{"drop":[]}'
@@ -84,12 +87,12 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
   t.after(() => { server.closeAllConnections(); server.close(); });
   const endpoint = (modelId: string): ModelEndpointConfig => ({ provider: 'local', modelId, baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' });
   const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong') };
-  const match = matchSourceWriting({ prompt, docs: [source], tables: 0 })!;
+  const match = matchSourceWriting({ prompt: ask, docs: [source], tables: 0 })!;
   const events: StreamEvent[] = [];
   const saves: string[] = [];
   let error: unknown;
   await writeChapters({
-    plan: match.plan, prompt, docs: [source], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')), draft,
+    plan: match.plan, prompt: ask, docs: [source], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')), draft,
     context: '', emit: (e) => events.push(e), save: (s) => saves.push(s), record: () => {}, remaining: () => 1_000_000,
   }).catch((e) => { error = e; });
   const file = events.flatMap((e) => (e.type === 'artifact' ? [e.artifact] : []))[0];
@@ -164,4 +167,59 @@ it('中断后接着写：已写完的篇和大纲不重做', async (t) => {
   assert.equal(count(again.calls, '确定分工：'), 0);
   assert.equal(count(again.calls, '现在一次写完'), 1);
   assert.match(again.calls.find((c) => c.text.includes('现在一次写完'))!.text, /2\.1 检验（检验怎么看）：要点/, '续写时要点还在');
+});
+
+const compare = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听完', '边听边想'] }, { title: '延迟', cells: ['较高', '藏在后台'] }] } }] });
+
+it('一章画图失败不影响其他章：轻量模型不行就请强模型画，后面各章照样有图', async (t) => {
+  const { calls, saved, error, text } = await run(t, (x) => (x.includes('配图，只返回') ? '不是 JSON' : undefined), undefined, prompt + '，要有svg配图', (model, x) =>
+    x.includes('配图，只返回') && model === 'strong' ? compare('两种方案') : undefined);
+  assert.equal(error, undefined);
+  assert.ok(saved.sections.length === 4 && saved.sections.every((s: { figures?: unknown[] }) => s.figures?.length === 1), '四章都有图');
+  const asked = calls.filter((c) => c.text.includes('配图，只返回'));
+  assert.ok(asked.length <= 8, '总次数不超过章数的两倍：' + asked.length);
+  assert.deepEqual(asked.filter((c) => c.model === 'light').map((c) => /为第 (\d)/.exec(c.text)![1]), ['1', '1', '2', '2'], '连续两章画不成后不再用轻量模型');
+  assert.doesNotMatch(text, /简单步骤图/);
+});
+
+it('全文核对一并查策划口吻和没交代的名称；改过的句子再检查前后有没有矛盾、重复', async (t) => {
+  const opening = '甲方案先听完再回答。延迟共分两类。这个安排适合放进第一场做开头。';
+  const own = (x: string) =>
+    x.includes('现在一次写完整个讲座1') ? '## 方案\n' + opening + '\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : x.includes('定稿核对') && x.includes(opening) ? JSON.stringify({ issues: [
+      { chapter: 1, type: 'conflict', text: '甲方案先听完再回答。', evidence: '乙方案边听边想，把思考藏在后台进行', fix: '漏了另一类', new: '两种方案的区别在于思考放在哪里，共分三类。' },
+      { chapter: 1, type: 'aside', text: '这个安排适合放进第一场做开头。', evidence: '', fix: '谈的是怎么安排', new: '' },
+    ], cleared: [] })
+    : x.includes('检查剩下的正文有没有断开') ? JSON.stringify({ edits: [{ n: 1, old: '延迟共分两类。', new: '延迟也按这三类来看。' }] }) : undefined;
+  const { calls, saved, error } = await run(t, own);
+  assert.equal(error, undefined);
+  assert.equal(saved.sections[0].paragraphs[0], '两种方案的区别在于思考放在哪里，共分三类。延迟也按这三类来看。');
+  const mend = calls.find((c) => c.text.includes('检查剩下的正文有没有断开'))!.text;
+  assert.match(mend, /刚改过：「两种方案的区别[^]*已删掉：「这个安排/);
+  assert.match(calls.find((c) => c.text.includes('定稿核对'))!.text, /aside 是谈稿子或讲座本身怎么安排的话/);
+  // 用户要的就是策划方案时，不查这一类
+  const plan = await run(t, () => undefined, undefined, '根据附件整理2个讲座的策划方案，每个讲座不少于2000字，html格式');
+  const checks = plan.calls.filter((c) => c.text.includes('定稿核对'));
+  assert.ok(checks.length && checks.every((c) => !c.text.includes('aside')));
+});
+
+it('改过的句子：只动它前后一段；与它重复的句子可以删；核对用语不写进正文', () => {
+  const make = () => [{ paragraphs: ['开头一段说的是背景。', '模型先听完整句话，再开始组织回答内容。', '模型先听完整句话，然后组织回答的内容。', '中间隔开的一段。', '共有两种常见做法。'], takeaway: '' }];
+  const revised = [{ chapter: 0, text: '模型先听完整句话，再开始组织回答内容。' }];
+  const mend = (old: string, next: string) => { const s = make(); return [applyMends({ edits: [{ n: 1, old, new: next }] }, s, [], revised), s[0].paragraphs]; };
+  assert.equal(mend('模型先听完整句话，然后组织回答的内容。', '')[0], 1);
+  assert.equal(mend('开头一段说的是背景。', '')[0], 0, '不重复的不删');
+  assert.equal(mend('共有两种常见做法。', '常见做法有好几种。')[0], 0, '离得远的不改');
+  assert.ok(reviewTalk({ text: '甲对应乙。', next: '甲对应乙，原文未逐项对应。' }));
+  assert.ok(!reviewTalk({ text: '翻译要忠于原文。', next: '翻译应当忠于原文。' }), '原句里就有的不算');
+});
+
+it('配图的 JSON 只漏括号时补上，不改文字；截断的、停在引号里的不补', () => {
+  const full = '{"figures":[{"after":1,"diagram":{"type":"cycle","steps":[{"title":"甲"},{"title":"乙"}]}}]}';
+  const want = JSON.parse(full);
+  assert.deepEqual(figureObject(full.slice(0, -2), 'stop'), want, '漏了收尾');
+  assert.deepEqual(figureObject(full.replace('"乙"}]}}]}', '"乙"}}}]}'), 'stop'), want, '漏了中间的方括号');
+  assert.throws(() => figureObject(full.slice(0, -2), 'length'));
+  assert.throws(() => figureObject('{"figures":[{"after":1,"diagram":{"title":"半句', 'stop'));
+  assert.throws(() => figureObject('没有图', 'stop'));
 });

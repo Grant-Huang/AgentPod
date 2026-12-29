@@ -143,6 +143,21 @@ describe('不必要的交叉', () => {
     }
   });
 
+  it('一一对应之外还有整个分区之间的连线：对应关系仍是直线，分区连线从外侧走，不穿过分区', () => {
+    for (const n of [5, 8]) for (const back of [{ from: 'b', to: 'a', label: '反哺', kind: 'feedback' }, { from: 'a', to: 'b', label: '' }]) {
+      const svg = figureToSvg({ zones: [{ id: 'a', title: '认知缺陷', nodes: list('a', n, '缺陷') }, { id: 'b', title: '研究方向', nodes: list('b', n, '方向') }], edges: [...pairs(n), back] });
+      check(svg, '一一对应加分区连线');
+      assert.equal(crossings(svg), 0);
+      const { lines: all, zones } = geometry(svg);
+      // 图例里的线段在所有分区下面
+      const floor = Math.max(...zones.map((z) => z.y + z.h));
+      const lines = all.filter((l) => l.length > 2 || l[0][1] < floor);
+      const bent = lines.filter((l) => l.length > 2);
+      assert.ok(lines.length === n + 1 && bent.length <= 1, '最多只有分区那条拐弯：' + bent.length);
+      for (const l of bent) for (let i = 1; i < l.length; i++) for (const z of zones) assert.ok(!enters(l[i - 1], l[i], z), '分区连线不进入分区');
+    }
+  });
+
   it('调整同一分区里的节点顺序能消除交叉时就调整', () => {
     const svg = figureToSvg({ zones: [{ id: 'a', title: '来源', nodes: list('a', 3, '来源') }, { id: 'b', title: '去向', nodes: list('b', 3, '去向') }],
       edges: [{ from: 'a0', to: 'b2' }, { from: 'a1', to: 'b1' }, { from: 'a1', to: 'b2' }, { from: 'a2', to: 'b0' }] });

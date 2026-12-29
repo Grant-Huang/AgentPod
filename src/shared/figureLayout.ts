@@ -102,15 +102,21 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
       }),
     };
   } else if (type === 'compare') {
-    const columns = list(root.columns, 2, 4, 'columns（比较对象）').map((c, i) => take(c, 16, `第 ${i + 1} 列的名称`, true));
-    const highlight = trim ? clip(str(root.highlight), 16) : str(root.highlight);
-    // 重点列按列名指定，不用序号，避免从 0 还是从 1 数的歧义
-    if (highlight && !columns.includes(highlight)) errors.push(`highlight「${highlight.slice(0, 16)}」不是 columns 里的名称`);
+    // 把“维度”这一列也算进来的：每行的单元格都正好少一个，且第一列名就是“维度”之类，去掉它
+    const names = Array.isArray(root.columns) ? root.columns : [];
+    const counts = (Array.isArray(root.rows) ? root.rows : []).map((r) => (Array.isArray(obj(r).cells) ? obj(r).cells as unknown[] : []).length);
+    const extra = names.length > 2 && /^(?:比较|对比)?(?:维度|项目|方面|指标)$/.test(str(names[0])) && counts.length > 0 && counts.every((n) => n === names.length - 1);
+    const columns = list(extra ? names.slice(1) : root.columns, 2, 4, 'columns（比较对象）').map((c, i) => take(c, 16, `第 ${i + 1} 列的名称`, true));
+    // 重点列按列名指定；对不上列名就不突出，不为一个可选字段退回整张图
+    const marked = trim ? clip(str(root.highlight), 16) : str(root.highlight);
+    const highlight = columns.includes(marked) ? marked : '';
     spec = {
       type, ...head, columns, highlight,
       rows: list(root.rows, 2, 7, 'rows（比较维度）').map((r, i) => {
         const o = obj(r);
-        const cells = (Array.isArray(o.cells) ? o.cells : []).map((c) => take(c, PROSE, `第 ${i + 1} 行的单元格`));
+        const given = Array.isArray(o.cells) ? o.cells : [];
+        // 把行名又写进了第一格：多出来的那一格与行名相同，去掉
+        const cells = (given.length === columns.length + 1 && str(given[0]) === str(o.title) ? given.slice(1) : given).map((c) => take(c, PROSE, `第 ${i + 1} 行的单元格`));
         if (cells.length !== columns.length) errors.push(`第 ${i + 1} 行有 ${cells.length} 个单元格，应与 columns 一样是 ${columns.length} 个`);
         return { title: take(o.title, 12, `第 ${i + 1} 行的 title`, true), cells };
       }),
@@ -192,12 +198,12 @@ function frame(spec: Heading, width: number, draw: (out: string[], top: number) 
   const mid = width / 2;
   const headingW = Math.max(width, HEADING_W);
   const title = wrap(spec.title, SIZE.title, headingW);
-  const subtitle = wrap(spec.subtitle, SIZE.text, headingW);
+  const subtitle = wrap(spec.subtitle, SIZE.note, headingW);
   let y = write(out, title, mid, 0, { size: SIZE.title, fill: INK, bold: true, middle: true });
-  if (subtitle.length) y = write(out, subtitle, mid, y + 2, { size: SIZE.text, fill: MUTED, middle: true });
+  if (subtitle.length) y = write(out, subtitle, mid, y + 2, { size: SIZE.note, fill: MUTED, middle: true });
   const bottom = draw(out, y > 0 ? y + 22 : 0);
   // 标题比内容宽时画布向两侧等量加宽，内容仍居中，框不会被标题撑宽
-  const over = Math.max(0, Math.ceil((Math.max(widest([title], SIZE.title), widest([subtitle], SIZE.text)) - width) / 2));
+  const over = Math.max(0, Math.ceil((Math.max(widest([title], SIZE.title), widest([subtitle], SIZE.note)) - width) / 2));
   const left = -PAD - over;
   const w = Math.ceil(width) + (PAD + over) * 2;
   const h = Math.ceil(bottom + PAD * 2);
@@ -221,17 +227,17 @@ function layoutTimeline(spec: TimelineSpec): string {
   const inner = maxW - 24;
   const cols = spec.stages.map((s) => ({
     time: wrap(s.time, SIZE.small, maxW),
-    title: wrap(s.title, SIZE.head, inner),
-    points: s.points.map((p) => wrap(p, SIZE.text, inner - 14)),
-    gate: s.gate ? wrap(s.gate, SIZE.text, inner) : [],
+    title: wrap(s.title, SIZE.main, inner),
+    points: s.points.map((p) => wrap(p, SIZE.note, inner - 14)),
+    gate: s.gate ? wrap(s.gate, SIZE.note, inner) : [],
   }));
   // 各阶段等宽，取所有阶段里最长的一行；下限保证横轴上的序号和菱形不挤
   const w = Math.min(maxW, Math.max(
     112,
     widest(cols.map((c) => c.time), SIZE.small),
-    24 + widest(cols.map((c) => c.title), SIZE.head),
-    38 + widest(cols.flatMap((c) => c.points), SIZE.text),
-    24 + widest(cols.map((c) => c.gate), SIZE.text),
+    24 + widest(cols.map((c) => c.title), SIZE.main),
+    38 + widest(cols.flatMap((c) => c.points), SIZE.note),
+    24 + widest(cols.map((c) => c.gate), SIZE.note),
   ));
   const width = perRow * w + (split ? perRow : perRow - 1) * gap;
   return frame(spec, width, (out, top) => {
@@ -241,8 +247,8 @@ function layoutTimeline(spec: TimelineSpec): string {
       const timeH = Math.max(...row.map((c) => heightOf(c.time, SIZE.small)));
       const axis = rowTop + timeH + 18;
       const cardTop = axis + 26;
-      const bodyH = Math.max(...row.map((c) => heightOf(c.title, SIZE.head) + c.points.reduce((h, p) => h + 6 + heightOf(p, SIZE.text), 0))) + 28;
-      const gateH = Math.max(...row.map((c) => (c.gate.length ? heightOf(c.gate, SIZE.text) + 20 + 20 : 0)));
+      const bodyH = Math.max(...row.map((c) => heightOf(c.title, SIZE.main) + c.points.reduce((h, p) => h + 6 + heightOf(p, SIZE.note), 0))) + 28;
+      const gateH = Math.max(...row.map((c) => (c.gate.length ? heightOf(c.gate, SIZE.note) + 20 + 20 : 0)));
       // 后面还有一行时，横轴画到行尾的菱形之后，表示没有结束
       const axisEnd = start + perRow < n ? width : row.length * w + (row.length - 1) * gap;
 
@@ -255,16 +261,16 @@ function layoutTimeline(spec: TimelineSpec): string {
         out.push(`<circle cx="${f(mid)}" cy="${f(axis)}" r="12" fill="${MAIN.stroke}"/>`);
         write(out, [String(i + 1)], mid, axis - 9, { size: SIZE.small, fill: '#ffffff', bold: true, middle: true });
         out.push(box(x, cardTop, w, bodyH, SOFT, LINE));
-        let y = write(out, c.title, x + 12, cardTop + 12, { size: SIZE.head, fill: INK, bold: true });
+        let y = write(out, c.title, x + 12, cardTop + 12, { size: SIZE.main, fill: INK, bold: true });
         for (const p of c.points) {
           out.push(`<circle cx="${f(x + 16)}" cy="${f(y + 15)}" r="2.5" fill="${MUTED}"/>`);
-          y = write(out, p, x + 26, y + 6, { size: SIZE.text, fill: MUTED });
+          y = write(out, p, x + 26, y + 6, { size: SIZE.note, fill: MUTED });
         }
         if (c.gate.length) {
           const gy = cardTop + bodyH + 10;
           out.push(box(x, gy, w, gateH - 10, GATE.fill, GATE.stroke));
           const ty = write(out, ['过关条件'], x + 12, gy + 5, { size: SIZE.small, fill: GATE.text, bold: true });
-          write(out, c.gate, x + 12, ty, { size: SIZE.text, fill: GATE.text });
+          write(out, c.gate, x + 12, ty, { size: SIZE.note, fill: GATE.text });
           // 菱形落在本阶段与下一阶段之间；最后一个阶段没有下一段，不画
           if (i < n - 1) {
             const d = x + w + (k === perRow - 1 ? gap / 2 - 3 : gap / 2);
@@ -283,29 +289,29 @@ function layoutCompare(spec: CompareSpec): string {
   // 先按上限折行，再收缩：首列贴合最长的维度名，其余各列等宽
   const firstMax = 128;
   const colMax = Math.min(320, (MAX_WIDTH - firstMax) / spec.columns.length);
-  const heads = spec.columns.map((c) => wrap(c, SIZE.head, colMax - 28));
+  const heads = spec.columns.map((c) => wrap(c, SIZE.main, colMax - 28));
   const rows = spec.rows.map((r) => {
-    const title = wrap(r.title, SIZE.text, firstMax - 20);
-    const cells = r.cells.map((c) => wrap(c, SIZE.text, colMax - 28));
-    return { title, cells, h: Math.max(heightOf(title, SIZE.text), ...cells.map((c) => heightOf(c, SIZE.text))) + 22 };
+    const title = wrap(r.title, SIZE.main, firstMax - 20);
+    const cells = r.cells.map((c) => wrap(c, SIZE.main, colMax - 28));
+    return { title, cells, h: Math.max(heightOf(title, SIZE.main), ...cells.map((c) => heightOf(c, SIZE.main))) + 22 };
   });
-  const first = 20 + widest(rows.map((r) => r.title), SIZE.text, firstMax - 20);
-  const w = 28 + Math.min(colMax - 28, Math.max(72, widest(heads, SIZE.head), widest(rows.flatMap((r) => r.cells), SIZE.text)));
+  const first = 20 + widest(rows.map((r) => r.title), SIZE.main, firstMax - 20);
+  const w = 28 + Math.min(colMax - 28, Math.max(72, widest(heads, SIZE.main), widest(rows.flatMap((r) => r.cells), SIZE.main)));
   const width = first + w * spec.columns.length;
   return frame(spec, width, (out, top) => {
-    const headH = Math.max(...heads.map((h) => heightOf(h, SIZE.head))) + 22;
+    const headH = Math.max(...heads.map((h) => heightOf(h, SIZE.main))) + 22;
     const bottom = top + headH + rows.reduce((h, r) => h + r.h, 0);
     out.push(`<rect x="0" y="${f(top)}" width="${f(width)}" height="${f(headH)}" fill="#f1f5f9"/>`);
     spec.columns.forEach((c, i) => {
       if (c === spec.highlight) out.push(box(first + i * w, top, w, bottom - top, MAIN.fill, MAIN.stroke));
     });
-    heads.forEach((h, i) => write(out, h, first + i * w + 14, top + (headH - heightOf(h, SIZE.head)) / 2,
-      { size: SIZE.head, fill: spec.columns[i] === spec.highlight ? MAIN.text : INK, bold: true }));
+    heads.forEach((h, i) => write(out, h, first + i * w + 14, top + (headH - heightOf(h, SIZE.main)) / 2,
+      { size: SIZE.main, fill: spec.columns[i] === spec.highlight ? MAIN.text : INK, bold: true }));
     let y = top + headH;
     rows.forEach((r) => {
       out.push(`<path d="M0 ${f(y)}L${f(width)} ${f(y)}" fill="none" stroke="${LINE}" stroke-width="1"/>`);
-      write(out, r.title, 4, y + (r.h - heightOf(r.title, SIZE.text)) / 2, { size: SIZE.text, fill: MUTED, bold: true });
-      r.cells.forEach((c, i) => write(out, c, first + i * w + 14, y + (r.h - heightOf(c, SIZE.text)) / 2, { size: SIZE.text, fill: INK }));
+      write(out, r.title, 4, y + (r.h - heightOf(r.title, SIZE.main)) / 2, { size: SIZE.main, fill: MUTED, bold: true });
+      r.cells.forEach((c, i) => write(out, c, first + i * w + 14, y + (r.h - heightOf(c, SIZE.main)) / 2, { size: SIZE.main, fill: INK }));
       y += r.h;
     });
     return bottom;
@@ -318,17 +324,17 @@ function layoutChecks(spec: ChecksSpec): string {
   const leftMax = 360;
   const rightMax = 260;
   const items = spec.checks.map((c) => ({
-    title: wrap(c.title, SIZE.head, leftMax - 72),
-    detail: c.detail ? wrap(c.detail, SIZE.text, leftMax - 72) : [],
-    fail: c.fail ? wrap(c.fail, SIZE.text, rightMax - 28) : [],
+    title: wrap(c.title, SIZE.main, leftMax - 72),
+    detail: c.detail ? wrap(c.detail, SIZE.note, leftMax - 72) : [],
+    fail: c.fail ? wrap(c.fail, SIZE.note, rightMax - 28) : [],
   }));
   // 左列、右列各自等宽。结果框与左列同宽，但长结论最多把左列撑到 300，再长就折行
   const left = Math.min(leftMax, Math.max(
     160,
-    72 + Math.max(widest(items.map((c) => c.title), SIZE.head), widest(items.map((c) => c.detail), SIZE.text)),
-    Math.min(300, 32 + widest([[spec.result]], SIZE.head)),
+    72 + Math.max(widest(items.map((c) => c.title), SIZE.main), widest(items.map((c) => c.detail), SIZE.note)),
+    Math.min(300, 32 + widest([[spec.result]], SIZE.main)),
   ));
-  const right = Math.min(rightMax, Math.max(96, 28 + widest(items.map((c) => c.fail), SIZE.text)));
+  const right = Math.min(rightMax, Math.max(96, 28 + widest(items.map((c) => c.fail), SIZE.note)));
   // 两列之间留出箭头和“不通过”三个字的位置
   const rx = left + 104;
   return frame(spec, rx + right, (out, top) => {
@@ -336,28 +342,28 @@ function layoutChecks(spec: ChecksSpec): string {
     const gap = 38;
     let y = top;
     items.forEach(({ title, detail, fail }, i) => {
-      const textH = heightOf(title, SIZE.head) + heightOf(detail, SIZE.text);
-      const h = Math.max(textH, heightOf(fail, SIZE.text)) + 24;
+      const textH = heightOf(title, SIZE.main) + heightOf(detail, SIZE.note);
+      const h = Math.max(textH, heightOf(fail, SIZE.note)) + 24;
       const cy = y + h / 2;
       out.push(box(0, y, left, h, SOFT, LINE));
       out.push(`<circle cx="28" cy="${f(cy)}" r="13" fill="${MAIN.stroke}"/>`);
       write(out, [String(i + 1)], 28, cy - 9.5, { size: SIZE.small, fill: '#ffffff', bold: true, middle: true });
-      const ty = write(out, title, 56, cy - textH / 2, { size: SIZE.head, fill: INK, bold: true });
-      write(out, detail, 56, ty, { size: SIZE.text, fill: MUTED });
+      const ty = write(out, title, 56, cy - textH / 2, { size: SIZE.main, fill: INK, bold: true });
+      write(out, detail, 56, ty, { size: SIZE.note, fill: MUTED });
       if (fail.length) {
         out.push(arrow(`M${f(left)} ${f(cy)}L${f(rx - 2)} ${f(cy)}`, FAIL.stroke, 'arrow-fail'));
         write(out, ['不通过'], (left + rx) / 2 - 4, cy - 24, { size: SIZE.small, fill: FAIL.text, middle: true });
         out.push(box(rx, y, right, h, FAIL.fill, FAIL.stroke));
-        write(out, fail, rx + 14, cy - heightOf(fail, SIZE.text) / 2, { size: SIZE.text, fill: FAIL.text });
+        write(out, fail, rx + 14, cy - heightOf(fail, SIZE.note) / 2, { size: SIZE.note, fill: FAIL.text });
       }
       out.push(arrow(`M${f(mid)} ${f(y + h)}L${f(mid)} ${f(y + h + gap - 2)}`, MAIN.stroke, 'arrow-main'));
       if (fail.length) write(out, ['通过'], mid + 12, y + h + gap / 2 - 11, { size: SIZE.small, fill: MAIN.text });
       y += h + gap;
     });
-    const result = wrap(spec.result, SIZE.head, left - 32);
-    const h = heightOf(result, SIZE.head) + 24;
+    const result = wrap(spec.result, SIZE.main, left - 32);
+    const h = heightOf(result, SIZE.main) + 24;
     out.push(box(0, y, left, h, PASS.fill, PASS.stroke));
-    write(out, result, mid, y + 12, { size: SIZE.head, fill: PASS.text, bold: true, middle: true });
+    write(out, result, mid, y + 12, { size: SIZE.main, fill: PASS.text, bold: true, middle: true });
     return y + h;
   });
 }
@@ -367,12 +373,12 @@ function layoutCycle(spec: CycleSpec): string {
   const maxW = 200;
   const n = spec.steps.length;
   const items = spec.steps.map((s) => {
-    const title = wrap(s.title, SIZE.head, maxW - 52);
-    const detail = s.detail ? wrap(s.detail, SIZE.text, maxW - 24) : [];
-    return { title, detail, h: heightOf(title, SIZE.head) + (detail.length ? 4 + heightOf(detail, SIZE.text) : 0) + 22 };
+    const title = wrap(s.title, SIZE.main, maxW - 52);
+    const detail = s.detail ? wrap(s.detail, SIZE.note, maxW - 24) : [];
+    return { title, detail, h: heightOf(title, SIZE.main) + (detail.length ? 4 + heightOf(detail, SIZE.note) : 0) + 22 };
   });
   // 各环节等宽；标题前有序号圆点，要多留 28
-  const w = Math.min(maxW, Math.max(112, 52 + widest(items.map((s) => s.title), SIZE.head), 24 + widest(items.map((s) => s.detail), SIZE.text)));
+  const w = Math.min(maxW, Math.max(112, 52 + widest(items.map((s) => s.title), SIZE.main), 24 + widest(items.map((s) => s.detail), SIZE.note)));
   const maxH = Math.max(...items.map((i) => i.h));
   // 横向半径跟着框宽走，左右相邻的框之间留出箭头的长度
   const a = w + 95;
@@ -407,16 +413,16 @@ function layoutCycle(spec: CycleSpec): string {
       bottom = Math.max(bottom, y0 + s.h);
       out.push(box(x - w / 2, y0, w, s.h, SOFT, LINE));
       // 序号跟在标题前面，标题居中时一起居中
-      const titleW = Math.max(...s.title.map((l) => textWidth(l, SIZE.head)));
+      const titleW = Math.max(...s.title.map((l) => textWidth(l, SIZE.main)));
       const start = x - (titleW + 28) / 2;
-      out.push(`<circle cx="${f(start + 10)}" cy="${f(y0 + 11 + heightOf(s.title, SIZE.head) / 2)}" r="10" fill="${MAIN.stroke}"/>`);
-      write(out, [String(i + 1)], start + 10, y0 + 1 + heightOf(s.title, SIZE.head) / 2, { size: SIZE.small, fill: '#ffffff', bold: true, middle: true });
-      const ty = write(out, s.title, start + 28, y0 + 11, { size: SIZE.head, fill: INK, bold: true });
-      write(out, s.detail, x, ty + 4, { size: SIZE.text, fill: MUTED, middle: true });
+      out.push(`<circle cx="${f(start + 10)}" cy="${f(y0 + 11 + heightOf(s.title, SIZE.main) / 2)}" r="10" fill="${MAIN.stroke}"/>`);
+      write(out, [String(i + 1)], start + 10, y0 + 1 + heightOf(s.title, SIZE.main) / 2, { size: SIZE.small, fill: '#ffffff', bold: true, middle: true });
+      const ty = write(out, s.title, start + 28, y0 + 11, { size: SIZE.main, fill: INK, bold: true });
+      write(out, s.detail, x, ty + 4, { size: SIZE.note, fill: MUTED, middle: true });
     });
     if (spec.center) {
-      const lines = wrap(spec.center, SIZE.head, 200);
-      write(out, lines, cx, cy - heightOf(lines, SIZE.head) / 2, { size: SIZE.head, fill: MAIN.text, bold: true, middle: true });
+      const lines = wrap(spec.center, SIZE.main, 200);
+      write(out, lines, cx, cy - heightOf(lines, SIZE.main) / 2, { size: SIZE.main, fill: MAIN.text, bold: true, middle: true });
     }
     return bottom;
   });
