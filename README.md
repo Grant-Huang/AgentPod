@@ -1,5 +1,13 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+**[跨会话统一 Prompt](docs/SESSION_CONTRIBUTE_PROMPT.md)**　一次回顾，同时提取宪章候选、评测样本，并用同一批次建立追溯矩阵。
+
+**[产品宪章与评审](docs/charter/README.md)**（草案）　先核对[产品原则](docs/charter/PRODUCT.md)，再审[领域宪章](docs/charter/DOMAINS.md)，用[正反例门禁](docs/charter/GATES.md)验证行为。
+
+**[评测数据集](datasets/discussion-v1/README.md)**　首批 12 类、70 条候选案例，用于复查产品行为和补充回归样本。查看[体系设计](docs/EVALUATION_DATASETS.md) · [样本清单](datasets/discussion-v1/batches/agentpod-reading-01/manifest.json) · [仅补充评测数据的 Prompt](datasets/discussion-v1/CONTRIBUTE_PROMPT.md)。
+
+**文档核验**　多份材料会区分版号与明确替代关系。同一附件再次核验相同表述时可以复用有原文定位的判断。要求“重新核验”或运行 A/B 可跳过语义历史。离线质量评测见[使用说明](datasets/semantic/README.md)。
+
 [用户分级与工作桌面规划](docs/USER_TIERS.md) · 用户能力对比、桌面数量限制建议、首页与设计桌面的区别
 
 Native 根据网站文档和附件作答、写作时，会在交付前检索本轮已取得的原文，核对关键陈述、数字、关系和出处。出现矛盾时会补查一次，能够定位证据时用原文修订。请留意未核实提示。阅读进度和事实核验分别记录。
@@ -491,6 +499,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文并提示“图表语法有误”）
 │       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/
+    ├── charter/                           # 产品宪章、领域宪章、验收门禁与评审流程
     ├── DESIGN_CHARTER.md                  # 设计宪章：已落实的设计原则（总纲）
     ├── DESKTOP_ARCHITECTURE_PRINCIPLES.md # 工作桌面设计原则、架构模式、反模式与权限边界（必读）
     ├── OPERATIONS_DESKTOP_SPEC.md         # 制造运营工作桌面顶层需求规格说明书
@@ -506,6 +515,9 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── DEPLOYMENT_STEPS.md                # 线上部署步骤：与 MOM-MCP 配套更新、备份、验证和回滚
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
+    ├── AgentPod-Discussion-Workflows-RFC.md # 个人思想整理与多人讨论分析设计评审稿
+    ├── SESSION_CONTRIBUTE_PROMPT.md       # 跨会话统一提取宪章候选与评测样本
+    ├── EVALUATION_DATASETS.md              # 评测数据集设计、样本规范与跨会话沉淀
     ├── TASTE_451_R3_REVIEW.md          # 第三轮实模 24 次文件逐份复核
     ├── TASTE_451_R4_REVIEW.md          # 第三轮补证与第四轮逐份复核
     ├── TASTE_451_R5_REVIEW.md          # 第五轮下载原件与证据缺口
