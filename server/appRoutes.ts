@@ -32,6 +32,7 @@ import { worldRouter } from './world/routes.ts';
 import { gapsRouter } from './world/gapRoutes.ts';
 import { desktopRouter } from './desktopRoutes.ts';
 import { analysisRouter } from './analysisCatalog.ts';
+import { fmeaRouter } from './fmeaCheck.ts';
 import { candidatesRouter } from './knowledgeCandidates.ts';
 import { metricChecksRouter } from './metricChecks.ts';
 import { knowledgeRouter } from './knowledgeStore.ts';
@@ -147,6 +148,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.use('/api/gaps', gapsRouter());
   app.use('/api/desktops', desktopRouter());
   app.use('/api/analyses', analysisRouter());
+  app.use('/api/fmea', fmeaRouter());
   app.use('/api/knowledge/candidates', candidatesRouter());
   app.use('/api/knowledge/metric-checks', metricChecksRouter());
   app.use('/api/knowledge', knowledgeRouter());

@@ -135,6 +135,14 @@ const queryOps = (domain) => [
         }]),
       ]
     : []),
+  // EQUIPMENT_PAGES（JSON 数组，每项一页）：设备总览，用 cursor 翻页，回包带上收到的 from 供测试核对窗口
+  ...(process.env.EQUIPMENT_PAGES ? [{
+    id: `${domain}.equipment.overview`, label: '读设备总览', capability: 'equipment', kind: 'query',
+    tool: 'read_equipment_overview', produces: 'equipment_overview@2',
+    parameters: ['from', 'cursor'].map((name) => ({ name, type: 'string', max_length: 40 })),
+    fields: [{ name: 'items', type: 'array', meaning: '设备' }],
+    status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+  }] : []),
   // 来源没有这项能力：没有 tool，world.query 必须拒绝
   { id: `${domain}.work_order.read_cost`, label: '读工单成本', capability: 'work_order', kind: 'query', parameters: [], status: 'not_connected', reason: 'not_in_source' },
 ].filter((o) => !(BREAK === 'query_only_required' && o.id.endsWith('.read_summary')));
@@ -360,6 +368,11 @@ function query(a) {
     if (Date.parse(args.to) > Date.parse(at(committed + (TIME_KIND === 'run' ? 1 : 0)))) return err('INVALID_ARGUMENT');
     return reply({ ...JSON.parse(process.env.LOSSES_JSON ?? '{"items":[]}'), snapshot_time: at(Number(process.env.LOSSES_COMMITTED ?? committed)) });
   }
+  if (op.id.endsWith('.equipment.overview')) {
+    const pages = JSON.parse(process.env.EQUIPMENT_PAGES);
+    const page = Number(args.cursor ?? 0);
+    return reply({ items: pages[page], from: args.from ?? null, to: null, next_cursor: page + 1 < pages.length ? String(page + 1) : null, snapshot_time: at(committed) });
+  }
   if (op.id.endsWith('.quality.yield')) {
     return reply({ ...JSON.parse(process.env.QUALITY_JSON ?? '{}'), snapshot_time: at(committed) });
   }
@@ -391,7 +404,7 @@ function query(a) {
 // 工具清单：[名字, 是否带 readOnlyHint]。query 世界还要提供 world.query 和各 query 操作声明的普通工具（双入口）
 const TOOLS = [
   ['world.describe', undefined], ['world.observe', undefined], ['world.subscribe', undefined],
-  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(process.env.ROUTE_JSON ? [['read_route', true]] : []), ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ...(process.env.ATTAINMENT === 'on' ? [['read_shift_attainment', true], ...(process.env.LOSSES === 'off' ? [] : [['read_equipment_losses', true]]), ...(process.env.QUALITY === 'off' ? [] : [['read_quality_yield', true]])] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
+  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(process.env.ROUTE_JSON ? [['read_route', true]] : []), ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ...(process.env.EQUIPMENT_PAGES ? [['read_equipment_overview', true]] : []), ...(process.env.ATTAINMENT === 'on' ? [['read_shift_attainment', true], ...(process.env.LOSSES === 'off' ? [] : [['read_equipment_losses', true]]), ...(process.env.QUALITY === 'off' ? [] : [['read_quality_yield', true]])] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
   ...(process.env.EVIDENCE === 'on' ? [['world.prepare_evidence', true], ['world.read_evidence', true]] : []),
   ...(BREAK === 'query_extra_tool' ? [['drop_everything', true]] : []),
   ...(BREAK === 'expose_write' ? [['world.execute', undefined]] : []),

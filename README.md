@@ -356,6 +356,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── mermaidRules.ts        # Mermaid 语法规则（注入技能/DAG/通用提示词，约束模型只写 flowchart/sequenceDiagram/mindmap）
 │   ├── concurrency.ts         # 有限并发执行辅助
 │   ├── analysisCatalog.ts     # 可做的分析：目录、可用状态与只读运行
+│   ├── fmeaCheck.ts           # FMEA 现场证据核对：解析 Excel、按契约读缺陷与故障、模拟样例
 │   ├── knowledgeStore.ts      # 规范、访谈和纠错的本机存储与接口
 │   ├── knowledgeCandidates.ts # 从会话提取知识候选：核对原话、去重、确认和导出
 │   ├── metricChecks.ts        # FDE 取数引导：按指标找字段、试读、记录口径核对、导出给 MOM-MCP
@@ -467,6 +468,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与偏好）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析：按已接入数据核对过的桌面建议，加上可在会话里直接运行的分析；按业务域搜索
+│       ├── FmeaCheckPanel.tsx           # 资产中心的 FMEA 现场证据核对：选文件或用模拟样例，逐条展示结果
 │       ├── KnowledgePanel.tsx           # 资产中心的知识与规则
 │       ├── KnowledgeCandidates.tsx      # 资产中心的知识候选：整理会话，FDE 确认、忽略和导出
 │       ├── MetricChecks.tsx             # 资产中心的指标口径核对：找字段、试读、记下是否一致
@@ -527,6 +529,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
     ├── SHIFT_ATTAINMENT_SCENARIO.md       # 场景设计：班次达成偏差分析（服务端已实现）
+    ├── FMEA_EVIDENCE_CHECK.md             # FMEA 现场证据核对：文件格式、判定规则和限制
     ├── USER_TIERS.md                      # 用户能力、桌面数量和首页规划
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
@@ -567,6 +570,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **指标口径核对**：`POST /api/knowledge/metric-checks/search` 按指标名称和客户定义，用轻量模型从各来源的能力卡片里找最多 3 个候选字段，没有合适的返回连接器任务说明；`POST /api/knowledge/metric-checks/trial` 只读试读几条，不落盘；`GET /api/knowledge/metric-checks` 读取核对记录和是否仍有效；`POST /api/knowledge/metric-checks` 记下一致或不一致，同一指标同一字段再次核对会覆盖原记录；`DELETE /api/knowledge/metric-checks/:id` 删除；`GET /api/knowledge/metric-checks/export` 导出仍有效、且证据包会用到的记录，由 MOM-MCP 的 `scripts/evidence_alignment.py import` 登记
 - **可审核工作流**：`GET /api/workflows` 读取模板和运行记录；`POST /api/workflows/extract` 从 SOP、成功任务或已确认专家条件生成候选并返回相似流程；`POST /api/workflows/:id/:version/trial|publish|derive|disable`；`POST /api/workflows/:id/:version/run` 按产线、班次和工单运行。`mode: "desktop_refresh"` 只返回未写入。当班查询使用本机假源样例，真实 MOM 部署未接入
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。班次达成偏差（`shift-attainment`）须给齐产线、班次、开班日期，返回 `facts`、`clues`、`gaps`、`notes` 和 `evidence`，返回里的 `reportId` 可交给 `POST /api/analyses/shift-attainment/narrate`（`{reportId, settings}`），得到核对过的会话叙述 `markdown`；报告只留在进程内存，过期返回 404。见 [场景设计](docs/SHIFT_ATTAINMENT_SCENARIO.md)。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
+- **FMEA 现场证据核对**：`POST /api/fmea/check` 上传 Excel（表单字段 `file`，不超过 5 MB），或用 `?sample=1` 核对内置模拟样例；返回逐条判定、FMEA 没覆盖的现场失效和控制计划缺口。文件只在内存里处理，不保存，不调用模型。`GET /api/fmea/sample` 下载样例。规则见 [`docs/FMEA_EVIDENCE_CHECK.md`](docs/FMEA_EVIDENCE_CHECK.md)
 - **站内只读检查（#270）**：`GET /api/watch` 读取当前订阅，`POST /api/watch` 按 `action` 启动、检查或停用；请求带当前订阅 `id`，不一致返回 409。规则见[站内只读检查](#站内只读检查270)
 - **桌面复核（#254）** 按当前规格逐项核验。必要数据不足时阻止生成。额外维度等建议需要用户明确知晓，仅按核验范围生成。更新后请重新核对旧确认卡。详见 [桌面设计](docs/OPERATIONS_DESKTOP_DESIGN.md)。
 - **分析建议**：`GET /api/desktops/suggestions` 返回设计会话首屏、工作桌面首页和资产中心共用的建议，每条都已用当前来源的真实数据按固化标准试读（短缓存）；`POST /api/desktops/suggestions/propose` 由模型根据接口说明补充分析，逐条试读后返回通过的和未通过的原因（只在用户点击时调用）；`POST /api/desktops/suggestions/start` 点开一条建议，用户填的值直接作为读取参数，返回已核验规格，不调用模型。
@@ -600,6 +604,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **[`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md)**：外部数据源或接口缺失时的缺口账本设计。
 - **[`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)**：功能地图。每个功能对应的代码、自动测试与验证等级（A 自动测试 / B 实测 / C 未验证），以及没有专门测试的模块。
 - **[`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)**：MOM-MCP 对接缺口（时点快照，含基线提交、实测结果、双方各自的缺口）。
+- **[`docs/FMEA_EVIDENCE_CHECK.md`](docs/FMEA_EVIDENCE_CHECK.md)**：FMEA 频度评分与现场发生次数的核对：文件格式、判定规则和限制。
 - **[`docs/SHIFT_ATTAINMENT_SCENARIO.md`](docs/SHIFT_ATTAINMENT_SCENARIO.md)**：生产运行分析首个场景“班次达成偏差”（服务端、资产中心界面和会话叙述已实现，只用假世界验证）：固定读取步骤、服务端门禁、结论分类与来源侧风险。
 - **[`docs/DEPLOYMENT_STEPS.md`](docs/DEPLOYMENT_STEPS.md)**：AgentPod 与 MOM-MCP 配套部署的步骤，含备份、验证和回滚。
 - **[`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)**：**部署 / 验收 Agent 必读**。开发环境里无法验证、需要真实模型、真实 MOM-MCP、Cloudflare 或真实浏览器的待测试项。

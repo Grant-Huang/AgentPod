@@ -118,7 +118,7 @@ function dateFormatter(values: CellPrimitive[]): (value: CellPrimitive) => strin
   };
 }
 
-function extractCellPrimitive(value: ExcelJS.CellValue): CellPrimitive {
+export function extractCellPrimitive(value: ExcelJS.CellValue): CellPrimitive {
   if (value === null || value === undefined) return null;
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : null;
