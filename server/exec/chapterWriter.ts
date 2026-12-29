@@ -1454,7 +1454,15 @@ export async function writeChapters(p: {
     const redo: number[] = [];
     const reasons: string[] = [];
     for (const i of new Set((found ?? []).map((x) => x.part))) {
-      const bad = found!.filter((x) => x.part === i);
+      // 只有个别要点跑题的，去掉那几条，章留着
+      for (const x of found!.filter((y) => y.part === i && y.points.length)) {
+        const c = ready[i].chapters[x.chapter];
+        state.reviewed.push(pieces.name + (i + 1) + '「' + c.heading + '」去掉要点：' + x.points.map((n) => c.points[n]).join('；') + '（' + x.why + '）');
+        const points = c.points.filter((_, n) => !x.points.includes(n));
+        ready[i] = { ...ready[i], chapters: ready[i].chapters.map((y) => (y === c ? { ...c, points } : y)) };
+      }
+      const bad = found!.filter((x) => x.part === i && !x.points.length);
+      if (!bad.length) continue;
       const keep = ready[i].chapters.filter((_, k) => !bad.some((x) => x.chapter === k));
       const names = bad.map((x) => '「' + ready[i].chapters[x.chapter].heading + '」（' + x.why + '）').join('、');
       state.reviewed.push(pieces.name + (i + 1) + ' 的大纲去掉跑题或重复的章：' + names);
@@ -2071,14 +2079,6 @@ export async function writeChapters(p: {
         state.reviewed.push(label + ' 补写了 ' + ready.length + ' 处（原先' + [lacks.words ? '离目标差约 ' + lacks.words + ' 字' : '', lacks.missing.length ? '没讲到' + lacks.missing.join('、') : ''].filter(Boolean).join('，') + '）');
         save();
       }
-      // 补完仍没讲到的，如实标成未达标；字数在交付时另外统计
-      for (const group of groups) {
-        const missing = pieceLacks(group.map((i) => current.sections[i]), 0, mustOf(group))?.missing ?? [];
-        for (const i of group) {
-          const names = missing.filter((x) => current.outline[i].must?.includes(x));
-          if (names.length) state.unmet.push({ chapter: i, text: '没有讲到：' + names.join('、') });
-        }
-      }
       state.toppedUp = true;
       save();
     }
@@ -2683,7 +2683,13 @@ export async function writeChapters(p: {
       ...checks,
     ];
     // 验收不合格的单独放在最前面，不混在核对清单里
+    // 整篇写作的漏项按最终正文查：补写之后还有去重和整理口吻
+    const absent = groups.flatMap((group) => {
+      const names = pieceLacks(group.map((i) => current.sections[i]), 0, mustOf(group))?.missing ?? [];
+      return names.length ? [plan.pieces!.name + (groups.indexOf(group) + 1) + '没有讲到：' + names.join('、')] : [];
+    });
     const unmet = [
+      ...absent,
       ...state.unmet.map((x) => '第 ' + (x.chapter + 1) + ' 章' + x.text),
       ...short.map((x) => x.label + '约 ' + x.words + ' 字，要求不少于 ' + pieceFloor(plan) + ' 字'),
       ...(missing.length ? ['第 ' + missing.join('、') + ' 章没有图'] : []),

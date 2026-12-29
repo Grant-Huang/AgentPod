@@ -84,16 +84,26 @@ const planLines = (plans: PiecePlan[], pieces: Pieces, only?: number) => plans.f
 ])).join('\n');
 
 /** 大纲由另一次请求独立审核：列大纲的模型自己定问题、自己检查，发现不了整章跑题 */
-export const auditRequest = (plans: PiecePlan[], pieces: Pieces, process: boolean) =>
-  '审核下面的大纲，只看用户要求，不受大纲自己写的问题影响。找出两类章节：一是与用户要的内容无关、听众用不上的' +
-  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。拿不准的不报。\n' + planLines(plans, pieces) +
-  '\n返回单个 JSON 对象，没有就返回空数组：{"drop":[{"part":1,"chapter":2,"why":"原因"}]}';
+const auditLines = (plans: PiecePlan[], pieces: Pieces) => plans.map((x, i) => pieces.name + (i + 1) + '《' + x.title + '》\n' +
+  x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + '\n' + c.points.map((v, n) => '    [' + (n + 1) + '] ' + v).join('\n')).join('\n')).join('\n');
 
-export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapter: number; why: string }[] => {
+export const auditRequest = (plans: PiecePlan[], pieces: Pieces, process: boolean) =>
+  '审核下面的大纲，只看用户要求。找出两类章节：一是与用户要的内容无关、听众用不上的' +
+  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 写要点编号。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) +
+  '\n返回单个 JSON 对象，没有就返回空数组：{"drop":[{"part":1,"chapter":2,"points":[],"why":"原因"}]}';
+
+export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapter: number; points: number[]; why: string }[] => {
   if (!Array.isArray(data?.drop)) throw Error('缺少 drop');
+  const seen = new Set<PieceChapter>();
   return data.drop.flatMap((x: any) => {
     const [part, chapter] = [Number(x?.part) - 1, Number(x?.chapter) - 1];
-    return plans[part]?.chapters[chapter] ? [{ part, chapter, why: str(x?.why, 160) || '与要求无关' }] : [];
+    const own = plans[part]?.chapters[chapter];
+    // 同一章只认第一条意见：去掉要点后编号会变
+    if (!own || seen.has(own)) return [];
+    seen.add(own);
+    const points = [...new Set<number>((Array.isArray(x?.points) ? x.points : []).map((n: unknown) => Number(n) - 1))].filter((n) => own.points[n] !== undefined);
+    // 要点全被点名，等于整章去掉
+    return [{ part, chapter, points: points.length < own.points.length ? points : [], why: str(x?.why, 160) || '与要求无关' }];
   });
 };
 
@@ -108,9 +118,9 @@ export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pi
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
     '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
     (p.process ? '' : OFFSTAGE) +
-    '直接写给听众看：不提“资料”“附件”“对话”“讨论中”“提问者”，不写“本讲将”“上一章讲过”。\n' +
+    '人物、产品和专有名称第一次出现时，用一句话交代是谁、是什么；资料没说明的就不展开。直接写给听众看：不提“资料”“附件”“对话”“讨论中”“提问者”，不写“本讲将”“上一章讲过”。\n' +
     '格式为纯 Markdown。每章以“## 章名”开头，章名与大纲完全一致，顺序不变：' + plans[index].chapters.map((c) => '## ' + c.heading).join(' / ') +
-    '。章内可用“### 小标题”、列表和表格，每章最后单独一行“> 结论：一句话”。不写' + label + '的总标题，不写 JSON' + (p.visual ? '，不画图（图另行生成）' : '') + '。';
+    '。章内可用“### 小标题”、列表和表格，每章最后单独一行“> 结论：一句话”。不写' + label + '的总标题，不写 JSON' + (p.visual ? '，不画图，不写 SVG 和代码块（图另行生成）' : '') + '。';
 }
 
 /** 按“## 章名”切成各章；章数对不上就要求改，不猜 */

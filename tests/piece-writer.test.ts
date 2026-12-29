@@ -5,7 +5,7 @@ import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
-import { insertAdditions, parseAudit, parsePoints, parseSplit, parseTopUp, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
+import { auditRequest, insertAdditions, parseAudit, parsePoints, parseSplit, parseTopUp, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { draftSentences, groundingReply } from './grounding-fake.ts';
@@ -31,7 +31,11 @@ it('要点逐篇判断：合格的收下，只重列不合格的', () => {
 
 it('审核意见里不存在的章不采用', () => {
   const plans: PiecePlan[] = [{ title: '一', question: '', covers: [], leaves: '', chapters: [chapter('甲')] }];
-  assert.deepEqual(parseAudit({ drop: [{ part: 1, chapter: 1, why: '讲怎么分场' }, { part: 3, chapter: 1 }] }, plans), [{ part: 0, chapter: 0, why: '讲怎么分场' }]);
+  assert.deepEqual(parseAudit({ drop: [{ part: 1, chapter: 1, why: '讲怎么分场' }, { part: 3, chapter: 1 }] }, plans), [{ part: 0, chapter: 0, points: [], why: '讲怎么分场' }]);
+  const two: PiecePlan[] = [{ ...plans[0], chapters: [chapter('甲', ['核心结论', '第三场改名'])] }];
+  assert.deepEqual(parseAudit({ drop: [{ part: 1, chapter: 1, points: [2, 9], why: '改名' }] }, two)[0].points, [1], '只去掉点名的要点');
+  assert.deepEqual(parseAudit({ drop: [{ part: 1, chapter: 1, points: [1, 2] }] }, two)[0].points, [], '全部点名等于去掉整章');
+  assert.doesNotMatch(auditRequest(two, pieces, false), /甲怎么看/, '不给审核看大纲自拟的问题');
 });
 
 it('整篇稿子按章名切开，多写的总标题和代码块里的井号不算章', () => {
