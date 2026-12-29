@@ -103,9 +103,10 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
       const after = c.body.slice(m.index + m[0].length, m.index + m[0].length + 1500);
       // 同一句里已用顿号列全，后面的“第一、第二”说的是别的事
       if (after.split(/[。\n]/)[0].split('、').length >= number(m[1])) continue;
-      // 紧跟着的表格已逐行列全，再往后的“第一种、第二种”说的也是别的事
+      // 紧跟着的表格或“名称：说明”各段已列全，再往后的“第一种、第二种”说的也是别的事
       const lead = after.split(/(?:^|[。；：\n]\s*)(?:第|其)一/)[0].split('\n');
       if (lead.filter((l) => l.includes(' | ')).length > number(m[1])) continue;
+      if (lead.slice(1).filter((l) => /^\s*[^：。，\n]{2,16}：\S/.test(l)).length >= number(m[1])) continue;
       let reached = 0;
       for (const o of after.matchAll(/(?:^|[。；：\n]\s*)(?:第|其)([一二三四五六七八九十])(?:[，、：是]|种|个)/g)) if (number(o[1]) === reached + 1) reached++;
       if (reached >= 2 && reached < number(m[1])) add('count', where, '“' + m[0] + '”只写到第 ' + reached + ' 项');

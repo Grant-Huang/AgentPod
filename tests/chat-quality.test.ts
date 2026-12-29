@@ -59,6 +59,9 @@ test('说五个只写三个、结论提到没讲过的论文、漏掉必讲内�
   const rows = (n: number) => '原因至少有三种：<table><tr><th>原因</th><th>解释</th></tr>' + '<tr><td>甲</td><td>乙</td></tr>'.repeat(n) + '</table>由此区分两种能力。第一种，表达。第二种，选媒介。';
   assert.deepEqual(checks(page(chapter('一', rows(3)))), [], '表格已列全');
   assert.deepEqual(checks(page(chapter('一', rows(2)))), ['count'], '表格少一行仍要报');
+  const items = (names: string[]) => '至少有三种误差。</p>' + names.map((x) => '<p>' + x + '误差：说明。</p>').join('') + '<p>实际含义有两点。第一，少转述。第二，查来源。';
+  assert.deepEqual(checks(page(chapter('一', items(['遗漏', '结构', '顺序'])))), [], '逐段列全');
+  assert.deepEqual(checks(page(chapter('一', items(['遗漏', '结构'])))), ['count'], '少一段仍要报');
   assert.deepEqual(checks(page(chapter('一', '本章讲 STITCH。', { takeaway: 'STITCH、FLAIR 等论文表明' }))), ['unintroduced']);
   assert.deepEqual(checks(page(...good), { facts: { 起点: '起点论述', 双流: '推理流' } }), ['missing']);
 });
