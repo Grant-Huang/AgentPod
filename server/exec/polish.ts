@@ -167,8 +167,16 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
 }
 
 /** 从成稿里删掉的一句；chapter 从 0 起 */
-export type Dropped = { chapter: number; text: string; /** 被删句的前一句 */ after?: string };
+export type Dropped = { chapter: number; text: string; /** 被删句的前一句 */ after?: string; /** 改正句里与本章别处重复的一段话 */ echo?: string };
 const all = (s: string, pattern: RegExp) => (s.match(pattern) ?? []).sort().join('|');
+
+/** 改写一句能不能采用：长短相近，不冒出新数字、新序号，引文和来源标注不变，限定词还在 */
+export function safeRewrite(old: string, next: string, allowed = numbers(old)): boolean {
+  if (next.includes('\n') || next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) return false;
+  if ((next.match(/第\s*[一二两三四五六七八九十\d]+/g) ?? []).some((x) => !old.includes(x)) || [...numbers(next)].some((x) => !allowed.has(x))) return false;
+  const quoted = /「[^」]*」|“[^”]*”|\[资料\d+\]/g;
+  return all(next, quoted) === all(old, quoted) && (!HEDGE.test(old) || HEDGE.test(next));
+}
 
 /**
  * 删句或改句之后修补断开的上下文（例如后文还在说“第三种思路”，介绍它的那句已经删了；或改过的句子与下一句矛盾、重复），返回改了几处。
@@ -191,16 +199,13 @@ export function applyMends(data: any, sections: Section[], dropped: Dropped[], r
       else if (own.some((x) => x.text !== old && alike(x.text, old)) && dropClaims(section, [old]) === 1) changed++;
       continue;
     }
-    if (next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) continue;
     const at = section.paragraphs.flatMap((p, k) => (plain(p) && p.includes(old) ? [k] : []));
     // 出现不止一次时分不清该改哪一处
     if (at.length !== 1 || section.paragraphs[at[0]].split(old).length !== 2) continue;
     if (!gone.length && !nearRevised(section.paragraphs, own).has(at[0])) continue;
     const allowed = new Set([old, ...own.map((x) => x.text)].flatMap((x) => [...numbers(x)]));
-    const ordinals = next.match(/第\s*[一二两三四五六七八九十\d]+/g) ?? [];
-    if (ordinals.some((x) => !old.includes(x)) || [...numbers(next)].some((x) => !allowed.has(x))) continue;
-    if (all(next, /「[^」]*」|“[^”]*”|\[资料\d+\]/g) !== all(old, /「[^」]*」|“[^”]*”|\[资料\d+\]/g)) continue;
-    if ((HEDGE.test(old) && !HEDGE.test(next)) || gone.some((x) => normalizeQuote(next).includes(x))) continue;
+    if (!safeRewrite(old, next, allowed)) continue;
+    if (gone.some((x) => normalizeQuote(next).includes(x))) continue;
     section.paragraphs[at[0]] = section.paragraphs[at[0]].replace(old, () => next);
     changed++;
   }

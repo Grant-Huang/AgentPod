@@ -50,6 +50,11 @@ it('验收意见先核实：原句对不上的病句、说不出名称的缺项�
   assert.throws(() => parseGaps({}, sections));
   assert.deepEqual(linesAbout([source], ['乙方案', '没有的']), [{ doc: 1, line: 2 }]);
   assert.deepEqual(parseFigureCheck({ problems: [{ type: 'minor', text: '“或”写成并列' }, { type: 'opposite', text: '意思反了' }] }), { wrong: '意思反了', minor: '“或”写成并列' });
+  const minor = (text: string) => parseFigureCheck({ problems: [{ type: 'minor', text }] }).wrong;
+  assert.ok(minor('正文是可能提升，图里画成确定上升'), '标成措辞出入也不放行');
+  assert.ok(minor('嘴巴的延伸连到了大脑的延伸，正文是表达'));
+  assert.equal(minor('“可能提升效率”缩写成“可能提效”'), '');
+  assert.ok(parseFigureCheck({ problems: [{ type: 'link', text: '方向反了' }] }).wrong);
   assert.throws(() => parseFigureCheck({}));
 });
 

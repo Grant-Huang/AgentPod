@@ -239,14 +239,18 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
 
 /** 图里的名称和归属是否与正文一致；画图的模型常把相邻两项的内容标混 */
 export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], paragraphs: string[], takeaway: string) =>
-  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"item":"图里的一项","source":"正文里对应的原句","ok":true}],"problems":[{"type":"owner|opposite|count|minor","text":"图里写的是什么、正文是什么"}]}。逐项对照后写 problems：\n' +
+  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"item":"图里的一项","source":"正文里对应的原句","ok":true}],"problems":[{"type":"owner|opposite|count|certainty|link|minor","text":"图里写的是什么、正文是什么"}]}。逐项对照后写 problems：\n' +
   'owner：把甲的名称、内容或归属标在乙名下，图名和副标题把说甲的话安到乙上也算。opposite：意思、方向或先后与正文相反，包括缩写之后变成相反的意思。count：图名或正文说有几项，图里数量不符或漏了项。' +
-  'minor：其余措辞上的出入，例如缩写、并列和“或”的写法、省略次要内容；这类图照样能用。拿不准是不是实质错误的算 minor。没有问题 problems 返回空数组。引用文字用「」，不要用英文双引号。\n图示\n' +
+  'certainty：正文说可能、有条件或只是推测，图里画成确定的结果。link：连线的起点、终点或方向与正文说的关系不符，例如把甲的延伸连到乙。这两类会让读者理解错，不能算 minor。' +
+  'minor：其余措辞上的出入，例如缩写、并列和“或”的写法、省略次要内容；这类图照样能用。只是措辞、意思没变的才算 minor。没有问题 problems 返回空数组。引用文字用「」，不要用英文双引号。\n图示\n' +
   specs.map((x, i) => '图 ' + (i + 1) + ' ' + JSON.stringify(x)).join('\n') + '\n正文\n' + paragraphs.join('\n') + '\n结论：' + takeaway;
-/** wrong：标错对象、意思相反或数量不符，这张图不能用；没写类别的也算。minor：措辞出入，只记下来 */
+const MISREAD = /(?:可能|或许|未必|不一定|推测)[^。；]{0,40}(?:确定|必然|肯定|一定会)|(?:确定|必然|肯定)[^。；]{0,40}(?:可能|或许|未必|不一定|推测)|(?:连到|连向|指向|连接到)[^。；]{0,40}(?:正文|应|而不是|不是|错)|连线[^。；]{0,20}(?:错|不符|相反)/;
+/** wrong：标错对象、意思相反、数量不符、把可能画成确定或连错对象，这张图不能用；没写类别的也算。minor：措辞出入，只记下来 */
 export function parseFigureCheck(data: any): { wrong: string; minor: string } {
   if (!Array.isArray(data?.problems)) throw Error('缺少 problems');
-  const of = (fatal: boolean) => data.problems.slice(0, 8).filter((x: any) => (x?.type !== 'minor') === fatal)
+  // 说的就是连错对象、把可能画成确定，却标成 minor 的，按说的内容算
+  const severe = (x: any) => x?.type !== 'minor' || MISREAD.test(str(x?.text, 200));
+  const of = (fatal: boolean) => data.problems.slice(0, 8).filter((x: any) => severe(x) === fatal)
     .map((x: any) => str(typeof x === 'string' ? x : x?.text, 200)).filter(Boolean).join('；');
   return { wrong: of(true), minor: of(false) };
 }

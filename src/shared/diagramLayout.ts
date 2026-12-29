@@ -320,13 +320,22 @@ interface Drawing { crossings: number; canvas: number; /** 排版时用的内容
 /** 找更好的摆法时最多试排多少次：每次都要完整走线，次数固定才能保证同样的输入得到同样的图 */
 const MAX_TRIALS = 160;
 
-/** 节点顺序有含义、不能调整的分区：节点之间有先后连线，或文字里写了序号、步骤、时间 */
-function ordered(zone: ZoneSpec, edges: EdgeSpec[]): boolean {
-  const ids = new Set(zone.nodes.map((n) => n.id));
-  return edges.some((e) => ids.has(e.from) && ids.has(e.to))
-    || /步骤|流程|阶段|顺序|过程|时间|历程|排名|优先级/.test(zone.title)
+/** 文字里写了序号、步骤、时间的分区，节点顺序有含义，不能调整 */
+const numbered = (zone: ZoneSpec): boolean =>
+  /步骤|流程|阶段|顺序|过程|时间|历程|排名|优先级/.test(zone.title)
     || zone.nodes.filter((n) => /^\s*(?:第\s*[一二三四五六七八九十\d]|[（(]?[\d一二三四五六七八九十]+[）)、.．]|[①-⑳]|步骤|阶段|首先|其次|然后|最后)|\d|周[一二三四五六日]|[今明后昨]天|[上下]午|[上下本]周|[上下本]月/.test(n.title)).length > 1;
-}
+/** 分区内部的连线 */
+const within = (zone: ZoneSpec, edges: EdgeSpec[]): EdgeSpec[] => {
+  const ids = new Set(zone.nodes.map((n) => n.id));
+  return edges.filter((e) => ids.has(e.from) && ids.has(e.to));
+};
+/** 顺序有含义的分区：写了序号，或节点之间有先后连线 */
+const ordered = (zone: ZoneSpec, edges: EdgeSpec[]): boolean => within(zone, edges).length > 0 || numbered(zone);
+/** 按某个顺序排时，有多少条连线是从后往前的（反馈本来就往回，不算） */
+const backward = (order: string[], edges: EdgeSpec[]): number => {
+  const at = new Map(order.map((id, i) => [id, i] as const));
+  return edges.filter((e) => e.kind !== 'feedback' && (at.get(e.from) as number) > (at.get(e.to) as number)).length;
+};
 
 /**
  * 各分区之间只有一一对应时，每组对应占一行，分区从左到右各成一列，连线全是水平直线。
@@ -384,22 +393,34 @@ function leastCrossings(spec: DiagramSpec): Drawing {
   if (pairedDrawing && pairedDrawing.canvas <= CANVAS_W && spec.zones.some((z) => z.nodes.length > MAX_COLS)) return pairedDrawing;
   let best = draw({ spec });
   if (!best.crossings) return best;
+  // 交付的图节点少，多试一些摆法；节点很多的图每次排版慢，少试
+  const budget = spec.zones.reduce((sum, z) => sum + z.nodes.length, 0) <= 12 ? MAX_TRIALS * 3 : MAX_TRIALS;
   let trials = 0;
-  const free = spec.zones.map((z) => z.nodes.length > 1 && !ordered(z, spec.edges));
+  const free = new Set(spec.zones.filter((z) => z.nodes.length > 1 && !ordered(z, spec.edges)).map((z) => z.id));
+  /** 有先后连线的分区：原来往前的连线仍要往前，才能换 */
+  const chained = new Map(spec.zones.filter((z) => z.nodes.length > 1 && !numbered(z) && !free.has(z.id)).map((z) =>
+    [z.id, { edges: within(z, spec.edges), back: backward(z.nodes.map((n) => n.id), within(z, spec.edges)) }] as const));
+  const movable = (id: string, nodes: NodeSpec[]): boolean => {
+    const chain = chained.get(id);
+    return chain ? backward(nodes.map((n) => n.id), chain.edges) <= chain.back : free.has(id);
+  };
 
   /** 从给定顺序出发，逐对交换同一分区的节点，只留下能减少交叉的交换 */
   const improve = (from: DiagramSpec, maxCols: number): void => {
+    if (trials >= budget) return;
+    // 每种摆法各有份额，免得都花在第一种上
+    const share = Math.min(budget, trials + MAX_TRIALS / 2);
     let now = draw({ spec: from, maxCols });
     trials++;
     let zones = from.zones;
-    for (let improved = true; improved && now.crossings && trials < MAX_TRIALS;) {
+    for (let improved = true; improved && now.crossings && trials < share;) {
       improved = false;
       for (let z = 0; z < zones.length; z++) {
-        if (!free[z]) continue;
         for (let i = 0; i < zones[z].nodes.length; i++) for (let j = i + 1; j < zones[z].nodes.length; j++) {
-          if (!now.crossings || trials >= MAX_TRIALS) break;
+          if (!now.crossings || trials >= share) break;
           const nodes = [...zones[z].nodes];
           [nodes[i], nodes[j]] = [nodes[j], nodes[i]];
+          if (!movable(zones[z].id, nodes)) continue;
           const next = zones.map((x, k) => (k === z ? { ...x, nodes } : x));
           const tried = draw({ spec: { ...from, zones: next }, maxCols }, now.limit);
           trials++;
@@ -413,11 +434,33 @@ function leastCrossings(spec: DiagramSpec): Drawing {
 
   improve(spec, MAX_COLS);
   // 先按“对端的平均位置”排一遍再交换，能走出逐对交换改不动的局面
-  if (best.crossings && free.some(Boolean)) improve(byNeighbours(spec, free), MAX_COLS);
+  if (best.crossings && free.size) improve(byNeighbours(spec, spec.zones.map((z) => free.has(z.id))), MAX_COLS);
   // 分区折成两行时，线要绕过另一行；栏宽放得下就一行多排一个
   if (best.crossings && spec.zones.some((z) => z.nodes.length > MAX_COLS)) improve(spec, MAX_COLS + 1);
   if (pairedDrawing && best.crossings && pairedDrawing.canvas <= CANVAS_W) best = pairedDrawing;
+  // 还有交叉：一行少排几个，再把并排的分区改成上下排，最后才调整分区的上下次序
+  const stacked = { ...spec, zones: spec.zones.map((z) => ({ ...z, beside: false })) };
+  const bases = [spec, ...(spec.zones.some((z) => z.beside) ? [stacked] : []), ...zoneOrders(stacked)];
+  for (const base of bases) for (const cols of base === spec ? [3, 2, 1] : [MAX_COLS, 2]) if (best.crossings) improve(base, cols);
   return best;
+}
+
+/**
+ * 分区的其他上下次序：主线的方向不能因此倒过来，写了序号或步骤的分区之间也不换。
+ * 按改动大小排列，先试只换一对的
+ */
+function zoneOrders(spec: DiagramSpec): DiagramSpec[] {
+  const { zones, edges } = spec;
+  if (zones.length < 2 || zones.length > 4) return [];
+  if (zones.filter((z) => /^\s*(?:第?\s*[一二三四五六七八九十\d]+|[①-⑳]|[（(])|步|阶段|层|期|[上中下]游|输入|输出|起点|终点|[之以事]前|[之以事]后|前端|后端/.test(z.title)).length > 1) return [];
+  const owner = new Map(zones.flatMap((z, i) => [[z.id, i], ...z.nodes.map((n) => [n.id, i])] as Array<[string, number]>));
+  const main = edges.filter((e) => e.kind === 'main').map((e) => [owner.get(e.from) as number, owner.get(e.to) as number]).filter(([a, b]) => a !== b);
+  const orders = (left: number[]): number[][] => (left.length < 2 ? [left] : left.flatMap((x) => orders(left.filter((y) => y !== x)).map((rest) => [x, ...rest])));
+  return orders(zones.map((_, i) => i))
+    .map((order) => ({ order, moved: order.filter((x, i) => x !== i).length }))
+    .filter(({ order, moved }) => moved > 0 && main.every(([a, b]) => (a < b) === (order.indexOf(a) < order.indexOf(b))))
+    .sort((a, b) => a.moved - b.moved)
+    .map(({ order }) => ({ ...spec, zones: order.map((i) => zones[i]) }));
 }
 
 /** 每个可调整的分区按“相连节点在各自分区里的平均位置”排序，来回两遍 */
@@ -762,6 +805,20 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     s1.x = best;
     s2.x = best;
     for (const c of channels) usedX[c].push(best);
+  }
+
+  // —— 端口再排一次：前面按对端的位置排，绕行的线其实是从竖线那边过来的。
+  // 只在同一侧已占的位置之间对调，画成直线的不动 ——
+  const cameFrom = new Map<Stub, number>();
+  for (const n of nets) for (const s of n.stubs) {
+    const others = n.stubs.filter((o) => o !== s);
+    cameFrom.set(s, others.reduce((sum, o) => sum + o.x, 0) / others.length);
+  }
+  for (const list of sides.values()) {
+    const movable = list.filter((q) => !done.has(q.stub));
+    const slots = movable.map((q) => q.stub.x).sort((x, y) => x - y);
+    movable.sort((q, r) => (cameFrom.get(q.stub) as number) - (cameFrom.get(r.stub) as number) || q.stub.x - r.stub.x)
+      .forEach((q, i) => { q.stub.x = slots[i]; });
   }
 
   // —— 车道：互不相交的横段可以共用一条，再交换车道顺序减少交叉 ——

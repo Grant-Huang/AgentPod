@@ -172,7 +172,33 @@ describe('不必要的交叉', () => {
     assert.ok(at(svg, '1. 采集', 'x') < at(svg, '2. 分析', 'x') && at(svg, '2. 分析', 'x') < at(svg, '3. 交付', 'x'), '调整的是另一个分区');
     const both = figureToSvg({ zones: [{ id: 'a', title: '甲', nodes: list('a', 3, '前') }, { id: 'b', title: '乙', nodes: list('b', 3, '后') }],
       edges: [...edges, { from: 'a0', to: 'a1' }, { from: 'a1', to: 'a2' }, { from: 'b0', to: 'b1' }, { from: 'b1', to: 'b2' }] });
-    for (const t of ['前', '后']) assert.ok(at(both, t + '甲', 'x') < at(both, t + '乙', 'x') && at(both, t + '乙', 'x') < at(both, t + '丙', 'x'), '两边都有先后时宁可交叉');
+    // 从上到下、从左到右读，先后不变
+    const read = (text: string) => at(both, text, 'y') * 1000 + at(both, text, 'x');
+    for (const t of ['前', '后']) assert.ok(read(t + '甲') < read(t + '乙') && read(t + '乙') < read(t + '丙'), '两边都有先后时宁可交叉');
+  });
+
+  it('旁支节点排在末尾造成交叉时，挪到它该在的先后位置；主线的先后不变', () => {
+    const svg = figureToSvg({ zones: [{ id: 'z', title: '传递', nodes: ['源头', '中层', '下层', '末端', '存档'].map((title, i) => ({ id: 'n' + i, title })) }],
+      edges: [...[0, 1, 2].map((i) => ({ from: 'n' + i, to: 'n' + (i + 1), label: '逐级往下传递内容' })), { from: 'n0', to: 'n4', label: '留底备查', kind: 'support' }, { from: 'n4', to: 'n3', label: '核对依据', kind: 'support' }] });
+    check(svg, '旁支');
+    assert.equal(crossings(svg), 0);
+  });
+
+  it('换行数、把并排的分区改成上下排，能消除交叉就用；主线仍然从上往下', () => {
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '用法', nodes: [{ id: 'a1', title: '想' }, { id: 'a2', title: '说' }] }, { id: 'b', title: '概念', beside: true, nodes: list('b', 3, '概念') }, { id: 'c', title: '结果', nodes: [{ id: 'c1', title: '延伸' }] }],
+      edges: [{ from: 'a2', to: 'c1', label: '表达' }, { from: 'a1', to: 'b0' }, { from: 'a1', to: 'b1' }, ...[0, 1, 2].map((i) => ({ from: 'b' + i, to: 'c1', kind: 'support', label: i === 2 ? '观点' : '' }))] });
+    check(svg, '改摆法');
+    assert.equal(crossings(svg), 0);
+    assert.ok(at(svg, '想', 'y') < at(svg, '延伸', 'y') && at(svg, '说', 'y') < at(svg, '延伸', 'y'));
+  });
+
+  it('绕行的长线从哪边来就接在哪边，不在终点前多交叉一次', () => {
+    const more = { detail: '一句补充说明' };
+    const svg = figureToSvg({ zones: [{ id: 'u', title: '上游', nodes: [{ id: 'u1', title: '原文', ...more }, { id: 'u2', title: '数据', ...more }] }, { id: 'm', title: '中游', nodes: list('m', 3, '环节') }, { id: 'd', title: '下游', nodes: [{ id: 'd1', title: '目标', ...more }] }],
+      edges: [...['u1', 'u2'].map((from) => ({ from, to: 'd1', label: '直达' })), ...[0, 1, 2].map((i) => ({ from: 'm' + i, to: 'd1', label: '经过' }))] });
+    check(svg, '绕行');
+    assert.equal(crossings(svg), 0);
+    assert.ok(at(svg, '上游', 'y') < at(svg, '中游', 'y') && at(svg, '中游', 'y') < at(svg, '下游', 'y'), '上下游的次序不动');
   });
 
   it('关系本身避不开的交叉照样画，一条不删；没有交叉的图不改顺序', () => {

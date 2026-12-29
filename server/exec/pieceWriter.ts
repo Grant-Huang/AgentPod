@@ -12,7 +12,8 @@ import { normalizeQuote } from './sourceFidelity.ts';
 
 /** 一篇的分工：回答什么问题、讲什么、哪些留给别的篇 */
 export type PiecePart = { title: string; question: string; covers: string[]; leaves: string };
-export type PieceChapter = { heading: string; ask: string; points: string[] };
+/** brief：归别的章展开、本章只能一句带过的内容 */
+export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[] };
 export type PiecePlan = PiecePart & { chapters: PieceChapter[] };
 type Section = { paragraphs: string[]; takeaway: string };
 /** 补写的一段：插到 chapter 章第 after 段之后（从 1 数，0 是开头） */
@@ -80,17 +81,18 @@ export function parsePoints(data: any, only: number[], pieces: Pieces): { plans:
 
 const planLines = (plans: PiecePlan[], pieces: Pieces, only?: number) => plans.flatMap((x, i) => (only !== undefined && only !== i ? [] : [
   pieces.name + (i + 1) + '《' + x.title + '》回答：' + x.question + (x.leaves ? '；不讲：' + x.leaves : ''),
-  ...x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + (c.ask ? '（' + c.ask + '）' : '') + '：' + c.points.join('；')),
+  ...x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + (c.ask ? '（' + c.ask + '）' : '') + '：' + c.points.join('；') +
+    (c.brief?.length ? '；以下内容在别处展开，这里最多一句话带过：' + c.brief.join('；') : '')),
 ])).join('\n');
 
 /** 大纲由另一次请求独立审核：列大纲的模型自己定问题、自己检查，发现不了整章跑题 */
 const auditLines = (plans: PiecePlan[], pieces: Pieces) => plans.map((x, i) => pieces.name + (i + 1) + '《' + x.title + '》\n' +
-  x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + '\n' + c.points.map((v, n) => '    [' + (n + 1) + '] ' + v).join('\n')).join('\n')).join('\n');
+  x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + '\n' + c.points.map((v, n) => '    [' + (i + 1) + '.' + (k + 1) + '.' + (n + 1) + '] ' + v).join('\n')).join('\n')).join('\n');
 
 export const auditRequest = (plans: PiecePlan[], pieces: Pieces, process: boolean) =>
-  '审核下面的大纲，只看用户要求。找出两类章节：一是与用户要的内容无关、听众用不上的' +
-  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 写要点编号。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) +
-  '\n返回单个 JSON 对象，没有就返回空数组：{"drop":[{"part":1,"chapter":2,"points":[],"why":"原因"}]}';
+  '审核下面的大纲，只看用户要求。先逐条对照各' + pieces.name + '、各章的要点，把讲同一内容的归成一组写进 same，换了说法、详略不同的也算（同一个研究、概念、例子，同一组原因或步骤）；keep 是最该展开讲它的那一条，repeat 是其余各条。只是用到同一个概念、讲的是新内容的不算。再找出两类章节写进 drop：一是与用户要的内容无关、听众用不上的' +
+  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 写要点编号的最后一位。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) +
+  '\n返回单个 JSON 对象，编号照抄方括号里的，没有就返回空数组：{"same":[{"keep":"1.2.3","repeat":["3.1.2"],"what":"重复的内容，10 字以内"}],"drop":[{"part":1,"chapter":2,"points":[],"why":"原因"}]}';
 
 export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapter: number; points: number[]; why: string }[] => {
   if (!Array.isArray(data?.drop)) throw Error('缺少 drop');
@@ -101,11 +103,50 @@ export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapt
     // 同一章只认第一条意见：去掉要点后编号会变
     if (!own || seen.has(own)) return [];
     seen.add(own);
-    const points = [...new Set<number>((Array.isArray(x?.points) ? x.points : []).map((n: unknown) => Number(n) - 1))].filter((n) => own.points[n] !== undefined);
+    const points = [...new Set<number>((Array.isArray(x?.points) ? x.points : []).map((n: unknown) => Number(String(n).split('.').at(-1)!.replace(/\D/g, '')) - 1))].filter((n) => own.points[n] !== undefined);
     // 要点全被点名，等于整章去掉
     return [{ part, chapter, points: points.length < own.points.length ? points : [], why: str(x?.why, 160) || '与要求无关' }];
   });
 };
+
+/**
+ * 讲同一内容的要点只留一处展开；其余各处从要点里去掉，改成“只能一句带过”。
+ * 至少给每章留两条要点，免得一章没东西可写。返回去掉了哪些
+ */
+export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; merged: string[] } {
+  const at = (v: unknown) => {
+    const [part, chapter, point] = String(v ?? '').replace(/[[\]\s]/g, '').split('.').map((x) => Number(x) - 1);
+    const text = plans[part]?.chapters[chapter]?.points[point];
+    return text === undefined ? undefined : { part, chapter, point, text, key: [part, chapter, point].join('.') };
+  };
+  const kept = new Set<string>();
+  const gone = new Set<string>();
+  const brief = new Map<string, string[]>();
+  const merged: string[] = [];
+  for (const group of (Array.isArray(data?.same) ? data.same : []).slice(0, 20)) {
+    const keep = at(group?.keep);
+    if (!keep || gone.has(keep.key)) continue;
+    for (const x of (Array.isArray(group?.repeat) ? group.repeat : []).map(at)) {
+      if (!x || x.key === keep.key || kept.has(x.key) || gone.has(x.key)) continue;
+      const own = [x.part, x.chapter].join('.');
+      const left = plans[x.part].chapters[x.chapter].points.filter((_, n) => !gone.has(own + '.' + n)).length;
+      if (left <= 2) continue;
+      kept.add(keep.key);
+      gone.add(x.key);
+      // 同一章里的重复直接去掉，不必再提
+      if (own !== [keep.part, keep.chapter].join('.')) brief.set(own, [...(brief.get(own) ?? []), str(group?.what, 40) || x.text.slice(0, 40)]);
+      merged.push('「' + x.text.slice(0, 60) + '」归「' + plans[keep.part].chapters[keep.chapter].heading + '」');
+    }
+  }
+  return {
+    merged,
+    plans: plans.map((p, i) => ({ ...p, chapters: p.chapters.map((c, k) => {
+      const own = i + '.' + k;
+      const passing = [...(c.brief ?? []), ...(brief.get(own) ?? [])];
+      return { ...c, points: c.points.filter((_, n) => !gone.has(own + '.' + n)), ...(passing.length ? { brief: passing } : {}) };
+    }) })),
+  };
+}
 
 /** written：前面各篇的成稿，放在请求里避免重复 */
 export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; written: string; cautions: string; visual: boolean; process: boolean }) {
@@ -118,9 +159,9 @@ export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pi
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
     '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
     (p.process ? '' : OFFSTAGE) +
-    '人物、产品和专有名称第一次出现时，用一句话交代是谁、是什么；资料没说明的改成一般说法，不直接用名字。除专有名称和通用缩写外都用中文，不写半中半英的词。直接写给听众看：不提“资料”“附件”“对话”“讨论中”“提问者”，不写“本讲将”“上一章讲过”。\n' +
+    '人物、产品和专有名称第一次出现时，用一句话交代是谁、是什么；资料没说明的改成一般说法，不直接用名字。个人经历要说清是谁的，说不清就改成一般说法，不写“最初以为”“有一个习惯”这样没有主语的话。除专有名称和通用缩写外都用中文，不写半中半英的词。直接写给听众看：不提“资料”“附件”“对话”“讨论中”“提问者”，不写“本讲将”“上一章讲过”。\n' +
     '格式为纯 Markdown。每章以“## 章名”开头，章名与大纲完全一致，顺序不变：' + plans[index].chapters.map((c) => '## ' + c.heading).join(' / ') +
-    '。章内可用“### 小标题”、列表和表格，每章最后单独一行“> 结论：一句话”。不写' + label + '的总标题，不写 JSON' + (p.visual ? '，不画图，不写 SVG 和代码块（图另行生成）' : '') + '。';
+    '。每章用“### 小标题”分成 2 到 4 节，每段只讲一件事、不超过 200 字；并列三项以上的用列表，几个对象按同样几方面比较的用表格。每章最后单独一行“> 结论：一句话”。不写' + label + '的总标题，不写 JSON' + (p.visual ? '，不画图，不写 SVG 和代码块（图另行生成）' : '') + '。';
 }
 
 /** 按“## 章名”切成各章；章数对不上就要求改，不猜 */

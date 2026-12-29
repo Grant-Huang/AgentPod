@@ -2,13 +2,14 @@
 import { reviewTalk } from '../server/exec/factCheck.ts';
 import { figureObject } from '../server/exec/modelOutput.ts';
 import { applyMends } from '../server/exec/polish.ts';
+import { applyFinalRead, applyHeadings, echoedPhrase, lacksHeadings, MAX_PARAGRAPH, parseFinalRead, parseHeadings, splitLong, tidyStars } from '../server/exec/finalRead.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
-import { auditRequest, insertAdditions, parseAudit, parsePoints, parseSplit, parseTopUp, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
+import { auditRequest, insertAdditions, mergeSame, parseAudit, parsePoints, parseSplit, parseTopUp, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { draftSentences, groundingReply } from './grounding-fake.ts';
@@ -78,6 +79,7 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
       : text.includes('列出要点：') ? JSON.stringify({ parts: names.map((x, i) => ({ part: i + 1, chapters: x.map((h) => chapter(h)) })) })
       : text.includes('审核下面的大纲') ? '{"drop":[]}'
       : text.includes('定稿核对') ? '{"issues":[],"cleared":[]}'
+      : text.includes('通读成稿，') ? '{"repeats":[],"edits":[]}'
       : text.includes('现在一次写完') ? names[Number(/现在一次写完整个讲座(\d)/.exec(text)![1]) - 1].map((h) => '## ' + h + '\n' + filler(h, 60) + '\n\n> 结论：' + h + '很重要。').join('\n\n')
       : '{}');
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -222,4 +224,91 @@ it('配图的 JSON 只漏括号时补上，不改文字；截断的、停在引�
   assert.throws(() => figureObject(full.slice(0, -2), 'length'));
   assert.throws(() => figureObject('{"figures":[{"after":1,"diagram":{"title":"半句', 'stop'));
   assert.throws(() => figureObject('没有图', 'stop'));
+});
+
+it('大纲里讲同一内容的要点只留一处展开，别处改成一句带过；每章至少留两条', () => {
+  const plans: PiecePlan[] = [
+    { title: '一', question: '', covers: [], leaves: '', chapters: [chapter('写板书', ['写字慢下来', '五种原因', '边写边想'])] },
+    { title: '二', question: '', covers: [], leaves: '', chapters: [chapter('少写板书', ['五个理由', '拍照代替', '成本低', '写字能放慢']), chapter('短章', ['五条缘由', '其他'])] },
+  ];
+  assert.match(auditRequest(plans, pieces, false), /\[2\.1\.4\] 写字能放慢/);
+  const got = mergeSame({ same: [{ keep: '1.1.2', repeat: ['[2.1.1]', '2.2.1', '9.9.9'], what: '原因' }, { keep: '1.1.1', repeat: ['2.1.4'], what: '放慢' }] }, plans);
+  assert.deepEqual(got.plans[1].chapters[0], { ...plans[1].chapters[0], points: ['拍照代替', '成本低'], brief: ['原因', '放慢'] });
+  assert.deepEqual(got.plans[1].chapters[1], plans[1].chapters[1], '只剩一条的章不动');
+  assert.deepEqual(got.plans[0], plans[0]);
+  assert.equal(got.merged.length, 2);
+  assert.deepEqual(mergeSame({}, plans).merged, [], '模型没给时不改');
+});
+
+it('成稿通读：真重复的几段换成一句话；讲别的事、带新数字、会丢必讲内容的不换；病句只改那一句', () => {
+  const make = () => [
+    section('写板书会让讲课慢下来，听的人因此有时间跟着思考。', '第二段讲别的。'),
+    section('开头一段。', '写板书让讲课的节奏慢下来，听众因此有时间跟着一起思考。', '根据目标和环境和调整做法。', '结尾一段。'),
+  ];
+  const repeat = { chapter: 2, from: 2, to: 2, first: 1, brief: '板书带来的慢，在这里同样有用。' };
+  const parse = (x: object) => parseFinalRead({ repeats: [{ ...repeat, ...x }], edits: [] }, make()).repeats.length;
+  assert.equal(parse({}), 1);
+  assert.equal(parse({ from: 3, to: 3 }), 0, '没有共同内容');
+  assert.equal(parse({ brief: '慢了 30% 也有用。' }), 0, '带新数字');
+  assert.equal(parse({ first: 2 }), 0);
+  assert.equal(parse({ from: 1, to: 4 }), 0, '不把整章换成一句');
+  const s = make();
+  const found = parseFinalRead({ repeats: [repeat], edits: [{ chapter: 2, old: '根据目标和环境和调整做法。', new: '根据目标和环境调整做法。' }, { chapter: 2, old: '结尾一段。', new: '结尾共 9 段。' }] }, s);
+  const done = applyFinalRead(found, s, () => true);
+  assert.deepEqual([done.edited, done.cut.length], [1, 1]);
+  assert.deepEqual(s[1].paragraphs, ['开头一段。', repeat.brief, '根据目标和环境调整做法。', '结尾一段。']);
+  const kept = make();
+  assert.equal(applyFinalRead(parseFinalRead({ repeats: [repeat], edits: [] }, kept), kept, () => false).left.length, 1);
+  assert.deepEqual(kept, make());
+});
+
+it('改正句把旁边的话又说了一遍时能查出来', () => {
+  const s = section('它只解释了其中一部分现象，其余还不清楚。另外两项研究也只解释了其中一部分现象。');
+  assert.equal(echoedPhrase(s, '另外两项研究只是三分之一。', '另外两项研究也只解释了其中一部分现象。'), '只解释了其中一部分现象');
+  assert.equal(echoedPhrase(s, '甲。', '完全不同的说法，没有重复。'), '');
+});
+
+it('过长的段落在句末拆开，一字不改；引号里不断开，列表和代码不动', () => {
+  const long = Array.from({ length: 12 }, (_, i) => '第' + '甲乙丙丁戊己庚辛壬癸子丑'[i] + '句说明一个独立的意思，长度大约三十个字，用来凑够篇幅。').join('') + '他说：“先听。再答。”';
+  const s = section('### 小节\n' + long, '- ' + long, '```\n' + long + '\n```', '短段。');
+  assert.equal(splitLong(s), 1);
+  assert.ok(s.paragraphs[0].startsWith('### 小节\n第甲句'));
+  assert.ok(s.paragraphs.slice(0, -3).every((p) => p.replace(/^###.*\n/, '').length <= MAX_PARAGRAPH && /[。”]$/.test(p)));
+  assert.equal(s.paragraphs.slice(0, -3).join(''), '### 小节\n' + long);
+  assert.equal(s.paragraphs.at(-3), '- ' + long);
+});
+
+it('小标题只插不改正文；位置不合适、带新数字的不要', () => {
+  const s = [section('第一段。', '分三点：', '- 甲', '第四段。', '第五段。')];
+  assert.deepEqual(lacksHeadings(s), [0]);
+  const heads = parseHeadings({ heads: [{ chapter: 1, before: 1, title: '### 起因' }, { chapter: 1, before: 3, title: '列表前' }, { chapter: 1, before: 4, title: '占 40%' }, { chapter: 1, before: 5, title: '做法。' }, { chapter: 2, before: 1, title: '越界' }] }, s, [0]);
+  applyHeadings(s[0], heads.get(0)!);
+  assert.deepEqual(s[0].paragraphs, ['### 起因', '第一段。', '分三点：', '- 甲', '第四段。', '### 做法', '第五段。']);
+  assert.deepEqual(lacksHeadings(s), []);
+});
+
+it('落单和错位的星号去掉，成对的加粗、代码和乘号保留', () => {
+  const tidy = (x: string) => { const s = section(x); tidyStars(s); return s.paragraphs[0]; };
+  assert.equal(tidy('**要点**：说明。'), '**要点**：说明。');
+  assert.equal(tidy('**要点：说明。'), '要点：说明。');
+  assert.equal(tidy('甲** 乙 **丙'), '甲 乙 丙');
+  assert.equal(tidy('这是*强调*的话'), '这是强调的话');
+  assert.equal(tidy('* 列表项'), '* 列表项');
+  assert.equal(tidy('算 2*3*4，见 `a**b`'), '算 2*3*4，见 `a**b`');
+});
+
+it('整篇流程：重复的换成一句，差的字数由补写补上；长段拆开、小标题补齐', async (t) => {
+  const { calls, saved, error, text } = await run(t, (x) =>
+    x.includes('通读成稿，') ? JSON.stringify({ repeats: [{ chapter: 3, from: 1, to: 1, first: 1, brief: '两种方案的差别，这里只取结论。' }], edits: [] })
+    : x.includes('现在一次写完整个讲座2') ? '## 检验\n' + filler('方案', 20) + '\n\n' + filler('检验', 50) + '\n\n> 结论：要验。\n\n## 数据\n' + filler('数据', 50) + '\n\n> 结论：要数据。'
+    : x.includes('给下面各章加小标题') ? JSON.stringify({ heads: [1, 2, 3, 4].flatMap((c) => [{ chapter: c, before: 2, title: '先看做法' }, { chapter: c, before: 4, title: '再看原因' }]) }) : undefined);
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '通读成稿，'), 1);
+  assert.equal(count(calls, '给下面各章加小标题'), 1);
+  assert.equal(saved.sections[2].paragraphs[0], '两种方案的差别，这里只取结论。');
+  for (const s of saved.sections) {
+    assert.equal(s.paragraphs.filter((p: string) => p.startsWith('### ')).length, 2);
+    assert.ok(s.paragraphs.every((p: string) => p.length <= MAX_PARAGRAPH));
+  }
+  assert.doesNotMatch(text, /小标题不足/);
 });
