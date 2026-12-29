@@ -1343,16 +1343,22 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     let review: Awaited<ReturnType<typeof askReview>>;
     let audit: Record<string, unknown>;
     let decision: ReturnType<typeof classifyAudit>;
-    // 结论不合格式时重问一次。校验标准不变，第二次仍不合格照样不放行；截断不重问，同额度多半再次截断。
+    // 结论不合格式或被截断时重问一次，校验标准不变，第二次仍不行照样不放行。
+    // 截断多是模型偶尔推理过长，不是额度不够：实测同一份输入有时 2800 个 Token 答完，有时写满 8192，所以不放宽额度。
+    let note = '';
     for (let tries = 0; ; tries++) {
       params.signal?.throwIfAborted();
-      review = await askReview(tries ? '\n上一次的结论不符合上述格式，请严格按格式重新给出全部结论。' : '');
+      review = await askReview(note);
       addDesignUsage(usage, review.usage);
       if (review.usage) usageBreakdown.push({ ...review.usage, provider: params.endpoint.provider, modelId: params.endpoint.modelId, tier: policy.tier, calls: 1 });
       audit = {};
       try { audit = extractJsonObject(review.text ?? ''); } catch { /* 缺失结论时不签发范围凭证 */ }
       decision = classifyAudit(audit, targets);
-      if (decision || review.finishReason === 'length' || tries === 1) break;
+      const cut = review.finishReason === 'length';
+      if ((decision && !cut) || tries === 1) break;
+      note = cut
+        ? '\n上一次推理过长，没有给出完整结论。核对标准不变，每项核对清楚后就定下判定，不要反复斟酌备注和措辞，直接输出全部结论。'
+        : '\n上一次的结论不符合上述格式，请严格按格式重新给出全部结论。';
     }
     if (review.finishReason === 'length' || !decision) {
       // 复核结论不合格式会挡住生成：记下形状（不记内容），便于区分截断与格式问题

@@ -85,6 +85,8 @@ export interface LayoutComponentDecl {
   title: string;
   sourceId: string;
   blockId?: string;
+  /** 已确认的区块声明。有它时按它计算，不用来源路径和组件类型反推：同一来源的区块路径各不相同，展开、派生也只写在声明里 */
+  block?: DesktopRequiredBlock;
   /** 由对齐行推导的字段槽位绑定 */
   slots: Record<string, string | string[]>;
   /** 可选表格列 */
@@ -757,13 +759,15 @@ export function deriveLayoutManifestFromDesktopManifest(
       effectiveArgs,
     );
     const kind = inferComponentKindFromBlock(block);
-    const span = COMPONENT_LAYOUT_SPECS[kind]?.defaultSpan ?? 12;
+    // 图和明细都要显示时占满整行，否则明细放不下
+    const span = block.chart && block.columns?.length ? 12 : COMPONENT_LAYOUT_SPECS[kind]?.defaultSpan ?? 12;
     const comp: LayoutComponentDecl = {
       id: safeId(block.id, `cmp_${rows.length + 1}`),
       kind,
       title: sanitizePlainText(block.label || block.id, 80),
       sourceId: src.id,
       blockId: block.id,
+      block,
       slots: buildSlotsFromBlock(block),
       ...(block.columns?.length ? { columns: block.columns } : {}),
       ...(block.chart && VERIFIABLE_CHART_KINDS.has(block.chart.kind) ? { chart: block.chart } : {}),
