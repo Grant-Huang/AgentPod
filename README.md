@@ -1,5 +1,9 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+**[产品宪章与评审](docs/charter/README.md)**（草案）　先核对[产品原则](docs/charter/PRODUCT.md)，再审[领域宪章](docs/charter/DOMAINS.md)，用[正反例门禁](docs/charter/GATES.md)验证行为。
+
+**[评测数据集](datasets/discussion-v1/README.md)**　首批 12 类、70 条候选案例，用于复查产品行为和补充回归样本。查看[体系设计](docs/EVALUATION_DATASETS.md) · [样本清单](datasets/discussion-v1/batches/agentpod-reading-01/manifest.json) · [跨会话补充 Prompt](datasets/discussion-v1/CONTRIBUTE_PROMPT.md)。
+
 **文档核验**　多份材料会区分版号与明确替代关系。同一附件再次核验相同表述时可以复用有原文定位的判断。要求“重新核验”或运行 A/B 可跳过语义历史。离线质量评测见[使用说明](datasets/semantic/README.md)。
 
 [用户分级与工作桌面规划](docs/USER_TIERS.md) · 用户能力对比、桌面数量限制建议、首页与设计桌面的区别
@@ -493,6 +497,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文并提示“图表语法有误”）
 │       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/
+    ├── charter/                           # 产品宪章、领域宪章、验收门禁与评审流程
     ├── DESIGN_CHARTER.md                  # 设计宪章：已落实的设计原则（总纲）
     ├── DESKTOP_ARCHITECTURE_PRINCIPLES.md # 工作桌面设计原则、架构模式、反模式与权限边界（必读）
     ├── OPERATIONS_DESKTOP_SPEC.md         # 制造运营工作桌面顶层需求规格说明书
