@@ -1,0 +1,179 @@
+/**
+ * 整篇写作：用户要求“N 个讲座、每个若干字”且强模型一次读得下资料全文时使用。
+ *
+ * 原先的做法是把资料拆成要点、分到各章、逐章写，再反复审核改写。各章只看得到片段，容易重复、跑题，
+ * 改写又会带来新问题。这里改为：先定各篇分工，再列各篇要点，然后由强模型看着资料全文把一篇一次写完。
+ * 字数和漏项由代码查，缺的只补一次，并且只往稿子里加段落，不改已经写好的内容；仍不够的如实标明。
+ */
+import { countEffectiveWords } from '../dagEngine.ts';
+import { stripCitations } from './citations.ts';
+import type { Pieces } from './outlineContract.ts';
+import { normalizeQuote } from './sourceFidelity.ts';
+
+/** 一篇的分工：回答什么问题、讲什么、哪些留给别的篇 */
+export type PiecePart = { title: string; question: string; covers: string[]; leaves: string };
+export type PieceChapter = { heading: string; ask: string; points: string[] };
+export type PiecePlan = PiecePart & { chapters: PieceChapter[] };
+type Section = { paragraphs: string[]; takeaway: string };
+/** 补写的一段：插到 chapter 章第 after 段之后（从 1 数，0 是开头） */
+export type Addition = { chapter: number; after: number; text: string };
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const strs = (v: unknown, max: number, count: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(0, count) : []);
+const intro = (source: string) => '以下是资料全文。\n' + source + '\n\n';
+/** 资料常是策划这份稿子的对话：策划过程不是内容。用户要的就是策划方案时不加这句 */
+const OFFSTAGE = '资料里商量这份稿子怎么做的话（分几场、起什么名、各场讲给谁、时长、先讲什么后讲什么）只供你安排结构，不是要讲的内容。';
+/** 每篇至多比规划多一章，避免切得太碎 */
+export const chapterLimit = (pieces: Pieces) => pieces.chapters + 1;
+
+export const splitRequest = (source: string, pieces: Pieces, process: boolean) =>
+  intro(source) + '确定分工：全文由 ' + pieces.count + ' 个' + pieces.name + '组成，每个约 ' + pieces.words + ' 字。先定每个' + pieces.name + '各讲什么，不列章节、不写正文。' +
+  (process ? '' : OFFSTAGE) +
+  '每个' + pieces.name + '回答一个读者真会问的问题，内容合起来覆盖资料的重点，彼此不重复；同一个概念、研究或例子只归一个' + pieces.name + '。资料前后说法不同时，以后来确定的为准。\n' +
+  '返回单个 JSON 对象，parts 必须正好 ' + pieces.count + ' 项：{"title":"全文标题","parts":[{"title":"不带序号的标题，不超过 30 字","question":"回答的问题","covers":["要讲的内容"],"leaves":"留给别的' + pieces.name + '讲的内容"}]}';
+
+export function parseSplit(data: any, pieces: Pieces): { title: string; parts: PiecePart[] } {
+  const title = str(data?.title, 60);
+  const parts = (Array.isArray(data?.parts) ? data.parts : []).map((x: any): PiecePart => ({
+    title: str(x?.title, 40), question: str(x?.question, 120), covers: strs(x?.covers, 120, 12), leaves: str(x?.leaves, 200),
+  }));
+  const wrong = [
+    !title && '缺少 title',
+    parts.length !== pieces.count && 'parts 要正好 ' + pieces.count + ' 项，实际 ' + parts.length + ' 项',
+    parts.some((x: PiecePart) => !x.title || !x.question || !x.covers.length) && '有的项缺少 title、question 或 covers',
+    new Set(parts.map((x: PiecePart) => normalizeQuote(x.title))).size < parts.length && '标题有重复',
+  ].filter(Boolean);
+  if (wrong.length) throw Error('分工不符合要求：' + wrong.join('；'));
+  return { title, parts };
+}
+
+const partLines = (parts: PiecePart[], pieces: Pieces) => parts.map((x, i) =>
+  pieces.name + (i + 1) + '《' + x.title + '》回答：' + x.question + '；讲：' + x.covers.join('、') + (x.leaves ? '；不讲：' + x.leaves : '')).join('\n');
+
+/** only：这次要列的篇（从 0 数）；done：已经列好的，供避免重复 */
+export const pointsRequest = (source: string, parts: PiecePart[], pieces: Pieces, only: number[], done: (PiecePlan | undefined)[], process: boolean, notes: string[]) =>
+  intro(source) + '列出要点：分工已定，为' + only.map((i) => pieces.name + (i + 1)).join('、') + '各列 ' + pieces.chapters + ' 到 ' + chapterLimit(pieces) + ' 章，每章写清回答的问题和要讲的要点。' +
+  (process ? '' : OFFSTAGE + '不要为它立章，也不要列进要点。') +
+  '要点写具体：是什么、为什么、例子、数字、限定条件，都要出自资料。论文、方法、模块这类成组的内容逐项列出，一项不漏。不设介绍全系列或交代背景的开场章，不设只重复前文的总结章。\n分工\n' +
+  partLines(parts, pieces) + '\n' +
+  (done.some(Boolean) ? '已经列好的，不要重复其中的内容\n' + done.flatMap((x, i) => (x && !only.includes(i) ? [pieces.name + (i + 1) + '：' + x.chapters.map((c) => c.heading + '（' + c.points.join('、').slice(0, 200) + '）').join('；')] : [])).join('\n') + '\n' : '') +
+  (notes.length ? '上次的问题，这次必须改掉：' + notes.join('；') + '\n' : '') +
+  '返回单个 JSON 对象，part 是第几个' + pieces.name + '：{"parts":[{"part":1,"chapters":[{"heading":"不带序号的章名，不超过 30 字","ask":"本章回答的问题","points":["要点"]}]}]}';
+
+/** 逐篇判断：合格的收下，不合格的写明原因，只重列那几篇 */
+export function parsePoints(data: any, only: number[], pieces: Pieces): { plans: Map<number, PieceChapter[]>; wrong: string[] } {
+  const plans = new Map<number, PieceChapter[]>();
+  const wrong: string[] = [];
+  const items: any[] = Array.isArray(data?.parts) ? data.parts : [];
+  for (const i of only) {
+    const label = pieces.name + (i + 1);
+    const found = items.find((x) => Number(x?.part) === i + 1);
+    const chapters = (Array.isArray(found?.chapters) ? found.chapters : []).map((c: any): PieceChapter => ({ heading: str(c?.heading, 40), ask: str(c?.ask, 120), points: strs(c?.points, 240, 16) }));
+    if (!found) wrong.push('缺少' + label);
+    else if (chapters.length < pieces.chapters || chapters.length > chapterLimit(pieces)) wrong.push(label + '要 ' + pieces.chapters + ' 到 ' + chapterLimit(pieces) + ' 章，实际 ' + chapters.length + ' 章');
+    else if (chapters.some((c: PieceChapter) => !c.heading || !c.points.length)) wrong.push(label + '有的章缺少 heading 或 points');
+    else if (new Set(chapters.map((c: PieceChapter) => normalizeQuote(c.heading))).size < chapters.length) wrong.push(label + '章名重复');
+    else plans.set(i, chapters);
+  }
+  return { plans, wrong };
+}
+
+const planLines = (plans: PiecePlan[], pieces: Pieces, only?: number) => plans.flatMap((x, i) => (only !== undefined && only !== i ? [] : [
+  pieces.name + (i + 1) + '《' + x.title + '》回答：' + x.question + (x.leaves ? '；不讲：' + x.leaves : ''),
+  ...x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + (c.ask ? '（' + c.ask + '）' : '') + '：' + c.points.join('；')),
+])).join('\n');
+
+/** 大纲由另一次请求独立审核：列大纲的模型自己定问题、自己检查，发现不了整章跑题 */
+export const auditRequest = (plans: PiecePlan[], pieces: Pieces, process: boolean) =>
+  '审核下面的大纲，只看用户要求，不受大纲自己写的问题影响。找出两类章节：一是与用户要的内容无关、听众用不上的' +
+  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。拿不准的不报。\n' + planLines(plans, pieces) +
+  '\n返回单个 JSON 对象，没有就返回空数组：{"drop":[{"part":1,"chapter":2,"why":"原因"}]}';
+
+export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapter: number; why: string }[] => {
+  if (!Array.isArray(data?.drop)) throw Error('缺少 drop');
+  return data.drop.flatMap((x: any) => {
+    const [part, chapter] = [Number(x?.part) - 1, Number(x?.chapter) - 1];
+    return plans[part]?.chapters[chapter] ? [{ part, chapter, why: str(x?.why, 160) || '与要求无关' }] : [];
+  });
+};
+
+/** written：前面各篇的成稿，放在请求里避免重复 */
+export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; written: string; cautions: string; visual: boolean; process: boolean }) {
+  const { pieces, index, plans } = p;
+  const label = pieces.name + (index + 1);
+  const each = Math.round(p.words / plans[index].chapters.length);
+  return intro(p.source) + '全文大纲\n' + planLines(plans, pieces) + '\n\n' +
+    (p.written ? '前面已经写好的内容，不要重复里面讲过的研究、例子和结论，需要时一句话带过\n' + p.written + '\n\n' : '') + p.cautions +
+    '现在一次写完整个' + label + '《' + plans[index].title + '》，正文不少于 ' + p.words + ' 字，每章约 ' + each + ' 字。每个要点都展开讲清楚是什么、为什么、对读者意味着什么，不要压缩成提纲，也不要空话凑字数。' +
+    (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
+    '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
+    (p.process ? '' : OFFSTAGE) +
+    '直接写给听众看：不提“资料”“附件”“对话”“讨论中”“提问者”，不写“本讲将”“上一章讲过”。\n' +
+    '格式为纯 Markdown。每章以“## 章名”开头，章名与大纲完全一致，顺序不变：' + plans[index].chapters.map((c) => '## ' + c.heading).join(' / ') +
+    '。章内可用“### 小标题”、列表和表格，每章最后单独一行“> 结论：一句话”。不写' + label + '的总标题，不写 JSON' + (p.visual ? '，不画图（图另行生成）' : '') + '。';
+}
+
+/** 按“## 章名”切成各章；章数对不上就要求改，不猜 */
+export function splitPiece(text: string, chapters: PieceChapter[]): string[] {
+  const lines = text.replace(/^```(?:md|markdown)?[ \t]*\n([\s\S]*?)\n?```\s*$/i, '$1').split('\n');
+  let fenced = false;
+  const starts = lines.flatMap((l, i) => {
+    if (/^\s*(?:`{3,}|~{3,})/.test(l)) fenced = !fenced;
+    return !fenced && /^##\s+\S/.test(l) ? [i] : [];
+  });
+  const key = (s: string) => normalizeQuote(s.replace(/^##\s+/, ''));
+  // 模型多写了总标题或把小标题写成二级时，只认大纲里的章名
+  const known = starts.filter((i) => chapters.some((c) => key(lines[i]).includes(normalizeQuote(c.heading))));
+  const use = known.length === chapters.length ? known : starts;
+  if (use.length !== chapters.length) throw Error('章节数量不对：大纲有 ' + chapters.length + ' 章，稿件里以“## ”开头的有 ' + use.length + ' 个');
+  return use.map((at, k) => lines.slice(at + 1, use[k + 1] ?? lines.length).join('\n').trim());
+}
+
+export const wordsIn = (sections: { paragraphs: string[] }[]) => sections.reduce((n, s) => n + countEffectiveWords(stripCitations(s.paragraphs.join('\n\n'))), 0);
+
+/** 字数差多少、哪些必讲项没有讲；都不缺时返回空 */
+export function pieceLacks(sections: Section[], floor: number, must: string[]): { words: number; missing: string[] } | undefined {
+  // 后面还要去重、核对补写的句子，多留 8%
+  const words = Math.max(0, Math.ceil(floor * 1.08) - wordsIn(sections));
+  const whole = normalizeQuote(sections.map((s) => [...s.paragraphs, s.takeaway].join('\n')).join('\n'));
+  const missing = must.filter((x) => !whole.includes(normalizeQuote(x)));
+  return words || missing.length ? { words, missing } : undefined;
+}
+
+export const topUpRequest = (source: string, headings: string[], sections: Section[], lacks: { words: number; missing: string[] }, written: string, cautions: string) =>
+  intro(source) + (written ? '别处已经写好的内容，不要重复\n' + written + '\n\n' : '') + cautions + '下面是已经写好的稿子，段落前是编号。\n' +
+  sections.map((s, i) => '第 ' + (i + 1) + ' 章 ' + headings[i] + '\n' + s.paragraphs.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n')).join('\n\n') +
+  '\n\n补写：原稿一个字都不改，只往里加段落。' +
+  // 模型一向写不够，按差额的 1.4 倍要
+  (lacks.words ? '还差约 ' + lacks.words + ' 字，合计补写不少于 ' + Math.max(300, Math.round(lacks.words * 1.4)) + ' 字，分到几处写。' : '') +
+  (lacks.missing.length ? '这些还没有讲，逐项补上名称和说明：' + lacks.missing.join('、') + '。' : '') +
+  '内容必须出自资料、稿子里还没有：没讲透的原因、机制、例子、限定条件或做法。要接得上前后文，不写小结，不重复，不提“资料”“讨论中”。\n' +
+  '返回单个 JSON 对象，after 是插在第几段之后：{"add":[{"chapter":1,"after":3,"text":"补写的段落，可用换行分段"}]}。文字里引用用「」，不要用英文双引号。';
+
+/** 位置不对的不要；与原稿雷同的段落不要 */
+export function parseTopUp(data: any, sections: Section[]): Addition[] {
+  if (!Array.isArray(data?.add)) throw Error('缺少 add');
+  const old = normalizeQuote(sections.flatMap((s) => s.paragraphs).join('\n'));
+  const out = data.add.flatMap((x: any): Addition[] => {
+    const chapter = Number(x?.chapter) - 1;
+    const after = Number(x?.after);
+    const text = str(x?.text, 6000);
+    if (!sections[chapter] || !Number.isInteger(after) || after < 0 || after > sections[chapter].paragraphs.length || !text || old.includes(normalizeQuote(text))) return [];
+    return [{ chapter, after, text }];
+  });
+  if (!out.length) throw Error('没有可用的补写内容');
+  return out;
+}
+
+/** 只插入，不动原有段落；同一处有几段时保持给出的顺序 */
+export function insertAdditions<T extends Section>(sections: T[], adds: { chapter: number; after: number; paragraphs: string[] }[]): T[] {
+  return sections.map((s, i) => {
+    const own = adds.filter((x) => x.chapter === i);
+    if (!own.length) return s;
+    const at = (k: number) => own.filter((x) => x.after === k).flatMap((x) => x.paragraphs);
+    return { ...s, paragraphs: [...at(0), ...s.paragraphs.flatMap((p, k) => [p, ...at(k + 1)])] };
+  });
+}
+
+/** 前面各篇的成稿，供后面的篇避免重复 */
+export const writtenText = (headings: string[], sections: Section[]) => sections.map((s, i) => '【' + headings[i] + '】\n' + stripCitations(s.paragraphs.join('\n')) + (s.takeaway ? '\n结论：' + s.takeaway : '')).join('\n\n');

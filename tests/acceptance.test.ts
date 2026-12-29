@@ -90,10 +90,14 @@ it('必讲清单由代码落到章节：没人认领的归内容最相近的一�
 });
 
 /** 跑一遍完整流程；fill 为补写的正文，supported 为补写内容是否有依据 */
-async function run(t: { after: (fn: () => void) => void }, fill: string, supported: boolean, prompt = '根据附件整理一篇团队分享讲稿，html格式，约2000字', own: (text: string) => string | undefined = () => undefined, docs = [source]) {
+async function run(t: { after: (fn: () => void) => void }, fill: string, supported: boolean, prompt = '根据附件整理一篇团队分享讲稿，html格式，约2000字', own: (text: string) => string | undefined = () => undefined, docs = [source], window = 0) {
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
-    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    if (req.method === 'GET') {
+      res.writeHead(window ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'strong', max_model_len: window }] }));
+      return;
+    }
     let raw = '';
     for await (const c of req) raw += c;
     const text = JSON.parse(raw).messages.at(-1).content as string;
@@ -419,13 +423,13 @@ it('大纲漏了一份必讲清单时要求改大纲，仍没认领就由代码�
   assert.match(calls.find((c) => c.includes('只写第 1 章'))!, /必须逐项讲到.*乙方案、甲方案/);
 });
 
-it('某一篇字数不够时补写到达标，仍不够标为未达标', async (t) => {
+it('强模型一次读不下时仍按原流程分章写：某一篇字数不够时补写到达标，仍不够标为未达标', async (t) => {
   const plan = JSON.stringify({ title: '两讲', outline: ['讲座一：方案', '讲座一：延迟', '讲座二：检验', '讲座二：数据'].map((heading, i) => ({ heading, focus: heading + '怎么看', claim: heading + '的结论', because: '承接上一章', doc: 1, line: i < 2 ? 1 : 3, cards: [i < 2 ? 1 : 2] })) });
   const lecture = (enough: boolean) => run(t, '', true, '根据附件整理2个讲座，每个讲座不少于2000字，html格式', (text) =>
     text.includes('只列大纲') ? plan
     : text.includes('交付前验收：') ? '{"gaps":[]}'
     : text.includes('没讲全或断开的地方。返回') ? JSON.stringify({ blocks: enough ? [{ from: 1, to: 1, text: '第' + /改写第 (\d) 章/.exec(text)![1] + '章展开：' + '两种方案都要检验效果，'.repeat(190) + '用独立数据。' }] : [] })
-    : text.includes('只写第') ? '两种方案都要用独立数据来检验，这是第' + /只写第 (\d)/.exec(text)![1] + '章。\n\n> 结论：要检验。' : undefined);
+    : text.includes('只写第') ? '两种方案都要用独立数据来检验，这是第' + /只写第 (\d)/.exec(text)![1] + '章。\n\n> 结论：要检验。' : undefined, [source], 16_000);
   const good = await lecture(true);
   assert.ok(good.calls.some((c) => /讲座1正文还差约 \d+ 字/.test(c)));
   assert.doesNotMatch(good.text, /未达标/);
