@@ -3,11 +3,12 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { figureHtml, figureRequest, parseChapterFigure, parseChapterFigures, repeatedFigure, settleAfter } from '../server/exec/chapterFigure.ts';
+import { figureHtml, stepsHtml, figureRequest, parseChapterFigure, parseChapterFigures, repeatedFigure, settleAfter } from '../server/exec/chapterFigure.ts';
 import { DIAGRAM_SCHEMA } from '../server/gateway.ts';
 import { SVG_INLINE_BRIEF } from '../server/svgRules.ts';
 import { checkMarkdownSvgs } from '../server/svgSanitize.ts';
 import { createArtifactFile } from '../server/artifacts.ts';
+import { CANVAS_W, SIZE } from '../src/shared/diagramLayout.ts';
 import { FIGURE_NAMES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
@@ -57,8 +58,8 @@ describe('多图型排版', () => {
       const brief = type === 'timeline' ? { stages: times(3, () => ({ title: '阶段', points: ['要点'], gate: '通过' })) } : m.make(3, false);
       const short = canvasWidth(figureToSvg({ type, title: '图名', ...brief }));
       const full = canvasWidth(figureToSvg({ type, title: '图名', ...m.make(3, true) }));
-      assert.ok(short <= 560, `${type} 短文字时画布宽 ${short}`);
-      assert.ok(short < full && full <= 1016, `${type} ${short} ${full}`);
+      assert.ok(short <= 580, `${type} 短文字时画布宽 ${short}`);
+      assert.ok(short < full && full <= CANVAS_W, `${type} ${short} ${full}`);
     }
   });
 
@@ -98,12 +99,22 @@ describe('多图型排版', () => {
     assert.match(errorsOf({ type: 'cycle', steps: [{ title: '甲' }] }), /3–6 个，现在是 1 个/);
   });
 
-  it('内联到页面时：宽图最小 680px，窄图按原宽', () => {
-    const narrow = parseFigureSpec({ title: '', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }] }], edges: [] });
-    const [, max, min] = figureHtml(narrow, '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
-    assert.ok(Number(max) < 680 && min === max);
-    const wide = figureHtml(parseFigureSpec({ type: 'timeline', title: '', ...makers.timeline.make(6, true) }), '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
-    assert.ok(Number(wide[1]) > 900 && wide[2] === '680');
+  it('内联到页面时按原尺寸显示：疏密各图的同级文字一样大，都不超过正文栏宽', () => {
+    // 疏、密两端各取一张，加上两种步骤图；宽窄屏都不缩放，所以 SVG 里的字号就是读者看到的字号
+    const dense = { type: 'relation', title: '密', zones: times(3, (z) => ({ id: 'z' + z, title: long(10), nodes: times(5, (i) => ({ id: 'n' + z + i, title: long(12), detail: long(30) })) })), edges: times(5, (i) => ({ from: 'n0' + i, to: 'n1' + (4 - i), label: '传递' })) };
+    const sparse = { type: 'relation', title: '疏', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }, { id: 'b', title: '乙' }] }], edges: [{ from: 'a', to: 'b' }] };
+    const specs = [dense, sparse, ...Object.entries(makers).flatMap(([type, m]) => [{ type, title: '图名', ...m.make(m.min, false) }, { type, title: '图名', ...m.make(m.max, true) }])];
+    const pages = [...specs.map((x) => figureHtml(parseFigureSpec(x), '1')), stepsHtml(['提问', '作答'], '2'), stepsHtml([long(60), long(50)], '3', true)];
+    for (const [i, html] of pages.entries()) {
+      const [, max, min] = html.match(/max-width:(\d+)px;min-width:(\d+)px/)!;
+      assert.equal(max, min, '不缩放');
+      assert.ok(Number(max) <= CANVAS_W, `第 ${i + 1} 张宽 ${max}`);
+      assert.equal(html.match(/viewBox="\S+ \S+ ([\d.]+)/)![1], max);
+      const sizes = [...html.matchAll(/<text [^>]*font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+      assert.ok(sizes.length && sizes.every((x) => Object.values(SIZE).includes(x)), `第 ${i + 1} 张字号 ${[...new Set(sizes)]}`);
+    }
+    // 正文 18px：说明不小于 14，框内标题与说明相差不超过 1.25 倍，图标题不比正文大太多
+    assert.ok(SIZE.small >= 14 && SIZE.head / SIZE.small <= 1.25 && SIZE.title <= 18 * 1.25);
   });
 
   it('聊天与产物：参数覆盖每种图型的全部字段；提示里的 JSON 示例结构可用；代码块和 svg 产物都能画', async () => {

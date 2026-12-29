@@ -4,6 +4,7 @@
  *
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
+import { FONT, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
 import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 
@@ -154,11 +155,12 @@ export function parseChapterFigure(data: unknown, chapter: string): FigureSpec {
 
 /**
  * 排版并净化成可内联的 SVG，id 加前缀避免同页多图串用。
- * 窄屏上图不缩到 680px 以下（外层横向滚动），但本来就窄的图保持原宽，不被放大。
+ * 图始终按原尺寸显示，不放大也不缩小：各图共用一套字号，一缩放字就大小不一。窄屏放不下时由外层横向滚动。
  */
 export function figureSvg(spec: FigureSpec, idPrefix: string): string {
-  return sanitizeSvg(layoutFigure(spec), { idPrefix }).svg.replace(/max-width:(\d+)px;/, (rule, w) => rule + 'min-width:' + Math.min(680, Number(w)) + 'px;');
+  return fixedSize(sanitizeSvg(layoutFigure(spec), { idPrefix }).svg);
 }
+const fixedSize = (svg: string): string => svg.replace(/max-width:(\d+)px;/, (rule, w) => rule + 'min-width:' + w + 'px;');
 
 /** HTML 成品里的图；id 在同一页面里不能重复 */
 export function figureHtml(spec: FigureSpec, id: string): string {
@@ -166,34 +168,27 @@ export function figureHtml(spec: FigureSpec, id: string): string {
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-/** 按显示宽度折行：汉字算 1，西文约 0.55 */
-function wrapText(s: string, limit: number): string[] {
-  const lines = [''];
-  let used = 0;
-  for (const part of s.match(/[A-Za-z0-9.%/_-]+|[^]/g) ?? []) {
-    const width = [...part].reduce((n, c) => n + (c.charCodeAt(0) < 256 ? 0.55 : 1), 0);
-    if (used && used + width > limit) { lines.push(''); used = 0; }
-    lines[lines.length - 1] += part;
-    used += width;
-  }
-  return lines.map((x) => x.trim()).filter(Boolean);
-}
-/** 关系图没画成时由代码画的简单图：竖排方框；parallel 为真表示各项并列，不连箭头 */
+/** 关系图没画成时由代码画的简单图：竖排方框，宽度随文字收缩，字号与其他图型一致；parallel 为真表示各项并列，不连箭头 */
 export function stepsHtml(items: string[], id: string, parallel = false): string {
   // 带说明的各项靠左排，读起来像对照卡片；只有短语时居中
   const wordy = items.some((x) => x.length > 32);
+  const size = wordy ? SIZE.text : SIZE.head;
+  const line = Math.round(size * 1.5);
+  // 竖排的图窄一点不影响阅读，宽度按手机正文栏（约 350）定，手机上不用横向滚动
+  const texts = items.map((x) => wrap(x, size, 296));
+  const boxW = Math.ceil(Math.max(240, 36 + widest(texts, size)));
+  const mid = boxW / 2;
   const out: string[] = [];
-  let y = 16;
-  items.forEach((item, i) => {
-    const lines = wrapText(item, 32);
-    const height = lines.length * 26 + 22;
-    if (i && !parallel) out.push('<path d="M340 ' + (y - 24) + 'V' + (y - 8) + '" stroke="#096962" stroke-width="2"/><polygon points="334,' + (y - 9) + ' 346,' + (y - 9) + ' 340,' + (y - 1) + '" fill="#096962"/>');
-    out.push('<rect x="50" y="' + y + '" width="580" height="' + height + '" rx="8" fill="#dcf2ec" stroke="#096962"/>');
-    lines.forEach((l, k) => out.push('<text x="' + (wordy ? 68 : 340) + '" y="' + (y + 29 + k * 26) + '" text-anchor="' + (wordy ? 'start' : 'middle') + '" font-size="17" fill="#163348">' + esc(l) + '</text>'));
+  let y = 0;
+  texts.forEach((lines, i) => {
+    const height = lines.length * line + 22;
+    if (i && !parallel) out.push('<path d="M' + mid + ' ' + (y - 24) + 'V' + (y - 8) + '" stroke="#096962" stroke-width="2"/><polygon points="' + (mid - 6) + ',' + (y - 9) + ' ' + (mid + 6) + ',' + (y - 9) + ' ' + mid + ',' + (y - 1) + '" fill="#096962"/>');
+    out.push('<rect x="0" y="' + y + '" width="' + boxW + '" height="' + height + '" rx="8" fill="#dcf2ec" stroke="#096962"/>');
+    lines.forEach((l, k) => out.push('<text x="' + (wordy ? 18 : mid) + '" y="' + (y + 11 + size + k * line) + '" text-anchor="' + (wordy ? 'start' : 'middle') + '" font-size="' + size + '" fill="#163348">' + esc(l) + '</text>'));
     y += height + (parallel ? 12 : 26);
   });
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 ' + y + '" width="100%" style="max-width:680px" aria-label="' + esc(items.join(parallel ? '、' : ' → ')) + '" font-family="system-ui,sans-serif">' + out.join('') + '</svg>';
-  return '<figure class="diagram">' + sanitizeSvg(svg, { idPrefix: 'steps' + id + '-' }).svg + '</figure>';
+  const svg = '<svg viewBox="-8 -8 ' + (boxW + 16) + ' ' + (y - (parallel ? 12 : 26) + 16) + '" aria-label="' + esc(items.join(parallel ? '、' : ' → ')) + '" font-family="' + FONT + '">' + out.join('') + '</svg>';
+  return '<figure class="diagram">' + fixedSize(sanitizeSvg(svg, { idPrefix: 'steps' + id + '-' }).svg) + '</figure>';
 }
 
 /** Markdown 成品里的图：本平台预览会自动排版显示 */

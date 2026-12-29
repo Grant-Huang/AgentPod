@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createArtifactFile } from '../server/artifacts.ts';
 import { checkMarkdownSvgs, parseInlineSvgsArg } from '../server/svgSanitize.ts';
+import { CANVAS_W } from '../src/shared/diagramLayout.ts';
 import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
@@ -87,11 +88,14 @@ const spec = {
 
 describe('排版不变量', () => {
   it('300 张随机图：框不重叠、线不穿框、标签不互相盖住，且都能通过净化、没有版面警告', () => {
+    const wide: number[] = [];
     for (let seed = 1; seed <= 300; seed++) {
       const svg = figureToSvg(randomSpec(seed));
       check(svg, `种子 ${seed}`);
       assert.deepEqual(sanitizeSvg(svg).warnings, [], `种子 ${seed}`);
+      if (Number(/viewBox="\S+ \S+ ([\d.]+)/.exec(svg)![1]) > CANVAS_W) wide.push(seed);
     }
+    assert.deepEqual(wide, [], '超过正文栏宽');
   });
 
   it('同样的输入得到同样的输出；并排的分区在同一高度，其余往下排', () => {
