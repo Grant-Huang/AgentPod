@@ -1,0 +1,79 @@
+{
+ "on-8093": {
+  "enabled": true,
+  "revision": "3ba7e294",
+  "updatedAt": "2026-12-28T21:45:38.975Z",
+  "maxAnchors": 0,
+  "questionnaireVersion": "v7",
+  "input": {
+   "answers": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "reversed": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "detail": "按任务决定",
+   "words": [],
+   "patterns": []
+  },
+  "dimensions": {
+   "opening": -1,
+   "density": -1,
+   "voice": -1,
+   "support": 1,
+   "rhetoric": -1,
+   "layout": 1
+  },
+  "scope": "跨场景商务写作",
+  "detail_preference": "按任务决定"
+ },
+ "off-8094": {
+  "enabled": false,
+  "revision": "ae80a022",
+  "updatedAt": "2026-12-28T21:45:58.578Z",
+  "maxAnchors": 0,
+  "questionnaireVersion": "v7",
+  "input": {
+   "answers": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "reversed": [
+    false,
+    false,
+    true,
+    false,
+    false,
+    true
+   ],
+   "detail": "按任务决定",
+   "words": [],
+   "patterns": []
+  },
+  "dimensions": {
+   "opening": -1,
+   "density": -1,
+   "voice": -1,
+   "support": 1,
+   "rhetoric": -1,
+   "layout": 1
+  },
+  "scope": "跨场景商务写作",
+  "detail_preference": "按任务决定"
+ },
+ "note": "R9 双臂画像快照（自实例 worktree 的 .agentpod_cognition.json 读取，与 fd31aa9 轮运行时一致）。8094 为「先校准（save 硬编码 enabled=true）→ 再 disable」两步，故状态史为先开后关；saveWritingStyleProfile 源码（server/cognition.ts）save 时固定 enabled:true，无法一步存为停用态；停用期间注入被 writingStyle.ts:37 首行拦截（skip disabled），行为等价于自始停用——且 R9 停用臂 21 个请求 0 注入（见 arm-separation.json）为请求级实证。"
+}

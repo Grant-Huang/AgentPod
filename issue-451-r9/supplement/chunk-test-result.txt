@@ -1,0 +1,4 @@
+bytes=1045, 2-way splits tested=1044, failures=0
+3-way splits tested=74, failures=0
+ref tool0 argsLen: 254 | tool1 argsLen: 38 | text: 中文正文块：按期率 90%（180/200），延期 20 单 | usage: {"prompt_tokens":111,"completion_tokens":22}
+CHUNK-TEST: ALL PASS

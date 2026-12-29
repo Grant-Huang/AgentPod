@@ -1,0 +1,23 @@
+{
+ "r10": {
+  "on": {
+   "requests": 19,
+   "withStyleInjection": 19
+  },
+  "off": {
+   "requests": 20,
+   "withStyleInjection": 0
+  }
+ },
+ "r9": {
+  "on": {
+   "requests": 18,
+   "withStyleInjection": 18
+  },
+  "off": {
+   "requests": 21,
+   "withStyleInjection": 0
+  }
+ },
+ "note": "臂分离的请求级证明：【写作偏好】注入块只出现在启用臂请求体中。停用臂 0 注入。代码依据 writingStyle.ts:37 `if (!profile.enabled) return skip('disabled')`（注入首行判断）。"
+}
