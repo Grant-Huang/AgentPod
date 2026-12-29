@@ -1,9 +1,11 @@
-/** 数据的代码汇总：只看结构，不认识业务字段；计数、排名、分组和没有记录的对象都由代码给出。 */
+/** 数据的代码合计：只看结构，不认识业务字段；计数、排名、分组和没有记录的对象都由代码给出。 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { absentObjects, digestData } from '../server/exec/dataDigest.ts';
+import { absentObjects, digestData, fitFacts } from '../server/exec/dataDigest.ts';
+import { shareRoom } from '../server/exec/dataMaterials.ts';
 
-const text = (value: unknown, units = {}, limit = 8000) => digestData(value, limit, units)!.summary.join('\n');
+const text = (value: unknown, units = {}, partial = false) => digestData(value, { units, partial }).facts.join('\n');
+const whole = (value: unknown, units = {}) => { const d = digestData(value, { units }); return [...d.facts, ...d.lines].join('\n'); };
 const interval = (equipment_id: string, state: string | null, start_at: number, end_at: number | null) => ({ equipment_id, state, start_at, end_at, ongoing: end_at === null });
 const window = { from_minute: 0, to_minute: 120 };
 
@@ -41,20 +43,62 @@ it('列名改成没有含义的代号，分组、排名和点名的结果不变'
 
 it('只合计单位是分钟的列；空值单独计数；像小计的行不混进合计；清单以外的合计值排在明细前面', () => {
   const items = [1, 2, 3].map((n) => ({ order: 'WO-' + n, stage: n < 3 ? 'wait' : 'run', quantity: n, delay: n === 3 ? null : n * 10, priority: 0 }));
-  const { summary, rows } = digestData({ items, pass_rate: 0.847 }, 4000, { 'items.delay': 'min', 'items.quantity': '件' })!;
-  assert.match(summary[0], /共 3 条，delay 合计 30（1 条为空，未计）/);
-  assert.doesNotMatch(summary.join('\n'), /quantity 合计/);
-  assert.equal(rows[0], 'pass_rate：0.847');
-  assert.ok(rows.some((r) => /每条都相同：priority=0/.test(r)));
+  const { facts, lines } = digestData({ items, pass_rate: 0.847 }, { units: { 'items.delay': 'min', 'items.quantity': '件' } });
+  assert.match(facts[0], /共 3 条，delay 合计 30（1 条为空，未计）/);
+  assert.doesNotMatch(facts.join('\n'), /quantity 合计/);
+  assert.match(facts[1], /以下数字列代码没有算总计：quantity、priority。.*按下面的明细计算/);
+  assert.equal(lines[0], 'pass_rate：0.847');
+  assert.ok(lines.some((r) => /各行都相同：priority=0/.test(r)));
   const rollup = text({ rows: [[null, 30], ['a', 10], ['b', 20], ['a', 10], ['b', 20]].map(([site, wait_minutes]) => ({ site, wait_minutes })) });
   assert.match(rollup, /可能是小计或总计/);
   assert.doesNotMatch(rollup, /合计 \d/);
 });
 
-it('汇总放不下时说明还有几行；没有清单时不处理', () => {
-  const items = Array.from({ length: 40 }, (_, i) => ({ equipment_id: 'M' + (i % 20), state: i % 2 ? 'idle' : 'run' }));
-  assert.match(digestData({ items }, 200)!.summary.at(-1)!, /另有 \d+ 行汇总因篇幅没有列出/);
-  assert.equal(digestData({ total: 3 }, 200), undefined);
+it('合计放不下时跳过并说明还有几行；没有清单时没有合计', () => {
+  assert.deepEqual(fitFacts(['12345', '678901234', 'abc'], 11), ['12345', 'abc', '合计：另有 1 行因篇幅没有列出']);
+  assert.deepEqual(digestData({ total: 3 }), { facts: [], lines: ['total：3'] });
+});
+
+it('按合计重算比率，不取各行平均；按天也能分组；换成没有含义的列名结果不变', () => {
+  const rows = [['2030-01-01', 'A', 100, 90, 0.9], ['2030-01-02', 'A', 300, 210, 0.7], ['2030-01-01', 'B', 80, 78, 0.975], ['2030-01-02', 'B', 20, 13, 0.65]];
+  const named = (keys: string[]) => text({ items: rows.map((r) => Object.fromEntries(r.map((v, i) => [keys[i], v]))) }, { ['items.' + keys[4]]: 'ratio' });
+  const out = named(['day', 'shift', 'known', 'passed', 'rate']);
+  assert.match(out, /shift=A：2 条，rate（passed÷known）=300÷400=75%/);
+  assert.match(out, /按 day：.*2030-01-02 2 条，rate（passed÷known）=223÷320=69\.69%/);
+  assert.match(named(['c1', 'c2', 'c3', 'c4', 'c5']), /c2=A：2 条，c5（c4÷c3）=300÷400=75%/);
+});
+
+it('只有单位相同的两列相除才写成百分数：单件用电不写', () => {
+  const items = [['L1', 'a', 45, 100, 0.45], ['L2', 'a', 60, 80, 0.75], ['L3', 'b', 10, 40, 0.25]].map(([line, kind, energy, output, per_unit]) => ({ line, kind, energy, output, per_unit }));
+  assert.match(text({ items }, { 'items.energy': 'kWh', 'items.output': '件' }), /按 kind：a 2 条，per_unit（energy÷output）=105÷180=0\.583（L1、L2）/);
+  assert.match(text({ items }, { 'items.energy': '件', 'items.output': '件' }), /=105÷180=58\.33%/);
+});
+
+it('来源给的汇总行按数值认出来，不与明细相加，也不参加排名', () => {
+  const groups = [[null, 43200, 15000], ['A', 21600, 9000], ['B', 21600, 6000]].map(([center, planned_minutes, running_minutes]) => ({ center, planned_minutes, running_minutes }));
+  const out = text({ groups }, {}, true);
+  assert.match(out, /共 2 条，planned_minutes 合计 43200，running_minutes 合计 15000（不含 1 条来源汇总行）/);
+  assert.match(out, /running_minutes 从大到小：A 9000；B 6000/);
+  assert.doesNotMatch(out, /86400|A.*15000/);
+  assert.ok(out.split('\n').every((x) => x.includes('只算本次返回的 2 行，不是全部')), '分页时每行都写明');
+  assert.match(whole({ groups }), /groups 第1条（汇总行，已包含其他行，不能再相加）/);
+});
+
+it('缺数据的对象逐个点名，不参加排名；嵌套字段保留上级名，相同或全空的列只写一次', () => {
+  const items = ['M1', 'M2', 'G1', 'G2'].map((id, i) => ({ id, site: 'S', note: null, state: { use: i < 2 ? 0.5 + i / 10 : null, run: i < 2 ? 50 + i : null } }));
+  const out = whole({ items }, { 'items.state.use': 'ratio' });
+  assert.match(out, /没有数据（空值，不是 0）的有 2 个（G1、G2），缺 state\{use、run\}/);
+  assert.match(out, /state\.use 从大到小：M2 60%；M1 50%。另有 2 条空值，不参加排名/);
+  assert.match(out, /items 第1条：id=M1；state\{use=0\.5；run=50\}/);
+  assert.match(out, /items 第3条：id=G1；其余 2 个字段没有数据/);
+  assert.equal(out.match(/site=S/g)?.length, 1);
+  assert.match(out, /各行都没有数据（空值，不是 0）：note/);
+});
+
+it('篇幅先满足短素材，省下的留给长的，总数不超', () => {
+  assert.deepEqual(shareRoom([1000, 30_000, 5000], 48_000), [1000, 30_000, 5000]);
+  assert.deepEqual(shareRoom([1000, 90_000, 60_000], 49_000), [1000, 24_000, 24_000]);
+  assert.deepEqual(shareRoom([], 100), []);
 });
 
 it('别的数据里有、这份没有记录的对象由代码点名；没取全或同一项查询换条件时不比', () => {
