@@ -1,3 +1,4 @@
+import { documentVersions } from '../exec/documentVersions.ts';
 import { fidelityGuide, semanticEvidence, semanticNotes } from '../exec/semanticEvidence.ts';
 import { estimate as estimateInput, inputFactor } from './contextBudget.ts';
 import { auditEvidence, evidenceLibrary, focusPassages } from './documentEvidence.ts';
@@ -309,7 +310,9 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   const semantics = full ? docs.flatMap((doc,i) => semanticNotes(doc.fullText,
     libraries[i]?.semantics ?? semanticEvidence(doc.fullText), Math.max(240, Math.floor(1400/docs.length)))
     .map(line => '资料' + (i+1) + ' ' + line)) : [];
+  const versions = full ? documentVersions(docs).notes : [];
   const supplemental = [
+    ...versions,
     ...semantics,
     ...(focus.size ? ['按本轮目标二次精读以下原文，核对前提、反例和旧摘要遗漏。'] : []),
     ...[...focus].map(([id, hit]) => JSON.stringify(['#' + id, hit.start, hit.text])),
@@ -375,7 +378,7 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
       sources: parts.map((part, i) => ({ file: part.file, quote: findings[i].quote,
         offset: part.start + part.text.indexOf(findings[i].quote) })),
       compact(limit) {
-        const title = [result.progress, fidelityGuide, ...semantics.slice(0,3), '每批依次为批号、资料序号及偏移、摘要节选和原文节选。保留限制条件，不推断截断内容。',
+        const title = [result.progress, fidelityGuide, ...versions, ...semantics.slice(0,3), '每批依次为批号、资料序号及偏移、摘要节选和原文节选。保留限制条件，不推断截断内容。',
           ...docs.map((d, i) => '资料' + (i + 1) + ' ' + (d.web?.url ?? d.fileName)), ...warnings].join('\n') + '\n';
         const cards = compactEvidence(parts, findings, limit - title.length);
         return cards ? title + cards : '';

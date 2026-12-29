@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const DEFAULT_WARN_BYTES = 1024 * 1024 * 1024;
-type Ext = 'site.json' | 'reading.json' | 'evidence.json' | 'chapter-evidence.json' | 'doc.json' | 'pdf' | 'wb.json' | 'sqlite' | 'final.json';
+type Ext = 'review.json' | 'site.json' | 'reading.json' | 'evidence.json' | 'chapter-evidence.json' | 'doc.json' | 'pdf' | 'wb.json' | 'sqlite' | 'final.json';
 
 let root = '';
 let warnBytes = DEFAULT_WARN_BYTES;

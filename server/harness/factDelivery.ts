@@ -5,7 +5,7 @@ import type { HarnessRun } from './runState.ts';
 
 export function createReviewer(ctx: HarnessContext, run: HarnessRun, file = false) {
   const reviewer = deliveryReviewer({
-    docs: ctx.docs, settings: ctx.settings, signal: ctx.signal,
+    prompt: ctx.prompt, docs: ctx.docs, settings: ctx.settings, signal: ctx.signal,
     emit(event) {
       if (event.type === 'step') run.readingCalls++;
       ctx.emit(event);
