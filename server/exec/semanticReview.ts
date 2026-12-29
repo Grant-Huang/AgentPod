@@ -1,3 +1,5 @@
+import { documentVersions, historical } from './documentVersions.ts';
+import type { reviewHistory } from './reviewHistory.ts';
 import { chronology, recoverClaim } from './reportContinuity.ts';
 import { throwIfAborted } from './abort.ts';
 import { modelObject } from './modelOutput.ts';
@@ -20,7 +22,10 @@ function cite(source: {doc:number;offset:number;text:string}) {
 }
 const uncertain = '（原文依据不足，暂未核实）';
 
-export function semanticReviewer(docs: {fullText:string}[], ask:Ask, signal?:AbortSignal, fallbackToFactReview = false) {
+export function semanticReviewer(docs: {fullText:string;fileName?:string}[], ask:Ask, signal?:AbortSignal, fallbackToFactReview = false,
+  history?: ReturnType<typeof reviewHistory>) {
+  const {retired,notes} = documentVersions(docs);
+  let reused=0;
   let find: ReturnType<typeof evidenceIndex> | undefined;
   let calls = 0, corrected = 0, unresolved = 0;
   const attribute = quoteOwner(docs);
@@ -30,34 +35,59 @@ export function semanticReviewer(docs: {fullText:string}[], ask:Ask, signal?:Abo
   async function reviewMany(fields:string[]) {
     throwIfAborted(signal);
     const units = fields.map(s => s.split(/(?<=[。！？!?\n])/));
-    const jobs: {s:string; hits:ReturnType<ReturnType<typeof evidenceIndex>>; priority:number}[] = [];
+    const jobs: {s:string; hits:ReturnType<ReturnType<typeof evidenceIndex>>; priority:number; key?:string; prior?:{e:number;verdict:string}}[] = [];
     for (const s of new Set(units.flat())) {
       if (cache.has(s) || s.trim().length < 4 || unsafe.test(s)) continue;
-      if (!sensitive(s) && !/\d+(?:[.%％万元]|月|日|年)|确认|实证|下降|增长|提高了|一致认为|结论是|最终决定|因而|表明/.test(s)) continue;
+      const risky = sensitive(s) || /\d+(?:[.%％万元]|月|日|年)|确认|实证|下降|增长|提高了|一致认为|结论是|最终决定|因而|表明/.test(s);
+      if (!risky && (!retired.size || s.length>550)) continue;
       if (s.length > 550) {
         cache.set(s,uncertain);
         unresolved++;
         continue;
       }
       find ??= evidenceIndex(docs);
-      const hits = find(s).filter(h => !unsafe.test(h.text) && !/^\s*[#|]/.test(h.text) && overlap(s,h.text) >= 2);
+      let hits = find(s).filter(h => !unsafe.test(h.text) && !/^\s*[#|]/.test(h.text) && overlap(s,h.text) >= 2);
+      if (retired.size && !historical(s)) {
+        const current=hits.filter(h=>!retired.has(h.doc));
+        const old=hits.find(h=>retired.has(h.doc) && overlap(s,h.text)>=Math.max(3,normalized(s).length*0.5));
+        if(!risky && !old) continue;
+        if(old && !current.some(h=>h.text===s.trim())) {
+          const numbers=(text:string)=>new Set<string>(text.match(/\d+(?:\.\d+)?%?/g) ?? []);
+          const previous=numbers(old.text);
+          const latest=numbers(current.map(h=>h.text).join(' '));
+          if(old.text===s.trim() || [...numbers(s)].some(n=>previous.has(n) && !latest.has(n))) {
+            cache.set(s,'旧版资料'+old.doc+'记载“'+old.text+'”，现行内容请核对资料'+retired.get(old.doc)+'。');
+            corrected++;
+            continue;
+          }
+        }
+        hits=current;
+      }
+      if (!risky && historical(s)) continue;
       if (hits.some(h => h.text === s.trim())) continue;
       const priority = Math.max(1,...hits.map(h => h.row ? risk(h.row) : 1));
-      jobs.push({s, hits, priority});
+      const key=history?.key(s,hits);
+      const prior=key && history ? history.get(key) : undefined;
+      jobs.push({s,hits,priority,key,prior:prior && hits[prior.e] ? prior : undefined});
     }
     jobs.sort((a,b) => b.priority-a.priority);
     const queue: (typeof jobs)[] = [];
-    for (let i=0;i<jobs.length;i+=8) queue.push(jobs.slice(i,i+8));
+    const fresh=jobs.filter(j=>!j.prior), cached=jobs.filter(j=>j.prior);
+    if(cached.length) queue.push(cached);
+    for (let i=0;i<fresh.length;i+=8) queue.push(fresh.slice(i,i+8));
     while (queue.length) {
       throwIfAborted(signal);
       const batch = queue.shift()!;
       const input = batch.map(({s,hits},id) => ({id,claim:s,evidence:hits.slice(0,3).map(h =>
         [h.doc,h.offset,h.row?.speaker,h.row?.modality,h.text])}));
       let checks: {id:number;verdict:string;e:number}[] = [];
-      if (calls < 6 && batch.some(j => j.hits.length)) {
+      if(batch[0].prior) {
+        checks=batch.map((j,id)=>({...j.prior!,id}));
+        reused+=batch.length;
+      } else if (calls < 6 && batch.some(j => j.hits.length)) {
         try {
           calls++;
-          const raw = await ask(JSON.stringify(input),label,batchInstruction);
+          const raw = await ask(JSON.stringify(input),label,[batchInstruction,...notes].join('\n'));
           if (!raw && batch.length > 1 && calls < 6) {
             const half = Math.ceil(batch.length/2);
             queue.unshift(batch.slice(0,half),batch.slice(half));
@@ -68,7 +98,7 @@ export function semanticReviewer(docs: {fullText:string}[], ask:Ask, signal?:Abo
         } catch { throwIfAborted(signal); }
       }
       throwIfAborted(signal);
-      batch.forEach(({s,hits},id) => {
+      batch.forEach(({s,hits,key,prior},id) => {
         const matches = checks.filter(x => x?.id === id);
         const v = matches.length === 1 ? matches[0] : undefined;
         const hit = v && Number.isInteger(v.e) && v.e >= 0 && v.e < 3 ? hits[v.e] : undefined;
@@ -97,11 +127,13 @@ export function semanticReviewer(docs: {fullText:string}[], ask:Ask, signal?:Abo
           unresolved++;
           value = uncertain;
         }
+        if(key && !prior && v && hit && value!==uncertain) history?.put(key,v);
         if (value !== s && value !== uncertain) corrected++;
         cache.set(s,value);
       });
     }
+    history?.flush();
     return units.map(parts => owner(parts.map(s => cache.get(s) ?? s).join('')));
   }
-  return {reviewMany, owner, order, get:(sentence:string)=>cache.get(sentence), stats:()=>({calls,corrected,unresolved})};
+  return {reviewMany, owner, order, get:(sentence:string)=>cache.get(sentence), stats:()=>({calls,corrected,unresolved,reused})};
 }

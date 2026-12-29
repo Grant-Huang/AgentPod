@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "check:start": "node scripts/check-start.mjs",
     "auth:hash": "tsx scripts/auth-hash.ts",
+    "eval:semantic": "tsx datasets/semantic/run.ts",
     "eval:chat": "node datasets/chat/run.mjs",
     "test": "tsx --test tests/*.test.ts"
   },
