@@ -106,6 +106,67 @@ describe('排版不变量', () => {
   });
 });
 
+/** 数最终画出的连线在多少个点上交叉：一横一竖、交点在两条线段内部才算 */
+function crossings(svg: string): number {
+  const { lines } = geometry(svg);
+  const points = new Set<string>();
+  lines.forEach((a, i) => lines.forEach((b, j) => {
+    if (i === j) return;
+    for (let k = 1; k < a.length; k++) for (let l = 1; l < b.length; l++) {
+      const [p, q, r, s] = [a[k - 1], a[k], b[l - 1], b[l]];
+      if (Math.abs(p[1] - q[1]) > 0.3 || Math.abs(r[0] - s[0]) > 0.3) continue;
+      if (r[0] > Math.min(p[0], q[0]) + 1 && r[0] < Math.max(p[0], q[0]) - 1 && p[1] > Math.min(r[1], s[1]) + 1 && p[1] < Math.max(r[1], s[1]) - 1)
+        points.add(Math.round(r[0]) + ',' + Math.round(p[1]));
+    }
+  }));
+  return points.size;
+}
+
+describe('不必要的交叉', () => {
+  const list = (id: string, n: number, title = '项目') => Array.from({ length: n }, (_, i) => ({ id: id + i, title: title + '甲乙丙丁戊己庚辛'[i] }));
+  const pairs = (n: number, step = 1, label = '') => Array.from({ length: n }, (_, i) => ({ from: 'a' + i, to: 'b' + ((i * step) % n), label }));
+  /** 某段文字的纵坐标 */
+  const at = (svg: string, text: string, axis: 'x' | 'y') => Number(new RegExp(`${axis}="([-\\d.]+)"[^>]*>${text}<`).exec(svg)![1]);
+
+  it('8 组一一对应：每组一行直连，没有交叉，也不绕路；打乱、带文字也一样', () => {
+    for (const edges of [pairs(8), pairs(8, 3), pairs(8, 3, '对应关系')]) {
+      const svg = figureToSvg({ zones: [{ id: 'a', title: '认知缺陷', nodes: list('a', 8, '缺陷') }, { id: 'b', title: '研究方向', nodes: list('b', 8, '方向') }], edges });
+      check(svg, '一一对应');
+      assert.equal(crossings(svg), 0);
+      assert.ok(geometry(svg).lines.every((l) => l.length === 2), '都是直线');
+      assert.ok(at(svg, '缺陷甲', 'y') < at(svg, '缺陷乙', 'y'), '第一个分区保持原顺序');
+      assert.deepEqual(sanitizeSvg(svg).warnings, []);
+    }
+  });
+
+  it('调整同一分区里的节点顺序能消除交叉时就调整', () => {
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '来源', nodes: list('a', 3, '来源') }, { id: 'b', title: '去向', nodes: list('b', 3, '去向') }],
+      edges: [{ from: 'a0', to: 'b2' }, { from: 'a1', to: 'b1' }, { from: 'a1', to: 'b2' }, { from: 'a2', to: 'b0' }] });
+    check(svg, '调整顺序');
+    assert.equal(crossings(svg), 0);
+  });
+
+  it('有先后含义的顺序不打乱：写了序号，或节点之间有先后连线', () => {
+    const edges = pairs(3).map((e, i) => ({ ...e, to: 'b' + (2 - i) }));
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '做法', nodes: ['1. 采集', '2. 分析', '3. 交付'].map((title, i) => ({ id: 'a' + i, title })) }, { id: 'b', title: '产物', nodes: list('b', 3, '产物') }], edges });
+    assert.equal(crossings(svg), 0);
+    assert.ok(at(svg, '1. 采集', 'x') < at(svg, '2. 分析', 'x') && at(svg, '2. 分析', 'x') < at(svg, '3. 交付', 'x'), '调整的是另一个分区');
+    const both = figureToSvg({ zones: [{ id: 'a', title: '甲', nodes: list('a', 3, '前') }, { id: 'b', title: '乙', nodes: list('b', 3, '后') }],
+      edges: [...edges, { from: 'a0', to: 'a1' }, { from: 'a1', to: 'a2' }, { from: 'b0', to: 'b1' }, { from: 'b1', to: 'b2' }] });
+    for (const t of ['前', '后']) assert.ok(at(both, t + '甲', 'x') < at(both, t + '乙', 'x') && at(both, t + '乙', 'x') < at(both, t + '丙', 'x'), '两边都有先后时宁可交叉');
+  });
+
+  it('关系本身避不开的交叉照样画，一条不删；没有交叉的图不改顺序', () => {
+    // 三对三全连，平面上必有交叉；线型各不相同，避免合成一束
+    const edges = pairs(3).flatMap((e, i) => [0, 1, 2].map((j) => ({ from: e.from, to: 'b' + j, label: '关系' + i + j })));
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '甲', nodes: list('a', 3, '前') }, { id: 'b', title: '乙', nodes: list('b', 3, '后') }], edges });
+    assert.equal(geometry(svg).lines.length, 9);
+    assert.ok(crossings(svg) > 0);
+    const plain = figureToSvg({ zones: [{ id: 'a', title: '甲', nodes: list('a', 3, '前') }, { id: 'b', title: '乙', nodes: list('b', 3, '后') }], edges: pairs(3) });
+    assert.ok(at(plain, '前甲', 'x') < at(plain, '前乙', 'x') && at(plain, '前甲', 'y') < at(plain, '后甲', 'y'));
+  });
+});
+
 describe('输入校验', () => {
   it('问题一次列全：不存在的 id、重复 id、缺标题、自连、连到自己的分区', () => {
     const bad = {

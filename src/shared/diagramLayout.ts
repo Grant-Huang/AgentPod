@@ -261,13 +261,13 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 const labelWidth = (text: string): number => textWidth(text, 13) + 14;
 
 /** 把分区分成横带，算出每个分区的列数和每条横带的行数 */
-function planBands(zones: ZoneSpec[]): Array<{ zones: number[]; rows: number; cols: number[] }> {
+function planBands(zones: ZoneSpec[], maxCols: number): Array<{ zones: number[]; rows: number; cols: number[] }> {
   const bands: number[][] = [];
   zones.forEach((z, i) => { if (z.beside && bands.length > 0) bands[bands.length - 1].push(i); else bands.push([i]); });
   return bands.map((members) => {
     let rows = 1;
     const colsAt = (r: number): number[] => members.map((i) => Math.ceil(zones[i].nodes.length / r));
-    while (colsAt(rows).reduce((a, b) => a + b, 0) > Math.max(MAX_COLS, members.length)) rows++;
+    while (colsAt(rows).reduce((a, b) => a + b, 0) > Math.max(maxCols, members.length)) rows++;
     return { zones: members, rows, cols: colsAt(rows) };
   });
 }
@@ -280,14 +280,167 @@ export function layoutDiagram(spec: DiagramSpec): string {
 /** 布局时固定路径、标签、换行和画布。交互切换只改变已有元素的绘制属性。
  * 静态交付的步骤说明排在图例后，交互版由 React 在图外显示当前一步。 */
 export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: DiagramView) => string {
-  const bands = planBands(spec.zones);
+  return leastCrossings(spec).render(staticNotes);
+}
+
+// ─────────────────────────── 减少交叉 ───────────────────────────
+
+/** 一种摆法：节点顺序写在 spec 里；rows 有值时各分区并排成一列，值是节点所在的行 */
+interface Placement { spec: DiagramSpec; maxCols?: number; rows?: Map<string, number> }
+interface Drawing { crossings: number; width: number; render: (staticNotes: boolean) => (view?: DiagramView) => string }
+
+/** 找更好的摆法时最多试排多少次：每次都要完整走线，次数固定才能保证同样的输入得到同样的图 */
+const MAX_TRIALS = 160;
+/** 一行多放几个节点时允许的最大图宽，约等于每行 4 个最宽的节点；再宽文字就太小 */
+const MAX_WIDTH = 1000;
+
+/** 节点顺序有含义、不能调整的分区：节点之间有先后连线，或文字里写了序号、步骤、时间 */
+function ordered(zone: ZoneSpec, edges: EdgeSpec[]): boolean {
+  const ids = new Set(zone.nodes.map((n) => n.id));
+  return edges.some((e) => ids.has(e.from) && ids.has(e.to))
+    || /步骤|流程|阶段|顺序|过程|时间|历程|排名|优先级/.test(zone.title)
+    || zone.nodes.filter((n) => /^\s*(?:第\s*[一二三四五六七八九十\d]|[（(]?[\d一二三四五六七八九十]+[）)、.．]|[①-⑳]|步骤|阶段|首先|其次|然后|最后)|\d|周[一二三四五六日]|[今明后昨]天|[上下]午|[上下本]周|[上下本]月/.test(n.title)).length > 1;
+}
+
+/**
+ * 各分区之间只有一一对应时，每组对应占一行，分区从左到右各成一列，连线全是水平直线。
+ * 只处理 2～4 个分区、连线都在相邻分区之间的图；其他情况返回 undefined。
+ */
+function pairedRows(spec: DiagramSpec): Placement | undefined {
+  const { zones, edges } = spec;
+  if (zones.length < 2 || zones.length > 4 || !edges.length) return undefined;
+  if (zones.length > 2 && edges.some((e) => e.label && labelWidth(e.label) + 40 > MAX_GAP_X)) return undefined;
+  const zoneOf = new Map(zones.flatMap((z, i) => z.nodes.map((n) => [n.id, i] as const)));
+  /** 节点 → 右边（左边）分区里与它对应的节点 */
+  const right = new Map<string, string>();
+  const left = new Map<string, string>();
+  for (const e of edges) {
+    const a = zoneOf.get(e.from);
+    const b = zoneOf.get(e.to);
+    if (a === undefined || b === undefined || Math.abs(a - b) !== 1) return undefined;
+    const [l, r] = a < b ? [e.from, e.to] : [e.to, e.from];
+    if (right.has(l) || left.has(r)) return undefined;
+    right.set(l, r);
+    left.set(r, l);
+  }
+  const chains: Array<Array<string | undefined>> = [];
+  zones.forEach((z, i) => z.nodes.forEach((n) => {
+    if (left.has(n.id)) return;
+    const chain: Array<string | undefined> = [];
+    let id: string | undefined = n.id;
+    for (let k = i; id; k++) { chain[k] = id; id = right.get(id); }
+    chains.push(chain);
+  }));
+  // 行的先后跟着顺序有含义的分区走，都没有时跟着第一个分区；在那个分区里没有节点的行排在后面
+  const locked = zones.map((z, i) => (ordered(z, edges) ? i : -1)).filter((i) => i >= 0);
+  const lead = locked[0] ?? 0;
+  const at = new Map(zones.flatMap((z) => z.nodes.map((n, j) => [n.id, j] as const)));
+  const rank = (chain: Array<string | undefined>): number => (chain[lead] ? at.get(chain[lead] as string) as number : LIMITS.nodes);
+  chains.sort((a, b) => rank(a) - rank(b));
+  const rows = new Map(chains.flatMap((chain, r) => chain.flatMap((id): Array<[string, number]> => (id ? [[id, r]] : []))));
+  const row = (n: NodeSpec): number => rows.get(n.id) as number;
+  if (locked.some((i) => zones[i].nodes.some((n, j) => j > 0 && row(zones[i].nodes[j - 1]) > row(n)))) return undefined;
+  return { rows, spec: { ...spec, zones: zones.map((z, i) => ({ ...z, beside: i > 0, nodes: [...z.nodes].sort((a, b) => row(a) - row(b)) })) } };
+}
+
+/**
+ * 在几种摆法里取交叉最少的；一样少时保留原来的摆法。交叉按最终走线计算。
+ * 关系一条也不删：关系本身避不开的交叉照样画出来。
+ */
+function leastCrossings(spec: DiagramSpec): Drawing {
+  // 分区要折行的一一对应，即使不交叉也要绕远路，直接成对排
+  const paired = pairedRows(spec);
+  if (paired && spec.zones.some((z) => z.nodes.length > MAX_COLS)) return draw(paired);
+  let best = draw({ spec });
+  if (!best.crossings) return best;
+  let trials = 0;
+  const free = spec.zones.map((z) => z.nodes.length > 1 && !ordered(z, spec.edges));
+
+  /** 从给定顺序出发，逐对交换同一分区的节点，只留下能减少交叉的交换 */
+  const improve = (from: DiagramSpec, maxCols: number): void => {
+    let now = draw({ spec: from, maxCols });
+    trials++;
+    if (maxCols > MAX_COLS && now.width > MAX_WIDTH) return;
+    let zones = from.zones;
+    for (let improved = true; improved && now.crossings && trials < MAX_TRIALS;) {
+      improved = false;
+      for (let z = 0; z < zones.length; z++) {
+        if (!free[z]) continue;
+        for (let i = 0; i < zones[z].nodes.length; i++) for (let j = i + 1; j < zones[z].nodes.length; j++) {
+          if (!now.crossings || trials >= MAX_TRIALS) break;
+          const nodes = [...zones[z].nodes];
+          [nodes[i], nodes[j]] = [nodes[j], nodes[i]];
+          const next = zones.map((x, k) => (k === z ? { ...x, nodes } : x));
+          const tried = draw({ spec: { ...from, zones: next }, maxCols });
+          trials++;
+          if (tried.crossings < now.crossings) { now = tried; zones = next; improved = true; }
+        }
+      }
+    }
+    if (now.crossings < best.crossings) best = now;
+  };
+
+  improve(spec, MAX_COLS);
+  // 先按“对端的平均位置”排一遍再交换，能走出逐对交换改不动的局面
+  if (best.crossings && free.some(Boolean)) improve(byNeighbours(spec, free), MAX_COLS);
+  // 分区折成两行时，线要绕过另一行；图不会太宽就少折一行
+  for (const cols of [MAX_COLS + 1, MAX_COLS + 2])
+    if (best.crossings && spec.zones.some((z) => z.nodes.length > MAX_COLS)) improve(spec, cols);
+  if (paired && best.crossings) best = draw(paired);
+  return best;
+}
+
+/** 每个可调整的分区按“相连节点在各自分区里的平均位置”排序，来回两遍 */
+function byNeighbours(spec: DiagramSpec, free: boolean[]): DiagramSpec {
+  const zones = spec.zones.map((z) => ({ ...z, nodes: [...z.nodes] }));
+  const at = new Map<string, number>();
+  const note = (z: ZoneSpec): void => z.nodes.forEach((n, j) => at.set(n.id, (j + 0.5) / z.nodes.length));
+  zones.forEach(note);
+  const pass = (z: ZoneSpec, i: number): void => {
+    if (!free[i]) return;
+    const score = new Map(z.nodes.map((n) => {
+      const near = spec.edges.flatMap((e) => (e.from === n.id ? [e.to] : e.to === n.id ? [e.from] : [])).flatMap((id) => at.get(id) ?? []);
+      return [n.id, near.length ? near.reduce((a, b) => a + b, 0) / near.length : at.get(n.id) as number] as const;
+    }));
+    z.nodes.sort((a, b) => (score.get(a.id) as number) - (score.get(b.id) as number));
+    note(z);
+  };
+  for (let k = 0; k < 2; k++) {
+    zones.forEach(pass);
+    for (let i = zones.length - 1; i >= 0; i--) pass(zones[i], i);
+  }
+  return { ...spec, zones };
+}
+
+/** 数不同连线相交的点；成束的线共用一段干线，同一个点只算一次 */
+function countCrossings(lines: Array<Array<[number, number]>>): number {
+  const flat: Array<{ line: number; y: number; lo: number; hi: number }> = [];
+  const upright: Array<{ line: number; x: number; lo: number; hi: number }> = [];
+  lines.forEach((pts, line) => pts.slice(1).forEach(([x, y], i) => {
+    const [px, py] = pts[i];
+    if (Math.abs(y - py) < 0.3) flat.push({ line, y, lo: Math.min(x, px), hi: Math.max(x, px) });
+    else upright.push({ line, x, lo: Math.min(y, py), hi: Math.max(y, py) });
+  }));
+  const points = new Set<string>();
+  for (const h of flat) for (const v of upright)
+    if (h.line !== v.line && v.x > h.lo + 0.5 && v.x < h.hi - 0.5 && h.y > v.lo + 0.5 && h.y < v.hi - 0.5) points.add(Math.round(v.x) + ',' + Math.round(h.y));
+  return points.size;
+}
+
+/** 按一种摆法完成排版和走线；render 才放标签、生成 SVG */
+function draw({ spec, maxCols = MAX_COLS, rows: pairs }: Placement): Drawing {
+  const bands = pairs
+    ? [{ zones: spec.zones.map((_, i) => i), rows: Math.max(...pairs.values()) + 1, cols: spec.zones.map(() => 1) }]
+    : planBands(spec.zones, maxCols);
 
   // —— 行内相邻节点之间的线：短标签直接放在间隙里，间隙按最长的那个加宽 ——
   const cell = new Map<string, { zone: number; row: number; col: number }>();
   bands.forEach((band) => band.zones.forEach((zi, k) => spec.zones[zi].nodes.forEach((n, j) =>
-    cell.set(n.id, { zone: zi, row: Math.floor(j / band.cols[k]), col: j % band.cols[k] }))));
+    cell.set(n.id, { zone: zi, row: pairs?.get(n.id) ?? Math.floor(j / band.cols[k]), col: j % band.cols[k] }))));
   const directPairs = new Set<string>();
   const isDirect = (e: EdgeSpec): boolean => {
+    // 成对排时每条线都连着同一行的左右两列
+    if (pairs) return true;
     const a = cell.get(e.from);
     const b = cell.get(e.to);
     if (!a || !b || a.zone !== b.zone || a.row !== b.row || Math.abs(a.col - b.col) !== 1) return false;
@@ -300,6 +453,8 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
   };
   const direct = spec.edges.map(isDirect);
   const gapX = spec.edges.reduce((g, e, i) => (direct[i] && e.label ? Math.max(g, labelWidth(e.label) + 40) : g), MIN_GAP_X);
+  /** 并排分区的间距；成对排时连线文字放在这里 */
+  const zoneGap = pairs ? Math.max(ZONE_GAP, gapX) : ZONE_GAP;
 
   // —— 节点与标题列的宽度：先按上限折行，再收缩到最长的一行。所有节点等宽，行列才能对齐 ——
   const innerMax = NODE_MAX_W - NODE_PAD_X * 2;
@@ -313,13 +468,16 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
     36 + LINE_GAP * (degree + 1),
     NODE_PAD_X * 2 + Math.max(widest(texts.map((t) => t.title), 16, innerMax), widest(texts.map((t) => t.detail), 13, innerMax)),
   ));
-  const titleCol = widest(spec.zones.map((z) => wrap(z.title, 15, TITLE_COL_MAX)), 15, TITLE_COL_MAX);
+  // 成对排时分区标题放在本列最上面：放左侧会被水平的连线穿过
+  const headLines = pairs ? spec.zones.map((z) => (z.title ? wrap(z.title, 15, nodeW) : [])) : [];
+  const headH = Math.max(0, ...headLines.map((l) => l.length * 20 + (l.length ? 8 : 0)));
+  const titleCol = pairs ? 0 : widest(spec.zones.map((z) => wrap(z.title, 15, TITLE_COL_MAX)), 15, TITLE_COL_MAX);
   /** 标题列连同右侧间距；全图都没有分区标题时不占位置 */
   const titleSpace = titleCol > 0 ? titleCol + TITLE_GAP : 0;
 
   // —— 横向位置 ——
   const zoneWidth = (cols: number): number => ZONE_PAD * 2 + titleSpace + cols * nodeW + (cols - 1) * gapX;
-  const bandWidths = bands.map((b) => b.cols.reduce((w, c) => w + zoneWidth(c), 0) + (b.zones.length - 1) * ZONE_GAP);
+  const bandWidths = bands.map((b) => b.cols.reduce((w, c) => w + zoneWidth(c), 0) + (b.zones.length - 1) * zoneGap);
   const width = Math.max(...bandWidths);
   const nodes: PlacedNode[] = [];
   const zones: PlacedZone[] = [];
@@ -335,15 +493,15 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
     band.zones.forEach((zi, k) => {
       const z = spec.zones[zi];
       const w = zoneWidth(band.cols[k]) + extra;
-      const titleLines = wrap(z.title, 15, TITLE_COL_MAX);
-      rowHeights[row] = Math.max(rowHeights[row], titleLines.length * 20);
+      const titleLines = headLines[k] ?? wrap(z.title, 15, TITLE_COL_MAX);
+      if (!pairs) rowHeights[row] = Math.max(rowHeights[row], titleLines.length * 20);
       zones.push({ id: z.id, spec: z, titleLines, band: bi, x0: x, x1: x + w, rowTop: row, rowBot: row + band.rows - 1, y0: 0, y1: 0, zone: zi, isZone: true });
       const contentX = x + ZONE_PAD + titleSpace;
       const contentW = w - ZONE_PAD * 2 - titleSpace;
       z.nodes.forEach((n, j) => {
         const c = cell.get(n.id) as { row: number; col: number };
         // 最后一行不满时居中
-        const inRow = Math.min(band.cols[k], z.nodes.length - c.row * band.cols[k]);
+        const inRow = pairs ? 1 : Math.min(band.cols[k], z.nodes.length - c.row * band.cols[k]);
         const rowW = inRow * nodeW + (inRow - 1) * gapX;
         const nx = contentX + (contentW - rowW) / 2 + (j % band.cols[k]) * (nodeW + gapX);
         const { title, detail } = nodeText.get(n.id) as { title: string[]; detail: string[] };
@@ -351,7 +509,7 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
         rowHeights[row + c.row] = Math.max(rowHeights[row + c.row], h);
         nodes.push({ id: n.id, spec: n, titleLines: title, detailLines: detail, x0: nx, x1: nx + nodeW, rowTop: row + c.row, rowBot: row + c.row, y0: 0, y1: 0, zone: zi, isZone: false });
       });
-      x += w + ZONE_GAP;
+      x += w + zoneGap;
     });
     row += band.rows;
   });
@@ -585,7 +743,7 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
       const h = edgeBand ? (lanes > 0 ? lanes * LANE_H + 12 : 0) : Math.max(36, lanes * LANE_H + 16);
       laneTop[c] = y + (h - lanes * LANE_H) / 2;
       y += h;
-      if (c < rowCount) y += ZONE_PAD;
+      if (c < rowCount) y += ZONE_PAD + headH;
     } else {
       const h = Math.max(32, lanes * LANE_H + 16);
       laneTop[c] = y + (h - lanes * LANE_H) / 2;
@@ -594,9 +752,22 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
     if (c < rowCount) { rowY[c] = y; y += rowHeights[c]; }
   }
   for (const n of nodes) { n.y0 = rowY[n.rowTop]; n.y1 = n.y0 + rowHeights[n.rowTop]; }
-  for (const z of zones) { z.y0 = rowY[z.rowTop] - ZONE_PAD; z.y1 = rowY[z.rowBot] + rowHeights[z.rowBot] + ZONE_PAD; }
+  for (const z of zones) { z.y0 = rowY[z.rowTop] - ZONE_PAD - headH; z.y1 = rowY[z.rowBot] + rowHeights[z.rowBot] + ZONE_PAD; }
   const laneY = (n: Net): number => laneTop[n.channel] + (n.lane + 0.5) * LANE_H;
   for (const r of routes) if (r.direct) r.direct.y = rowY[r.direct.row] + rowHeights[r.direct.row] / 2;
+
+  // —— 走线定稿：每条线的折点，交叉也按它数 ——
+  const attach = (s: Stub): number => (s.side === 'top' ? (s.box as Box).y1 : (s.box as Box).y0);
+  const lines = routes.map((r): Array<[number, number]> => {
+    if (r.direct) return [[r.direct.x0, r.direct.y], [r.direct.x1, r.direct.y]];
+    return r.nets.flatMap(({ net, from, to }): Array<[number, number]> => [
+      ...(from.box ? [[from.x, attach(from)] as [number, number]] : []),
+      ...(net.needsLane ? [[from.x, laneY(net)], [to.x, laneY(net)]] as Array<[number, number]> : []),
+      ...(to.box ? [[to.x, attach(to)] as [number, number]] : []),
+    ]);
+  });
+
+  return { crossings: countCrossings(lines), width, render: (staticNotes) => {
 
   // —— 标签：沿横段找没有别的竖线和标签的位置；找不到就改用编号 ——
   const labels: Label[] = [];
@@ -692,19 +863,9 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
     }
     return d;
   };
-  const attach = (s: Stub): number => (s.side === 'top' ? (s.box as Box).y1 : (s.box as Box).y0);
   spec.edges.forEach((e, i) => {
     const k = KINDS[e.kind];
-    const r = routes[i];
-    const pts: Array<[number, number]> = [];
-    if (r.direct) pts.push([r.direct.x0, r.direct.y], [r.direct.x1, r.direct.y]);
-    else r.nets.forEach(({ net, from, to }) => {
-      const ly = laneY(net);
-      if (from.box) pts.push([from.x, attach(from)]);
-      if (net.needsLane) pts.push([from.x, ly], [to.x, ly]);
-      if (to.box) pts.push([to.x, attach(to)]);
-    });
-    const d = path(pts);
+    const d = path(lines[i]);
     out.push(focus => {
       const selected = focus?.edges.has(i);
       const stroke = selected ? k.width + 1.5 : k.width;
@@ -715,7 +876,7 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
 
   for (const z of zones) {
     const c = PALETTE[z.zone % PALETTE.length];
-    const cy = rowY[z.rowTop] + rowHeights[z.rowTop] / 2 - (z.titleLines.length * 20) / 2;
+    const cy = pairs ? z.y0 + 10 : rowY[z.rowTop] + rowHeights[z.rowTop] / 2 - (z.titleLines.length * 20) / 2;
     z.titleLines.forEach((l, i) => out.push(text(z.x0 + ZONE_PAD, cy + i * 20 + 15, l, 15, c.text, bold)));
   }
   for (const n of nodes) {
@@ -793,4 +954,5 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
     }
     return header + out.map(part => typeof part === 'string' ? part : part(focus)).join('') + '</svg>';
   };
+  } };
 }
