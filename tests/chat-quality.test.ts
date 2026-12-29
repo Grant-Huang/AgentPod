@@ -39,6 +39,9 @@ test('缺图、源码外露、行号残留、写作备注都算不合格', () =>
   // 介绍讲座怎么策划，而不是讲内容
   assert.deepEqual(checks(page(chapter('一', '讲座四建议时长 30 分钟。'))), ['notes']);
   assert.deepEqual(checks(page(chapter('一', '讲座三讲过工具如何扩展认知。'))), []);
+  // 读者没参加过素材里的那场讨论
+  assert.deepEqual(checks(page(chapter('一', '讨论中提出了三种机制。'))), ['notes']);
+  assert.deepEqual(checks(page(chapter('一', '团队在讨论中容易忽略少数意见。'))), []);
 });
 
 test('同章重复和大段跨章照搬要报，偶尔回扣核心观点不报', () => {
@@ -53,6 +56,9 @@ test('说五个只写三个、结论提到没讲过的论文、漏掉必讲内�
   assert.deepEqual(checks(page(chapter('一', '至少有五个方向。第一，空间。第二，交互。第三，实时。'))), ['count']);
   assert.deepEqual(checks(page(chapter('一', '共有三个方向。第一，空间。第二，交互。第三，实时。'))), []);
   assert.deepEqual(checks(page(chapter('一', '分为四个模块：输入、推理、控制、输出。需要两个限定。第一，未验证。第二，不必独立。'))), [], '同一句已列全');
+  const rows = (n: number) => '原因至少有三种：<table><tr><th>原因</th><th>解释</th></tr>' + '<tr><td>甲</td><td>乙</td></tr>'.repeat(n) + '</table>由此区分两种能力。第一种，表达。第二种，选媒介。';
+  assert.deepEqual(checks(page(chapter('一', rows(3)))), [], '表格已列全');
+  assert.deepEqual(checks(page(chapter('一', rows(2)))), ['count'], '表格少一行仍要报');
   assert.deepEqual(checks(page(chapter('一', '本章讲 STITCH。', { takeaway: 'STITCH、FLAIR 等论文表明' }))), ['unintroduced']);
   assert.deepEqual(checks(page(...good), { facts: { 起点: '起点论述', 双流: '推理流' } }), ['missing']);
 });

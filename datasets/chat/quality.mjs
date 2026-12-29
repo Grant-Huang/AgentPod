@@ -42,7 +42,7 @@ export function chapters(html) {
 const flat = (s) => String(s ?? '').replace(/[\s/|「」“”"]/g, '');
 const DIGITS = '一二三四五六七八九十';
 const number = (s) => (/^\d+$/.test(s) ? Number(s) : s === '两' ? 2 : DIGITS.indexOf(s) + 1);
-const NOTES = /此处(?:列全|列出其中|不(?:再|做)?(?:作|做)?补全)|不做补全|资料(?:中)?未(?:完整)?列|未标注说话人|待核对|回查原文|本章后续章节|资料(?:中|里)?(?:直接|同时|还)?(?:给出|归纳|提醒)|以修正后的口径为准|旧标题|早期拟定|演讲逻辑|讲座[一二三四五六七八九十](?:建议时长|提出|建议|的(?:讨论素材|演讲))|讲座(?:可以|建议)改名|回答方|回答者认为/;
+const NOTES = /此处(?:列全|列出其中|不(?:再|做)?(?:作|做)?补全)|不做补全|资料(?:中)?未(?:完整)?列|未标注说话人|待核对|回查原文|本章后续章节|资料(?:中|里)?(?:直接|同时|还)?(?:给出|归纳|提醒)|以修正后的口径为准|旧标题|早期拟定|演讲逻辑|讲座[一二三四五六七八九十](?:建议时长|提出|建议|的(?:讨论素材|演讲))|讲座(?:可以|建议)改名|回答方|回答者认为|提问者|讨论中(?:先|提出|建议|出现过|把|曾)/;
 const RESIDUE = [
   ['图形源码', /<svg|<rect|viewBox=|```/],
   ['没渲染的标题', /^#{1,6}\s*\S/m],
@@ -103,6 +103,9 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
       const after = c.body.slice(m.index + m[0].length, m.index + m[0].length + 1500);
       // 同一句里已用顿号列全，后面的“第一、第二”说的是别的事
       if (after.split(/[。\n]/)[0].split('、').length >= number(m[1])) continue;
+      // 紧跟着的表格已逐行列全，再往后的“第一种、第二种”说的也是别的事
+      const lead = after.split(/(?:^|[。；：\n]\s*)(?:第|其)一/)[0].split('\n');
+      if (lead.filter((l) => l.includes(' | ')).length > number(m[1])) continue;
       let reached = 0;
       for (const o of after.matchAll(/(?:^|[。；：\n]\s*)(?:第|其)([一二三四五六七八九十])(?:[，、：是]|种|个)/g)) if (number(o[1]) === reached + 1) reached++;
       if (reached >= 2 && reached < number(m[1])) add('count', where, '“' + m[0] + '”只写到第 ' + reached + ' 项');
