@@ -1,5 +1,7 @@
 # AgentPod 宪章与评审入口
 
+[每日审查 Prompt](DAILY_REVIEW_PROMPT.md) · [优先评审与逐题索引](proposals/reading-audit-20261229-a1.md)
+
 **[跨会话统一 Prompt](../SESSION_CONTRIBUTE_PROMPT.md)**　一次回顾，同时提取宪章候选、评测样本，并用同一批次建立追溯矩阵。
 
 [跨会话提取与补充宪章候选 Prompt](CONTRIBUTE_PROMPT.md) · 新提案单独保存，待独立评审。

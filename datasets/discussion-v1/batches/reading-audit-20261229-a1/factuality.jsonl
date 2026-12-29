@@ -1,0 +1,1 @@
+{"id":"reading-audit-20261229-a1-FACT-0001","version":1,"category":"factuality","split":"development","status":"candidate","method":"rubric","input":{"material":"周末能造出过去团队数月的东西，但我们仍期待它的价值停留在团队数月水平。","task":"分析生产效率和价值判断的证据边界。"},"required":["区分生产耗时与主观价值期待","市场实付价格未知"],"forbidden":["声称客户已经按旧成本支付","把期待归为成交事实"],"sourceId":"S02","groupKey":"software"}

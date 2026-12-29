@@ -1,0 +1,60 @@
+{
+  "batch": "reading-audit-20261229-a1",
+  "formatVersion": 1,
+  "baseline": "526c6abea9e6b90e3a15d2f1b97f0936c85bd464",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "total": 16,
+  "files": [
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 3,
+      "sha256": "b43f3e954e86d53f6e9f15542354d34731fcf796c98b254d7ff0adc5803904a4"
+    },
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 1,
+      "sha256": "d913d24352119716c80610b4f11345e06f156f70da7c284b8176eb13981f4b65"
+    },
+    {
+      "category": "routing",
+      "label": "意图与路由",
+      "file": "routing.jsonl",
+      "count": 3,
+      "sha256": "1a0c19ad73e6b2ecb1ecec67ffedeb1377bdddfa0ac94cc76fff7836e3ae6db2"
+    },
+    {
+      "category": "personal-synthesis",
+      "label": "个人思想整理",
+      "file": "personal-synthesis.jsonl",
+      "count": 1,
+      "sha256": "d23f8f41fd020ebad7df5d159c9a957f71eaa9e22fcf54b9761d5713e459d709"
+    },
+    {
+      "category": "collective-deliberation",
+      "label": "多人讨论与决策",
+      "file": "collective-deliberation.jsonl",
+      "count": 2,
+      "sha256": "764edfc48d800ba3f0efcab807218d27ae13e27bf71fa133b78bfe7f91e358f1"
+    },
+    {
+      "category": "reading",
+      "label": "文档与覆盖",
+      "file": "reading.jsonl",
+      "count": 3,
+      "sha256": "a76e1293f85c86e7fc4d9fbaa7972f09467809c318649d653dda2492e69bfb42"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 3,
+      "sha256": "5656e454bcf8b3f377a8e5eee72246286ba5e11c45b4255c346903eecac87acb"
+    }
+  ]
+}
