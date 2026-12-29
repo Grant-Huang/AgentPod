@@ -292,6 +292,26 @@ it('停机损失：按状态和待机原因汇总；没有状态记录的设备�
   assert.deepEqual((res.chart as { items?: Array<{ label: string }> }).items?.map((t) => t.label), ['待机 · 没有可派工单', '待机', '故障']);
 });
 
+it('小停机：时长上限由用户填，作为来源参数下发；没填时不显示这一块', async () => {
+  const parameters = [{ name: 'micro_stop_threshold_minutes', type: 'integer', minValue: 1 }];
+  const { reg, worlds, calls } = await source({ id: 'losses', produces: 'equipment_losses@2', parameters }, (args) => {
+    const limit = (args.micro_stop_threshold_minutes as number) ?? null;
+    return { items: [{ equipment_id: 'M-1', availability_loss_minutes: 9, oee: null,
+      losses: { fault_minutes: 1, repair_minutes: 0, changeover_minutes: 0, unallocated_minutes: 8, speed_loss_minutes: 0,
+        by_cause: { items: [{ state: 'idle', idle_reason: null, minutes: 8 }], unrecorded_minutes: 0 },
+        micro_stop: { starts: limit && 2, minutes: limit && 6, threshold_minutes: limit } } }] };
+  });
+  const id = 'downtime-loss:mes';
+  const item = (await verifiedSuggestions(reg, worlds, normalizeSpec)).ready.find((r) => r.id === id)!;
+  assert.deepEqual([item.status, item.unlocks?.map((u) => u.id)], ['verified', ['micro-stop']]);
+  const started = await startSuggestion(reg, worlds, normalizeSpec, { id, inputs: { micro_stop_threshold_minutes: '3' }, unlocks: ['micro-stop'] });
+  assert.equal(started.readiness.state, 'ready');
+  assert.equal(started.spec.blocks[0].id, 'micro_stops');
+  assert.deepEqual(calls.at(-1), { micro_stop_threshold_minutes: 3 });
+  assert.match(started.spec.assumptions.join(), /小停机时长上限（整数分钟） 3/);
+  assert.ok(!(await startSuggestion(reg, worlds, normalizeSpec, { id })).spec.blocks.some((b) => b.id === 'micro_stops'));
+});
+
 it('返工成功率按返工记录算；没有返工时说明分母为 0，不显示 0%', async () => {
   const run = async (passed: number, failed: number) => {
     const s = await source([{ id: 'overview', produces: 'quality_overview@2' }, { id: 'yield', produces: 'quality_yield@2' }, { id: 'stream', produces: 'lean_value_stream@2' }], (_, id) =>
