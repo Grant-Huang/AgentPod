@@ -30,8 +30,8 @@ it('复合行动项保留文档和盖章工作，内部签字独立复核', () =
   assert.equal(review?.remaining, '需求摘出为单独文档；盖章清单项目需调整');
 });
 
-for (const mode of ['daily', 'strict', 'compare']) {
-  it(mode + ' 日常弹性有上限，显式预算与关闭共享的 A/B 同样严格，中断保留证据', async () => {
+for (const mode of ['daily', 'strict', 'compare', 'compare-strict']) {
+  it(mode + ' 日常与 A/B 默认弹性，显式预算和严格模式不扩容，关闭共享不改变策略', async () => {
     const manager = new TaskManager({ file: null, getRunner: () => ({
       tier: 'native', isAvailable: () => true,
       async run() {
@@ -43,15 +43,18 @@ for (const mode of ['daily', 'strict', 'compare']) {
         return { outcome: 'completed' };
       },
     }) });
-    const { task } = withSharedRun(mode === 'compare' ? 'ab' : undefined, () => manager.create({
+    const { task } = withSharedRun(mode.startsWith('compare') ? 'ab' : undefined, () => manager.create({
       tier: 'native', conversationId: 'c', messageId: 'm', prompt: 'x',
       budget: mode === 'strict' ? { maxTokens: 80000 } : undefined,
-      input: { prompt: 'x', history: [], docIds: [], settings: DEFAULT_GATEWAY_SETTINGS },
+      input: { prompt: 'x', history: [], docIds: [], settings: mode === 'compare-strict'
+        ? { ...DEFAULT_GATEWAY_SETTINGS, tokenPolicy: { mode: 'strict', target: 80000, cap: 240000 } } : DEFAULT_GATEWAY_SETTINGS },
     }), { share: false });
     await manager.follow(task.taskId, { emit: () => {} });
-    assert.equal(task.budget.maxTokens, mode === 'daily' ? 160000 : 80000);
-    assert.equal(task.state, mode === 'daily' ? 'completed' : 'failed');
-    if (mode !== 'daily') assert.match(JSON.stringify(task.outputs), /项目验收完成/);
+    const elastic = mode === 'daily' || mode === 'compare';
+    assert.equal(task.budget.maxTokens, mode === 'daily' ? 160000 : mode === 'compare' ? 200000 : 80000);
+    if (mode === 'compare') assert.equal(task.budget.hardTokens, 240000);
+    assert.equal(task.state, elastic ? 'completed' : 'failed');
+    if (!elastic) assert.match(JSON.stringify(task.outputs), /项目验收完成/);
   });
 }
 

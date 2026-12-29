@@ -1,3 +1,4 @@
+import { tokenPolicy } from '../../src/shared/tokenPolicy.ts';
 import { DagBudget, withDagBudget, currentDagBudget } from './dagBudget.ts';
 import { SEARCH_REUSE_MS, type QueryRecord } from './queryReuse.ts';
 import { describePrevious, reusableDraft } from './reuse.ts';
@@ -257,11 +258,14 @@ export class TaskManager {
       ...defaultBudget(p.tier, p.input.settings?.maxSteps, p.input.settings?.pi, p.input.settings?.timeouts),
       ...(p.budget || {}),
     };
-    // Explicit limits and all comparisons (including independent A/B runs) stay strict.
-    if (p.tier === 'native' && !currentSharedScope() && !process.env.AGENTPOD_NATIVE_MAX_TOKENS
+    const policy = p.tier === 'native' && !process.env.AGENTPOD_NATIVE_MAX_TOKENS &&
+      (p.input.settings?.tokenPolicy || currentSharedScope()) ? tokenPolicy(p.input.settings?.tokenPolicy) : undefined;
+    if (policy && !p.budget?.maxTokens) budget.maxTokens = policy.target;
+    // Only a planned soft target may expand an explicit task limit. Sharing is independent of budgeting.
+    if (p.tier === 'native' && !process.env.AGENTPOD_NATIVE_MAX_TOKENS && policy?.mode !== 'strict'
       && (!p.budget?.maxTokens || p.budget.softTokens === budget.maxTokens)) {
       budget.softTokens = budget.maxTokens;
-      budget.hardTokens = budget.maxTokens * 2;
+      budget.hardTokens = p.budget?.hardTokens ?? policy?.cap ?? budget.maxTokens * 2;
     } else {
       delete budget.softTokens;
       delete budget.hardTokens;

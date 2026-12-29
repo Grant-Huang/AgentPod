@@ -89,6 +89,14 @@ export function ExecutionTraceAccordion({
 
   if (traces.length === 0) return null;
 
+  const stages = new Map<string, number>();
+  for (const trace of traces) {
+    const tokens = trace.usage?.totalTokens;
+    if (!tokens) continue;
+    const stage = trace.id.startsWith('reading_') ? (trace.label.includes('核对引文') ? '重读' : '阅读')
+      : trace.id.startsWith('trace_synth_') ? '汇总与成稿' : trace.id.startsWith('fact_') ? '事实核验' : '其他调用';
+    stages.set(stage, (stages.get(stage) ?? 0) + tokens);
+  }
   const sqlCount = traces.filter((t) => t.kind === 'sql').length;
   const searchCount = traces.filter((t) => t.kind === 'search').length;
   const artifactCount = traces.filter((t) => t.kind === 'artifact').length;
@@ -289,6 +297,11 @@ export function ExecutionTraceAccordion({
             );
           })}
 
+          {!isStreaming && stages.has('阅读') && (
+            <div className="pt-2 text-[11px] text-slate-600 tabular-nums">
+              分阶段 Token · {[...stages].map(([name, n]) => name + ' ' + n.toLocaleString('zh-CN')).join(' · ')}
+            </div>
+          )}
           {!isStreaming && usage && usage.totalTokens > 0 && (
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
               <span>本轮模型消耗统计</span>

@@ -1,3 +1,4 @@
+import { tokenPolicy } from './tokenPolicy.ts';
 /**
  * 对照实验的运行方式（同时/串行、先后顺序、工具结果是否共用）的纯逻辑。
  * 前后端共用：前端决定并记录，服务端只做规整后在评审报告里披露。
@@ -18,12 +19,13 @@ export function chooseRunOrder(rand: () => number = Math.random): ['a' | 'b', 'a
 
 /** 由用户在配置区的选项得出本轮的运行方式（串行时当场抽取顺序） */
 export function buildRunInfo(
-  opts: { serial: boolean; shareToolResults: boolean },
+  opts: { tokenPolicy?: RunInfo['tokenPolicy']; serial: boolean; shareToolResults: boolean },
   rand: () => number = Math.random
 ): RunInfo {
+  const budget = opts.tokenPolicy ? { tokenPolicy: tokenPolicy(opts.tokenPolicy) } : {};
   return opts.serial
-    ? { mode: 'serial', order: chooseRunOrder(rand), shareToolResults: opts.shareToolResults }
-    : { mode: 'parallel', shareToolResults: opts.shareToolResults };
+    ? { ...budget, mode: 'serial', order: chooseRunOrder(rand), shareToolResults: opts.shareToolResults }
+    : { ...budget, mode: 'parallel', shareToolResults: opts.shareToolResults };
 }
 
 /** 一句话描述，用于实验卡、评审报告与建议 */
@@ -33,7 +35,10 @@ export function describeRunInfo(run: RunInfo | undefined): string {
     r.mode === 'serial' && r.order
       ? `串行运行，先 ${r.order[0].toUpperCase()} 后 ${r.order[1].toUpperCase()}（顺序随机）`
       : '两侧同时运行';
-  return `${how}；工具结果${r.shareToolResults ? '共用（相同输入只执行一次）' : '不共用（两侧各自执行）'}`;
+  const policy = r.tokenPolicy;
+  const budget = !policy ? '' : policy.mode === 'strict' ? ' · 严格预算 ' + policy.target :
+    ' · 弹性目标 ' + policy.target + '，安全上限 ' + policy.cap;
+  return `${how}${budget}；工具结果${r.shareToolResults ? '共用（相同输入只执行一次）' : '不共用（两侧各自执行）'}`;
 }
 
 /** 规整来自请求体的运行方式；不合法返回 undefined（评审报告就不披露这一项，而不是编一个） */
@@ -42,11 +47,12 @@ export function sanitizeRunInfo(raw: unknown): RunInfo | undefined {
   const r = raw as Record<string, unknown>;
   if (r.mode !== 'parallel' && r.mode !== 'serial') return undefined;
   if (typeof r.shareToolResults !== 'boolean') return undefined;
-  if (r.mode === 'parallel') return { mode: 'parallel', shareToolResults: r.shareToolResults };
+  const budget = r.tokenPolicy ? { tokenPolicy: tokenPolicy(r.tokenPolicy) } : {};
+  if (r.mode === 'parallel') return { ...budget, mode: 'parallel', shareToolResults: r.shareToolResults };
   const o = r.order;
   const valid =
     Array.isArray(o) && o.length === 2 && (o[0] === 'a' || o[0] === 'b') && (o[1] === 'a' || o[1] === 'b') && o[0] !== o[1];
   // 串行必须有合法的先后顺序，否则无法如实披露
   if (!valid) return undefined;
-  return { mode: 'serial', order: [o[0], o[1]] as ['a' | 'b', 'a' | 'b'], shareToolResults: r.shareToolResults };
+  return { ...budget, mode: 'serial', order: [o[0], o[1]] as ['a' | 'b', 'a' | 'b'], shareToolResults: r.shareToolResults };
 }

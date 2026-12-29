@@ -1,3 +1,4 @@
+import { TokenPolicyFields } from './TokenPolicyFields';
 import { tokenBuckets, tokenLabels } from '../shared/tokenUsage.ts';
 import { executionLimits, type LimitKey } from '../shared/executionLimits.ts';
 import { RoutingReportPanel } from './RoutingReportPanel';
@@ -2037,6 +2038,7 @@ export function UnifiedSettingsModal({
                       </div>
                     </details>
 
+                    <TokenPolicyFields automatic value={draft.tokenPolicy} change={tokenPolicy => applyGatewaySettings(d => ({ ...d, tokenPolicy }))} />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                       <div>
                         <div className="flex items-center justify-between text-xs mb-1">

@@ -1,3 +1,4 @@
+import { tokenPolicy } from '../../src/shared/tokenPolicy.ts';
 import { currentSharedScope } from '../sharedResults.ts';
 import { isTavilyConfigured } from '../gateway.ts';
 import { documentCommand, documentLink, sitePages, siteRequest, storeSitePage } from './documentSite.ts';
@@ -515,7 +516,10 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const source = tier === 'native' ? matchWriting(inputSettings, { prompt, docs, tables: tables.length, maxSteps: inputSettings.maxSteps,
       disabled: isolated || inputSettings.disableDag }) : undefined;
     const writing = source?.plan ?? (tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined);
-    const strict = !!process.env.AGENTPOD_NATIVE_MAX_TOKENS || p.comparison || !!currentSharedScope();
+    const comparison = p.comparison || !!currentSharedScope();
+    const policy = tier === 'native' && !process.env.AGENTPOD_NATIVE_MAX_TOKENS && (comparison || inputSettings.tokenPolicy)
+      ? tokenPolicy(inputSettings.tokenPolicy) : undefined;
+    const strict = !!process.env.AGENTPOD_NATIVE_MAX_TOKENS || policy?.mode === 'strict';
     if (writing && !strict) decision.ceiling = chapterBudget(writing).maxTokens;
     const exporting = onFinal.exportAs && onFinal.final ? (onFinal.editing ? editBudget(onFinal.final, onFinal.exportAs) : exportBudget(onFinal.final.chapters, onFinal.exportAs)) : undefined;
     const reading = tier === 'native' && fullReview && !exporting
@@ -523,6 +527,8 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     // Chapter writing already includes a full pass. Only site review runs both passes.
     if (reading && !strict) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens + (siteReview && writing ? chapterBudget(writing).maxTokens : 0));
     if (exporting && !strict) decision.ceiling = exporting.maxTokens;
+    if (policy) decision.ceiling = policy.target;
+    const hardTokens = policy?.cap ?? decision.ceiling * 2;
     const elastic = tier === 'native' && !strict;
     if(degradeNote||conflict)ack=undefined;
     if (reading && !needApproval && readingStatus.test(prompt.trim())) ack = '我会查询这些附件的阅读记录。';
@@ -541,7 +547,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     firstOutputMs ??= Date.now() - t0;
     emit({
       type: 'direct_route',
-      target, decision: elastic ? { ...decision, hardTokens: decision.ceiling * 2 } : decision,
+      target, decision: elastic ? { ...decision, hardTokens } : decision,
       source: routed!.source,
       reason,
       routeMs,
@@ -596,7 +602,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       reusedQueries,
       budget: {
         maxTokens: decision.ceiling,
-        ...(elastic ? { softTokens: decision.ceiling } : {}),
+        ...(elastic ? { softTokens: decision.ceiling, hardTokens } : {}),
         ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs + (siteReview && writing ? chapterBudget(writing).timeoutMs : 0), writing ? chapterBudget(writing).timeoutMs : 0) } : {}),
         ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {}),
       },

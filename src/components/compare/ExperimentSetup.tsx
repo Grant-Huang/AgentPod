@@ -1,3 +1,4 @@
+import { TokenPolicyFields } from '../TokenPolicyFields';
 import {PlanSettings} from './EvaluationPlan';
 /**
  * 对照实验的配置区：直接嵌在会话开头（没有弹窗），和单栏会话的"开始页"一致。
@@ -434,6 +435,8 @@ export function ExperimentSetup({
       {/* 运行方式：同时/串行、工具结果是否共用。两项默认都关（同时运行、共用） */}
       <fieldset className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 space-y-2" disabled={disabled}>
         <legend className="px-1 font-medium text-slate-800">运行方式</legend>
+        <TokenPolicyFields value={run.tokenPolicy} change={tokenPolicy => onChange({ ...draft, run: { ...run, tokenPolicy } })} />
+        <p>两侧独立计量，使用相同预算策略。部署方设置的硬上限优先。</p>
         <label className="flex items-start gap-2 cursor-pointer">
           <input
             type="checkbox"

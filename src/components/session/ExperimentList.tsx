@@ -52,7 +52,7 @@ export function ExperimentList({ store, draft, runs, catalog, settings, chatFont
               a: exp.spec.a,
               b: exp.spec.b,
               // 运行方式也一并带过去（再来一次通常想保持同样的测法）
-              run: exp.run ? { serial: exp.run.mode === 'serial', shareToolResults: exp.run.shareToolResults } : undefined,
+              run: exp.run ? { tokenPolicy: exp.run.tokenPolicy, serial: exp.run.mode === 'serial', shareToolResults: exp.run.shareToolResults } : undefined,
             });
             focusComposer();
           }}

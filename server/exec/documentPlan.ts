@@ -52,7 +52,7 @@ export function formatsIn(text: string): { kinds: OutputFormat[]; rest: string }
  */
 export function documentOutputs(prompt: string): OutputFormat[] {
   const clean = prompt
-    .replace(/^附件[:：].*$/gm, '')
+    .replace(/^[ \t]*附件[:：][^\n]*?\.(?:docx?|pdf|md|txt|xlsx?|pptx?|html?|csv|rtf|json)(?=\s|[，,。；;]|$)/gim, '')
     .replace(/[a-z0-9_-]+\.(md|html?|docx?|pptx?|xlsx?)\b/gi, ' 附件 ')
     // 字数夹在交付动作和格式之间时先去掉，否则后面的“html格式”接不上前面的动作
     .replace(/[，,][^，,。！？；\n]{0,8}?\d[\d.]*\s*(?:[-~～—到至]+\s*[\d.]+\s*)?万?\s*字[^，,。！？；\n]{0,4}(?=[，,])/g, '');
@@ -82,7 +82,7 @@ export function documentOutputs(prompt: string): OutputFormat[] {
       continue;
     }
     const action =
-      /(?:生成|创建|制作|交付(?=\s*(?:HTML?|Markdown|PPTX?|Word|DOCX)\b)|导出|做一?份|做个|做一个|做成(?!了)|写一[个份篇]|另存为|输出|转(?:换)?[成为]|[改换][成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
+      /(?:给我(?=\s*(?:一份|一个)?\s*html?\b)|生成|创建|制作|交付(?=\s*(?:HTML?|Markdown|PPTX?|Word|DOCX)\b)|导出|做一?份|做个|做一个|做成(?!了)|写一[个份篇]|另存为|输出|转(?:换)?[成为]|[改换][成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
         clause,
       );
     if (
@@ -447,7 +447,8 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
   )
     return;
   if (!Number.isFinite(maxSteps)) return;
-  const explicit = /分章|分节|逐章|先.*大纲.*再|长文|白皮书|深度(?:报告|分析)|深入分析|详细的?报告|万字|\d{4,}字/.test(prompt);
+  // “读一下这个长文” describes the input, not the length of the requested output.
+  const explicit = /分章|分节|逐章|先.*大纲.*再|长文|白皮书|深度(?:报告|分析)|深入分析|详细的?报告|万字|\d{4,}字/.test(prompt.replace(/(?:这|那)(?:个|篇|份)长文/g, '附件'));
   const substantial =
     docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 &&
     /讲稿|讲座|演讲|报告|培训|综述|文章|教材|手册|论文|分享材料/.test(prompt);
