@@ -257,7 +257,7 @@ function ComponentCard({
   const evaluation = useMemo<DesktopBlockResult | null>(() => {
     if (blockResult) return blockResult;
     if (!source || !payload || !payload.ok) return null;
-    const block: DesktopRequiredBlock = {
+    const block: DesktopRequiredBlock = component.block ?? {
       id: component.blockId || component.id,
       label: component.title,
       worldId: source.worldId,
@@ -395,9 +395,11 @@ function LiveContent({
   density: (typeof DENSITY_TOKENS)['comfortable'];
   onNavigate?: (intent: string, params: Record<string, string>) => void;
 }) {
-  if (component.kind === 'kpi_stat' || (component.kind === 'metric_grid' && !result.shown)) {
-    return (
-      <div className="py-1">
+  // 统计值、图、明细可以同时声明，声明了的都要显示
+  const stat = component.kind === 'kpi_stat' || (component.kind === 'metric_grid' && !result.shown) || Boolean(component.block?.derived);
+  const parts = [
+    stat && (
+      <div key="stat" className="py-1">
         <div
           className="font-semibold text-slate-900 tabular-nums"
           style={{ fontSize: `${scale.kpiValue}px`, lineHeight: 1.15 }}
@@ -410,14 +412,21 @@ function LiveContent({
           </div>
         )}
       </div>
-    );
-  }
+    ),
+    result.chart && <DeclarativeChartSvg key="chart" model={result.chart} accent={accent} scale={scale} />,
+    renderTable(),
+  ].filter(Boolean);
+  if (parts.length === 1) return parts[0];
+  if (parts.length) return <div className="space-y-3">{parts}</div>;
 
-  if (result.chart) {
-    return <DeclarativeChartSvg model={result.chart} accent={accent} scale={scale} />;
-  }
+  return (
+    <div className="text-slate-700 tabular-nums" style={{ fontSize: `${scale.body}px` }}>
+      {result.visible.join(' · ') || '—'}
+    </div>
+  );
 
-  if (result.shown && result.columns) {
+  function renderTable() {
+    if (!result.shown || !result.columns) return null;
     const maxByCol = new Map<string, number>();
     if (inlineDataBars) {
       for (const col of result.columns) {
@@ -431,7 +440,9 @@ function LiveContent({
     }
     const nav = component.onRowClick;
     return (
-      <div className="overflow-x-auto">
+      <div key="table">
+        {/* 行数多时在卡片内滚动，不截掉后面的行 */}
+        <div className="overflow-auto max-h-[28rem]">
         <table className="w-full border-collapse" style={{ fontSize: `${scale.body}px` }}>
           <thead>
             <tr className="border-b border-slate-200 text-slate-500">
@@ -450,7 +461,7 @@ function LiveContent({
             </tr>
           </thead>
           <tbody>
-            {result.shown.slice(0, 12).map((row, idx) => (
+            {result.shown.map((row, idx) => (
               <tr
                 key={idx}
                 className={`border-b border-slate-100 last:border-b-0 ${
@@ -499,15 +510,15 @@ function LiveContent({
             ))}
           </tbody>
         </table>
+        </div>
+        {(result.rows ?? 0) > result.shown.length && (
+          <div className="text-slate-500 mt-1" style={{ fontSize: `${scale.meta}px` }}>
+            {`先列 ${result.shown.length} 行，共 ${result.rows} 行`}
+          </div>
+        )}
       </div>
     );
   }
-
-  return (
-    <div className="text-slate-700 tabular-nums" style={{ fontSize: `${scale.body}px` }}>
-      {result.visible.join(' · ') || '—'}
-    </div>
-  );
 }
 
 /** 宿主纯声明式 SVG 图表渲染（覆盖 9 类 verifiableInHost 图型） */
