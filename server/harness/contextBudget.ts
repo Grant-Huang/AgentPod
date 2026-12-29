@@ -54,7 +54,7 @@ function project(messages: GatewayTurnMessage[], tight: boolean) {
 }
 
 // Conservative estimate for mixed Chinese and JSON. Actual provider usage remains authoritative.
-function estimate(text: string) {
+export function estimate(text: string) {
   let ascii = 0;
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 128) ascii++;
   return Math.ceil(ascii * 0.4 + (text.length - ascii) * 1.25);

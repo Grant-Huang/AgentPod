@@ -300,6 +300,7 @@ export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: CompareVariable; label: s
 /** 一次实验的配置草稿：选了哪个变量，以及 A、B 两侧在该变量上的取值 */
 /** 配置区的运行方式选项（两项默认都关：同时运行、工具结果共用） */
 export interface RunOptions {
+  tokenPolicy?: import('./tokenPolicy.ts').TokenPolicy;
   /** 串行运行：A、B 依次跑，先后随机并记录 */
   serial: boolean;
   /** 关闭工具结果共用：两侧各自真实执行联网检索等步骤。true 表示「共用」（默认） */

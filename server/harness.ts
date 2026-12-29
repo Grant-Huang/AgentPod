@@ -400,5 +400,9 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     { role: 'user', text: enterpriseAssets === 'none' ? `${userText}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : userText },
   ];
 
-  if (await runToolLoop(ctx, run)) await finishRun(ctx, run, recentHistory);
+  // Standalone attachment visualizations can use a single grounded HTML generation.
+  const htmlOnly = /分析|精读|总结|梳理|解读|综述|review|analy[sz]e/i.test(prompt) && ctx.readingDelivery && ctx.output === 'html' && ctx.outputs.length === 1 &&
+    !tables.length && !params.siteReview && !ctx.pageEvidence && !/联网|搜索|检索网站/.test(prompt) &&
+    enabledTools.includes('create_artifact') && !matchedSkills.some(s => !s.builtIn);
+  if (htmlOnly || await runToolLoop(ctx, run)) await finishRun(ctx, run, recentHistory);
 }

@@ -105,6 +105,7 @@ export interface PiRuntimeStatus {
 }
 
 export interface GatewaySettings {
+  tokenPolicy?: import('./tokenPolicy.ts').TokenPolicy;
   timeouts?: import('./executionLimits.ts').TimeoutSettings;
   lightweight: ModelEndpointConfig;
   escalation: ModelEndpointConfig;
@@ -1403,6 +1404,7 @@ export interface CompareAdvice {
  *    关闭时两侧各自真实执行，成本更接近各自的真实值，但两侧拿到的内容可能不同。
  */
 export interface RunInfo {
+  tokenPolicy?: import('./tokenPolicy.ts').TokenPolicy;
   mode: 'parallel' | 'serial';
   order?: ['a' | 'b', 'a' | 'b'];
   shareToolResults: boolean;

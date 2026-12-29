@@ -63,6 +63,7 @@ export interface HarnessContext {
   session: ReturnType<typeof getWorkbookSession> | null;
   tables: TableProfile[];
   reading?: string;
+  readingDelivery?: { count: number; sources: import('./readingReport.ts').ReadingSource[]; compact: (room: number) => string };
   auditReading?: (draft: string) => string[];
   pageEvidence?: string;
   docs: UploadedDocumentContext[];

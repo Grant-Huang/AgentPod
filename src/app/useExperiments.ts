@@ -18,6 +18,7 @@ import {
   type ExperimentDraft,
 } from '../shared/experiment';
 import { computeSideMetrics } from '../shared/metrics';
+import { tokenPolicy } from '../shared/tokenPolicy';
 import { buildRunInfo } from '../shared/runmode';
 import { hasDefaultTitle } from '../shared/sessionTitle';
 import {
@@ -349,7 +350,7 @@ export function useExperiments(deps: ExperimentsDeps) {
           // 该侧实际收到的提示 = 共享提示 + 该侧追加内容（追加为空则与共享提示相同）
           prompt: composePrompt(experiment.userMessage.content, resolved.promptAddition),
           history: [],
-          settings: resolved.settings,
+          settings: { ...resolved.settings, tokenPolicy: experiment.run?.tokenPolicy },
           contextConfig: { ...sessCtx, customInstructions: combinedInstructions },
           enterpriseAssets,
           // 同一个实验的 A、B 共用运行标识：服务端据此让两侧复用同一次工具结果，差异只来自变量本身；
@@ -509,7 +510,7 @@ export function useExperiments(deps: ExperimentsDeps) {
       isStreaming: true,
     });
     // 运行方式在发送这一刻决定并记进实验卡：串行时当场随机先后，之后评审与建议都按它披露
-    const run: RunInfo = buildRunInfo(draft.run ?? DEFAULT_RUN_OPTIONS);
+    const run: RunInfo = buildRunInfo({ ...(draft.run ?? DEFAULT_RUN_OPTIONS), tokenPolicy: tokenPolicy(draft.run?.tokenPolicy) });
     const waitingSide = run.mode === 'serial' && run.order ? run.order[1] : undefined;
     const preferences={...draft.evaluation,endpoint:draft.evaluation?.endpoint??settings.lightweight};
     const template=preferences.mode==='template'?preferences.template:undefined;
