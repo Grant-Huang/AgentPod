@@ -122,6 +122,13 @@ function fit(head: string[], body: string[], limit: number, note = ''): string {
 /** 截断时提醒：合计仍是全部行的 */
 const WHOLE_NOTE = '；上面“合计”开头的行按读回的全部行计算';
 
+/** 合计排在明细前面。整份放得下就全部列出；放不下时合计才让出一半篇幅给明细 */
+export function summaryFirst(head: string[], summary: string[], lines: string[], limit: number): string {
+  const whole = fit([...head, ...summary], lines, limit);
+  if (whole.length <= limit && !whole.includes(CUT_MARK)) return whole;
+  return fit([...head, ...fitFacts(summary, limit / 2)], lines, limit, summary.length ? WHOLE_NOTE : '');
+}
+
 /**
  * 表格查询结果：前面先写代码合计，模型不必自己数；明细整份放得下就原样列出，放不下时压缩并写明截断。
  * 合计最多占一半篇幅，不能为了合计把放得下的明细挤掉。
@@ -337,7 +344,7 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
   const tables = dataTables(r.data ?? r.objects, what, cut);
   return (limit, comparison) => {
     const summary = [...(comparison ? [comparison] : []), ...facts];
-    return material('world', n, '业务系统：' + what, about, fit([...head, ...fitFacts(summary, limit / 2)], lines, limit, summary.length ? WHOLE_NOTE : ''), trace, tables);
+    return material('world', n, '业务系统：' + what, about, summaryFirst(head, summary, lines, limit), trace, tables);
   };
 }
 

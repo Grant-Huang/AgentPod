@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { absentObjects, digestData, fitFacts } from '../server/exec/dataDigest.ts';
-import { shareRoom } from '../server/exec/dataMaterials.ts';
+import { shareRoom, summaryFirst } from '../server/exec/dataMaterials.ts';
 
 const text = (value: unknown, units = {}, partial = false) => digestData(value, { units, partial }).facts.join('\n');
 const whole = (value: unknown, units = {}) => { const d = digestData(value, { units }); return [...d.facts, ...d.lines].join('\n'); };
@@ -55,7 +55,7 @@ it('只合计单位是分钟的列；空值单独计数；像小计的行不混�
 });
 
 it('合计放不下时跳过并说明还有几行；没有清单时没有合计', () => {
-  assert.deepEqual(fitFacts(['12345', '678901234', 'abc'], 11), ['12345', 'abc', '合计：另有 1 行因篇幅没有列出']);
+  assert.deepEqual(fitFacts(['12345', '678901234', 'abc'], 11), ['12345', 'abc', '合计：篇幅有限，另有 1 条分组或排名没有写出。这不表示数据缺了记录，需要时按明细计算']);
   assert.deepEqual(digestData({ total: 3 }), { facts: [], lines: ['total：3'] });
 });
 
@@ -93,6 +93,15 @@ it('缺数据的对象逐个点名，不参加排名；嵌套字段保留上级�
   assert.match(out, /items 第3条：id=G1；其余 2 个字段没有数据/);
   assert.equal(out.match(/site=S/g)?.length, 1);
   assert.match(out, /各行都没有数据（空值，不是 0）：note/);
+});
+
+it('整份放得下时合计一行不略，哪怕合计比明细长；放不下时写明略去的是汇总、不是记录', () => {
+  const summary = ['合计 a：' + '甲'.repeat(100), '合计 b：' + '乙'.repeat(100)];
+  const lines = ['items 第1条：id=a', 'items 第2条：id=b'];
+  const all = summaryFirst(['来源'], summary, lines, 400);
+  assert.equal(all, ['来源', ...summary, ...lines].join('\n'));
+  const cut = summaryFirst(['来源'], summary, lines, 230);
+  assert.match(cut, /另有 1 条分组或排名没有写出。这不表示数据缺了记录/);
 });
 
 it('篇幅先满足短素材，省下的留给长的，总数不超', () => {

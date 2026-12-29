@@ -330,11 +330,11 @@ export function digestData(value: unknown, { partial = false, units = {} }: { pa
   return { facts, lines };
 }
 
-/** 合计最多占 limit 字，放不下的跳过并写明还有几行，给明细留位置 */
+/** 合计最多占 limit 字，放不下的跳过，给明细留位置。写明略去的是汇总而不是记录，否则模型会以为数据缺了几条 */
 export function fitFacts(facts: string[], limit: number): string[] {
   let size = 0;
   const kept = facts.filter((x) => size + x.length < limit && (size += x.length + 1));
-  return kept.length === facts.length ? facts : [...kept, '合计：另有 ' + (facts.length - kept.length) + ' 行因篇幅没有列出'];
+  return kept.length === facts.length ? facts : [...kept, '合计：篇幅有限，另有 ' + (facts.length - kept.length) + ' 条分组或排名没有写出。这不表示数据缺了记录，需要时按明细计算'];
 }
 
 /** 参加比对的一份数据；cut 表示没有取全 */
