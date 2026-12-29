@@ -4,6 +4,8 @@
 
 **语义保真与纠偏**　见 `server/exec/semanticEvidence.ts`、`server/exec/semanticReview.ts`。原文属性和纠偏位置随附件证据存储。Native 复用核验预算和事件，按证据支持关系修正正文。会议事实在归并前按已核引文检查限定条件。回归见 `tests/semantic-fidelity.test.ts` 和 `tests/reading-delivery.test.ts`。
 
+**观点时序和报告一致性**　见 `server/exec/reportContinuity.ts` 与 `tests/report-continuity.test.ts`。在同一资料内按澄清原句和前后证据核对先后，低置信度时保留原文顺序。局部恢复仅回填唯一候选原句。HTML 对照实际环节数和明确枚举检查首尾。
+
 **网站文档来源**　普通会话识别紧接中文提问的文档链接、按目录选页补读、报告抓取错误并清除无正文的普通会话入口、保存完整解析正文和目录快照、续读时检查目录缺口和正文批次。两种章节写作路径通过 `server/exec/chapterReading.ts` 按主题回查原文。见 `server/exec/documentSite.ts`、`server/exec/publicDocs.ts` 和 `tests/document-site.test.ts`。Python 官方教程经代理取页、本地 Qwen2.5-1.5B 实测选批与断点恢复。模型动作、原文段号与进度复核回归见 `tests/doc-skill.test.ts`、`tests/pdf-reading.test.ts`。部署网络直连、线上模型及 Tavily 待验收。
 
 **YouTube 会话素材**　见 server/exec/youtube.ts 和 server/exec/orchestrator.ts。Native 与 Pi 共用字幕文档。带时间戳的字幕全文作为文档输入，可用于问答、复杂分析和分章写作。Native 按任务执行阅读和写作，工具循环与 Pi 在用户消息中引用全文，仍受模型上下文窗口限制。回归见 tests/youtube.test.ts，真实外网待验收。
