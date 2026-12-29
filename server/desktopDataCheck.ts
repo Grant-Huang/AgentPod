@@ -2,7 +2,7 @@ import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { evaluateSpecReadiness, SPEC_LIMITS, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
-import { businessFields } from '../src/shared/desktopData.ts';
+import { blockFieldsRead, businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
 import { pagedListKey, readRemainingPages, type PageInterruption } from './queryPages.ts';
 import { fillUpstreamArguments, takesOnlyOne, type UpstreamResult } from './upstreamArgs.ts';
@@ -126,6 +126,9 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
       continue;
     }
     const r = desktopBlockEngine.evaluateBlock(block, root);
+    // 区块用到的字段排在前面，后续按数量截短时也不会丢
+    const read = checks.find((c) => c.worldId === block.worldId && c.operationId === block.operationId);
+    if (read) read.fields = [...new Set([...blockFieldsRead(block, root), ...read.fields])];
     blockChecks.push({ id: block.id, label: block.label, ok: r.ok, state: r.state, ...(r.ok ? {} : { reason: r.reason }), signature: r.signature });
     if (!r.ok) readiness.blockers.push('区块「' + block.label + '」（' + block.id + '）· ' + BLOCK_STATE_LABELS[r.state] + '：' + r.reason);
   }

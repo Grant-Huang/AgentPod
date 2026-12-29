@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { previewHasData, businessFields } from '../src/shared/desktopData.ts';
+import { previewHasData, blockFieldsRead, businessFields } from '../src/shared/desktopData.ts';
 import { assertSpecReady, SpecNotReadyError } from '../server/desktopDesigner.ts';
 import { runDesignTurn } from './design-turn.ts';
 import { exampleRegistry, reviewed, verifiedTargets } from './desktopReviewFixture.ts';
@@ -21,6 +21,31 @@ it('试读和预览拒绝空列表、仅元数据、全空嵌套、错误及写�
   assert.deepEqual(businessFields([{ operation: 'x.read', layers: { operation: [{ key: 'a', qty: 1 }] } }]), ['layers.operation.key', 'layers.operation.qty']);
   // 嵌套的标量数组（筛选范围之类）不是业务明细，空结果不能因此算“读到数据”
   assert.deepEqual(businessFields([{ items: [], filters: { scope: ['LINE-A'] }, coverage: { source: [{ name: 'MES' }] } }]), []);
+});
+
+it('字段清单补上区块用到的字段：抽样行之外、数量上限之外的也要有，没读到值的不补', async () => {
+  const block = { id: 'b', label: '原因', worldId: 'mes', operationId: 'wo_list', type: 'list' as const, path: 'data.items', expand: 'causes',
+    columns: [{ key: 'causes.state', label: '状态' }, { key: 'causes.none', label: '没有的列' }], chart: { kind: 'pareto' as const, label: 'causes.state', value: 'causes.minutes', unit: '分钟' } };
+  // 前 12 行没有原因，第 13 行才有；另有 70 个无关字段占满上限
+  const extra = Object.fromEntries(Array.from({ length: 70 }, (_, i) => ['a' + i, i]));
+  const data = { extra, items: [...Array.from({ length: 12 }, () => ({ causes: null })), { causes: [{ state: 'idle', minutes: 3, none: null }] }] };
+  assert.deepEqual(blockFieldsRead(block, { data }), ['items.causes.state', 'items.causes.minutes']);
+  assert.deepEqual(blockFieldsRead({ ...block, type: 'number', path: 'data.extra', expand: undefined, columns: undefined, chart: undefined,
+    derived: { agg: 'sum_ratio', parts: ['a1'], whole: ['a1', 'a69'], unit: '%' } } as never, { data }), ['extra.a1', 'extra.a69']);
+
+  // 复核模型真正收到的清单里也要有
+  const reg = exampleRegistry();
+  const query = reg.query.bind(reg);
+  reg.query = async (...args) => ({ ...(await query(...args)), data: data as never });
+  let seen: string[] = [];
+  const spec = { goal: '看原因', sections: ['原因'], metrics: [], bindings: [{ worldId: 'mes', operationId: 'wo_list' }], blocks: [{ ...block, columns: block.columns.slice(0, 1) }] };
+  await runDesignTurn({ endpoint, messages, reg, invokeModel: async (req) => {
+    const user = req.messages.at(-1)?.text ?? '';
+    if (!user.startsWith('{"targets"')) return { text: JSON.stringify({ reply: '好', spec }), toolCalls: [] };
+    seen = JSON.parse(user).checks[0].fields;
+    return { text: '{}', toolCalls: [] };
+  } });
+  assert.ok(seen.includes('items.causes.state') && seen.includes('items.causes.minutes'));
 });
 
 it('高推理 Agent 先看卡片，试读后只复核字段，缺口阻止签发；不执行写入', async () => {
