@@ -1,5 +1,7 @@
 # AgentPod 功能地图（Feature Map）
 
+**版本与核验历史**　见 `server/exec/documentVersions.ts`、`server/exec/reviewHistory.ts`，覆盖全文汇总及交付核验。回归见 `tests/semantic-history.test.ts`、`tests/semantic-quality.test.ts`。用 [离线评测](../datasets/semantic/README.md) 重评同源 HTML 与运行记录。
+
 **文档交付前事实核验**　见 `server/exec/factReview.ts`、`server/harness/factDelivery.ts`。Native 文本回答、分章写作、文件工具文本字段共用原文检索、疑点补读和引文校验。回归见 `tests/fact-review.test.ts`，本地模型联调见 `scripts/fact-review-live.mjs`。
 
 **语义保真与纠偏**　见 `server/exec/semanticEvidence.ts`、`server/exec/semanticReview.ts`。原文属性和纠偏位置随附件证据存储。Native 复用核验预算和事件，按证据支持关系修正正文。会议事实在归并前按已核引文检查限定条件。回归见 `tests/semantic-fidelity.test.ts` 和 `tests/reading-delivery.test.ts`。

@@ -384,6 +384,7 @@ export function updateDocumentContent(
   removeAttachment(docId, 'pdf');
   removeAttachment(docId, 'reading.json');
   removeAttachment(docId, 'evidence.json');
+  removeAttachment(docId, 'review.json');
   removeAttachment(docId, 'chapter-evidence.json');
   delete doc.financialTables;
   const trimmed = nextText.trim();
