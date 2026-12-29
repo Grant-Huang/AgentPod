@@ -509,6 +509,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── AgentPod-Discussion-Workflows-RFC.md # 个人思想整理与多人讨论分析设计评审稿
+    ├── EVALUATION_DATASETS.md              # 评测数据集设计、样本规范与跨会话沉淀
     ├── TASTE_451_R3_REVIEW.md          # 第三轮实模 24 次文件逐份复核
     ├── TASTE_451_R4_REVIEW.md          # 第三轮补证与第四轮逐份复核
     ├── TASTE_451_R5_REVIEW.md          # 第五轮下载原件与证据缺口
