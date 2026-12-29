@@ -3,7 +3,7 @@ import { deliveryReviewer } from '../exec/factReview.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 
-export function reviewDelivery(ctx: HarnessContext, run: HarnessRun, file = false) {
+export function createReviewer(ctx: HarnessContext, run: HarnessRun, file = false) {
   const reviewer = deliveryReviewer({
     docs: ctx.docs, settings: ctx.settings, signal: ctx.signal,
     emit(event) {
@@ -13,10 +13,15 @@ export function reviewDelivery(ctx: HarnessContext, run: HarnessRun, file = fals
     remaining: () => (ctx.params.tokenLimit ?? 80000) - run.totalUsage.totalTokens,
     record: (usage, endpoint, tier) => run.recordUsage(endpoint, tier, usage),
   }, { endpoint: run.activeEndpoint, tier: run.activeTier }, false, file);
-  if (!file) return reviewer.review;
+  return reviewer;
+}
+
+export function reviewDelivery(ctx: HarnessContext, run: HarnessRun, file = false) {
+  const reviewer = createReviewer(ctx,run,file);
+  if (!file) return Object.assign(reviewer.review, {prepare: reviewer.reviewMany});
   // 核验服务不可用时集中提示，不能把状态文字写进数值单元格或页面布局。
   let warned = false;
-  return async (text: string) => {
+  const check = async (text: string) => {
     const checked = await reviewer.review(text);
     if (reviewer.stats().unresolved && !warned) {
       warned = true;
@@ -24,6 +29,7 @@ export function reviewDelivery(ctx: HarnessContext, run: HarnessRun, file = fals
     }
     return checked;
   };
+  return Object.assign(check, {prepare:reviewer.reviewMany});
 }
 
 type Review = (text: string) => Promise<string>;

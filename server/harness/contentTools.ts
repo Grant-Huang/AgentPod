@@ -129,6 +129,8 @@ export async function runWebSearchCall(ctx: ToolCallContext & {
 /** 生成文件；返回是否出了文件、是否出了 PPTX，由主循环决定何时收尾 */
 export async function runCreateArtifactCall(ctx: ToolCallContext & {
   review?: (text: string) => Promise<string>;
+  prepareReview?: (texts: string[]) => Promise<string[]>;
+  afterReview?: () => void;
   brief?: StepPlan['brief'];
   factSource: import('../exec/artifactFacts.ts').ArtifactSource;
   params: { saveDraft?: (content: string) => void };
@@ -183,11 +185,21 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
     let sectionsJson = typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined;
     let slidesJson: unknown = pptxToolInput(call.args);
     if (ctx.review) {
+      // Collect only visible fields so a slide or HTML document shares the same batch budget.
+      if (ctx.prepareReview) {
+        const fields: string[] = [];
+        const collect = async (text:string) => { fields.push(text); return text; };
+        if (content && format === 'html') await reviewHtml(content, collect);
+        if (format === 'docx' && sectionsJson) await reviewFields(sectionsJson, collect);
+        if (format === 'pptx') await reviewFields(slidesJson, collect);
+        if (fields.length) await ctx.prepareReview(fields);
+      }
       if (content && format === 'html') content = await reviewHtml(content, ctx.review);
       if (content && (format === 'markdown' || format === 'docx')) content = await ctx.review(content);
       if (format === 'docx' && sectionsJson) sectionsJson = String(await reviewFields(sectionsJson, ctx.review));
       if (format === 'pptx') slidesJson = await reviewFields(slidesJson, ctx.review);
     }
+    ctx.afterReview?.();
     const artifact = await traceStage('artifact.create', () => createArtifactFile({
       format,
       factSource: ctx.factSource,

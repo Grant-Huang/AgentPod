@@ -79,15 +79,16 @@ export async function runToolCall(
     const reviewed: string[] = [];
     const made = await runCreateArtifactCall({ ...toolCall, params, output, outputs, pptxRequest, brief,
       factSource: { prompt, docs: ctx.docs, external },
+      prepareReview: review?.prepare,
+      afterReview: () => {
+        if (reviewed.length && ctx.auditReading) emit({ type:'reading_progress', checks:ctx.auditReading(reviewed.join('\n')) });
+      },
       review: review && ctx.auditReading ? async text => {
         const result = await review(text);
         reviewed.push(result);
         return result;
       } : review,
     });
-    if (made.emittedArtifact && reviewed.length && ctx.auditReading) {
-      emit({ type: 'reading_progress', checks: ctx.auditReading(reviewed.join('\n')) });
-    }
     run.emittedArtifact ||= made.emittedArtifact;
     run.emittedPptx ||= made.emittedPptx;
   } else if (call.name === 'install_skill') {

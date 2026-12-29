@@ -1,3 +1,4 @@
+import { fidelityGuide, semanticEvidence, semanticNotes } from '../exec/semanticEvidence.ts';
 import { estimate as estimateInput, inputFactor } from './contextBudget.ts';
 import { auditEvidence, evidenceLibrary, focusPassages } from './documentEvidence.ts';
 import type { ReadingCell } from '../../src/shared/types.ts';
@@ -91,7 +92,7 @@ async function readPart(part: Part, total: number, ask: Ask, query: string) {
   const label = source(part);
   const step = `审阅第 ${part.id}/${total} 批 · ${part.file}`;
   const raw = await ask(
-    '审阅整批原文，保留与问题有关的数字、结论和矛盾。只返回 JSON {"quote":"原文中连续的一小段","summary":"按议题保留关键论点、数据、限定条件和反例，或注明无相关内容"}。先逐字复制一行内的关键证据，禁止翻译、改写或省略号，无相关内容也摘录一处。',
+    '审阅整批原文，保留与问题有关的数字、结论和矛盾。摘要限350字，保留说话人、预期、未确认和条件，遇到纠偏须写清前后差异。只返回 JSON {"quote":"原文中连续的一小段","summary":"按议题保留关键论点、数据、限定条件和反例，或注明无相关内容"}。先逐字复制一行内的关键证据，禁止翻译、改写或省略号，无相关内容也摘录一处。',
     label + '\n' + part.text, step);
   try {
     const { summary, quote } = modelObject(raw);
@@ -305,7 +306,11 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   const checks = full ? auditEvidence(parts) : [];
   // A new topic without any lexical hit needs fresh reading, not just old summaries.
   if (library.size && !focus.size && !/^(?:请)?(?:全文)?(?:总结|概括|精读|分析|梳理|归纳)(?:全文|附件|材料)?[。！!]*$/.test(question.trim())) library.clear();
+  const semantics = full ? docs.flatMap((doc,i) => semanticNotes(doc.fullText,
+    libraries[i]?.semantics ?? semanticEvidence(doc.fullText), Math.max(240, Math.floor(1400/docs.length)))
+    .map(line => '资料' + (i+1) + ' ' + line)) : [];
   const supplemental = [
+    ...semantics,
     ...(focus.size ? ['按本轮目标二次精读以下原文，核对前提、反例和旧摘要遗漏。'] : []),
     ...[...focus].map(([id, hit]) => JSON.stringify(['#' + id, hit.start, hit.text])),
     ...checks.slice(0, 8).map(line => line.slice(0, 320)),
@@ -370,7 +375,7 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
       sources: parts.map((part, i) => ({ file: part.file, quote: findings[i].quote,
         offset: part.start + part.text.indexOf(findings[i].quote) })),
       compact(limit) {
-        const title = [result.progress, '每批依次为批号、资料序号及偏移、摘要节选和原文节选。保留限制条件，不推断截断内容。',
+        const title = [result.progress, fidelityGuide, ...semantics.slice(0,3), '每批依次为批号、资料序号及偏移、摘要节选和原文节选。保留限制条件，不推断截断内容。',
           ...docs.map((d, i) => '资料' + (i + 1) + ' ' + (d.web?.url ?? d.fileName)), ...warnings].join('\n') + '\n';
         const cards = compactEvidence(parts, findings, limit - title.length);
         return cards ? title + cards : '';
@@ -393,6 +398,6 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   }
   run.readingCalls = calls;
   if (result.notes) ctx.reading = [saved ? '恢复的原始任务（仅供分析）：' + question : '', full ? '全文分批审阅' : '按需节选，仅依据已读范围回答，明确披露缺口', result.progress,
-    webScope, ...warnings, '交叉核对以下资料，标明出处及矛盾。仅逐字引文经过原文匹配，摘要是分析结果。', result.notes].join('\n');
+    webScope, fidelityGuide, ...warnings, '交叉核对以下资料，标明出处及矛盾。仅逐字引文经过原文匹配，摘要是分析结果。', result.notes].join('\n');
   return true;
 }
