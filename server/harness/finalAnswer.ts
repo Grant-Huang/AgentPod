@@ -132,7 +132,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun, retry = ''
         const reviewed = await check.reviewMany(fields);
         if (ctx.auditReading) emit({ type: 'reading_progress', checks: ctx.auditReading(reviewed.join('\n')) });
         return reviewed;
-      }, changeNotes(ctx.docs,ctx.prompt), boundaryNotes(ctx.docs));
+      }, changeNotes(ctx.docs,ctx.prompt), boundaryNotes(ctx.docs), check.order);
       const title = content.match(/<title>([^<]+)<\/title>/i)?.[1] ?? '长文分析';
       const result = await runCreateArtifactCall({
         call: { id: synthTraceId, name: 'create_artifact', args: { format: 'html', title, content } },

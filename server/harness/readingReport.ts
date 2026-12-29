@@ -1,3 +1,4 @@
+import { reportCount, reconcileSummary } from '../exec/reportContinuity.ts';
 import { fidelityGuide } from '../exec/semanticEvidence.ts';
 import { modelObject } from '../exec/modelOutput.ts';
 
@@ -31,7 +32,8 @@ export function referenceGap(raw: string, count: number) {
   return missing.length ? '报告未引用全部批次，缺少第 ' + missing.join('、') + ' 批' : '';
 }
 
-export async function readingReport(raw: string, sources: ReadingSource[], review: (text: string) => Promise<string>, batch?: (fields: string[]) => Promise<string[]>, changes: string[] = [], boundaries: string[] = []) {
+export async function readingReport(raw: string, sources: ReadingSource[], review: (text: string) => Promise<string>, batch?: (fields: string[]) => Promise<string[]>, changes: string[] = [], boundaries: string[] = [],
+  order?: (text:string, previous:string)=>string) {
   const data = modelObject(raw);
   const gap = referenceGap(raw,sources.length);
   if (gap) throw Error(gap);
@@ -43,7 +45,10 @@ export async function readingReport(raw: string, sources: ReadingSource[], revie
     escape(text);
     return claims.push(text as string) - 1;
   }
-  const heading = batch ? claim(data.title) : -1;
+  const size = data.stages.length;
+  const reportTitle = reportCount(data.title,size,true);
+  const heading = batch ? claim(reportTitle) : -1;
+  const pairs: [number,number][] = [];
   const thesis = claim(data.thesis);
   const limits = claim(data.limits);
   const conclusion = claim(data.conclusion);
@@ -57,6 +62,7 @@ export async function readingReport(raw: string, sources: ReadingSource[], revie
     nodes.push(() => '<a href="#step-' + i + '"><small>' + order + '</small>' + name() + '</a>');
     const turn = claim(row.turn);
     const analysis = claim(row.analysis);
+    pairs.push([turn,analysis]);
     return () => '<section id="step-' + i + '"><h2><small>' + order + '</small>' + name() +
       '</h2><strong>' + checked[turn] + '</strong><p>' + checked[analysis] + '</p><footer>原文批次 ' + links.join(' ') + '</footer></section>';
   });
@@ -64,13 +70,20 @@ export async function readingReport(raw: string, sources: ReadingSource[], revie
   if (batch) values.push(...await batch(claims));
   else for (const text of claims) values.push(await review(text));
   if (values.length !== claims.length) throw Error('报告核验字段不完整。');
+  for (const [turn,analysis] of pairs) {
+    if (order) values[analysis] = order(values[analysis],values[turn]);
+  }
+  const body = pairs.flatMap(([turn,analysis]) => [values[turn],values[analysis]]);
+  for (const index of [thesis,conclusion]) {
+    values[index] = reconcileSummary(reportCount(values[index],size),body);
+  }
   const checked = values.map(value => {
     const omitted = value.match(/（原文依据不足，暂未核实）/g)?.length ?? 0;
     const body = value.replaceAll('（原文依据不足，暂未核实）','').trim();
     if (!body) return '原文证据不足，暂无法确认';
     return escape(body) + (omitted ? '（已略去 ' + omitted + ' 处未核实表述）' : '');
   });
-  const title = batch ? checked[heading] : escape(data.title);
+  const title = batch ? checked[heading] : escape(reportTitle);
   const timeline = changes.length ? '<aside><h2>观点修正 · 原文对照</h2>' +
     changes.map(text => '<p>' + escape(text).replaceAll('\n','<br>') + '</p>').join('') + '</aside>' : '';
   const qualifications = boundaries.map(note => '<p class="qualification">' + escape(note) + '</p>').join('');

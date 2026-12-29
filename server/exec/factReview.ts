@@ -254,6 +254,7 @@ export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointCon
   const base = factReviewer(p.docs, ask, p.signal, chapter, file, semantic.get);
   return {
     reviewMany: semantic.reviewMany,
+    order: semantic.order,
     async review(text:string) {
       await semantic.reviewMany([text]);
       return semantic.owner(await base.review(text));

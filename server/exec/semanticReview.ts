@@ -1,3 +1,4 @@
+import { chronology, recoverClaim } from './reportContinuity.ts';
 import { throwIfAborted } from './abort.ts';
 import { modelObject } from './modelOutput.ts';
 import { quoteOwner, evidenceIndex, overstates, risk, sensitive } from './semanticEvidence.ts';
@@ -22,7 +23,9 @@ const uncertain = '（原文依据不足，暂未核实）';
 export function semanticReviewer(docs: {fullText:string}[], ask:Ask, signal?:AbortSignal, fallbackToFactReview = false) {
   let find: ReturnType<typeof evidenceIndex> | undefined;
   let calls = 0, corrected = 0, unresolved = 0;
-  const owner = quoteOwner(docs);
+  const attribute = quoteOwner(docs);
+  const order = chronology(docs);
+  const owner = (text:string) => order(attribute(text));
   const cache = new Map<string,string>();
   async function reviewMany(fields:string[]) {
     throwIfAborted(signal);
@@ -71,15 +74,18 @@ export function semanticReviewer(docs: {fullText:string}[], ask:Ask, signal?:Abo
         const hit = v && Number.isInteger(v.e) && v.e >= 0 && v.e < 3 ? hits[v.e] : undefined;
         const fallback = hits.find(h => overlap(s,h.text) >= 4 && overstates(s,h.text) &&
           (h.row?.modality === '未知' || h.row?.modality === '预期'));
+        const recovery = v?.verdict === 'unknown' && !fallback ? recoverClaim(s,hits) : undefined;
         const source = (fallback && (!hit || overlap(s,fallback.text) >= overlap(s,hit.text))) ? fallback : hit;
         // A chapter already has a separate source review. Keep its sentence-level
         // checks active when the batch has no usable verdict or evidence.
-        if (fallbackToFactReview && !fallback && (!v || !hit)) return;
+        if (fallbackToFactReview && !fallback && !recovery && (!v || !hit)) return;
         const stronger = source && overstates(s,source.text) &&
           (source.row?.modality === '未知' || source.row?.modality === '预期' ||
            overlap(s,source.text) >= Math.max(4,normalized(s).length * 0.4));
         let value = s;
-        if (source && (stronger || v?.verdict === 'conflict' || v?.verdict === 'conditional')) {
+        if (recovery) {
+          value = cite(recovery);
+        } else if (source && (stronger || v?.verdict === 'conflict' || v?.verdict === 'conditional')) {
           value = cite(source);
         } else if (hit && v?.verdict === 'inference') {
           if (!inference.test(s)) value = '分析推论：' + s;
@@ -97,5 +103,5 @@ export function semanticReviewer(docs: {fullText:string}[], ask:Ask, signal?:Abo
     }
     return units.map(parts => owner(parts.map(s => cache.get(s) ?? s).join('')));
   }
-  return {reviewMany, owner, get:(sentence:string)=>cache.get(sentence), stats:()=>({calls,corrected,unresolved})};
+  return {reviewMany, owner, order, get:(sentence:string)=>cache.get(sentence), stats:()=>({calls,corrected,unresolved})};
 }
