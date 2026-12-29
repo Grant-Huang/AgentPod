@@ -1,0 +1,70 @@
+{
+  "S01": {
+    "kind": "user_log",
+    "anchor": "用户首轮粘贴的 SOW 会议纪要 DAG A/B 日志"
+  },
+  "S02": {
+    "kind": "user_requirement",
+    "anchor": "用户指定日常弹性预算、A/B 保留严格模式；后续要求核查实际预算"
+  },
+  "S03": {
+    "kind": "user_report",
+    "anchor": "用户粘贴的长文精读覆盖声明和后续全文阅读要求"
+  },
+  "S04": {
+    "kind": "reported_regression",
+    "anchor": "用户转贴的 d9c4e1a 回归清单，属于历史模拟场景"
+  },
+  "S05": {
+    "kind": "discussion_example",
+    "anchor": "会话中列举的路由测试输入及用户的只读分析指令"
+  },
+  "S06": {
+    "kind": "user_requirement",
+    "anchor": "用户明确要求先不改代码、仅放设计稿，以及推送后等待 CI 通过再合并"
+  },
+  "S07": {
+    "kind": "user_report",
+    "anchor": "SOW 抽查反馈，现场已经签字又被列为待办"
+  },
+  "S08": {
+    "kind": "discussion_example",
+    "anchor": "上一轮第三类数据集的事实、预期和限定例句"
+  },
+  "S09": {
+    "kind": "discussion_example",
+    "anchor": "张总、李经理的转述案例及上一轮主体关系正反例"
+  },
+  "S10": {
+    "kind": "discussion_example",
+    "anchor": "会话中的平台转向、局部纠正与前提依赖三个示例"
+  },
+  "S11": {
+    "kind": "user_requirement",
+    "anchor": "用户区分个人思想与多人讨论的原则，结合会话中已核对的七闭环案例摘要"
+  },
+  "S12": {
+    "kind": "discussion_example",
+    "anchor": "多人讨论方案中的平台与订单交付试点示例"
+  },
+  "S13": {
+    "kind": "discussion_example",
+    "anchor": "此前设计的多章节预算和标题恢复示例"
+  },
+  "S14": {
+    "kind": "reported_regression",
+    "anchor": "PR #497 历史语义复用及版本关系的专项测试和会话总结"
+  },
+  "S15": {
+    "kind": "run_summary",
+    "anchor": "会话留档 semantic-history 运行摘要、HTML 抽查与 PR #497 评审结论"
+  },
+  "S16": {
+    "kind": "user_log",
+    "anchor": "会话中 SSH 诊断的去标识摘要，仅作为网络排查证据"
+  },
+  "S17": {
+    "kind": "run_summary",
+    "anchor": "PR #498 两组CI首次失败及补文档索引后重跑记录"
+  }
+}

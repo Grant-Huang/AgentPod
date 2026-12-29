@@ -1,0 +1,102 @@
+[
+  {
+    "run": "semantic-v5-A",
+    "material": "software",
+    "model": "glm-5.3-flash",
+    "thinking": "low",
+    "budget": {
+      "maxSteps": 4,
+      "maxTokens": 80000,
+      "timeoutMs": 990000,
+      "softTokens": 80000,
+      "hardTokens": 240000
+    },
+    "batches": 9,
+    "ms": 106133,
+    "tokens": 70422,
+    "stages": {
+      "reading": 53693,
+      "synthesis": 11784,
+      "verification": 4945,
+      "other": 0
+    },
+    "retryRelatedTokens": 0,
+    "historicalChecksPassed": 4,
+    "historicalChecksTotal": 6
+  },
+  {
+    "run": "semantic-v5-B",
+    "material": "software",
+    "model": "deepseek-flash",
+    "thinking": "off",
+    "budget": {
+      "maxSteps": 4,
+      "maxTokens": 80000,
+      "timeoutMs": 990000,
+      "softTokens": 80000,
+      "hardTokens": 240000
+    },
+    "batches": 9,
+    "ms": 41938,
+    "tokens": 68513,
+    "stages": {
+      "reading": 51115,
+      "synthesis": 12677,
+      "verification": 4721,
+      "other": 0
+    },
+    "retryRelatedTokens": 0,
+    "historicalChecksPassed": 4,
+    "historicalChecksTotal": 6
+  },
+  {
+    "run": "semantic-history-A",
+    "material": "software",
+    "model": "glm-5.3-flash",
+    "thinking": "low",
+    "budget": {
+      "maxSteps": 4,
+      "maxTokens": 100000,
+      "timeoutMs": 990000,
+      "softTokens": 80000,
+      "hardTokens": 240000
+    },
+    "batches": 9,
+    "ms": 80572,
+    "tokens": 73694,
+    "stages": {
+      "reading": 60359,
+      "synthesis": 10811,
+      "verification": 2524,
+      "other": 0
+    },
+    "retryRelatedTokens": 6550,
+    "historicalChecksPassed": 5,
+    "historicalChecksTotal": 6
+  },
+  {
+    "run": "semantic-history-B",
+    "material": "software",
+    "model": "deepseek-flash",
+    "thinking": "off",
+    "budget": {
+      "maxSteps": 4,
+      "maxTokens": 100000,
+      "timeoutMs": 990000,
+      "softTokens": 80000,
+      "hardTokens": 240000
+    },
+    "batches": 9,
+    "ms": 40756,
+    "tokens": 79276,
+    "stages": {
+      "reading": 51319,
+      "synthesis": 24192,
+      "verification": 3765,
+      "other": 0
+    },
+    "retryRelatedTokens": 11907,
+    "historicalChecksPassed": 6,
+    "historicalChecksTotal": 6
+  }
+]
