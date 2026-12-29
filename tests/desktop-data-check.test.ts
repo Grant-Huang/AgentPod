@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { previewHasData, businessFields } from '../src/shared/desktopData.ts';
+import { previewHasData, blockFieldsRead, businessFields } from '../src/shared/desktopData.ts';
 import { assertSpecReady, SpecNotReadyError } from '../server/desktopDesigner.ts';
 import { runDesignTurn } from './design-turn.ts';
 import { exampleRegistry, reviewed, verifiedTargets } from './desktopReviewFixture.ts';
@@ -21,6 +21,31 @@ it('试读和预览拒绝空列表、仅元数据、全空嵌套、错误及写�
   assert.deepEqual(businessFields([{ operation: 'x.read', layers: { operation: [{ key: 'a', qty: 1 }] } }]), ['layers.operation.key', 'layers.operation.qty']);
   // 嵌套的标量数组（筛选范围之类）不是业务明细，空结果不能因此算“读到数据”
   assert.deepEqual(businessFields([{ items: [], filters: { scope: ['LINE-A'] }, coverage: { source: [{ name: 'MES' }] } }]), []);
+});
+
+it('字段清单补上区块用到的字段：抽样行之外、数量上限之外的也要有，没读到值的不补', async () => {
+  const block = { id: 'b', label: '原因', worldId: 'mes', operationId: 'wo_list', type: 'list' as const, path: 'data.items', expand: 'causes',
+    columns: [{ key: 'causes.state', label: '状态' }, { key: 'causes.none', label: '没有的列' }], chart: { kind: 'pareto' as const, label: 'causes.state', value: 'causes.minutes', unit: '分钟' } };
+  // 前 12 行没有原因，第 13 行才有；另有 70 个无关字段占满上限
+  const extra = Object.fromEntries(Array.from({ length: 70 }, (_, i) => ['a' + i, i]));
+  const data = { extra, items: [...Array.from({ length: 12 }, () => ({ causes: null })), { causes: [{ state: 'idle', minutes: 3, none: null }] }] };
+  assert.deepEqual(blockFieldsRead(block, { data }), ['items.causes.state', 'items.causes.minutes']);
+  assert.deepEqual(blockFieldsRead({ ...block, type: 'number', path: 'data.extra', expand: undefined, columns: undefined, chart: undefined,
+    derived: { agg: 'sum_ratio', parts: ['a1'], whole: ['a1', 'a69'], unit: '%' } } as never, { data }), ['extra.a1', 'extra.a69']);
+
+  // 复核模型真正收到的清单里也要有
+  const reg = exampleRegistry();
+  const query = reg.query.bind(reg);
+  reg.query = async (...args) => ({ ...(await query(...args)), data: data as never });
+  let seen: string[] = [];
+  const spec = { goal: '看原因', sections: ['原因'], metrics: [], bindings: [{ worldId: 'mes', operationId: 'wo_list' }], blocks: [{ ...block, columns: block.columns.slice(0, 1) }] };
+  await runDesignTurn({ endpoint, messages, reg, invokeModel: async (req) => {
+    const user = req.messages.at(-1)?.text ?? '';
+    if (!user.startsWith('{"targets"')) return { text: JSON.stringify({ reply: '好', spec }), toolCalls: [] };
+    seen = JSON.parse(user).checks[0].fields;
+    return { text: '{}', toolCalls: [] };
+  } });
+  assert.ok(seen.includes('items.causes.state') && seen.includes('items.causes.minutes'));
 });
 
 it('高推理 Agent 先看卡片，试读后只复核字段，缺口阻止签发；不执行写入', async () => {
@@ -88,8 +113,8 @@ it('#258：规划疑点不污染独立字段复核，真实缺口、缺分母或
       assert.match(req.messages[0].text!, /data.qty/);
       return { text: JSON.stringify(audit), toolCalls: [], finishReason: audit.truncated ? 'length' : 'stop' };
     } });
-    // 结论不合格式时重问一次；截断不重问
-    assert.equal(calls, audit.gaps[0] === null ? 3 : 2);
+    // 结论不合格式或被截断时重问一次；明确报告的缺口不重问
+    assert.equal(calls, audit.gaps[0] === '缺分母' ? 2 : 3);
     assert.equal(result.readiness.state, 'blocked');
     assert.equal(result.readiness.scope, undefined);
     assert.ok(result.readiness.blockers.some(b => /缺分母|复核未完成/.test(b)));
@@ -108,6 +133,22 @@ it('复核结论首次不合格式，重问后合格才放行；重问带格式�
   assert.equal(seen[1].body, seen[2].body);
   assert.match(seen[2].system, /不符合上述格式/);
   assert.doesNotMatch(seen[1].system, /不符合上述格式/);
+});
+
+it('复核被截断时重问一次，答完才放行；两次都截断时，即使带有完整判定也不放行', async () => {
+  const ok = JSON.stringify({ verdicts: ['ok', 'ok', 'ok'], notes: [] });
+  for (const second of ['stop', 'length']) {
+    const seen: Array<{ system: string; body: string; budget?: number }> = [];
+    const result = await runDesignTurn({ endpoint, messages, reg: exampleRegistry(), invokeModel: async req => {
+      seen.push({ system: req.systemInstruction ?? '', body: req.messages[0].text ?? '', budget: req.maxOutputTokens });
+      if (seen.length === 1) return { text: JSON.stringify({ spec: proposal }), toolCalls: [] };
+      return { text: ok, toolCalls: [], finishReason: seen.length === 2 ? 'length' : second };
+    } });
+    assert.equal(seen.length, 3);
+    assert.equal(result.readiness.state, second === 'stop' ? 'ready' : 'blocked');
+    assert.deepEqual([seen[2].body, seen[2].budget], [seen[1].body, seen[1].budget]);
+    assert.match(seen[2].system, /上一次推理过长/);
+  }
 });
 
 it('#258：即使规划称已移除，仍引用的失效绑定、错误字段或关键问题不能降级为提示', async () => {

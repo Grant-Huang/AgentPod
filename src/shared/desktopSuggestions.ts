@@ -386,7 +386,13 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         columns: { equipment_id: '设备', [`${CAUSE}.state`]: '状态', [`${CAUSE}.idle_reason`]: '待机原因', [`${CAUSE}.minutes`]: '分钟' },
         values: { [`${CAUSE}.state`]: LOSS_STATES, [`${CAUSE}.idle_reason`]: IDLE_REASONS },
         chart: { kind: 'pareto', label: `${CAUSE}.state`, detail: `${CAUSE}.idle_reason`, value: `${CAUSE}.minutes`, unit: '分钟' } },
-    ] },
+    ],
+    // 多短算小停机由现场定，不设默认值
+    unlocks: [{ id: 'micro-stop', provide: '多少分钟以内的待机算小停机', gain: '列出每台设备的小停机次数和分钟', read: 'equipment_losses@2',
+      inputs: [{ name: 'micro_stop_threshold_minutes', label: '小停机时长上限（整数分钟）', kind: 'number', example: '5' }],
+      blocks: [{ id: 'micro_stops', label: '小停机（待机的一部分，不要与待机分钟相加）', read: 'equipment_losses@2', type: 'list', path: 'data.items',
+        columns: { equipment_id: '设备', 'losses.micro_stop.starts': '次数', 'losses.micro_stop.minutes': '分钟', 'losses.micro_stop.threshold_minutes': '时长上限（分钟）' },
+        chart: { kind: 'pareto', label: 'equipment_id', value: 'losses.micro_stop.minutes', unit: '分钟' } }] }] },
   { id: 'measured-oee', group: '设备', label: '已监控设备的 OEE', goal: '设备主管判断该先抓可用率、性能还是质量',
     reads: { 'equipment_losses@2': {} },
     blocks: [
