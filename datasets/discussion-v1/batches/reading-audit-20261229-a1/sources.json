@@ -1,0 +1,38 @@
+{
+  "S01": {
+    "kind": "user_report",
+    "anchor": "本机尝试读取云端文件失败，后续转到云桌面配置模型。仅摘要，不保存登录信息。"
+  },
+  "S02": {
+    "kind": "run_summary",
+    "anchor": "长文实测抽查的价值预期边界，参见讨论工作流 RFC 及历史评测记录。"
+  },
+  "S03": {
+    "kind": "discussion_example",
+    "anchor": "个人与多人讨论模式设计，混合材料、多个 AI、模拟立场的讨论表及 RFC §4.1。"
+  },
+  "S04": {
+    "kind": "discussion_example",
+    "anchor": "产品讨论 RFC §8.1 的 P03、M03、M04 原有验收场景。"
+  },
+  "S05": {
+    "kind": "reported_regression",
+    "anchor": "会话 PR #497 版本关系专项验证。对应 tests/semantic-history.test.ts 的既有合成输入。"
+  },
+  "S06": {
+    "kind": "run_summary",
+    "anchor": "首批 runs.json 中 semantic-v5 与 semantic-history 同模型两轮账本，原留档摘要不重复入库。"
+  },
+  "S07": {
+    "kind": "user_requirement",
+    "anchor": "用户先要求基于会话事实创建首批，随后要求统一 Prompt、本次去重并暂不提交。"
+  },
+  "S08": {
+    "kind": "discussion_example",
+    "anchor": "宪章 G11 所列提交真实日志场景，配合评测设计的数据最小化要求。"
+  },
+  "S09": {
+    "kind": "discussion_example",
+    "anchor": "G12 已列出的 Native 与 DAG 同一缺批回放反例。设计用例，非实测故障。"
+  }
+}

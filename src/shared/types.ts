@@ -522,6 +522,8 @@ export interface MemoryEntry {
   category: MemoryCategory;
   scope: MemoryScope;
   scopeRef?: string;
+  /** 附件标识决定范围，文件名只用于显示。 */
+  workbookId?: string;
   status: MemoryStatus;
   conflictWithId?: string;
   conflictNote?: string;
@@ -603,6 +605,8 @@ export interface MemoryCandidate {
   scope: MemoryScope;
   /** scope 为 workbook 时固定识别当时的工作簿名，避免用户切换工作簿后记错归属 */
   scopeRef?: string;
+  /** 附件标识决定范围，文件名只用于显示。 */
+  workbookId?: string;
 }
 
 export interface MemoryReview {
