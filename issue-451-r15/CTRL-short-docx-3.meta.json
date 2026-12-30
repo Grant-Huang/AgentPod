@@ -1,0 +1,17 @@
+{
+ "label": "CTRL-short-docx-3",
+ "appPort": 8093,
+ "t0": "2026-12-30T20:37:43.072Z",
+ "tSent": "2026-12-30T20:37:44.541Z",
+ "tDone": "2026-12-30T20:37:56.585Z",
+ "tFile": "2026-12-30T20:37:57.761Z",
+ "genMs": 12044,
+ "totalMs": 14689,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-CTRL-short-docx-3"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "写一条产线看板换版通知。新看板周一启用，位置在装配车间入口。面向全体产线员工，生",
+ "downloaded": "CTRL-short-docx-3.docx"
+}

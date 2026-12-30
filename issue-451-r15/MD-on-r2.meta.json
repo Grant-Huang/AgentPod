@@ -1,0 +1,17 @@
+{
+ "label": "MD-on-r2",
+ "appPort": 8093,
+ "t0": "2026-12-30T20:31:40.595Z",
+ "tSent": "2026-12-30T20:31:42.102Z",
+ "tDone": "2026-12-30T20:31:50.138Z",
+ "tFile": "2026-12-30T20:31:51.317Z",
+ "genMs": 8036,
+ "totalMs": 10722,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-MD-on-r2"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少",
+ "downloaded": "MD-on-r2.md"
+}

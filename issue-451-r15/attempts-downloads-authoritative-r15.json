@@ -1,0 +1,864 @@
+{
+ "note": "R15 权威逐题记录（parse-error=artifact.arguments 解析失败层）。CTRL 可选短稿对照单列：briefMode=缺省（Word 无 brief 选项点），3/3 artifactPath=full——对照无选项点，标缺/不适用",
+ "samples": [
+  {
+   "label": "MD-on-r1",
+   "traceId": "dfe4bf35",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "20:29:18.982",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "744293ba",
+     "at": "20:29:18.985",
+     "bytes": 653
+    }
+   ],
+   "download": {
+    "artifactId": "744293ba",
+    "registeredBytes": 653,
+    "fileBytes": 653,
+    "byteMatch": true,
+    "sha256": "fb511cd87a7bb3c92d936f3f0e2cb97d4370ac5cb9740d6aa59e08cd9a185da6"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r1",
+   "traceId": "68644ee5",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "20:29:49.936",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "f193e6e6",
+     "at": "20:29:49.941",
+     "bytes": 1544
+    }
+   ],
+   "download": {
+    "artifactId": "f193e6e6",
+    "registeredBytes": 1544,
+    "fileBytes": 1544,
+    "byteMatch": true,
+    "sha256": "0d1b2b45fd6223f3fbe1e33356d5053ac2c95e5a2ffef32d3203188eb0e7dcbb"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r1",
+   "traceId": "a343ffb9",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "20:30:26.037",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:30:29.262",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:30:32.246",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "15721fd0",
+     "at": "20:30:32.256",
+     "bytes": 10455
+    }
+   ],
+   "download": {
+    "artifactId": "15721fd0",
+    "registeredBytes": 10455,
+    "fileBytes": 10455,
+    "byteMatch": true,
+    "sha256": "e29006009f345df9dd8d70b16639938233cea3819e5a2c044722cedb4c74036b"
+   },
+   "deliveredAttempt": 3,
+   "retractionCount": 2,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r1",
+   "traceId": "90ac4d22",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "20:31:16.952",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "2fcad4a4",
+     "at": "20:31:16.978",
+     "bytes": 79263
+    }
+   ],
+   "download": {
+    "artifactId": "2fcad4a4",
+    "registeredBytes": 79263,
+    "fileBytes": 79263,
+    "byteMatch": true,
+    "sha256": "760d424f06b1bb20f8207119dd2837971a73489e23faa0ad635e6994ce870972"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-on-r2",
+   "traceId": "e97a4f2a",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "20:31:44.588",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "74e3f30c",
+     "at": "20:31:44.590",
+     "bytes": 492
+    }
+   ],
+   "download": {
+    "artifactId": "74e3f30c",
+    "registeredBytes": 492,
+    "fileBytes": 492,
+    "byteMatch": true,
+    "sha256": "b00d92bfaf73ac4bfdb8574246852d62731b577aa3bc4d3d0c33924ba2e49a44"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r2",
+   "traceId": "058fee24",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "20:32:15.970",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "ef98b571",
+     "at": "20:32:15.971",
+     "bytes": 1514
+    }
+   ],
+   "download": {
+    "artifactId": "ef98b571",
+    "registeredBytes": 1514,
+    "fileBytes": 1514,
+    "byteMatch": true,
+    "sha256": "47499d28b6de87524d30aa24c0cf3ac07a02a6b1ab3587ca1d6c6a5de3fea5c9"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r2",
+   "traceId": "e79a587d",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "20:32:51.566",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:32:54.870",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:32:58.193",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "12eda75a",
+     "at": "20:32:58.204",
+     "bytes": 10794
+    }
+   ],
+   "download": {
+    "artifactId": "12eda75a",
+    "registeredBytes": 10794,
+    "fileBytes": 10794,
+    "byteMatch": true,
+    "sha256": "0b7f752096d2ae451450a30c752dc0bcacaede6d30787ed12ca951a21de047a1"
+   },
+   "deliveredAttempt": 3,
+   "retractionCount": 2,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r2",
+   "traceId": "1ea365e4",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "20:33:42.797",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "c6c01a35",
+     "at": "20:33:42.809",
+     "bytes": 74261
+    }
+   ],
+   "download": {
+    "artifactId": "c6c01a35",
+    "registeredBytes": 74261,
+    "fileBytes": 74261,
+    "byteMatch": true,
+    "sha256": "d2b93970d8ec3e9879d37f8262089d6233c232d46b2479798ae629f5a5efc864"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-on-r3",
+   "traceId": "d047e918",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "20:34:14.578",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "65dd5e14",
+     "at": "20:34:14.580",
+     "bytes": 595
+    }
+   ],
+   "download": {
+    "artifactId": "65dd5e14",
+    "registeredBytes": 595,
+    "fileBytes": 595,
+    "byteMatch": true,
+    "sha256": "122f7fcbd1490367da40d3a861511cd671e6c377dc2ee84c8d20d7bc6219c6aa"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r3",
+   "traceId": "25bd57dd",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "20:34:47.170",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:34:48.860",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "be4b25bb",
+     "at": "20:34:48.861",
+     "bytes": 1632
+    }
+   ],
+   "download": {
+    "artifactId": "be4b25bb",
+    "registeredBytes": 1632,
+    "fileBytes": 1632,
+    "byteMatch": true,
+    "sha256": "d93f5bb785708553eea23bc2496000f8ff195d5ed4b379675ef2e34d972ffe6d"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r3",
+   "traceId": "0eac6365",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "20:35:22.336",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:35:25.101",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:35:27.710",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "090479f9",
+     "at": "20:35:27.723",
+     "bytes": 10490
+    }
+   ],
+   "download": {
+    "artifactId": "090479f9",
+    "registeredBytes": 10490,
+    "fileBytes": 10490,
+    "byteMatch": true,
+    "sha256": "55a1cd951347bc72ae7790c470aee653e2658b0b447832732a9e60178e9ccd3d"
+   },
+   "deliveredAttempt": 3,
+   "retractionCount": 2,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r3",
+   "traceId": "e6a709c5",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "20:36:12.686",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "a6d07ceb",
+     "at": "20:36:12.695",
+     "bytes": 76713
+    }
+   ],
+   "download": {
+    "artifactId": "a6d07ceb",
+    "registeredBytes": 76713,
+    "fileBytes": 76713,
+    "byteMatch": true,
+    "sha256": "968350828c51d882046376027bca69d1a2b334c87dadfa9dbaac79a639d3cf49"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r1",
+   "traceId": "4105e5d2",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "20:29:34.789",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "7c66aa3c",
+     "at": "20:29:34.794",
+     "bytes": 715
+    }
+   ],
+   "download": {
+    "artifactId": "7c66aa3c",
+    "registeredBytes": 715,
+    "fileBytes": 715,
+    "byteMatch": true,
+    "sha256": "8e98e6189227041635b0a2b1235ba55c7179719aba624fcd5b93e2e0e6d967b7"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r1",
+   "traceId": "bd8310ec",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "20:30:06.090",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "c3257dd9",
+     "at": "20:30:06.098",
+     "bytes": 1546
+    }
+   ],
+   "download": {
+    "artifactId": "c3257dd9",
+    "registeredBytes": 1546,
+    "fileBytes": 1546,
+    "byteMatch": true,
+    "sha256": "0d1a45c7b9a3509a9c8bd45ce4bf9d9d7723f51095869ae4da1273269d34e301"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r1",
+   "traceId": "6cdaada8",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "20:30:53.589",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:30:55.860",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "e0596aaa",
+     "at": "20:30:55.878",
+     "bytes": 10408
+    }
+   ],
+   "download": {
+    "artifactId": "e0596aaa",
+    "registeredBytes": 10408,
+    "fileBytes": 10408,
+    "byteMatch": true,
+    "sha256": "0919d5c377388ca159f1303290483cc000072f15f898bf4f52e0de7c1a1f7c37"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-off-r1",
+   "traceId": "f8d3f0c7",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "20:31:29.022",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "7648bcea",
+     "at": "20:31:29.049",
+     "bytes": 81248
+    }
+   ],
+   "download": {
+    "artifactId": "7648bcea",
+    "registeredBytes": 81248,
+    "fileBytes": 81248,
+    "byteMatch": true,
+    "sha256": "b49cdccb752f83243ddadcf08be919d4245cfa92e8d8fd373d8b5defa5286b42"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r2",
+   "traceId": "f40d90b2",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "20:32:00.537",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "62d62089",
+     "at": "20:32:00.539",
+     "bytes": 594
+    }
+   ],
+   "download": {
+    "artifactId": "62d62089",
+    "registeredBytes": 594,
+    "fileBytes": 594,
+    "byteMatch": true,
+    "sha256": "7a890bdf4019a8826aa0c23698a71095a02cd883213a84af1c9e3468a8d60e55"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r2",
+   "traceId": "014f41ef",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "20:32:32.588",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "d37dd41c",
+     "at": "20:32:32.594",
+     "bytes": 1690
+    }
+   ],
+   "download": {
+    "artifactId": "d37dd41c",
+    "registeredBytes": 1690,
+    "fileBytes": 1690,
+    "byteMatch": true,
+    "sha256": "92f6bc52b2c26f5112065a97b7dc2d79a681de190df3ddc34d879c02a3bfdcce"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r2",
+   "traceId": "481fbdc0",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "20:33:20.683",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:33:23.115",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "3a2f6469",
+     "at": "20:33:23.123",
+     "bytes": 10276
+    }
+   ],
+   "download": {
+    "artifactId": "3a2f6469",
+    "registeredBytes": 10276,
+    "fileBytes": 10276,
+    "byteMatch": true,
+    "sha256": "7e08007baa40318cf079502d01ce8e5e496c32294085692d7abf1babb98bab20"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-off-r2",
+   "traceId": "4b60fe57",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "20:33:58.361",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "bf0e80c6",
+     "at": "20:33:58.371",
+     "bytes": 75735
+    }
+   ],
+   "download": {
+    "artifactId": "bf0e80c6",
+    "registeredBytes": 75735,
+    "fileBytes": 75735,
+    "byteMatch": true,
+    "sha256": "a178f05b33314ec5891cf7647cf25b9d147cb0ea5342da7d33b10e1d1c83eefe"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r3",
+   "traceId": "ee867fad",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "20:34:30.503",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "d3aa9b4e",
+     "at": "20:34:30.504",
+     "bytes": 589
+    }
+   ],
+   "download": {
+    "artifactId": "d3aa9b4e",
+    "registeredBytes": 589,
+    "fileBytes": 589,
+    "byteMatch": true,
+    "sha256": "5303801f001f01a5fb9eb02d6b35ded114fd5f4714b03939e98cf69e900e7f61"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r3",
+   "traceId": "51de97fa",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "20:35:04.319",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "f976a3db",
+     "at": "20:35:04.322",
+     "bytes": 1607
+    }
+   ],
+   "download": {
+    "artifactId": "f976a3db",
+    "registeredBytes": 1607,
+    "fileBytes": 1607,
+    "byteMatch": true,
+    "sha256": "3327accfd78119234069e1d75fe31ef1f48a9b634a702038a5e317ab3d3a6c67"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r3",
+   "traceId": "b52900dd",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "20:35:49.194",
+     "argumentsOk": true,
+     "create": "error"
+    },
+    {
+     "at": "20:35:52.597",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "ae236238",
+     "at": "20:35:52.611",
+     "bytes": 10704
+    }
+   ],
+   "download": {
+    "artifactId": "ae236238",
+    "registeredBytes": 10704,
+    "fileBytes": 10704,
+    "byteMatch": true,
+    "sha256": "1e5c6cb2b76d35834a93c1e2db4819482d305d7eeaf7cf42eeec8fbea65704b6"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-off-r3",
+   "traceId": "3b37a3ca",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "20:36:30.336",
+     "argumentsOk": true,
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "7e91d09d",
+     "at": "20:36:30.349",
+     "bytes": 74997
+    }
+   ],
+   "download": {
+    "artifactId": "7e91d09d",
+    "registeredBytes": 74997,
+    "fileBytes": 74997,
+    "byteMatch": true,
+    "sha256": "d515c54d52555554b3e5825ff2dcbf7552c2270003e25cb909b18b6a075a3503"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "parseFailCount": 0,
+   "postDeliveryCreates": 0
+  }
+ ],
+ "optionalControl": {
+  "runs": 3,
+  "briefMode": "缺省（未提供 brief）",
+  "artifactPath": "full ×3",
+  "choicePoint": false,
+  "verdict": "本构建 Word 无 brief 选项点，独立可选对照无载体——按正文「可选分母为零时记不适用」记录"
+ }
+}
