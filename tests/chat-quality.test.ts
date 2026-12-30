@@ -39,6 +39,21 @@ test('缺图、源码外露、行号残留、写作备注都算不合格', () =>
   // 介绍讲座怎么策划，而不是讲内容
   assert.deepEqual(checks(page(chapter('一', '讲座四建议时长 30 分钟。'))), ['notes']);
   assert.deepEqual(checks(page(chapter('一', '讲座三讲过工具如何扩展认知。'))), []);
+  // 读者没参加过素材里的那场讨论
+  assert.deepEqual(checks(page(chapter('一', '讨论中提出了三种机制。'))), ['notes']);
+  assert.deepEqual(checks(page(chapter('一', '团队在讨论中容易忽略少数意见。'))), []);
+});
+
+test('分篇长文的长章要有小标题，单段不能太长；残留的加粗符号要报', () => {
+  const one = { ...pieces, count: 1, chapters: 1 };
+  // 约 900 字分成 5 段，每段约 180 字
+  const paras = ['甲', '乙', '丙', '丁', '戊'].map((k) => words(45, k)).join('</p><p>');
+  const subheads = '</p><h3>小标题一</h3><h3>小标题二</h3><p>';
+  assert.deepEqual(checks(page(chapter('讲座一', paras)), { pieces: one }), ['layout'], '没有小标题');
+  assert.deepEqual(checks(page(chapter('讲座一', subheads + paras)), { pieces: one }), []);
+  assert.deepEqual(checks(page(chapter('讲座一', words(80, '长段'))), { pieces: one }), ['layout'], '一段四百多字');
+  assert.deepEqual(checks(page(chapter('一', words(80, '长段')))), [], '不是分篇长文时不要求');
+  assert.deepEqual(checks(page(chapter('一', '机制三。**思想本身可能完整。'))), ['residue']);
 });
 
 test('同章重复和大段跨章照搬要报，偶尔回扣核心观点不报', () => {
@@ -53,6 +68,12 @@ test('说五个只写三个、结论提到没讲过的论文、漏掉必讲内�
   assert.deepEqual(checks(page(chapter('一', '至少有五个方向。第一，空间。第二，交互。第三，实时。'))), ['count']);
   assert.deepEqual(checks(page(chapter('一', '共有三个方向。第一，空间。第二，交互。第三，实时。'))), []);
   assert.deepEqual(checks(page(chapter('一', '分为四个模块：输入、推理、控制、输出。需要两个限定。第一，未验证。第二，不必独立。'))), [], '同一句已列全');
+  const rows = (n: number) => '原因至少有三种：<table><tr><th>原因</th><th>解释</th></tr>' + '<tr><td>甲</td><td>乙</td></tr>'.repeat(n) + '</table>由此区分两种能力。第一种，表达。第二种，选媒介。';
+  assert.deepEqual(checks(page(chapter('一', rows(3)))), [], '表格已列全');
+  assert.deepEqual(checks(page(chapter('一', rows(2)))), ['count'], '表格少一行仍要报');
+  const items = (names: string[]) => '至少有三种误差。</p>' + names.map((x) => '<p>' + x + '误差：说明。</p>').join('') + '<p>实际含义有两点。第一，少转述。第二，查来源。';
+  assert.deepEqual(checks(page(chapter('一', items(['遗漏', '结构', '顺序'])))), [], '逐段列全');
+  assert.deepEqual(checks(page(chapter('一', items(['遗漏', '结构'])))), ['count'], '少一段仍要报');
   assert.deepEqual(checks(page(chapter('一', '本章讲 STITCH。', { takeaway: 'STITCH、FLAIR 等论文表明' }))), ['unintroduced']);
   assert.deepEqual(checks(page(...good), { facts: { 起点: '起点论述', 双流: '推理流' } }), ['missing']);
 });
@@ -88,4 +109,32 @@ test('审核模型的引文由代码核实，对不上的不采用；没写完�
   const failed = assert.rejects(judge(html, { url: 'http://x', model: 'm' }), /没有写完/);
   for (let i = 0; i < 4; i++) { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); t.mock.timers.tick(30_000); }
   await failed;
+});
+
+test('版式只统计正文，结论的小标题不能凑数，正文恰好 300 字不报', () => {
+  const one = { ...pieces, count: 1, chapters: 1 };
+  const layout = (body: string, takeaway = '') => checks(page(chapter('讲座一', body, { takeaway })), { pieces: one }).filter(x => x === 'layout');
+  assert.deepEqual(layout('甲'.repeat(300), '<p>' + '乙'.repeat(301) + '</p>'), []);
+  assert.deepEqual(layout('甲'.repeat(301)), ['layout']);
+  const paragraphs = ['甲', '乙', '丙', '丁'].map(k => k.repeat(200)).join('</p><p>');
+  assert.deepEqual(layout(paragraphs, '<h3>附注一</h3><h4>附注二</h4>'), ['layout']);
+});
+
+test('配图审查只接受本章图文各自的引文，不串章或反向取证', async (t) => {
+  const html = page(chapter('一', '可能转入返修工序', { figure: '确定转入返修工序' }), chapter('二', '复检合格后放行', { figure: '放行数量' }));
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body)).messages[0].content as string;
+    seen.push(prompt);
+    const issues = prompt.startsWith('第1章') && prompt.includes('配图文字') ? [
+      { chapter: 1, quote: '确定转入返修工序', against: '可能转入返修工序', why: '可能变确定' },
+      { chapter: 1, quote: '放行数量', against: '复检合格后放行', why: '串章' },
+      { chapter: 1, quote: '可能转入返修工序', against: '确定转入返修工序', why: '引文颠倒' },
+    ] : [];
+    return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: JSON.stringify({ issues }) }, finish_reason: 'stop' }] }) + '\n\n');
+  });
+  const got = await judge(html, { url: 'http://x', model: 'm' });
+  assert.deepEqual([got.problems.length, got.dropped], [1, 2]);
+  assert.match(got.problems[0].detail, /可能变确定/);
+  assert.ok(seen.some(s => s.includes('不同的章')));
 });
