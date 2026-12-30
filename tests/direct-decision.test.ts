@@ -1,6 +1,6 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { planBudget } from '../server/exec/decision.ts';
+import { mayReadWorld, planBudget } from '../server/exec/decision.ts';
 import { fastRoute, parseDirectProtocol } from '../server/exec/router.ts';
 import { assessRisk } from '../server/exec/guard.ts';
 const ctx = { tables: [], docs: [], prompt: '分析昨天的质量异常' };
@@ -66,6 +66,8 @@ it('查外部世界按 L 档预留，未配置世界或与现场无关的仍按 
   assert.equal(band('LINE-A', 'direct_failure', true), 'L'); // Direct 网关异常后的降级，查的还是同一个世界
   assert.equal(band('今天有什么新闻', 'web_search', true), 'M');
   assert.equal(band('上一班的产量达成率是多少？', 'plant_entities', false), 'M');
+  assert.equal(mayReadWorld({ ...ctx, prompt: '今天有什么新闻？我们工厂今天做了多少件', worldsConfigured: true }, 'web_search'), true);
+  assert.equal(mayReadWorld({ ...ctx, prompt: '今天有什么新闻', worldsConfigured: true }, 'web_search'), false);
 });
 it('发外部消息与写入均需审批，统计和起草不触发', () => {
   for (const prompt of ['给客户发邮件', '修改系统配置', '更新生产数据库', '生成报告并发送给客户'])

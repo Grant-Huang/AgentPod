@@ -8,6 +8,7 @@ import {
 import { pickSuggestions, type DesktopProposals } from '../shared/desktopSuggestions';
 import { useDesktopSuggestions } from '../app/useDesktopSuggestions';
 import { DesktopSuggestionPicker, type SuggestionPick } from './DesktopSuggestionPicker';
+import { FmeaCheckPanel } from './FmeaCheckPanel';
 import { ShiftAttainmentRunner } from './ShiftAttainmentRunner';
 import type { GatewaySettings } from '../shared/types';
 
@@ -166,6 +167,7 @@ export function AnalysisCatalogPanel({
           </div>
         )}
       </section>
+      <FmeaCheckPanel />
       <h3 className="text-sm font-semibold text-slate-900">直接在会话里分析</h3>
       {loading && <p className="text-xs text-slate-500">正在读取当前可做的分析</p>}
       {error && <p className="text-xs text-red-600">{error}</p>}

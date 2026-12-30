@@ -32,6 +32,7 @@ import { worldRouter } from './world/routes.ts';
 import { gapsRouter } from './world/gapRoutes.ts';
 import { desktopRouter } from './desktopRoutes.ts';
 import { analysisRouter } from './analysisCatalog.ts';
+import { fmeaRouter } from './fmeaCheck.ts';
 import { candidatesRouter } from './knowledgeCandidates.ts';
 import { metricChecksRouter } from './metricChecks.ts';
 import { knowledgeRouter } from './knowledgeStore.ts';
@@ -147,6 +148,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.use('/api/gaps', gapsRouter());
   app.use('/api/desktops', desktopRouter());
   app.use('/api/analyses', analysisRouter());
+  app.use('/api/fmea', fmeaRouter());
   app.use('/api/knowledge/candidates', candidatesRouter());
   app.use('/api/knowledge/metric-checks', metricChecksRouter());
   app.use('/api/knowledge', knowledgeRouter());
@@ -684,7 +686,8 @@ export function registerApiRoutes(app: express.Router): void {
 
   app.post('/api/cognition/memories', (req, res) => {
     try {
-      const { key, content, category, scope, scopeRef } = req.body || {};
+      const { key, content, category, scope } = req.body || {};
+      const book = scope === 'workbook' && typeof req.body.workbookId === 'string' ? getWorkbookSession(req.body.workbookId) : undefined;
       if (!key || !content) {
         res.status(400).json({ error: '请填写记忆主题与具体内容。' });
         return;
@@ -694,7 +697,7 @@ export function registerApiRoutes(app: express.Router): void {
         content: String(content),
         category: category as MemoryCategory | undefined,
         scope: scope as MemoryScope | undefined,
-        scopeRef: typeof scopeRef === 'string' ? scopeRef : undefined,
+        scopeRef: book?.fileName, workbookId: book?.workbookId,
         source: 'manual',
       });
       res.json({ ...saved, snapshot: getCognitionSnapshot() });
@@ -708,15 +711,14 @@ export function registerApiRoutes(app: express.Router): void {
     try {
       const userPrompt = String(req.body?.userPrompt || '').trim();
       const assistantReply = String(req.body?.assistantReply || '').trim();
-      const workbookName =
-        typeof req.body?.workbookName === 'string' ? req.body.workbookName : undefined;
+      const book = typeof req.body?.workbookId === 'string' ? getWorkbookSession(req.body.workbookId) : undefined;
       const endpoint = cognitionEndpoint(req.body?.settings?.lightweight);
       if (!userPrompt || !assistantReply) {
         res.status(400).json({ error: '缺少对话内容，无法识别记忆。' });
         return;
       }
       res.json(
-        await detectMemoryCandidatesWithLLM({ userPrompt, assistantReply, workbookName, endpoint })
+        await detectMemoryCandidatesWithLLM({ userPrompt, assistantReply, workbookName: book?.fileName, workbookId: book?.workbookId, endpoint })
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : '记忆识别失败';
@@ -724,8 +726,17 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
+  // 预览和确认沿用提炼时的附件，不从当前文件名反推旧候选的归属。
+  function checkCandidateWorkbook(input: unknown) {
+    const candidate = Array.isArray(input) && input.length === 1 ? input[0] : undefined;
+    if (candidate?.scope !== 'workbook') return;
+    const book = typeof candidate.workbookId === 'string' && getWorkbookSession(candidate.workbookId);
+    if (!book || book.fileName !== candidate.scopeRef) throw new Error('原工作簿不可用或已变化，请重新提炼。');
+  }
+
   app.post('/api/cognition/memories/preview', async (req, res) => {
     try {
+      checkCandidateWorkbook(req.body?.candidates);
       res.json(await previewMemory(req.body?.candidates, req.body?.merge === true,
         cognitionEndpoint(req.body?.settings?.lightweight)));
     } catch (err) {
@@ -736,6 +747,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.post('/api/cognition/memories/commit', (req, res) => {
     try {
       if (req.body?.confirmed !== true || !req.body.decision) throw new Error('请先确认保存。');
+      checkCandidateWorkbook(req.body.candidates);
       const results = saveMemoryCandidates(req.body.candidates, req.body.decision);
       res.json({ results, snapshot: getCognitionSnapshot() });
     } catch (err) {

@@ -39,12 +39,12 @@ export class IdleGuard {
     return this.ctl.signal;
   }
 
-  /** 重新计时：ms 内没有再次 arm / touch 就判定无响应 */
-  arm(ms: number, phase: 'first_byte' | 'idle'): void {
+  /** 重新计时：ms 内没有再次 arm / touch 就判定无响应；waitedMs 是报错时写的总等待时长，缺省同 ms */
+  arm(ms: number, phase: 'first_byte' | 'idle', waitedMs = ms): void {
     this.clear();
     if (!(ms > 0)) return; // ≤0 表示关闭
     this.timer = setTimeout(() => {
-      this.tripped = new StreamIdleError(phase, ms);
+      this.tripped = new StreamIdleError(phase, waitedMs);
       this.ctl.abort(this.tripped);
     }, ms);
     this.timer.unref?.();
@@ -54,6 +54,32 @@ export class IdleGuard {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
+}
+
+/** 只有心跳、没有内容时，最多等到对应上限的几倍 */
+const HEARTBEAT_ONLY_FACTOR = 3;
+
+/**
+ * 按收到的内容给看门狗续时。心跳只证明连接还在，不证明模型在出内容：
+ * llama.cpp 默认每 30 秒发一次心跳，比块间空闲上限短，若心跳也能无限续时，卡死的请求永远不会被中止（#474）。
+ * 所以心跳可以续时（排队或读长提示词时确实会等得久），但总共不超过上限的 HEARTBEAT_ONLY_FACTOR 倍。
+ */
+export function streamTimer(guard: IdleGuard, firstByteMs: number, idleMs: number): (hasData: boolean) => void {
+  let gotData = false;
+  let lastDataAt = performance.now();
+  return (hasData) => {
+    if (hasData) {
+      gotData = true;
+      lastDataAt = performance.now();
+      guard.arm(idleMs, 'idle');
+      return;
+    }
+    const limit = gotData ? idleMs : firstByteMs;
+    if (!(limit > 0)) return guard.clear(); // 0 表示不限
+    const waited = performance.now() - lastDataAt;
+    const ms = Math.max(1, Math.min(limit, limit * HEARTBEAT_ONLY_FACTOR - waited));
+    guard.arm(ms, gotData ? 'idle' : 'first_byte', waited + ms);
+  };
 }
 
 /**
@@ -134,13 +160,13 @@ function hasError(line: string): boolean {
 
 /**
  * 读取 text/event-stream 形式的聊天补全，累积成一份完整结果。
- * - 每收到一个数据块（含心跳注释行）就调用 onChunk，用来给看门狗续命、给进度回调计数；
+ * - 每收到一个数据块就调用 onChunk；hasData 为 false 表示这一块只有心跳注释或空行，由调用方决定怎么续时；
  * - 流在没有 finish_reason、也没有 [DONE] 时就结束，说明连接中途断了：直接抛错，
  *   不把已收到的半截内容（尤其是被截断的工具参数）当成完整结果。
  */
 export async function readChatCompletionStream(
   res: Response,
-  onChunk: (receivedChars: number) => void = () => {},
+  onChunk: (receivedChars: number, hasData: boolean) => void = () => {},
   progress?: StreamProgress
 ): Promise<ChatCompletionData> {
   const reader = res.body?.getReader();
@@ -156,12 +182,14 @@ export async function readChatCompletionStream(
   let received = 0;
   const calls: Array<{ id?: string; name?: string; arguments: string }> = [];
   let lastToolIdx = 0;
+  let hasData = false; // 当前数据块里有没有心跳以外的内容
 
   let bareLines: string[] = [];
 
   const handleLine = (raw: string): void => {
     const line = raw.trim();
     if (!line || line.startsWith(':')) return; // 空行与心跳注释
+    hasData = true;
     // 智谱在内容审核中止输出时，直接写一行不带 data: 前缀的 {"error":…}。
     // 忽略它就会误报成“断开了连接”，让人去查网络（#271 第 4 项）
     const bare = !line.startsWith('data:');
@@ -234,13 +262,16 @@ export async function readChatCompletionStream(
       progress.firstChunkAt ??= now;
       progress.lastChunkAt = now;
     }
-    onChunk(received);
+    hasData = false;
     buf += text;
     let nl: number;
     while ((nl = buf.indexOf('\n')) >= 0) {
       handleLine(buf.slice(0, nl));
       buf = buf.slice(nl + 1);
     }
+    // 还没换行的半行也算内容，除非它是心跳注释的开头
+    const rest = buf.trimStart();
+    onChunk(received, hasData || (rest !== '' && !rest.startsWith(':')));
     // [DONE] 即协议上的结束。有的代理之后不关连接，再等就会被看门狗当成卡死，丢掉完整的结果
     if (sawDone) {
       void reader.cancel().catch(() => {});

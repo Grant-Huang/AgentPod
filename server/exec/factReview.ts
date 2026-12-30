@@ -1,4 +1,6 @@
-import { semanticReviewer } from './semanticReview.ts';
+import { documentVersions, historical } from './documentVersions.ts';
+import { reviewHistory } from './reviewHistory.ts';
+import { batchInstruction, semanticReviewer } from './semanticReview.ts';
 import { nativeBudget } from './dagBudget.ts';
 import { createHash } from 'node:crypto';
 import type { GatewaySettings, ModelEndpointConfig, StreamEvent, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
@@ -13,7 +15,7 @@ import { stripCitations } from './citations.ts';
 type Tier = 'lightweight' | 'escalation';
 type Source = UploadedDocumentContext;
 type Options = {
-  writingSystem?: string; docs: Source[]; settings: GatewaySettings; signal?: AbortSignal;
+  prompt?:string; writingSystem?: string; docs: Source[]; settings: GatewaySettings; signal?: AbortSignal;
   emit: (event: StreamEvent) => void; remaining: () => number;
   record: (usage: TokenUsage | undefined, endpoint: ModelEndpointConfig, tier: Tier) => void;
 };
@@ -86,6 +88,7 @@ function numericEvidence(claim: string, anchor: string, matches: number[], candi
 
 // 证据来自本轮冻结的解析正文。模型不能提供新网址、改写原句或自行指定附件路径。
 export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, chapter = false, file = false, checkedSemantic?: (sentence:string)=>string|undefined) {
+  const {retired} = documentVersions(docs);
   const blocks = readBlocks(docs, 650);
   const search = documentSearch(blocks.map((b, i) => ({
     id: i + 1, file: docs[b.doc - 1].fileName, headings: [], text: b.text,
@@ -116,10 +119,11 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     const invalidSource = cited.some(n => !docs[n - 1]) || links.some(url => !docs.some(d => d.web?.url === url));
     if (!claim) return invalidSource ? uncertain() : sentence;
     if (calls >= maxChecks) return invalidSource ? uncertain() : unavailable(sentence);
-    const find = (q: string) => search(q).slice(0, 5).map(hit => hit.id);
+    const allowed = (id:number) => !retired.has(blocks[id-1].doc) || historical(claim);
+    const find = (q: string) => search(q).filter(hit=>allowed(hit.id)).slice(0, 5).map(hit => hit.id);
     const anchor = numericAnchor(claim);
     const matches = anchor ? normalized.flatMap((text, i) =>
-      text.includes(anchor.toLowerCase()) ? [i + 1] : []) : [];
+      allowed(i+1) && text.includes(anchor.toLowerCase()) ? [i + 1] : []) : [];
     let ids = [...new Set([...matches.slice(0, 1), ...find(claim)])];
     // 待核数字本身可能就是错的，去掉数值再按科目召回，保留原句用于校验。
     if (!ids.length) ids = find(claim.replace(/[-+−]?\d+(?:[.,]\d+)*%?/g, ' '));
@@ -127,7 +131,7 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     let conflict = invalidSource;
     for (let pass = 0; pass < 2; pass++) {
       throwIfAborted(signal);
-      const candidates = ids.slice(0, pass ? 3 : 2).map(id => {
+      const candidates = ids.filter(allowed).slice(0, pass ? 3 : 2).map(id => {
         const b = blocks[id - 1], doc = docs[b.doc - 1];
         const next = blocks[id];
         const more = next?.doc === b.doc && b.end + 1 === next.start ? next.text.slice(0, 180) : '';
@@ -250,7 +254,8 @@ export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointCon
       throw error;
     }
   };
-  const semantic = semanticReviewer(p.docs, ask, p.signal, chapter);
+  const semantic = semanticReviewer(p.docs, ask, p.signal, chapter,
+    reviewHistory(p.docs,endpoint,tier,batchInstruction,p.prompt));
   const base = factReviewer(p.docs, ask, p.signal, chapter, file, semantic.get);
   return {
     reviewMany: semantic.reviewMany,
@@ -261,15 +266,16 @@ export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointCon
     },
     stats() {
       const a = base.stats(), b = semantic.stats();
-      return {calls:a.calls+b.calls,corrected:a.corrected+b.corrected,unresolved:a.unresolved+b.unresolved};
+      return {reused:b.reused,calls:a.calls+b.calls,corrected:a.corrected+b.corrected,unresolved:a.unresolved+b.unresolved};
     },
   };
 }
 
 // 只在来源、顺序和定稿文字均未改变时复用已完成的交付核验。
-export function reviewVersion(docs: Source[], sections: Section[]) {
+export function reviewVersion(docs: Source[], sections: Section[], stage?: {endpoint: ModelEndpointConfig; tier:Tier}) {
   const hash = createHash('sha256');
-  for (const d of docs) hash.update(JSON.stringify(["semantic-v1",d.docId, d.fileName, d.web?.url, d.fullText]));
+  hash.update(JSON.stringify([batchInstruction,stage?.tier,stage?.endpoint]));
+  for (const d of docs) hash.update(JSON.stringify(["semantic-v2",d.docId, d.fileName, d.web?.url, d.fullText]));
   for (const s of sections) hash.update(JSON.stringify([s.paragraphs, s.takeaway, s.flow]));
   return hash.digest('hex');
 }

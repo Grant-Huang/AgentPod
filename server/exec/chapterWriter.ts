@@ -1,3 +1,4 @@
+import { forceReview } from './reviewHistory.ts';
 import { chapterEvidence } from './chapterEvidence.ts';
 import { reviewVersion, verifySections } from './factReview.ts';
 import { chapterReading, readingLayout, canResumeReading, readingAllowance } from './chapterReading.ts';
@@ -2281,12 +2282,15 @@ export async function writeChapters(p: {
     for (const text of headingCountProblems(current.outline[i].heading, bodyText(s)))
       if (!state.alerts.some((x) => x.text === text)) state.alerts.push({ where: '第 ' + (i + 1) + ' 章', text });
   });
-  if (!p.exportOnly && docs.length && !internal && state.factVersion !== reviewVersion(docs, current.sections)) {
+  const verificationStage = sectionReviewer ?? stages.sections;
+  if (!p.exportOnly && docs.length && !internal && (forceReview(prompt) ||
+    state.factVersion !== reviewVersion(docs, current.sections, verificationStage))) {
     const review = await verifySections({ ...p, writingSystem: settings.writingPromptOrder ? system : undefined },
-      sectionReviewer ?? stages.sections, current.sections,
+      verificationStage, current.sections,
       i => current.outline[i].keep !== undefined && Boolean(old?.sections[current.outline[i].keep!]));
     step += review.calls;
-    state.factVersion = reviewVersion(docs, current.sections);
+    state.factVersion = reviewVersion(docs, current.sections, verificationStage);
+    if (review.reused) state.reviewed.push('复用原文语义核验 ' + review.reused + ' 处');
     if (review.corrected) state.reviewed.push('根据原文修订 ' + review.corrected + ' 处事实或引用');
     if (review.unresolved) state.alerts.push({ where: '交付核验', text: review.unresolved + ' 处事实未能核实，请对照原文。' });
     save();

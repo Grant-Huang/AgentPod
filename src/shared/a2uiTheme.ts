@@ -151,7 +151,7 @@ export const A2UI_AXIS_LINE = {
 export function a2uiRefLabel(
   value: string,
   color: string,
-  position: 'insideTopRight' | 'insideTopLeft' | 'insideBottomRight' | 'top' = 'insideTopRight'
+  position: 'insideTopRight' | 'insideTopLeft' | 'insideBottomRight' | 'top' | 'right' = 'insideTopRight'
 ) {
   return {
     value,

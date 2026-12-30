@@ -1,0 +1,96 @@
+{
+  "batch": "agentpod-reading-01",
+  "formatVersion": 1,
+  "baseline": "49ff265",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "runs": "runs.json",
+  "total": 70,
+  "files": [
+    {
+      "category": "routing",
+      "label": "意图与路由",
+      "file": "routing.jsonl",
+      "count": 7,
+      "sha256": "505c720d0c38d645b0bbdeba90eb4946d8dd21218cc262d4e9416f610b4154d0"
+    },
+    {
+      "category": "reading",
+      "label": "文档与覆盖",
+      "file": "reading.jsonl",
+      "count": 7,
+      "sha256": "de1d7cfaee8874a3a5bad36eba71b1bb1e5d00028ee5e713875dbc996a68b42a"
+    },
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 9,
+      "sha256": "87ec4bfb4a93e263419030e74107892a383d828f4bc0435f0d6ce2f2ba044949"
+    },
+    {
+      "category": "attribution",
+      "label": "主体与归属",
+      "file": "attribution.jsonl",
+      "count": 11,
+      "sha256": "41c95b6abadfea3d06c78a8ce08fb53deef41724aecb5f43a389afb5432619ba"
+    },
+    {
+      "category": "claim-evolution",
+      "label": "观点演进与依赖",
+      "file": "claim-evolution.jsonl",
+      "count": 3,
+      "sha256": "b0a4f3dd499043f33054a22b31045e5af33ce00435bf7b158289513bf61d3858"
+    },
+    {
+      "category": "personal-synthesis",
+      "label": "个人思想整理",
+      "file": "personal-synthesis.jsonl",
+      "count": 4,
+      "sha256": "743cdfc144a80999c5beaf929f039af7316d866798816352c434b988a0826467"
+    },
+    {
+      "category": "collective-deliberation",
+      "label": "多人讨论与决策",
+      "file": "collective-deliberation.jsonl",
+      "count": 3,
+      "sha256": "4cac7a5a1b1049a304c66ce664e46f2f408905c6f2c0b4d214e083fb99c39335"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 9,
+      "sha256": "23286390abe13bf6a1850d81f7fbf66d93dcec3b3361fe0dbc7fa8bc62b3139a"
+    },
+    {
+      "category": "artifacts",
+      "label": "交付质量",
+      "file": "artifacts.jsonl",
+      "count": 4,
+      "sha256": "2d11ba0527391a05eb42a20d6d56f4f147cd18e93b560822732576cb78cf47f1"
+    },
+    {
+      "category": "memory",
+      "label": "记忆与上下文",
+      "file": "memory.jsonl",
+      "count": 7,
+      "sha256": "6056e989b051a3a439e70145ffdb5069d51694fa6c713462bd6cc6c78c38c6b1"
+    },
+    {
+      "category": "business",
+      "label": "制造业务与工具",
+      "file": "business.jsonl",
+      "count": 2,
+      "sha256": "d0eb34059e8f9e75770def0ced893f93aaafa813aaabb85fc3402140b0898529"
+    },
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 4,
+      "sha256": "c238621fc2a03005c3b91d30669603da815d962db1ffd530474d5872c9f62835"
+    }
+  ]
+}

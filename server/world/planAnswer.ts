@@ -93,3 +93,82 @@ export const PLAN_ANSWER_NUDGE =
 /** 重提示后仍不调用工具时，加在回答前面的如实标注 */
 export const PLAN_ANSWER_NOTICE =
   '> ⚠️ 模型没有实际执行外部系统查询（提示后仍未调用工具），下面的内容不是外部系统的数据。可换更强的模型，或手动改用「升级档」后重试。';
+
+/** 在问自己工厂的现场事实：有时间、“我们工厂”、对象编号，或“各产线、哪台设备”。一般性的问题（“节拍怎么算”）不算 */
+const SITE_TIME = /[今昨前][天日]|[本这上]一?个?(?:周|月|班)|当班|当前|目前|现在|近期|最近|过去|截至|刚才/;
+const SITE_OBJECT = /[各每哪][条个台张]?(?:产线|生产线|班次|班组|工位|工段|工序|设备|机台|工单|车间)/;
+const GENERIC = /怎么算|怎么计算|如何计算|通常|行业|一般(?:是|为|要|多少|怎么)|假设|假如|举例|示例|样例|模板|演示/;
+/** 公开的宏观、市场话题（“中国目前汽车产能利用率”）：没有点名本厂或具体对象时，不是在问自己工厂 */
+const PUBLIC_TOPIC = /全球|全国|国内|中国|美国|欧洲|日本|市场|产业|过剩|光伏|新能源/;
+export function asksSiteFact(text: string, hasFiles = false): boolean {
+  // OEE 等设备指标不在“工厂现场词”里，点名了具体对象或本厂才算
+  const equipment = !hasFiles && /\bOEE\b|稼动率|停机(?:时间|时长|率)/i.test(text) && (CODE_OR_DATE.test(text) || PLANT_SPOKEN.test(text));
+  if ((!equipment && !asksAboutWorld(text, hasFiles)) || GENERIC.test(text) || (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text))) return false;
+  if (NEWS.test(text) && !asksNewsAndPlant(text)) return false;
+  if (SITE_OBJECT.test(text) || PLANT_SPOKEN.test(text) || CODE_OR_DATE.test(text)) return true;
+  return SITE_TIME.test(text) && !PUBLIC_TOPIC.test(text);
+}
+
+/** 带业务单位的数值。年份、序号、“3 条建议”不算 */
+const FIGURE = /\d[\d,]*(?:\.\d+)?\s*(?:%|％|个百分点|件|台|套|pcs|分钟|小时|min\b|h\b)/gi;
+const figures = (text: string) => (text.match(FIGURE) ?? []).map((f) => f.replace(/[\s,]/g, '').replace('％', '%'));
+
+/** 回答里有没有给模型的内容（提问、历史、桌面读数等）中不存在的业务数值 */
+export function unsupportedFigures(answer: string, given: string): boolean {
+  const known = new Set(figures(given));
+  // 表格把单位写在表头时，数字本身不带单位：表格行里两位以上的数字也算
+  const cells = (text: string) => text.split('\n').filter((l) => /^\s*[|│]/.test(l))
+    .flatMap((l) => l.replace(/\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|[A-Za-z][\w-]*\d[\w-]*/g, '').match(/\d[\d,]*(?:\.\d+)?/g) ?? [])
+    .map((n) => n.replace(/,/g, '')).filter((n) => n.length > 1);
+  const numbers = new Set(given.replace(/,/g, '').match(/\d+(?:\.\d+)?/g) ?? []);
+  return figures(answer).some((f) => !known.has(f)) || cells(answer).some((n) => !numbers.has(n));
+}
+export const countFigures = (text: string) => figures(text).length;
+
+export const UNREAD_FIGURES_NUDGE =
+  '你还没有读到外部系统的业务数据，却给出了具体数值，这些数值没有依据。请现在调用 world_list，再用 world_query 读取所需数据后回答；' +
+  '必填参数（产线、班次、日期）先从班次等列表查询里取。确实读不到就直说读不到，不要给出任何估计或示例数字。';
+
+/** 没有任何依据时，整段换成这句：编造的数字即使加了提醒也会被当真 */
+export const UNREAD_FIGURES_REPLY =
+  '这次没有读到外部系统的业务数据，无法给出这个问题的实际数值。模型给出的数字没有依据，已不显示。请重试，或换用更强的模型。';
+
+/** 对话历史、提问或联网结果里可能有依据时，保留回答，只在前面提醒 */
+export const UNREAD_FIGURES_NOTICE =
+  '> ⚠️ 本轮没有读到外部系统的业务数据。下面与工厂有关的数值没有经过核实，请勿直接采用。';
+
+/** 用户明说这次不要查 */
+export const NO_LOOKUP = /(?:不要|无需|禁止|不必|不需要).{0,10}(?:查|读取|调用|联网)/;
+
+/** 读到了一部分，但有查询没读成：点名是哪一个，让模型补齐参数再读 */
+export const partialReadNudge = (operations: string[]) =>
+  `查询 ${operations.join('、')} 因参数有误没有读成，回答里却有读数里找不到的数值。请按报错补齐参数重新查询，再据实际返回回答；` +
+  '读不到的部分直说读不到，不要自己换算或估计。';
+export const partialReadNotice = (operations: string[]) =>
+  `> ⚠️ 本轮有查询没有读成（${operations.join('、')}）。下面有些数值不在已读到的数据里，可能是模型换算或估计的，请勿直接采用。`;
+
+/** 必填参数能从某个查询的明细里取到时，不要向用户索要 */
+export const findParametersNudge = (operation: string) =>
+  `不需要用户提供产线、班次、日期等参数：现在就用 world_query 查询 ${operation}，从返回的明细里取。` +
+  '“上一班”取最近一个已结束的班次；有多条产线符合时逐条读取并分开说明。取到后继续读取所问的数据，再回答。';
+/** 回答在向用户要产线、班次或日期 */
+export const asksForParameters = (answer: string) =>
+  /(?:提供|指定|告知|告诉我|补充|确认|需要|明确|哪[条个一])[\s\S]{0,120}(?:产线|班次|日期|\bline|\bshift|local_date)/i.test(answer);
+
+export const NEWS = /新闻(?!稿)|资讯|头条/;
+/** 按句读和并列词拆成小段 */
+const clauses = (text: string) => text.split(/[。？！?!；;\n，,]|以及|还有|另外|同时|和/).map((c) => c.trim()).filter(Boolean);
+/** 一句话里既要外面的新闻，又要自己工厂的数据。工厂部分须在新闻之外单独问到：“半导体设备行业有什么新闻”只是新闻 */
+export const asksNewsAndPlant = (text: string) =>
+  NEWS.test(text) && !NO_LOOKUP.test(text) && clauses(text).some((c) => !NEWS.test(c) && asksSiteFact(c));
+/** 混问里要联网检索的部分：去掉问工厂的小段，避免拿本厂内容去搜新闻 */
+export const newsPart = (text: string) =>
+  text.split(/[。？！?!；;\n]/).filter((part) => NEWS.test(part))
+    .map((part) => (clauses(part).some((c) => !NEWS.test(c) && asksSiteFact(c))
+      ? clauses(part).filter((c) => NEWS.test(c) || !asksAboutWorld(c)).join('，') : part.trim())).join('；');
+
+/** 没写“新闻”二字的外部动态：同样去掉问本厂的小段 */
+export const outsidePart = (text: string) => clauses(text).filter((c) => !asksSiteFact(c) && !PLANT_SPOKEN.test(c)).join('，');
+
+/** 问的是产量或计划达成 */
+export const asksOutput = (text: string) => /产量|产出|达成|多少件|几件/.test(text) && !/不良|报废|返工|质量/.test(text);

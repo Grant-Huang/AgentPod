@@ -32,7 +32,7 @@ import { localDateInfo } from './clock.ts';
 import { WORLD_DESCRIBE_DECLARATION, WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION, WORLD_QUERY_DECLARATION } from './world/tools.ts';
 import { RECORD_GAP_DECLARATION } from './world/gapTool.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
-import { IdleGuard, readChatCompletionStream, type ChatCompletionData, type StreamProgress } from './modelStream.ts';
+import { IdleGuard, readChatCompletionStream, streamTimer, type ChatCompletionData, type StreamProgress } from './modelStream.ts';
 import { sharedMemo, stableKey } from './sharedResults.ts';
 import {
   rankResults,
@@ -1924,15 +1924,19 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     if (res.ok) {
       // 服务端忽略了 stream、直接回 JSON 的情况照旧按一次性响应处理（对外部服务的容错）
       if (useStream && (res.headers.get('content-type') || '').includes('text/event-stream')) {
-        data = await readChatCompletionStream(res, () => {
-          if (!firstChunk) {
+        const renew = streamTimer(guard, modelFirstByteMs(params.timeouts), modelIdleMs(params.timeouts));
+        data = await readChatCompletionStream(res, (_received, hasData) => {
+          if (hasData && !firstChunk) {
             recordStage('model.first_chunk', sentAt, 'ok', { attempt: requestNumber });
             firstChunk = true;
           }
-          guard.arm(modelIdleMs(params.timeouts), 'idle');
+          renew(hasData);
         }, params.progress);
-        recordStage('model.response', sentAt, 'ok', { attempt: requestNumber, status: res.status });
+      } else {
+        // 一次性响应：正文也要在看门狗的时限内读完，否则服务端发了响应头就卡住时会一直等（#474）
+        data = (await res.json()) as ChatCompletionData;
       }
+      recordStage('model.response', sentAt, 'ok', { attempt: requestNumber, status: res.status });
       break;
     }
 
@@ -1985,23 +1989,8 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     );
   }
 
-  const finalData = data ?? ((await res.json()) as {
-    choices?: Array<{
-      finish_reason?: string | null;
-      message?: {
-        content?: string | null;
-        // DeepSeek 思考模式下，思考过程放在与 content 同级的 reasoning_content
-        reasoning_content?: string | null;
-        tool_calls?: Array<{
-          id?: string;
-          function?: { name?: string; arguments?: string };
-        }>;
-      };
-    }>;
-    usage?: ChatCompletionData['usage'];
-  });
+  const finalData = data as ChatCompletionData; // res.ok 时上面一定已读完正文
 
-  if (!data) recordStage('model.response', sentAt, 'ok', { attempt: requestNumber, status: res.status });
   const msg = finalData.choices?.[0]?.message;
   const toolCalls: UnifiedToolCall[] = [];
   if (msg?.tool_calls && Array.isArray(msg.tool_calls)) {

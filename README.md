@@ -1,5 +1,15 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+[宪章每日审查 Prompt](docs/charter/DAILY_REVIEW_PROMPT.md) · [门禁与样本双向索引](docs/charter/proposals/reading-audit-20261229-a1.md)　首次和周日全量，其余按上次成功基线增量审查。自动维护通过 PR 送审。
+
+**[跨会话统一 Prompt](docs/SESSION_CONTRIBUTE_PROMPT.md)**　一次回顾，同时提取宪章候选、评测样本，并用同一批次建立追溯矩阵。
+
+**[产品宪章与评审](docs/charter/README.md)**（草案）　先核对[产品原则](docs/charter/PRODUCT.md)，再审[领域宪章](docs/charter/DOMAINS.md)，用[正反例门禁](docs/charter/GATES.md)验证行为。
+
+**[评测数据集](datasets/discussion-v1/README.md)**　首批 12 类、70 条候选案例，用于复查产品行为和补充回归样本。查看[体系设计](docs/EVALUATION_DATASETS.md) · [样本清单](datasets/discussion-v1/batches/agentpod-reading-01/manifest.json) · [仅补充评测数据的 Prompt](datasets/discussion-v1/CONTRIBUTE_PROMPT.md)。
+
+**文档核验**　多份材料会区分版号与明确替代关系。同一附件再次核验相同表述时可以复用有原文定位的判断。要求“重新核验”或运行 A/B 可跳过语义历史。离线质量评测见[使用说明](datasets/semantic/README.md)。
+
 [用户分级与工作桌面规划](docs/USER_TIERS.md) · 用户能力对比、桌面数量限制建议、首页与设计桌面的区别
 
 Native 根据网站文档和附件作答、写作时，会在交付前检索本轮已取得的原文，核对关键陈述、数字、关系和出处。出现矛盾时会补查一次，能够定位证据时用原文修订。请留意未核实提示。阅读进度和事实核验分别记录。
@@ -73,6 +83,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - `web_search` 接入 Tavily Search API 获取实时新闻与公开网页正文，随后由系统配置的轻量小模型提炼带 `[1]`、`[2]` 编号与可点击外链的结构化简报。
 - **时效控制**：`web_search` 支持 `topic`（`general` / `news` / `finance`）、`time_range`（`day` / `week` / `month` / `year`）与域名限定。模型未显式传参时，按检索词与用户原话推断（"今日"→近 1 天等）；**文档、手册、论文类问题不自动加时间过滤**——`time_range` 按发布日期过滤，会丢掉发布日期较旧的官方文档。带时间窗口无结果时自动放宽一次并在轨迹中如实标注。
 - **新闻链路省调用**：新闻工作流直接把带 `[n]` 编号、站点与发布时间的原始片段交给回答步骤，一次完成筛选、摘要与引用，不再单独跑一次摘要模型；DAG 研究员、技能导入等其他调用方仍使用"检索 + 轻量摘要"。
+- **新闻必须有来源**：只问新闻、模型却没有检索就作答时，由代码检索一次再回答；有对话历史时先提醒模型自己写检索词。仍没有来源就直说没有查到，不列出带日期或引用的新闻。回答里的 `[n]` 逐个核对，对不上真实来源的去掉。翻译或润色给出的新闻、明确要求不联网时不提供联网工具；带附件时代码不会自行检索。规则按措辞判断，没覆盖的说法仍可能漏判；`[n]` 核对的是编号，不核对该来源是否支持这句话。
 - **运行时日期**：系统提示会注入服务端当前日期（时区取 `AGENTPOD_TIMEZONE`，缺省为服务器本地时区），避免模型凭印象编造年月。
 - **限流与回退**：OpenAI 兼容通道遇到 429 时按 `Retry-After`（或错误正文里的 "try again in …"）原地等待并重试；没写要等多久时按 2 秒起翻倍再试，额度用完或欠费不重试。对话里等待超过 20 秒才升级强模型，分章写作最多重试 4 次；若升级模型本身不可用（如已下线返回 404），回退到轻量模型完成本轮回答。
 
@@ -80,7 +91,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 普通会话生成文件时，DOCX 会检查实际段落、列表和表格数据。停机分项与整线总量分别核对。已完成数量能由合格和待判数量完整解释时，演示文稿各页沿用同一批次的合格率范围，计划占比单独计算。
 
-普通会话生成制造运营短简报时，系统核算交付、停机或班次构成，模型选择重点、限制和行动。首轮能覆盖输入数字的简单单份短稿优先使用精简的 `create_artifact`，HTML 用横条比较，PPTX 用可编辑的构成条，首页为行动预留两行，长说明另页呈现，MD 和 DOCX 保留精简正文。指定结构、顺序、图型、表格、明细、品牌或页数时保留完整正文路径。无警告的单次单文件 brief 成功后结束工具循环。同批待判情景须共用分母，同项上下限与算式冲突时退回。延期上限和当期延期分开核算。详见[文件交付与回放](docs/TASTE_WRITING_CONTRACT.md#普通会话制造运营短简报)。
+普通会话生成制造运营短简报时，系统核算交付、停机或班次构成，模型选择重点、限制和行动。首轮能覆盖输入数字的简单单份短稿优先使用精简的 `create_artifact`，HTML 用横条比较，PPTX 用可编辑的构成条，首页为行动预留两行，长说明另页呈现，MD 和 DOCX 保留精简正文。明确指定叙述顺序时不提供固定版式 brief。指定结构、图型、表格、明细、品牌或页数时保留完整正文路径。无警告的单次单文件 brief 成功后结束工具循环。同批待判情景须共用分母，同项上下限与算式冲突时退回。延期上限和当期延期分开核算。详见[文件交付与回放](docs/TASTE_WRITING_CONTRACT.md#普通会话制造运营短简报)。
 
 普通会话按交付意图或成稿请求应用写作画像。指定 MD、HTML、DOCX、PPTX 格式保留结构偏好，明确要求列表、段落或模板时优先采用当次结构。
 
@@ -189,7 +200,7 @@ Native DAG 各节点共用任务额度。批处理按调用预留和结算，默
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或对话中识别后勾选确认保存（`POST /api/cognition/memories/detect` 只识别不写库，`POST /api/cognition/memories/commit` 保存用户确认的内容）沉淀事实、指标口径、偏好与任务结论，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。
 - **认知提炼**：普通会话每轮完成后，复用系统轻量档提炼与合并，不自动切换复杂推理档。若选择云服务，提炼输入会发送到该服务；仅限本机处理时请将轻量档设为本地模型。根据用户原话判断长期必要性、不记录的损失和预期改善。默认零条，通常最多一条，两项独立必要信息才提示两条。点击大脑可多选，逐条查看类别、影响和范围，选择相似项合并或替代（`POST /api/cognition/memories/preview`），支持多选，确认后逐条提交勾选项并忽略其余项，取消保留全部建议，提交失败只保留失败项。业务记忆按范围保存，已有争议先裁决。人设与准则提交待审提案，批准后生效。输出品味按维度保存。会议词典只接收明确的全局标准名与别名，合并取别名并集，新词进入待确认区，编辑保留确认状态并校验客户词表冲突。识别接口返回 `outcome`：`found` / `nothing_to_save` / `parse_failed`（模型输出为空或无法解析，服务端自动重试一次）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
-- **脱敏诊断**：`diagnostics.attempts` 按顺序记录每次提炼解析结果（`empty`、`invalid_json`、`invalid_shape`、`missing_fields`、`model_none`、`proposed`）。`proposed` 计原始条数，`filtered` 统计证据、临时性、敏感信息、价值、别名、作用域、去重、冲突与上限等拦截原因，`corrections` 记录子类及方向修正。合法空数组不重试，不根据关键词补写，诊断不包含引文、候选正文或错误消息。仅明确的本工作区长期身份可以把 workspace 归入本工作区的准则提案。词典核对原话中的方向，括号或并列格式只在每个名称均有依据时归一，方向不明标记 `alias_direction_unknown`。只对输出产物和形式都明确的长期规范纠正品味归属。明确独立的业务定义与展示规范分别审核，允许任一为空，混写标记 mixed_claim。业务数值无依据时标记 unsupported_detail，单一明确周期起点去除补推终点并回退至原话时标记 period_quote。工作簿限定缺少绑定时拒绝，检索与冲突提示须完整文件名相符。
+- **脱敏诊断**：`diagnostics.attempts` 按顺序记录每次提炼解析结果（`empty`、`invalid_json`、`invalid_shape`、`missing_fields`、`model_none`、`proposed`）。`proposed` 计原始条数，`filtered` 统计证据、临时性、敏感信息、价值、别名、作用域、去重、冲突与上限等拦截原因，`corrections` 记录子类及方向修正。合法空数组不重试，不根据关键词补写，诊断不包含引文、候选正文或错误消息。仅明确的本工作区长期身份可以把 workspace 归入本工作区的准则提案。词典核对原话中的方向，括号或并列格式只在每个名称均有依据时归一，方向不明标记 `alias_direction_unknown`。只对输出产物和形式都明确的长期规范纠正品味归属。明确独立的业务定义与展示规范分别审核，允许任一为空，混写标记 mixed_claim。业务数值无依据时标记 unsupported_detail，单一明确周期起点去除补推终点并回退至原话时标记 period_quote。工作簿限定缺少绑定时拒绝，提炼和手动保存工作簿记忆须传 workbookId，检索与冲突提示按附件 ID 隔离。旧记忆仅有文件名时保留但不自动使用。
 - **本机只读回放**：在项目根目录运行 `node scripts/cognition-replay.mjs --judge`（Node 22.18+），按七组（含长期要求）各抽至多四个不同会话的轮次，另测固定 C08–C43（16 条正例、10 条反例、10 条边界题，C08–C13 沿用首轮）。第五轮固定题每轮乱序、各独立运行三次（108 次），补充 6 道新题各一次，历史只评一次。交互模式先判历史，再从已保存轮次及未入样会话额外筛选至多 60 轮，目标至少 4 条真实正例，单列补样。historyPositiveCount 为零时不得推断真实召回。只访问本机轻量档（默认 8201/v1，可用 `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` 指定回环地址）。若服务列出多个模型，核实后用 `REPLAY_LIGHTWEIGHT_MODEL` 指定。只读会话，使用临时空库，仅向回环地址请求。先标注历史期望，再对打乱顺序的匿名候选评分。终端会显示本机原文，请勿分享终端记录。省略 --judge 时只统计输出，不评判历史正误。临时目录的 share.json 版本 5 按 run 和编号分组，stability 标注稳定通过、偶发通过、稳定失败或不完整，只含匿名编号、预期与实际类别、范围、状态、评分、耗时及枚举诊断，失败不计入无候选。固定题的 `strictMatch` 要求类别、子类、范围与数量完全匹配，且所有候选均评为 correct 和改善 2 分。C43 只给一条也不通过。`allCasesRun` 表示跑完，`complete` 还要求有历史且没有请求或解析失败。
 - **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与偏好 > 人设与准则」人工批准后生效。
 - **输出品味**　在「系统设置 → 记忆与偏好 → 输出品味 → 写作」完成六题，提交即生效。可回看原稿、单项修改、停用或重新校准。默认只发送写作指令，按需开启匹配样稿。补充规范和日常 A/B 候选在下方管理，候选需人工复核适用条件与反例。详见[系统设计](docs/TASTE_SYSTEM_DESIGN.md)和[写作约定](docs/TASTE_WRITING_CONTRACT.md#8-四项架构决定)。
@@ -298,10 +309,10 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSION_SECRET` | 可选，会话签名密钥（至少 32 字符）；不设则自动生成并保存 | 环境变量 |
 | `AGENTPOD_TRUST_PROXY` / `AGENTPOD_COOKIE_SECURE` | 位于反向代理或隧道之后时设置：受信任的代理范围 / 设为 `1` 强制 Cookie 加 `Secure`。两者都要求先配登录 | 环境变量 |
 | `AGENTPOD_TIMEZONE` | 注入提示词的当前日期所用时区（IANA 名称，默认服务器本地时区） | 环境变量 |
-| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
+| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒，可能查外部系统的任务 420 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
 | `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
 | `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |
-| `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；设为 `0` 不限 | 环境变量 |
+| `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；只有心跳、没有内容时最多等到上限的 3 倍；设为 `0` 不限 | 环境变量 |
 | `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` | Pi 任务 Token / 超时预算 | 环境变量 |
 | `AGENTPOD_ROUTE_LOG_DAYS` | 路由记录保留天数，默认 30 天，范围 1 至 90 天，最多 5,000 条 | 环境变量 |
 | `AGENTPOD_DELIVERY_SHADOW` | 设为 `1` 时，每个转交后台的请求多调一次轻量模型读取交付需求，只与现有规则对照并写入路由记录，不影响执行；默认关闭 | 环境变量 |
@@ -356,6 +367,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── mermaidRules.ts        # Mermaid 语法规则（注入技能/DAG/通用提示词，约束模型只写 flowchart/sequenceDiagram/mindmap）
 │   ├── concurrency.ts         # 有限并发执行辅助
 │   ├── analysisCatalog.ts     # 可做的分析：目录、可用状态与只读运行
+│   ├── fmeaCheck.ts           # FMEA 现场证据核对：解析 Excel、按契约读缺陷与故障、模拟样例
 │   ├── knowledgeStore.ts      # 规范、访谈和纠错的本机存储与接口
 │   ├── knowledgeCandidates.ts # 从会话提取知识候选：核对原话、去重、确认和导出
 │   ├── metricChecks.ts        # FDE 取数引导：按指标找字段、试读、记录口径核对、导出给 MOM-MCP
@@ -391,7 +403,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等；small/ 是评测中的小模型写作流程（默认关闭）
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
 │   ├── harness.ts             # Native 主流程：路由 → 分章写作 / DAG / 多轮工具循环 → 收尾
-│   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ a2ui（看板组件归一化）/ chapters（分章写作）/ analysis（取数后单独写分析，默认关闭）/ finalAnswer（收尾）
+│   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ newsEvidence（新闻来源约束）/ a2ui（看板组件归一化）/ chapters（分章写作）/ analysis（取数后单独写分析，默认关闭）/ finalAnswer（收尾）
 │   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
 │   ├── dagScripts.ts          # M3 确定性 DAG 脚本节点注册白名单
 │   ├── workflowTemplates.ts   # 可审核工作流候选、固定依赖版本与安全退出
@@ -467,6 +479,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与偏好）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析：按已接入数据核对过的桌面建议，加上可在会话里直接运行的分析；按业务域搜索
+│       ├── FmeaCheckPanel.tsx           # 资产中心的 FMEA 现场证据核对：选文件或用模拟样例，逐条展示结果
 │       ├── KnowledgePanel.tsx           # 资产中心的知识与规则
 │       ├── KnowledgeCandidates.tsx      # 资产中心的知识候选：整理会话，FDE 确认、忽略和导出
 │       ├── MetricChecks.tsx             # 资产中心的指标口径核对：找字段、试读、记下是否一致
@@ -491,6 +504,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文并提示“图表语法有误”）
 │       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/
+    ├── charter/                           # 产品宪章、领域宪章、验收门禁与评审流程
     ├── DESIGN_CHARTER.md                  # 设计宪章：已落实的设计原则（总纲）
     ├── DESKTOP_ARCHITECTURE_PRINCIPLES.md # 工作桌面设计原则、架构模式、反模式与权限边界（必读）
     ├── OPERATIONS_DESKTOP_SPEC.md         # 制造运营工作桌面顶层需求规格说明书
@@ -506,6 +520,9 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── DEPLOYMENT_STEPS.md                # 线上部署步骤：与 MOM-MCP 配套更新、备份、验证和回滚
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
+    ├── AgentPod-Discussion-Workflows-RFC.md # 个人思想整理与多人讨论分析设计评审稿
+    ├── SESSION_CONTRIBUTE_PROMPT.md       # 跨会话统一提取宪章候选与评测样本
+    ├── EVALUATION_DATASETS.md              # 评测数据集设计、样本规范与跨会话沉淀
     ├── TASTE_451_R3_REVIEW.md          # 第三轮实模 24 次文件逐份复核
     ├── TASTE_451_R4_REVIEW.md          # 第三轮补证与第四轮逐份复核
     ├── TASTE_451_R5_REVIEW.md          # 第五轮下载原件与证据缺口
@@ -513,6 +530,9 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── TASTE_451_R7_REVIEW.md          # 第六轮补证与第七轮原件逐份裁决
     ├── TASTE_451_R8_REVIEW.md          # 第八轮原件逐份复核与补证缺口
     ├── TASTE_451_R9_REVIEW.md          # 第九轮授权、合格下限与现场阅读复核
+    ├── TASTE_451_R10_REVIEW.md         # 第十轮原件、退回修订与事实核对
+    ├── TASTE_451_R11_REVIEW.md         # 第十一轮原件复核及补证缺口
+    ├── TASTE_451_R12_REVIEW.md         # 第十二轮交付与证据差异
     ├── TASTE_SYSTEM_DESIGN.md          # Taste 系统设计
     ├── TASTE_WRITING_CONTRACT.md       # 写作画像对接与验收
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
@@ -527,6 +547,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
     ├── SHIFT_ATTAINMENT_SCENARIO.md       # 场景设计：班次达成偏差分析（服务端已实现）
+    ├── FMEA_EVIDENCE_CHECK.md             # FMEA 现场证据核对：文件格式、判定规则和限制
     ├── USER_TIERS.md                      # 用户能力、桌面数量和首页规划
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
@@ -567,6 +588,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **指标口径核对**：`POST /api/knowledge/metric-checks/search` 按指标名称和客户定义，用轻量模型从各来源的能力卡片里找最多 3 个候选字段，没有合适的返回连接器任务说明；`POST /api/knowledge/metric-checks/trial` 只读试读几条，不落盘；`GET /api/knowledge/metric-checks` 读取核对记录和是否仍有效；`POST /api/knowledge/metric-checks` 记下一致或不一致，同一指标同一字段再次核对会覆盖原记录；`DELETE /api/knowledge/metric-checks/:id` 删除；`GET /api/knowledge/metric-checks/export` 导出仍有效、且证据包会用到的记录，由 MOM-MCP 的 `scripts/evidence_alignment.py import` 登记
 - **可审核工作流**：`GET /api/workflows` 读取模板和运行记录；`POST /api/workflows/extract` 从 SOP、成功任务或已确认专家条件生成候选并返回相似流程；`POST /api/workflows/:id/:version/trial|publish|derive|disable`；`POST /api/workflows/:id/:version/run` 按产线、班次和工单运行。`mode: "desktop_refresh"` 只返回未写入。当班查询使用本机假源样例，真实 MOM 部署未接入
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。班次达成偏差（`shift-attainment`）须给齐产线、班次、开班日期，返回 `facts`、`clues`、`gaps`、`notes` 和 `evidence`，返回里的 `reportId` 可交给 `POST /api/analyses/shift-attainment/narrate`（`{reportId, settings}`），得到核对过的会话叙述 `markdown`；报告只留在进程内存，过期返回 404。见 [场景设计](docs/SHIFT_ATTAINMENT_SCENARIO.md)。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
+- **FMEA 现场证据核对**：`POST /api/fmea/check` 上传 Excel（表单字段 `file`，不超过 5 MB），或用 `?sample=1` 核对内置模拟样例；返回逐条判定、FMEA 没覆盖的现场失效和控制计划缺口。文件只在内存里处理，不保存，不调用模型。`GET /api/fmea/sample` 下载样例。规则见 [`docs/FMEA_EVIDENCE_CHECK.md`](docs/FMEA_EVIDENCE_CHECK.md)
 - **站内只读检查（#270）**：`GET /api/watch` 读取当前订阅，`POST /api/watch` 按 `action` 启动、检查或停用；请求带当前订阅 `id`，不一致返回 409。规则见[站内只读检查](#站内只读检查270)
 - **桌面复核（#254）** 按当前规格逐项核验。必要数据不足时阻止生成。额外维度等建议需要用户明确知晓，仅按核验范围生成。更新后请重新核对旧确认卡。详见 [桌面设计](docs/OPERATIONS_DESKTOP_DESIGN.md)。
 - **分析建议**：`GET /api/desktops/suggestions` 返回设计会话首屏、工作桌面首页和资产中心共用的建议，每条都已用当前来源的真实数据按固化标准试读（短缓存）；`POST /api/desktops/suggestions/propose` 由模型根据接口说明补充分析，逐条试读后返回通过的和未通过的原因（只在用户点击时调用）；`POST /api/desktops/suggestions/start` 点开一条建议，用户填的值直接作为读取参数，返回已核验规格，不调用模型。
@@ -600,6 +622,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **[`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md)**：外部数据源或接口缺失时的缺口账本设计。
 - **[`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)**：功能地图。每个功能对应的代码、自动测试与验证等级（A 自动测试 / B 实测 / C 未验证），以及没有专门测试的模块。
 - **[`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)**：MOM-MCP 对接缺口（时点快照，含基线提交、实测结果、双方各自的缺口）。
+- **[`docs/FMEA_EVIDENCE_CHECK.md`](docs/FMEA_EVIDENCE_CHECK.md)**：FMEA 频度评分与现场发生次数的核对：文件格式、判定规则和限制。
 - **[`docs/SHIFT_ATTAINMENT_SCENARIO.md`](docs/SHIFT_ATTAINMENT_SCENARIO.md)**：生产运行分析首个场景“班次达成偏差”（服务端、资产中心界面和会话叙述已实现，只用假世界验证）：固定读取步骤、服务端门禁、结论分类与来源侧风险。
 - **[`docs/DEPLOYMENT_STEPS.md`](docs/DEPLOYMENT_STEPS.md)**：AgentPod 与 MOM-MCP 配套部署的步骤，含备份、验证和回滚。
 - **[`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)**：**部署 / 验收 Agent 必读**。开发环境里无法验证、需要真实模型、真实 MOM-MCP、Cloudflare 或真实浏览器的待测试项。
@@ -703,7 +726,7 @@ POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{
 
 Native 长附件按需搜索使用本轮内存索引。页码匹配解析标题，其他查询结合标题、完整短语和 BM25 词项排序。结果仅用于选择阅读批次，全文审阅仍顺序遍历。
 
-普通问答在未读取业务记录就回答“暂无产量数据”等情况时，最多提醒模型补查一次。空查询的时间窗超过来源业务截止时，提示核对同源时间，不自动平移用户指定的日期。详见 [World 协议](docs/WORLD_PROTOCOL.md)。
+普通问答在未读取业务记录就回答“暂无产量数据”等情况时，最多提醒模型补查一次。没读到数据却给出产量、百分比等数值时同样提醒一次，仍不查就不显示这些数字；提问或历史里可能有依据、或只读到一部分时，保留回答并在前面标明未核实。空查询的时间窗超过来源业务截止时，提示核对同源时间，不自动平移用户指定的日期。详见 [World 协议](docs/WORLD_PROTOCOL.md)。
 
 普通问答对结构化序列保留完整点列用于图表，模型接收统计摘要。第二阶段验证脚本 `scripts/verify-spc-live.mjs` 的执行与隐私要求见 [部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md)。
 

@@ -82,7 +82,23 @@ export class HarnessRun {
   readonly calendarStops = new Set<string>();
   /** 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次） */
   worldToolCalled = false;
+  /** 代码已读到达成数据的班次名，用来判断回答有没有漏掉工厂部分 */
+  readonly prefetchedShifts: string[] = [];
   worldReadAttempted = false;
+  /** 至少一次业务读取成功：之后回答里的数值才可能有依据 */
+  worldReadOk = false;
+  /** 卡片指出能取到必填参数的查询：有它就不必向用户要产线、班次这些值 */
+  parameterSource = '';
+  /** 新闻已由代码检索成功（同时问新闻和工厂，或模型没有检索就作答） */
+  newsSearched = false;
+  /** 代码已经替模型检索过一次新闻，不论成败 */
+  newsSearchTried = false;
+  /** 已提醒过一次“先检索再写新闻” */
+  newsNudged = false;
+  /** 因参数有误没读成、之后也没补读成功的查询（操作 ID） */
+  readonly unfinishedReads = new Set<string>();
+  /** 各步发给模型的进度，按当时的最后一条消息记录；记下后不再改，保持请求前缀不变 */
+  readonly statusNotes = new WeakMap<object, string>();
   planNudged = false;
   deviceStage: 'list' | 'describe' | 'read' | 'present' = 'list';
 
@@ -101,6 +117,7 @@ export class HarnessRun {
     this.collectedSources = [...reused.sources];
     this.worldToolCalled = reused.usedWorld;
     this.worldReadAttempted = reused.usedWorld;
+    this.worldReadOk = reused.usedWorld;
   }
 
   readonly recordUsage = (

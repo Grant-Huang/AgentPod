@@ -1,0 +1,54 @@
+{
+  "batch": "plant-answer-20261230-a1",
+  "formatVersion": 1,
+  "baseline": "7d4ad793dff5331a40a524a48bcffe24f0e2464a",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "runs": "runs.json",
+  "total": 21,
+  "files": [
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 4,
+      "sha256": "afedf51393ec85bb7db4041d5658481fd3495dec56b1e69de0cdd63b8ab8747f"
+    },
+    {
+      "category": "business",
+      "label": "制造业务与工具",
+      "file": "business.jsonl",
+      "count": 6,
+      "sha256": "6d44733cb22a84bb843ef4fee31b2c45e9db87da7d89fc0916f02bdd63448104"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 4,
+      "sha256": "3d94641a2e683c467b6ca13273bc814e100ec2db4195776701323553a3fb8739"
+    },
+    {
+      "category": "routing",
+      "label": "意图与路由",
+      "file": "routing.jsonl",
+      "count": 4,
+      "sha256": "e573c9198f2c3f5494a142b049e5b32c7159975a1dbe79818dbf5bc92dd0605f"
+    },
+    {
+      "category": "claim-evolution",
+      "label": "观点与状态演进",
+      "file": "claim-evolution.jsonl",
+      "count": 2,
+      "sha256": "6f77c57f8ce1d51f54027136ed26739a1909c5bc8d2a7e1b24d4728a471b3c50"
+    },
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 1,
+      "sha256": "a7e9f57a8bd4299b746ffe0e97351e67067ef0b978d762a45a582ea1cf9c518e"
+    }
+  ]
+}
