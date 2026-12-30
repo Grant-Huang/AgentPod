@@ -29,7 +29,8 @@ it('昨天按来源站点日期取，读当天全部班次；没有登记班次�
   const prev = row('B', '2026-12-26', 'ended');
   const items = [row('A', '2026-12-27', 'in_progress'), prev, row('A', '2026-12-26', 'ended')];
   assert.deepEqual(labels(shiftsToRead(list(items, prev), { days: [1], previous: false })), ['昨天，已结束（2026-12-26 B）', '昨天，已结束（2026-12-26 A）']);
-  assert.deepEqual(shiftsToRead(list(items, prev), { days: [2], previous: false }), { reads: [], missing: ['前天（2026-12-25）'] });
+  assert.deepEqual(shiftsToRead(list(items, prev), { days: [2], previous: false }), { reads: [], missing: ['前天（2026-12-25，没有登记班次）'] });
+  assert.deepEqual(shiftsToRead(list([row('A', '2026-12-27', 'upcoming'), prev], prev), { days: [0], previous: false }).missing, ['今天（2026-12-27，班次还没开始）']);
   assert.deepEqual(shiftsToRead(list([row('A', '2026-12-31', 'ended')], null, { relative_window: { today: { date: '2027-01-01' } } }), { days: [1], previous: false }).reads[0].args.local_date, '2026-12-31', '跨年');
 });
 
@@ -52,6 +53,21 @@ it('多条产线、清单被截断、没有登记状态或没有站点日期时�
   assert.deepEqual(shiftsToRead(undefined, CURRENT), none);
 });
 
+it('点名清单之外的对象、状态不认识或班太多时不预读；同一班多行只读一次', () => {
+  const a = row('WA-A', '2026-12-26', 'ended', 'LINE-A');
+  const of = (items: ReturnType<typeof row>[], prompt = '', days = [1]) =>
+    shiftsToRead(list(items, null, { registered_shifts: { lines: [{ line: 'LINE-A', previous_shift: null }] } }), { days, previous: false }, prompt).reads.length;
+  assert.equal(of([a], 'LINE-A昨天产量是多少'), 1);
+  assert.equal(of([a], 'line-a 昨天 WA-A 的产量'), 1);
+  assert.equal(of([a], 'LINE-B昨天产量是多少'), 0);
+  assert.equal(of([a], '工单 WO-1 昨天做了多少件'), 0);
+  assert.equal(of([a, { ...a }]), 1, '重复读会让合计翻倍');
+  assert.equal(of([a, row('WA-B', '2026-12-26', 'cancelled', 'LINE-A')]), 0);
+  const many = ['2026-12-27', '2026-12-26', '2026-12-25'].flatMap((d) => ['A', 'B', 'C'].map((x) => row(x, d, 'ended', 'LINE-A')));
+  assert.equal(of(many, '', [0, 1, 2]), 0);
+  assert.equal(of(many, '', [0, 1]), 6);
+});
+
 it('按天合计：少一班、没有合格数或产品不同就不给', () => {
   const read = (shift: string, product = 'P', day: string | undefined = '2026-12-26') => ({ label: '', day, product, args: { line: 'L1', shift, local_date: '2026-12-26' } });
   assert.deepEqual(dayTotals([{ read: read('A'), qualified: 90 }, { read: read('B'), qualified: 110 }]), [{ date: '2026-12-26', shifts: ['A', 'B'], qualified_quantity: 200 }]);
@@ -72,7 +88,7 @@ it('按提问定范围：新闻里的“今天”不算，上周和质量问题�
 
 it('说缺口已记录才算声称；没记录、可以记录不算', () => {
   for (const s of ['目前数据缺口已记录，建议联系管理员', '（缺口已记录）', '已登记为数据缺口', '已为你记录这个缺口']) assert.equal(claimsGapRecorded(s), true, s);
-  for (const s of ['我可以记录这个缺口', '缺口未记录', '存在 45 件缺口', '已合格 50 件，缺口 45 件']) assert.equal(claimsGapRecorded(s), false, s);
+  for (const s of ['我可以记录这个缺口', '缺口未记录', '存在 45 件缺口', '计划已登记，缺口 45 件', '已登记计划缺口 45 件', '缺口 45 件已记录在班报', '已合格 50 件，缺口 45 件']) assert.equal(claimsGapRecorded(s), false, s);
 });
 
 /** 真实主循环 + 真实 stdio 假世界 + 假模型、假检索服务 */
@@ -132,7 +148,7 @@ it('主循环：第一次问模型时上一班已读好；直接答全不再提�
     assert.match(alone, /110 件[\s\S]*更正：本轮没有记录数据缺口/);
     // 站点日期是 2026-01-15，清单里没有前一天的班：写明没有登记
     await ask(['昨天没有登记班次。'], '我们工厂昨天做了多少件？');
-    assert.match(JSON.stringify(bodies[0].messages), /no_registered_shift[^}]*昨天（2026-01-14）/);
+    assert.match(JSON.stringify(bodies[0].messages), /no_shift_to_read[^}]*昨天（2026-01-14，没有登记班次）/);
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     await getWorldRegistry().close().catch(() => {});

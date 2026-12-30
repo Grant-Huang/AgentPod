@@ -19,15 +19,17 @@ export interface ShiftRead { label: string; day?: string; product?: string; args
 export interface OutputScope { days: number[]; previous: boolean }
 
 const DAY_NAMES = ['今天', '昨天', '前天'];
+/** 一次最多读几班。每班约 2,000 词元，再多本地模型读提示词就可能超过首字等待上限 */
+const MAX_READS = 7;
 
 /** 站点日期往前数 n 天。只做日历加减，不涉及时区 */
 const daysBefore = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
 /**
- * 从班次清单回包里定出要读的班，以及清单里没有登记班次的日子。同一班只读一次，多个身份都写上；还没开始的班不读。
- * 多条产线、清单不全或状态不明时返回空，交给模型处理。
+ * 从班次清单回包里定出要读的班，以及没有班可读的日子。同一班只读一次，多个身份都写上；还没开始的班不读。
+ * 多条产线、清单不全、状态不明，或提问点名了清单之外的对象（别的产线、工单）时返回空，交给模型处理。
  */
-export function shiftsToRead(result: Row | undefined, scope: OutputScope): { reads: ShiftRead[]; missing: string[] } {
+export function shiftsToRead(result: Row | undefined, scope: OutputScope, prompt = ''): { reads: ShiftRead[]; missing: string[] } {
   const none = { reads: [], missing: [] };
   const marks = result?.registered_shifts as { lines?: Array<{ line: string; previous_shift: Row | null }> } | undefined;
   const data = result?.data as Row | undefined;
@@ -39,8 +41,20 @@ export function shiftsToRead(result: Row | undefined, scope: OutputScope): { rea
   const today = (result?.relative_window as { today?: { date?: string } } | undefined)?.today?.date;
   const rows = items as Row[];
   if (!today || !/^\d{4}-\d{2}-\d{2}$/.test(today) || rows.some((r) => r.line !== line)) return none;
+  // 点名了工单或没登记的产线：整条线的数不是用户要的
+  const known = new Set(rows.flatMap((r) => [r.line, r.shift, r.product].map((v) => String(v).toUpperCase())));
+  const named = prompt.match(/(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+/g) ?? [];
+  if (named.some((code) => !known.has(code.toUpperCase()))) return none;
   const dayName = new Map(scope.days.map((n) => [daysBefore(today, n), DAY_NAMES[n]]));
+  const wanted = rows.filter((r) => dayName.has(String(r.local_date)));
+  // 有不认识的状态（如取消）时，合计会悄悄少算
+  if (wanted.some((r) => !['in_progress', 'ended', 'upcoming'].includes(String(r.status)))) return none;
+  const seen = new Set<string>();
   const reads = rows.flatMap((r) => {
+    // 同一班可能按产品分成多行，读一次就够，重复读会让合计翻倍
+    const key = `${r.local_date}|${r.shift}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
     const date = String(r.local_date);
     const started = r.status === 'in_progress' || r.status === 'ended';
     const day = started ? dayName.get(date) : undefined;
@@ -50,9 +64,9 @@ export function shiftsToRead(result: Row | undefined, scope: OutputScope): { rea
     return [{ label: `${roles.join('；')}（${date} ${r.shift}）`, ...(day ? { day: date } : {}), product: String(r.product ?? ''),
       args: { line, shift: String(r.shift), local_date: date } }];
   });
-  const missing = [...dayName].filter(([date]) => !rows.some((r) => r.local_date === date)).map(([date, name]) => `${name}（${date}）`);
-  // 一天通常不超过三班；更多说明清单和预期不同，不替模型决定
-  return reads.length <= 3 * scope.days.length + 1 ? { reads, missing } : none;
+  const missing = [...dayName].filter(([date]) => !reads.some((r) => r.day === date))
+    .map(([date, name]) => `${name}（${date}，${wanted.some((r) => r.local_date === date) ? '班次还没开始' : '没有登记班次'}）`);
+  return reads.length <= MAX_READS ? { reads, missing } : none;
 }
 
 /** 按天合计合格数。这一天要读的班有一班没读成、没有合格数或产品不同，就不给合计 */
@@ -99,12 +113,12 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   if (!scope || !ops.list) return void restore();
   const listResult = await call('world_query', { world_id, operation: ops.list, arguments_json: '{}' });
   restore();
-  const { reads, missing } = shiftsToRead(listResult, scope);
+  const { reads, missing } = shiftsToRead(listResult, scope, ctx.prompt);
   const annotate = (extra: Row, result: Row | undefined) => {
     const last = run.conversation.at(-1);
     if (last?.role === 'tool' && result) last.toolResult = { ...extra, ...result };
   };
-  if (missing.length) annotate({ no_registered_shift: `班次清单里没有${missing.join('、')}的班次，如实说明没有登记，不要用其他日期代替` }, listResult);
+  if (missing.length) annotate({ no_shift_to_read: `没有可读的班次：${missing.join('、')}。如实说明，不要用其他日期代替` }, listResult);
   if (!ops.attainment) return;
   const done: Array<{ read: ShiftRead; qualified?: unknown }> = [];
   for (const read of reads) {
