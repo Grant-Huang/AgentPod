@@ -1,0 +1,37 @@
+[21:18:05] === MD-off-r1 开始（画像=关）===
+[21:18:08] 画像切换: disable → HTTP 200 enabled=false
+[21:18:38] MD-off-r1: 34s delivered=true size=754 artifactId=4e7fa1b1
+[21:18:38] === MD-on-r2 开始（画像=开）===
+[21:18:42] 画像切换: enable → HTTP 200 enabled=true
+[21:19:12] MD-on-r2: 34s delivered=true size=572 artifactId=6d12dd1b
+[21:19:12] === MD-off-r3 开始（画像=关）===
+[21:19:16] 画像切换: disable → HTTP 200 enabled=false
+[21:19:46] MD-off-r3: 34s delivered=true size=702 artifactId=a912aef1
+[21:19:46] === HTML-off-r1 开始（画像=关）===
+[21:19:49] 画像切换: disable → HTTP 200 enabled=false
+[21:20:19] HTML-off-r1: 34s delivered=true size=1647 artifactId=871eb812
+[21:20:19] === HTML-on-r2 开始（画像=开）===
+[21:20:23] 画像切换: enable → HTTP 200 enabled=true
+[21:20:53] HTML-on-r2: 34s delivered=true size=1859 artifactId=f4e682fd
+[21:20:53] === HTML-off-r3 开始（画像=关）===
+[21:20:57] 画像切换: disable → HTTP 200 enabled=false
+[21:21:27] HTML-off-r3: 34s delivered=true size=1576 artifactId=8846beda
+[21:21:27] === DOCX-off-r1 开始（画像=关）===
+[21:21:30] 画像切换: disable → HTTP 200 enabled=false
+[21:22:01] DOCX-off-r1: 34s delivered=true size=10243 artifactId=b2623f7f
+[21:22:01] === DOCX-on-r2 开始（画像=开）===
+[21:22:04] 画像切换: enable → HTTP 200 enabled=true
+[21:22:34] DOCX-on-r2: 34s delivered=true size=10648 artifactId=6a987674
+[21:22:34] === DOCX-off-r3 开始（画像=关）===
+[21:22:38] 画像切换: disable → HTTP 200 enabled=false
+[21:23:08] DOCX-off-r3: 34s delivered=true size=10534 artifactId=7d26f6e7
+[21:23:08] === PPTX-off-r1 开始（画像=关）===
+[21:23:12] 画像切换: disable → HTTP 200 enabled=false
+[21:23:42] PPTX-off-r1: 34s delivered=true size=67 artifactId=5f5eb28b
+[21:23:42] === PPTX-on-r2 开始（画像=开）===
+[21:23:45] 画像切换: enable → HTTP 200 enabled=true
+[21:24:15] PPTX-on-r2: 34s delivered=true size=74934 artifactId=a54db52e
+[21:24:15] === PPTX-off-r3 开始（画像=关）===
+[21:24:19] 画像切换: disable → HTTP 200 enabled=false
+[21:24:49] PPTX-off-r3: 34s delivered=true size=79324 artifactId=0a2324e4
+[21:24:49] 剩余 12 样本完成，trace 快照已存

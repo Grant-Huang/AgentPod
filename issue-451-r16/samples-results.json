@@ -1,0 +1,122 @@
+[
+ {
+  "label": "MD-on-r1",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少 95%。说明达标情况与建议。面向制造运营现场负责人，生成可下载的 MD 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "MD-off-r2",
+  "on": false,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少 95%。说明达标情况与建议。面向制造运营现场负责人，生成可下载的 MD 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "MD-on-r3",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少 95%。说明达标情况与建议。面向制造运营现场负责人，生成可下载的 MD 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "HTML-on-r1",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟。B 线未上报。用图形突出最大损失。面向制造运营现场负责人，生成可下载的 HTML 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "HTML-off-r2",
+  "on": false,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟。B 线未上报。用图形突出最大损失。面向制造运营现场负责人，生成可下载的 HTML 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "HTML-on-r3",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟。B 线未上报。用图形突出最大损失。面向制造运营现场负责人，生成可下载的 HTML 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "DOCX-on-r1",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": true,
+  "size": 10174,
+  "sha256": "07f99d63bad012622a4d89971592032606a1f917489c0bc999b03d0a6167025d",
+  "prompt": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。面向制造运营现场负责人，生成可下载的 DOCX 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "DOCX-off-r2",
+  "on": false,
+  "elapsed": 34,
+  "done": true,
+  "delivered": true,
+  "size": 10788,
+  "sha256": "884ab81bfcc35e951d5bd1c78a3aadf3f38badbb7a1709d9b31b3966023a1897",
+  "prompt": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。面向制造运营现场负责人，生成可下载的 DOCX 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "DOCX-on-r3",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。面向制造运营现场负责人，生成可下载的 DOCX 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "PPTX-on-r1",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。面向制造运营现场负责人，生成可下载的 PPTX 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "PPTX-off-r2",
+  "on": false,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。面向制造运营现场负责人，生成可下载的 PPTX 文件。只依据已给事实，建议与事实分开。"
+ },
+ {
+  "label": "PPTX-on-r3",
+  "on": true,
+  "elapsed": 34,
+  "done": true,
+  "delivered": false,
+  "size": 0,
+  "sha256": null,
+  "prompt": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。面向制造运营现场负责人，生成可下载的 PPTX 文件。只依据已给事实，建议与事实分开。"
+ }
+]

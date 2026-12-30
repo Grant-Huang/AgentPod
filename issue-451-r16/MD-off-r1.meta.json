@@ -1,0 +1,14 @@
+{
+ "label": "MD-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 754,
+ "sha256": "777b0ba5d9defc8d2f182dd9f8c811af5df103b4b230e2d9bea0a941a734ddc5",
+ "artifactId": "4e7fa1b1-d53a-4fb1-aa13-b1d3105b0216",
+ "fileName": "交付月报-按期率90_未达标.md",
+ "prompt": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少 95%。说明达标情况与建议。面向制造运营现场负责人，生成可下载的 MD 文件。只依据已给事实，建议与事实分开。",
+ "savedPath": "/Users/admin/temp/agentpod/r16/samples/MD-off-r1.md",
+ "sessionFile": "sess_1798665488730_36are.json"
+}

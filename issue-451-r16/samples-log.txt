@@ -1,0 +1,37 @@
+[21:08:44] === MD-on-r1 开始（画像=开）===
+[21:08:48] 画像切换: enable → HTTP 200 enabled=true
+[21:09:18] MD-on-r1: 34s delivered=false size=0
+[21:09:18] === MD-off-r2 开始（画像=关）===
+[21:09:22] 画像切换: disable → HTTP 200 enabled=false
+[21:09:52] MD-off-r2: 34s delivered=false size=0
+[21:09:52] === MD-on-r3 开始（画像=开）===
+[21:09:55] 画像切换: enable → HTTP 200 enabled=true
+[21:10:26] MD-on-r3: 34s delivered=false size=0
+[21:10:26] === HTML-on-r1 开始（画像=开）===
+[21:10:29] 画像切换: enable → HTTP 200 enabled=true
+[21:10:59] HTML-on-r1: 34s delivered=false size=0
+[21:10:59] === HTML-off-r2 开始（画像=关）===
+[21:11:03] 画像切换: disable → HTTP 200 enabled=false
+[21:11:33] HTML-off-r2: 34s delivered=false size=0
+[21:11:33] === HTML-on-r3 开始（画像=开）===
+[21:11:36] 画像切换: enable → HTTP 200 enabled=true
+[21:12:07] HTML-on-r3: 34s delivered=false size=0
+[21:12:07] === DOCX-on-r1 开始（画像=开）===
+[21:12:10] 画像切换: enable → HTTP 200 enabled=true
+[21:12:40] DOCX-on-r1: 34s delivered=true size=10174
+[21:12:40] === DOCX-off-r2 开始（画像=关）===
+[21:12:44] 画像切换: disable → HTTP 200 enabled=false
+[21:13:14] DOCX-off-r2: 34s delivered=true size=10788
+[21:13:14] === DOCX-on-r3 开始（画像=开）===
+[21:13:18] 画像切换: enable → HTTP 200 enabled=true
+[21:13:48] DOCX-on-r3: 34s delivered=false size=0
+[21:13:48] === PPTX-on-r1 开始（画像=开）===
+[21:13:51] 画像切换: enable → HTTP 200 enabled=true
+[21:14:21] PPTX-on-r1: 34s delivered=false size=0
+[21:14:21] === PPTX-off-r2 开始（画像=关）===
+[21:14:25] 画像切换: disable → HTTP 200 enabled=false
+[21:14:55] PPTX-off-r2: 34s delivered=false size=0
+[21:14:55] === PPTX-on-r3 开始（画像=开）===
+[21:14:59] 画像切换: enable → HTTP 200 enabled=true
+[21:15:29] PPTX-on-r3: 34s delivered=false size=0
+[21:15:29] 全部 24 样本完成，服务端 trace 已存档

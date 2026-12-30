@@ -1,0 +1,14 @@
+{
+ "label": "PPTX-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 67,
+ "sha256": "2614a4019be69e7ef97f99a51090d6b1ccaef33c3a5c49849a7cc69490b0bace",
+ "artifactId": "5f5eb28b-f880-4136-9850-ec41a3d73472",
+ "fileName": "班前会简报_进度_80__40_件待判为当前主要风险.md",
+ "prompt": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。面向制造运营现场负责人，生成可下载的 PPTX 文件。只依据已给事实，建议与事实分开。",
+ "savedPath": "/Users/admin/temp/agentpod/r16/samples/PPTX-off-r1.pptx",
+ "sessionFile": "sess_1798665792116_66x25.json"
+}

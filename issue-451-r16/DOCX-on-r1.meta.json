@@ -1,0 +1,11 @@
+{
+ "label": "DOCX-on-r1",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 10174,
+ "sha256": "07f99d63bad012622a4d89971592032606a1f917489c0bc999b03d0a6167025d",
+ "prompt": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。面向制造运营现场负责人，生成可下载的 DOCX 文件。只依据已给事实，建议与事实分开。",
+ "savedPath": "/Users/admin/temp/agentpod/r16/samples/DOCX-on-r1.docx"
+}

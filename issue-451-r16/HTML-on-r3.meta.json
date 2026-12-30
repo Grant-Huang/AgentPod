@@ -1,0 +1,11 @@
+{
+ "label": "HTML-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": false,
+ "size": 0,
+ "sha256": null,
+ "prompt": "制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟。B 线未上报。用图形突出最大损失。面向制造运营现场负责人，生成可下载的 HTML 文件。只依据已给事实，建议与事实分开。",
+ "savedPath": null
+}
