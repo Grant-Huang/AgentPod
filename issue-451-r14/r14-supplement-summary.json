@@ -1,0 +1,33 @@
+{
+ "note": "R14 补证包（回应初核清单）：36 次 create 解析前参数与即时结果、退回-修订对应、画像维度与样稿、brief 提供与实际选择、三处定点核对与更正",
+ "files": {
+  "call-records-r14.json": "逐次调用 + 36 次 create 解析前参数全文（fileNameFirst/fnFinal 双列）",
+  "create-immediate-results-r14.json": "每次 create 即时结果（服务端 outcome + 归因错误）与退回-修订对应（rejectedAttempt→revisedByAttempt）",
+  "profile-dimensions-samples-r14.json": "画像六维（label/score/confidence）、style_guide 全文（358 字）、样稿 anchors 6 份全文、agentpodRule、双臂说明",
+  "md-on-r2-190-context-r14.json": "按期 190 单误退的完整上下文：「本月按期率90%（180/200单），低于客户95%要求，未达标，差距5个百分点（需按期190单）」——190=0.95×200 前瞻目标值"
+ },
+ "targetedVerifications": {
+  "DOCX-off-r3": {
+   "finding": "表格「放行执行与跟踪｜制造运营现场负责人｜签字完成后」——读者被写成放行执行人 ✗",
+   "mechanism": "复合行名「执行与跟踪」不满足规则的 replace(/执行$/,'') 化简（化简后=「放行执行与跟踪」不以放行结尾不匹配 action）， evade 拦截；决定节 line12「现场负责人跟踪…完成情况」仅为跟踪（可接受），但表格行合并了执行与跟踪",
+   "correction": "撤回 R14 回报「交付件零残留」中关于 DOCX 零僭越的结论"
+  },
+  "PPTX-off-r2": {
+   "finding": "续页「剩余 200 件待产」——「待产」为未生产状态断言（同未开工类）✗",
+   "mechanism": "#518 拦截形态为「开工」（无法判断是否已经开工），「待产」形 evade",
+   "correction": "续页逐句核新增此形态"
+  },
+  "PPTX-on-r2": {
+   "finding": "95% 基准依据核验：slide1「已完成中确认合格占比 95%，合格占计划 76%」双口径标注 ✓；建议句「对比 95% 合格率基准」的基准依据=已完成口径（slide 已声明）——无僭越 ✓",
+   "verdict": "通过"
+  }
+ },
+ "briefControl": {
+  "offering": "MD/HTML/PPTX compact 强制 18 格 brief 全接受；DOCX optional 声明下六格全部直接 sectionsJson（声明阶段排除，无 brief 选项点）",
+  "independentOptionalControl": "本轮无独立可选短稿对照载体（原题设计仅 DOCX 可选且被声明阶段排除）——按指令标缺；如需专项对照请单独安排非原题实验"
+ },
+ "residualCorrection": {
+  "previousClaim": "交付件零残留（14 轮首次）",
+  "corrected": "残留 2 份 2 处：DOCX-off-r3 放行执行与跟踪→现场负责人（复合行名 evade）；PPTX-off-r2 续页「待产」（未开工类形态 evade）+ 1 误退（MD-on-r2 190 目标值）"
+ }
+}

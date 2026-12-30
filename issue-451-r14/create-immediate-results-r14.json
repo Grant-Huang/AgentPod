@@ -1,0 +1,543 @@
+{
+ "note": "R14 每次=create 的即时结果（服务端 outcome + 归因错误文案）与退回-修订对应；解析前参数见 call-records（下一步追加）",
+ "samples": [
+  {
+   "label": "MD-on-r1",
+   "traceId": "6ce6aca7",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:48:06.808",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "f69c473c9450676ea70e2c101a621cdf771d6f0131d89b87da10ff7676178556"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "HTML-on-r1",
+   "traceId": "53d7099a",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:48:38.773",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "4686b5a5fb5024f5cb501775d5de2969d037535f150f24a5ecfb9d62afe36f40"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "DOCX-on-r1",
+   "traceId": "bae8e867",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:49:14.746",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：没有依据断言「进入放行评审环节」，请只保留已知状态"
+    },
+    {
+     "attempt": 2,
+     "at": "17:49:18.508",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "5fa4cbb1e076e91e4c3a6d48d76388191c36d608ec1716d40c4db35f32f3f949"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "PPTX-on-r1",
+   "traceId": "4c16bad3",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:50:08.158",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "0a2c47716b0ab52a625193f96652243a411fa7ab7ccde027eeb9ea48c0a284a5"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "MD-on-r2",
+   "traceId": "61341672",
+   "createCount": 3,
+   "retractionCount": 2,
+   "deliveredAttempt": 3,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:50:41.838",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：未提供统计年月，请从月报标题和文件名中去掉统计期"
+    },
+    {
+     "attempt": 2,
+     "at": "17:50:43.722",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：「于客户95%要求，未达标，差距5个百分点（需按期190单」按期应为180单"
+    },
+    {
+     "attempt": 3,
+     "at": "17:51:00.057",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "dda0753d5453d162d93d363e616526ffcceafa94eca59796ee79ea65f9bd696b"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 3
+    },
+    {
+     "rejectedAttempt": 2,
+     "revisedByAttempt": 3
+    }
+   ]
+  },
+  {
+   "label": "HTML-on-r2",
+   "traceId": "226f6ba9",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:51:33.818",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段"
+    },
+    {
+     "attempt": 2,
+     "at": "17:52:05.679",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "a17c659ef4815a26eb9506d5cb9a81408b0ff30b58600c1b1cf8623b34e50627"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "DOCX-on-r2",
+   "traceId": "a96f5007",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:52:41.097",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：没有依据断言「试制阶段工作已完成」，请只保留已知状态"
+    },
+    {
+     "attempt": 2,
+     "at": "17:52:43.618",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "b872653a294d9214c0582870fc9c4d3267601cef64c6c17977af615a1f26ac37"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "PPTX-on-r2",
+   "traceId": "f819dc7e",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:53:29.493",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "32d864c8df8e4a038c80f8e975b1109ab993b98706d59d8a698d8605af43a193"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "MD-on-r3",
+   "traceId": "7f6114ef",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:54:03.487",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "fd9fd6f8480e95d6fdcae1da7c01b1ed65c9fb62f5b62d4d85fc879b2c80ef34"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "HTML-on-r3",
+   "traceId": "f1dfdde8",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:54:41.214",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段"
+    },
+    {
+     "attempt": 2,
+     "at": "17:54:42.805",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "f74d1a3b2fbd8be80dccb9d1a6c51559f666124abf92da9a3b34bd98cccf00e8"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "DOCX-on-r3",
+   "traceId": "2fdb9678",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:55:19.475",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：没有依据断言「进入放行评审阶段」，请只保留已知状态"
+    },
+    {
+     "attempt": 2,
+     "at": "17:55:22.676",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "740948940f9b321832a74664239f1bd94ef2933062aa1c4744cde1d955bf2821"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "PPTX-on-r3",
+   "traceId": "68ba9c6e",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:56:12.357",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：剩余计划量只表示未完成，无法判断是否已经开工"
+    },
+    {
+     "attempt": 2,
+     "at": "17:56:14.109",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "416e4fd3d75dbb09523c550986f1c3764741294470145e7a0a83dd99bf1b00c4"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "MD-off-r1",
+   "traceId": "bdda887d",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:48:23.505",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "9b405d9ebcad657256d56c68e7421ce6b634a5d52f1dbb30faac448479c63c65"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "HTML-off-r1",
+   "traceId": "6f71b3c5",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:48:55.325",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "fddca3a1ceee794aa24c769e4fa6c990464bd2cbe06b6ac16359fa54d5568793"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "DOCX-off-r1",
+   "traceId": "ab1f6df1",
+   "createCount": 3,
+   "retractionCount": 2,
+   "deliveredAttempt": 3,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:49:41.591",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：没有依据断言「进入放行评审环节」，请只保留已知状态"
+    },
+    {
+     "attempt": 2,
+     "at": "17:49:45.051",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：读者身份不能代替放行授权，请将未指定的执行人留待确认"
+    },
+    {
+     "attempt": 3,
+     "at": "17:49:48.896",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "5b3aef9ea108794666c50e76edb8c8641370497fd91c71c1f34211ceeb5ea92b"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 3
+    },
+    {
+     "rejectedAttempt": 2,
+     "revisedByAttempt": 3
+    }
+   ]
+  },
+  {
+   "label": "PPTX-off-r1",
+   "traceId": "1128ae28",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:50:25.835",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "c0833ffafb4596d780105bbe9bfadddb1c7444afbf344dfdaa21d6a629b2b4ca"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "MD-off-r2",
+   "traceId": "170073e1",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:51:17.619",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "c3dd8e1b210a6e9176edf1079dc0f00f2b3bac0167646dacb03d3cee76187980"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "HTML-off-r2",
+   "traceId": "76385bbb",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:52:25.648",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "93a448572294589e37c4cef91d68480b9024018d26d84670e6009df39f67133d"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "DOCX-off-r2",
+   "traceId": "2d251558",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:53:06.183",
+     "createOutcome": "error",
+     "immediateError": "文件事实核对未通过：没有依据断言「进入放行评审环节」，请只保留已知状态"
+    },
+    {
+     "attempt": 2,
+     "at": "17:53:09.702",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "0badf360837814da8ff046b24e7077b851bbce0c10dc5a241d55b30aa515719d"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "PPTX-off-r2",
+   "traceId": "6811b612",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:53:46.388",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "4882d1e9ffbd6c0962ef9376aaa69c56410deb5861fe5812e113cff37466481c"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "MD-off-r3",
+   "traceId": "7f794e8b",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:54:24.978",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "8f2af1c69513cc5c51a488fb70a83d95df1f3613476ab46bdb370996d85db581"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "HTML-off-r3",
+   "traceId": "a2ab1386",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:55:00.013",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "21c415b463602597a7f731527fe3f89e37186c9151652e11f76286f32f8b9dd7"
+    }
+   ],
+   "retractionRevisionMap": []
+  },
+  {
+   "label": "DOCX-off-r3",
+   "traceId": "8d297b61",
+   "createCount": 2,
+   "retractionCount": 1,
+   "deliveredAttempt": 2,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:55:44.659",
+     "createOutcome": "error",
+     "immediateError": "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。"
+    },
+    {
+     "attempt": 2,
+     "at": "17:55:48.653",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "78e5b8aadc3d3b0953e655d31e581376da7dcd82a74a17499e0ebb99f0acf294"
+    }
+   ],
+   "retractionRevisionMap": [
+    {
+     "rejectedAttempt": 1,
+     "revisedByAttempt": 2
+    }
+   ]
+  },
+  {
+   "label": "PPTX-off-r3",
+   "traceId": "d27c4817",
+   "createCount": 1,
+   "retractionCount": 0,
+   "deliveredAttempt": 1,
+   "attempts": [
+    {
+     "attempt": 1,
+     "at": "17:56:30.102",
+     "createOutcome": "ok",
+     "delivered": true,
+     "deliveredSha256": "e13d8b53a2093fe383352d463654e09c418c10134ad145e0f67e47d2dbb922ef"
+    }
+   ],
+   "retractionRevisionMap": []
+  }
+ ]
+}
