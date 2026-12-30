@@ -27,7 +27,10 @@ const RANGE = /([[【（(]\s*资料\s*)(\d{1,2})\s*[-–—~～至到]\s*(?:资�
 /** 模型会把行号写进标注：“[资料1 L5]”“[资料1 L5-7、L9]”，或抄成“[资料1资料]”。读者看不到行号，只留资料编号 */
 const LINES = /([[【（(]\s*资料\s*\d+)\s*(?:资料|L\d+(?:\s*[,，、;；~～\-–—]\s*L?\d+)*)(?=\s*[\]】）)])/g;
 
-/** 统一各种写法，去掉不存在的编号 */
+/** 写作时要求用 {资料1 L5} 标依据行，模型会写成“{资料1}L5”“{[资料1]}L5-7”：去掉花括号和紧跟的行号，留下资料编号 */
+const BRACED = /[{｛]\s*(\[资料\d+\](?:[\s、，,;；]*\[资料\d+\])*)\s*[}｝](?:\s*L\d+(?![A-Za-z0-9])(?:\s*[-–—~～]\s*L?\d+(?![A-Za-z0-9])|\s*[、，,]\s*L\d+(?![A-Za-z0-9]))*)?/g;
+
+/** 统一各种写法，去掉不存在的编号；同一编号连着写几遍的只留一个 */
 export function normalizeCitations(text: string, count: number): string {
   return text
     .replace(LINES, '$1')
@@ -36,7 +39,9 @@ export function normalizeCitations(text: string, count: number): string {
     .replace(GROUP, (group) =>
       [...new Set((group.match(/\d+/g) ?? []).map(Number))].filter((n) => n >= 1 && n <= count).map((n) => '[资料' + n + ']').join(''))
     // 正文里直接写的“资料4指出”也换成标注，否则与成稿重排后的编号对不上；“资料3份”是数量，不动
-    .replace(/(?<!\[)资料\s*(\d{1,2})(?![\d\]]|\s*[份条页个种篇])/g, (whole, n) => (Number(n) >= 1 && Number(n) <= count ? '[资料' + Number(n) + ']' : whole));
+    .replace(/(?<!\[)资料\s*(\d{1,2})(?![\d\]]|\s*[份条页个种篇])/g, (whole, n) => (Number(n) >= 1 && Number(n) <= count ? '[资料' + Number(n) + ']' : whole))
+    .replace(BRACED, (_, marks) => marks.replace(/[\s、，,;；]+/g, ''))
+    .replace(/(\[资料\d+\])\1+/g, '$1');
 }
 
 export const hasCitation = (text: string) => /\[资料\d+\]/.test(text);

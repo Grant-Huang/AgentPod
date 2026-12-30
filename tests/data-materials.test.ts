@@ -247,6 +247,9 @@ it('直接回答的核对：改正后的句子同样查数字和编号，只去�
   assert.deepEqual(r.sentences, ['WO-1 停机 30 分钟。', 'WO-1 停机 30 分钟。']);
   assert.deepEqual(r.conflicts, [{ chapter: 1, text: '乙' }]);
   assert.equal(normalizeCitations('甲[资料1 L5]乙[资料1资料]丙[资料2 L5-7、L9]丁[资料1、资料2]', 2), '甲[资料1]乙[资料1]丙[资料2]丁[资料1][资料2]');
+  // 花括号标记写散了：行号去掉，资料编号留下；普通花括号和后面的正文不动
+  assert.equal(normalizeCitations('甲{资料1}L3{资料2}L5-7、L9。乙{[资料1]}，2032 年丙{资料1、资料2}L4。{x}L3', 2), '甲[资料1][资料2]。乙[资料1]，2032 年丙[资料1][资料2]。{x}L3');
+  assert.equal(normalizeCitations('甲[资料2][资料2][资料1]', 2), '甲[资料2][资料1]');
 });
 
 it('SQL：写错的语句修一次；停用的表和写语句都不执行', async () => {

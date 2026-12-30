@@ -207,7 +207,8 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const id = identifier(rows, texts);
   // 没有唯一编号时，重复出现、取值最多的文字列就是被反复记录的对象（设备、客户、班次）
   const entity = id ? undefined : groups.filter((g) => g.known === 'text').reduce<(typeof groups)[number] | undefined>((a, b) => (!a || b.by.size > a.by.size ? b : a), undefined);
-  // 单位不同的数相加没有意义。来源写明了单位的列，整张清单和各分组都合计；没写单位的整数列只在同一对象、同一批次内合计并注明。
+  // 单位不同的数相加没有意义。来源写明了单位的列，整张清单和各分组都合计；没写单位的整数列只在同一对象、同一批次内合计：
+  // 单位可能写在字段说明的文字里，代码认不准，不断言“来源没有写单位”，由模型对照说明判断。
   // 没写单位又带小数的多是比率或目标值，各行相同的多是标准值，都不合计
   // 对象列有空值的，那几行可能是小计或总计，再相加会重复，也不合计
   const rollup = !spans && Boolean(entity?.by.has('空值'));
@@ -218,7 +219,6 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const declared = countable.filter((c) => unitOf(c) && !NOT_ADDITIVE.test(unitOf(c))).slice(0, MAX_SUMS);
   const unlabeled = countable.filter((c) => !unitOf(c) && !UNIT_COLUMN.test(c) && rows.every((r) => blank(r[c]) || Number.isInteger(Number(r[c]))) &&
     new Set(rows.map((r) => show(r[c]))).size > 1).slice(0, MAX_SUMS);
-  const caution = rowUnit || !unlabeled.length ? '' : '（' + fields(unlabeled) + ' 来源没有写单位，单位相同时合计才有意义）';
   /** own：这些行属于同一个对象或批次 */
   const measure = (at: number[], own = false) => {
     const parts = [at.length + ' 条'];
@@ -250,7 +250,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     const missing = by.get('空值');
     const own = !days.includes(column);
     lines.push(title + ' 按 ' + column + '：' + sorted(by).map(([k, at]) => k + ' ' + measure(at, own) + (id ? '（' + names(at.map((i) => String(rows[i][id]))) + '）' : '')).join('；') +
-      (missing ? '。另有空值 ' + measure(missing) + '，不是一种取值，不参加比较' : '') + (own ? caution : ''));
+      (missing ? '。另有空值 ' + measure(missing) + '，不是一种取值，不参加比较' : ''));
   }
   if (entity) {
     // 逐个取值给出对象排名；一个对象也没有记录的单独点名
@@ -267,7 +267,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     for (const [k, at] of list) {
       const own = split ? group(rows, split.column, at) : undefined;
       if (own && own.size === 1 && own.has('空值')) continue;
-      lines.push(title + ' ' + entity.column + '=' + k + '：' + (own ? [...(at.length > 1 && (declared.length || unlabeled.length) ? ['共 ' + measure(at, true)] : []), ...sorted(own).map(([v, x]) => split!.column + '=' + v + ' ' + measure(x)), ...(own.has('空值') ? ['空值 ' + measure(own.get('空值')!)] : [])].join('；') : measure(at, true)) + (!own || at.length > 1 ? caution : ''));
+      lines.push(title + ' ' + entity.column + '=' + k + '：' + (own ? [...(at.length > 1 && (declared.length || unlabeled.length) ? ['共 ' + measure(at, true)] : []), ...sorted(own).map(([v, x]) => split!.column + '=' + v + ' ' + measure(x)), ...(own.has('空值') ? ['空值 ' + measure(own.get('空值')!)] : [])].join('；') : measure(at, true)));
     }
   }
   if (id) {

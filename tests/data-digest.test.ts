@@ -94,11 +94,12 @@ it('缺数据的对象逐个点名，不参加排名；嵌套字段保留上级�
   assert.match(out, /各行都没有数据（空值，不是 0）：note/);
 });
 
-it('来源写明单位的才给总计；没写单位的只在同一对象或批次内相加并注明', () => {
+it('来源写明单位的才给总计；没写单位的只在同一对象或批次内相加，不断言来源没写单位', () => {
   const items = [['a1', 'P', 400, 1.5], ['a2', 'P', 120, 2], ['a3', 'Q', 130, 0.5]].map(([id, lot, used, weight]) => ({ id, lot, used, weight }));
   const out = text({ items }, { 'items.weight': 't' });
   assert.match(out, /^合计 items：共 3 条，weight 合计 4$/m);
-  assert.match(out, /按 lot：P 2 条，weight 合计 3\.5，used 合计 520（a1、a2）；.*（used 来源没有写单位，单位相同时合计才有意义）/);
+  assert.match(out, /按 lot：P 2 条，weight 合计 3\.5，used 合计 520（a1、a2）；/);
+  assert.doesNotMatch(out, /没有写单位/);
   assert.match(out, /以下数字列代码没有算总计：used。/);
 });
 
@@ -112,7 +113,7 @@ it('逐行写了单位时，单位一致的组才相加', () => {
   const items = [['a1', 'P', 3, '件'], ['a2', 'P', 5, '件'], ['a3', 'Q', 8, '件'], ['a4', 'Q', 9, '箱']].map(([id, kind, qty, unit]) => ({ id, kind, qty, unit }));
   const line = text({ items }).split('\n').find((x) => x.includes('按 kind'))!;
   assert.match(line, /P 2 条，qty 合计 8/);
-  assert.doesNotMatch(line, /合计 17|没有写单位/);
+  assert.doesNotMatch(line, /合计 17/);
 });
 
 it('整份放得下时合计一行不略，哪怕合计比明细长；放不下时写明略去的是汇总、不是记录', () => {
