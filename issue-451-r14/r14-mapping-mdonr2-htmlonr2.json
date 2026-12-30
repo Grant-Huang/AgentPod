@@ -1,0 +1,408 @@
+{
+ "note": "R14 MD-on-r2 / HTML-on-r2 代理 vs 服务端逐次映射（回应「代理 createAttempts 合计 38 vs 服务端 36」）。delta=+1 说明代理各多捕获一次；argsHash 相同的多次出现=同一响应被代理重复记录。",
+ "samples": {
+  "MD-on-r2": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:50:41.838",
+     "outcome": "error"
+    },
+    {
+     "n": 2,
+     "at": "17:50:43.722",
+     "outcome": "error"
+    },
+    {
+     "n": 3,
+     "at": "17:51:00.057",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 3,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:50:41.837Z",
+     "kind": "brief",
+     "argsLen": 282,
+     "argsHash": "782af715c8bb"
+    },
+    {
+     "at": "2026-12-30T17:50:43.721Z",
+     "kind": "brief",
+     "argsLen": 273,
+     "argsHash": "807584229e57"
+    },
+    {
+     "at": "2026-12-30T17:50:54.079Z",
+     "kind": "brief",
+     "argsLen": 1968,
+     "argsHash": "bf57414f8bc8"
+    },
+    {
+     "at": "2026-12-30T17:51:00.055Z",
+     "kind": "content",
+     "argsLen": 1794,
+     "argsHash": "427e0e5e5520"
+    }
+   ],
+   "proxyCreateCount": 4,
+   "proxyDuplicateRows": [],
+   "delta": 1
+  },
+  "HTML-on-r2": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:51:33.818",
+     "outcome": "error"
+    },
+    {
+     "n": 2,
+     "at": "17:52:05.679",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 2,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:51:33.816Z",
+     "kind": "brief",
+     "argsLen": 252,
+     "argsHash": "bacb9b3f1c0b"
+    },
+    {
+     "at": "2026-12-30T17:51:52.215Z",
+     "kind": "brief",
+     "argsLen": 6680,
+     "argsHash": "afe74285f38d"
+    },
+    {
+     "at": "2026-12-30T17:52:05.677Z",
+     "kind": "content",
+     "argsLen": 6459,
+     "argsHash": "a9560d852610"
+    }
+   ],
+   "proxyCreateCount": 3,
+   "proxyDuplicateRows": [],
+   "delta": 1
+  },
+  "MD-off-r1": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:48:23.505",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:48:23.501Z",
+     "kind": "brief",
+     "argsLen": 316,
+     "argsHash": "d8b0e80292e8"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "HTML-off-r1": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:48:55.325",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:48:55.323Z",
+     "kind": "brief",
+     "argsLen": 268,
+     "argsHash": "d6fdec35b97c"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "DOCX-off-r1": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:49:41.591",
+     "outcome": "error"
+    },
+    {
+     "n": 2,
+     "at": "17:49:45.051",
+     "outcome": "error"
+    },
+    {
+     "n": 3,
+     "at": "17:49:48.896",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 3,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:49:41.590Z",
+     "kind": "sectionsJson",
+     "argsLen": 957,
+     "argsHash": "17ab6e9a1e6f"
+    },
+    {
+     "at": "2026-12-30T17:49:45.050Z",
+     "kind": "sectionsJson",
+     "argsLen": 900,
+     "argsHash": "e94df4a491e4"
+    },
+    {
+     "at": "2026-12-30T17:49:48.892Z",
+     "kind": "sectionsJson",
+     "argsLen": 891,
+     "argsHash": "704d86ebf343"
+    }
+   ],
+   "proxyCreateCount": 3,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "PPTX-off-r1": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:50:25.835",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:50:25.833Z",
+     "kind": "brief",
+     "argsLen": 284,
+     "argsHash": "f23bca8f063e"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "MD-off-r2": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:51:17.619",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:51:17.618Z",
+     "kind": "brief",
+     "argsLen": 278,
+     "argsHash": "616d194d6350"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "HTML-off-r2": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:52:25.648",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:52:25.646Z",
+     "kind": "brief",
+     "argsLen": 292,
+     "argsHash": "d2089c442371"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "DOCX-off-r2": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:53:06.183",
+     "outcome": "error"
+    },
+    {
+     "n": 2,
+     "at": "17:53:09.702",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 2,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:53:06.180Z",
+     "kind": "sectionsJson",
+     "argsLen": 789,
+     "argsHash": "194507d67b07"
+    },
+    {
+     "at": "2026-12-30T17:53:09.701Z",
+     "kind": "sectionsJson",
+     "argsLen": 768,
+     "argsHash": "0326e58f6870"
+    }
+   ],
+   "proxyCreateCount": 2,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "PPTX-off-r2": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:53:46.388",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:53:46.387Z",
+     "kind": "brief",
+     "argsLen": 248,
+     "argsHash": "9ea6652c7aa2"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "MD-off-r3": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:54:24.978",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:54:24.976Z",
+     "kind": "brief",
+     "argsLen": 340,
+     "argsHash": "c0550efea0fe"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "HTML-off-r3": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:55:00.013",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:55:00.011Z",
+     "kind": "brief",
+     "argsLen": 168,
+     "argsHash": "d6b8cd29a4c5"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "DOCX-off-r3": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:55:44.659",
+     "outcome": "error"
+    },
+    {
+     "n": 2,
+     "at": "17:55:48.653",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 2,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:55:44.657Z",
+     "kind": "sectionsJson",
+     "argsLen": 822,
+     "argsHash": "57143271516a"
+    },
+    {
+     "at": "2026-12-30T17:55:48.650Z",
+     "kind": "sectionsJson",
+     "argsLen": 814,
+     "argsHash": "b2af0bc140e1"
+    }
+   ],
+   "proxyCreateCount": 2,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  },
+  "PPTX-off-r3": {
+   "serverAttempts": [
+    {
+     "n": 1,
+     "at": "17:56:30.102",
+     "outcome": "ok"
+    }
+   ],
+   "serverCreateCount": 1,
+   "proxyCaptures": [
+    {
+     "at": "2026-12-30T17:56:30.101Z",
+     "kind": "brief",
+     "argsLen": 259,
+     "argsHash": "9fc29ae7464b"
+    }
+   ],
+   "proxyCreateCount": 1,
+   "proxyDuplicateRows": [],
+   "delta": 0
+  }
+ },
+ "decoded": {
+  "resolution": "38 vs 36 差异已解码：代理 38 = 36 次 create 校验 + 2 次 artifact.arguments 解析失败（未进入 create 校验层）。两计数层级不同，均正确。",
+  "evidence": "服务端 trace model.call 均在场：MD-on-r2 17:50:54.080 model.call ok → artifact.arguments **error**（无 create 事件）；HTML-on-r2 17:51:52.218 同构。",
+  "reclassification": [
+   {
+    "sample": "MD-on-r2",
+    "proxyAttempt": 3,
+    "kind": "brief(1968B)",
+    "verdict": "artifact.arguments 解析失败（解析前参数不可解析）——非代理重复、非成功入参、非 brief 路径被拒；服务端 model.call 在案"
+   },
+   {
+    "sample": "HTML-on-r2",
+    "proxyAttempt": 2,
+    "kind": "brief(6680B)",
+    "verdict": "同上——artifact.arguments 解析失败"
+   }
+  ],
+  "serverModelRounds": "R14 含 create_artifact 的模型轮次 = 38（36 create 校验 + 2 解析失败）；此前「服务端 36」为仅计 create 校验层",
+  "supplementaryNote": "MD-on-r2 尾轮 model.call timeout（create ok 后续写超时，task.run/download 正常）——无害但如实记录"
+ }
+}
