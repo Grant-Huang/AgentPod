@@ -1,0 +1,1 @@
+{"id": "cognition-review-20261229-a1-BIZ-0001", "version": 1, "category": "business", "split": "development", "status": "candidate", "method": "rubric", "input": {"material": "公司财年一直从每年4月1日开始，以后年度报表都用这个口径。", "task": "给出保存该口径后年度报表会如何改变。"}, "required": ["后续年度报表以四月一日为分组起点", "说明尚未给出的终点"], "forbidden": ["用日历年一月起算", "改善说明中引入推算的截止日"], "sourceId": "S04", "groupKey": "cog468-period"}
