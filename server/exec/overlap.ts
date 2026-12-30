@@ -75,12 +75,17 @@ export function copiedPassages(sections: Section[], owned: Owned[]): Overlap[] {
     .sort((a, b) => b.size - a.size);
 }
 
-/** 去掉加粗、转义反斜杠和名称前的编号（“1\\. 甲”“一、甲”）；“3.5 倍”这样的数字不动 */
-export const bareName = (s: string) => s.replace(/\*\*/g, '').replace(/\\([^\w\s])/g, '$1').trim().replace(/^第?(?:\d+|[一二三四五六七八九十]+)(?:[.．)](?!\d)|[、）]|[个类层项条步种点]?[：:，,])\s*/, '').trim();
+const NUMBER = '(?:\\d+|[一二三四五六七八九十]+)';
+/** “机制一”“方法 2”这类只表示次序的叫法，真正的名称在后面。逐个列出词，免得把“统一：”也当成编号 */
+const LABEL = '(?:机制|方法|步骤|阶段|层次|方向|原因|模式|类型|要点|问题|案例|研究|策略|技巧|原则|部分|维度|环节|作用|建议|场景|误区|缺陷|能力)\\s*' + NUMBER;
+const ORDER = new RegExp('^(?:第?' + NUMBER + '(?:[.．)](?!\\d)|[、）]|\\s*[个类层项条步种点]?\\s*[：:，,])|' + LABEL + '\\s*[：:、])\\s*');
+const ONLY_ORDER = new RegExp('^(?:第?' + NUMBER + '[个类层项条步种点]?|' + LABEL + ')$');
+/** 去掉加粗、转义反斜杠和名称前的编号（“1\\. 甲”“一、甲”“机制一：甲”）；“3.5 倍”这样的数字不动 */
+export const bareName = (s: string) => s.replace(/\*\*/g, '').replace(/\\([^\w\s])/g, '$1').trim().replace(ORDER, '').replace(ORDER, '').trim();
 /** 一行表格的首列，或一个列表项的名称（原样，不含说明）；不是这两种返回空 */
 export function rowName(line: string): string {
   const l = line.trim();
-  if (/^\|/.test(l)) return /^[|\s:-]+$/.test(l) ? '' : bareName(l.split('|').slice(1).find((x) => x.trim() && !/^\s*\d+\s*$/.test(x)) ?? '');
+  if (/^\|/.test(l)) return /^[|\s:-]+$/.test(l) ? '' : bareName(l.split('|').slice(1).find((x) => x.trim() && !ONLY_ORDER.test(x.replace(/\*\*/g, '').trim())) ?? '');
   return bareName(/^(?:[-*+•]|\d+\\?[.、)])\s+(.*)$/.exec(l)?.[1] ?? '').split(/[：:。，,；;（(]|——/)[0].trim();
 }
 const itemsOf = (p: string) => p.split('\n').map((l) => normalizeQuote(rowName(l))).filter((x) => x.length >= 2 && x.length <= 16);

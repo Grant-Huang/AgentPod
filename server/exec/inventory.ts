@@ -24,7 +24,8 @@ export type Candidate = { title: string; items: string[]; table: boolean };
 const COUNT = /([两二三四五六七八九十]|\d{1,2})\s*(?:大|个|种|类|项|篇|条|步|层|点|组|方面)/g;
 const DIGITS = '零一二三四五六七八九十';
 /** 一句话里说了有几个 */
-const counts = (s: string) => [...s.matchAll(COUNT)].map((m) => (m[1] === '两' ? 2 : DIGITS.includes(m[1]) ? DIGITS.indexOf(m[1]) : Number(m[1])));
+const numberOf = (s: string) => (s === '两' ? 2 : /^\d+$/.test(s) ? Number(s) : DIGITS.indexOf(s));
+const counts = (s: string) => [...s.matchAll(COUNT)].map((m) => numberOf(m[1]));
 /** 整行加粗当小标题用，排在各级小标题之下 */
 const BOLD_LEVEL = 7;
 
@@ -47,12 +48,14 @@ export function sourceLists(docs: UploadedDocumentContext[]): Candidate[] {
     /** 上一个小标题之后的正文，用来找“有五个方向”这样的话 */
     let intro: string[] = [];
     /** 每一级正在数的同级小标题 */
-    const series = new Map<number, { title: string; said: number[]; names: { name: string; ordered: boolean }[] }>();
+    const series = new Map<number, { title: string; said: number[]; names: { name: string; order: number }[] }>();
     const endSeries = (level: number) => {
       for (const [k, x] of [...series]) if (k >= level) {
         series.delete(k);
         // 同级里夹着“小结”这类不带序号的，先只看带序号的
-        const own = [x.names.filter((y) => y.ordered), x.names].find((y) => y.length >= 3 && x.said.includes(y.length));
+        const own = [x.names.filter((y) => y.order), x.names].find((y) => y.length >= 3 && (x.said.includes(y.length) ||
+          // 章节目录用的是 # 标题；整行加粗又从一起连续编号的，没写数目也收
+          (k === BOLD_LEVEL && y.every((z, n) => z.order === n + 1))));
         if (own) add(own.map((y) => y.name), x.title, false, 40);
       }
     };
@@ -100,7 +103,7 @@ export function sourceLists(docs: UploadedDocumentContext[]): Candidate[] {
       if (order === '1' || order === '一') endSeries(level);
       const parent = path.at(-1)?.text ?? '';
       const own = series.get(level) ?? { title: parent, said: [parent, ...intro.slice(-3)].flatMap(counts), names: [] };
-      own.names.push({ name: name.split(/[：:（(]|——/)[0].trim(), ordered: Boolean(order) });
+      own.names.push({ name: name.split(/[：:（(]|——/)[0].trim(), order: order ? numberOf(order) : 0 });
       series.set(level, own);
       path.push({ level, text: name });
       intro = [];
@@ -153,9 +156,14 @@ export function parseInventory(data: any, docs: UploadedDocumentContext[], candi
   return { lists: out, skipped };
 }
 
+/** 组名已经写明是在安排讲稿 */
+const STAGING = /(?:演讲|叙事|讲述)(?:的)?(?:逻辑|顺序|主线)|(?:[两二三四五六七八九十\d]|各|每)\s*(?:场|讲)(?:讲座|分享|课程)?(?:的|之间的?)?(?:差异|定位|分工|安排|关系|受众)/;
 /** 说的是稿子本身怎么分场、叫什么名的清单：列成必讲，等于要求正文介绍策划 */
 export function isArrangement(x: SourceList, piece: string | undefined, planned: string[]): boolean {
-  if (/系列|分场|场次|(?:演讲|叙事|讲述)(?:的)?(?:逻辑|顺序|主线)|(?:讲座|课程|分享|章节|稿子|文章)(?:的)?(?:安排|标题|名称|顺序|结构|受众)/.test(x.title) || (piece && !x.listed && x.title.includes(piece))) return true;
+  if (STAGING.test(x.title)) return true;
+  // 代码列出的组，组名可能只是所在的小标题（“对整个系列讲座的补充”），里面可以是正经内容：只凭上面的明确说法去掉，其余交给模型
+  if (x.listed) return false;
+  if (/系列|分场|场次|(?:讲座|课程|分享|章节|稿子|文章)(?:的)?(?:安排|标题|名称|顺序|结构|受众)/.test(x.title) || (piece && x.title.includes(piece))) return true;
   const notes = planned.map(normalizeQuote);
   return x.items.filter((v) => notes.some((y) => y.includes(normalizeQuote(v)))).length > x.items.length / 2;
 }

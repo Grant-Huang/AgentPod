@@ -7,6 +7,7 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairOutcome, replaceBlocks } from '../server/exec/acceptance.ts';
 import { markdownChapter, passages, writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
+import { bareName, rowName } from '../server/exec/overlap.ts';
 import { assignConcepts, assignLists, belongsElsewhere, inventoryRequest, isArrangement, parseInventory, sourceLists, unclaimed } from '../server/exec/inventory.ts';
 import { applySentences, isItem, nearestLines, parseTrims, quotesSource, sentenceUnits } from '../server/exec/grounding.ts';
 import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
@@ -105,8 +106,15 @@ it('资料里的表格和编号列表由代码列出，模型只判断要不要�
   assert.deepEqual(listsOf('## 相关研究', '有三项研究值得看。', '**1\\. 甲研究（2020）**', '说明。', '**2\\. 乙研究（2021）**', '说明。', '**3\\. 丙研究（2022）**', '说明。', '## 用法', '常见的有四种模式：', '**先听后说**', '一。', '**边听边说**', '二。', '**只听不说**', '三。', '**只说不听**', '四。').map((x) => [x.title, x.items]),
     [['相关研究', ['甲研究', '乙研究', '丙研究']], ['用法', ['先听后说', '边听边说', '只听不说', '只说不听']]], '整行加粗也算');
   assert.deepEqual(listsOf('# 文章', '## 一、概念介绍', '甲。', '### 1. 来历', '### 2. 含义', '### 3. 区别', '## 二、天生还是后天', '有两种看法。', '## 三、与智商的关系', '丙。'), [], '章节目录不是清单');
+  assert.deepEqual(listsOf('## 近年研究', '**1\\. 甲研究（2020）**', '说明。', '**2\\. 乙研究**', '**3\\. 丙研究**').map((x) => x.items), [['甲研究', '乙研究', '丙研究']], '整行加粗又从一起连续编号的，没写数目也收');
+  assert.deepEqual(listsOf('## 近年研究', '**2. 甲研究**', '**3. 乙研究**', '**5. 丙研究**', '## 其他', '**甲说法**', '**乙说法**', '**丙说法**'), [], '断号的、没编号也没写数目的不收');
+  assert.deepEqual(listsOf('## 三种机制', '### 机制一：检索失败', '### 机制二：组织太慢', '### 机制三：自我监控').map((x) => x.items), [['检索失败', '组织太慢', '自我监控']], '名称在“机制一”后面');
+  assert.deepEqual(['第一层：听懂', '方法 2：复述', '1. 步骤一：设问', '统一：口径', '机制一'].map(bareName), ['听懂', '复述', '设问', '统一：口径', '机制一']);
+  assert.equal(rowName('| 机制一 | 检索失败 | 说明 |'), '检索失败');
   assert.deepEqual(listsOf('## 五个方向', '### 1. 甲方向', '### 2. 乙方向', '### 3. 丙方向'), [], '数目对不上的不收，免得列成残缺清单');
   assert.ok(isArrangement({ id: 1, ...groups[0] }, '讲座', []) && !isArrangement({ id: 2, ...groups[1] }, '讲座', []), '讲稿怎么安排的表不算必讲');
+  const listed = (title: string) => isArrangement({ id: 4, title, items: ['延伸思考', '延伸表达'], listed: true }, '讲座', []);
+  assert.deepEqual(['对整个系列讲座的补充', '工具的四种作用', '两种机制的差异', '四场讲座的差异化定位', '建议的演讲逻辑'].map(listed), [false, false, false, true, true]);
   const under = { id: 3, title: '讲座一：为什么说得慢', items: ['甲', '乙'] };
   assert.ok(isArrangement(under, '讲座', []) && !isArrangement({ ...under, listed: true }, '讲座', []), '组名只是所在的小标题时，不因为提到讲座就去掉');
 });
