@@ -794,7 +794,8 @@ test('R14 达标门槛、开工状态与放行执行人分别核对', () => {
   assert.doesNotThrow(() => check(delivery, '差距5个百分点（需按期190单），实际按期180单'));
   assert.throws(() => check(delivery, '需按期189单'), /190/);
   assert.throws(() => check(delivery, '实际按期190单'), /180/);
-  assert.throws(() => check(strict + shift, '剩余200件待产'), /开工/);
+  for (const status of ['待产', '待生产']) assert.throws(() => check(strict + shift, '剩余200件' + status), /开工/);
+  assert.doesNotThrow(() => check(strict + shift, '剩余200件待产出'));
   assert.doesNotThrow(() => check(strict + shift, '剩余200件未完成'));
   assert.match(check(shift, '确认后对比95%合格率基准决定是否加检').join(), /基准/);
   const row = '|放行执行与跟踪|现场负责人|签字完成后|';

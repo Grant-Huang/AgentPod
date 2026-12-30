@@ -140,8 +140,9 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           errors.add('按期率低于目标，尚未达标');
       }
     }
-    if (done[1] === '完成' && actual < total && !/尚?未(?:开始|开工|生产)|待产/.test(source)) {
-      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:尚?未(?:开始|开工|生产)|待产)$');
+    const notStarted = /尚?未(?:开始|开工|生产)|待生?产(?!出)/;
+    if (done[1] === '完成' && actual < total && !notStarted.test(source)) {
+      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:' + notStarted.source + ')$');
       if (text.split(/[，。；！\n]/).some(part => unstarted.test(part))) {
         const reason = '剩余计划量只表示未完成，无法判断是否已经开工';
         if (strict) errors.add(reason);
