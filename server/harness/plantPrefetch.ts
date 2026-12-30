@@ -64,9 +64,9 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   if (!ops.attainment) return;
   for (const { label, args } of reads) {
     const result = await call('world_query', { world_id, operation: ops.attainment, arguments_json: JSON.stringify(args) });
-    // 写明这份数据是哪一班，免得模型再推一遍
+    // 写明这份数据是哪一班，免得模型再推一遍；也写明产线范围，实测模型会去猜不存在的 LINE-B、LINE-C
     const last = run.conversation.at(-1);
-    if (last?.role === 'tool' && result) last.toolResult = { shift_role: label, ...result };
+    if (last?.role === 'tool' && result) last.toolResult = { shift_role: label, line_scope: `班次清单只登记了 ${args.line} 一条产线。不要猜其他产线编号，也不要当成全厂合计`, ...result };
     if (result?.ok) run.prefetchedShifts.push(args.shift, args.local_date);
   }
 }

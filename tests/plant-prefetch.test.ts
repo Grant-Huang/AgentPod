@@ -82,6 +82,7 @@ it('主循环：第一次问模型时上一班已读好；直接答全不再提�
     const full = await ask(['新闻甲 [1]。上一班（2026-12-26 B）合格 110 件。']);
     const results = bodies[0].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content).join('\n');
     assert.match(results, /"shift_role":"上一班（2026-12-26 B）"/);
+    assert.match(results, /"line_scope":"班次清单只登记了 LINE-A 一条产线/);
     assert.match(results, /"qualified_quantity":110/);
     assert.doesNotMatch(JSON.stringify(bodies), /工厂部分还没有回答/);
     assert.match(full, /110 件/);
