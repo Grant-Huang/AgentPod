@@ -4,6 +4,7 @@ import {
   type BusinessTile,
 } from "../shared/componentDraft";
 import type { DesktopVersion } from "../shared/desktopTypes";
+import type { DesktopQuote } from "../shared/desktopQuote";
 import { deriveLayoutManifestFromDesktopManifest } from "../shared/desktopLayoutManifest";
 import { DeclarativeDesktopView } from "./DeclarativeDesktopView";
 import { DeclarativeLiveDesktop } from "./DeclarativeLiveDesktop";
@@ -510,10 +511,12 @@ function Canvas({
 export function RuntimeGrid({
   version,
   state,
+  onQuote,
   children,
 }: {
   version: import("../shared/desktopTypes").DesktopVersion | null;
   state: ReturnType<typeof useComponentDraft>;
+  onQuote?: (quote: DesktopQuote) => void;
   children: ReactNode;
 }) {
   const grid = version?.composition;
@@ -563,7 +566,7 @@ export function RuntimeGrid({
                 state.error || !block ? (
                   <p>{state.error || "正在核验"}</p>
                 ) : (
-                  <BusinessCard tile={block} version={version} />
+                  <BusinessCard tile={block} version={version} onQuote={onQuote} />
                 )
               ) : t.id === pageTile ? (
                 children
@@ -596,9 +599,11 @@ export function RuntimeGrid({
 function BusinessCard({
   tile,
   version,
+  onQuote,
 }: {
   tile: BusinessTile;
   version?: DesktopVersion | null;
+  onQuote?: (quote: DesktopQuote) => void;
 }) {
   const block = version?.manifest.blocks?.find((b) => "block:" + b.id === tile.id);
   if (!block || !tile.result)
@@ -626,7 +631,7 @@ function BusinessCard({
         {tile.checkedAt && "核验于 " + new Date(tile.checkedAt).toLocaleTimeString()}
       </p>
       <div className="flex-1 min-h-0">
-        <DeclarativeDesktopView layout={singleLayout} blockResults={{ [block.id]: tile.result }} />
+        <DeclarativeDesktopView layout={singleLayout} blockResults={{ [block.id]: tile.result }} onQuote={onQuote} />
       </div>
     </div>
   );

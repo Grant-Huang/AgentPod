@@ -224,6 +224,12 @@ export function DesktopWorkspace({
   const [sourceInspectOpen, setSourceInspectOpen] = useState(false);
   const [designToolsOpen, setDesignToolsOpen] = useState(false);
   const [chatDockMode, setChatDockMode] = useState<FloatingChatMode>('compact');
+  /** 新引用直接替换旧的；展开会话框，用户立刻能补一句问题 */
+  const quoteToChat = (quote: DesktopQuote) => {
+    if (!activeDesktop) return;
+    setQuoteState({ desktopId: activeDesktop.id, quote });
+    setChatDockMode('expanded');
+  };
   const [chatDockDragging, setChatDockDragging] = useState(false);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
@@ -795,7 +801,7 @@ export function DesktopWorkspace({
                   </div>
                 </div>
               ) : (
-                <RuntimeGrid version={activeVersion} state={published}>
+                <RuntimeGrid version={activeVersion} state={published} onQuote={quoteToChat}>
                 <div className={`h-full flex-1 min-h-0 ${chatDockDragging ? 'pointer-events-none' : ''}`}>
                   <DeclarativeLiveDesktop
                     desktop={activeDesktop}
@@ -817,11 +823,7 @@ export function DesktopWorkspace({
                     onControlsChange={(controls) => {
                       controlsRef.current[activeDesktop.id] = controls;
                     }}
-                    onQuote={(quote) => {
-                      // 新引用直接替换旧的；展开会话框，用户立刻能补一句问题
-                      setQuoteState({ desktopId: activeDesktop.id, quote });
-                      setChatDockMode('expanded');
-                    }}
+                    onQuote={quoteToChat}
                     onNavigateDesktop={(target, params) => {
                       const summarySelf = allDesktops.find((d) => d.id === activeDesktop.id);
                       onOpenDesktopTab(target.id, { params, sourceDesktop: summarySelf });

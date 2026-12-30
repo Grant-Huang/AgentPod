@@ -89,13 +89,13 @@ export function validateQueryArguments(
     // 键名来自模型，不回显；只列卡片声明过的参数名（来自服务端卡片，名字格式已校验），让模型能自己改正
     if (!declared.has(k)) return refusal(`有未声明的参数；这项操作只接受：${[...declared].join('、') || '（无参数）'}`);
   }
+  // 一次列全：逐个报会让模型每补一个参数就多耗一步
+  const missing = params.filter((p) => p.required && given[p.name] === undefined).map((p) => `「${p.name}」`);
+  if (missing.length) refusal(`缺少必填参数${missing.join('、')}`);
   const out: Record<string, Scalar | string[]> = {};
   for (const p of params) {
     const v = given[p.name];
-    if (v === undefined) {
-      if (p.required) refusal(`缺少必填参数「${p.name}」`);
-      continue;
-    }
+    if (v === undefined) continue;
     switch (p.type) {
       case 'string':
         if (typeof v !== 'string') refusal(`参数「${p.name}」必须是字符串`);

@@ -56,7 +56,8 @@ import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
 import { startDeliveryShadow } from './deliveryIntent.ts';
 import { attachDeliveryShadow, getRouteLog, logRoute, patchRoute, ROUTE_LOG_LIMIT } from './routelog.ts';
-import { missingQuestion, planBudget, type Classification } from "./decision.ts";
+import { mayReadWorld, missingQuestion, planBudget, type Classification } from "./decision.ts";
+import { WORLD_TASK_MS } from '../../src/shared/executionLimits.ts';
 import { collectSignals, buildAck, buildHandoffSummary, checkDirectEscalation, fastRoute } from './router.ts';
 import { compactConversationHistory } from './contextCompaction.ts';
 import type { AgentRunner, ChatInput } from './runner.ts';
@@ -603,6 +604,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       budget: {
         maxTokens: decision.ceiling,
         ...(elastic ? { softTokens: decision.ceiling, hardTokens } : {}),
+        // 部署方或用户显式设过时限的，以设置为准
+        ...(tier === 'native' && mayReadWorld(ctx, routed!.ruleId) && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS && !inputSettings.timeouts?.native
+          ? { timeoutMs: Math.max(configured.timeoutMs, WORLD_TASK_MS) } : {}),
         ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs + (siteReview && writing ? chapterBudget(writing).timeoutMs : 0), writing ? chapterBudget(writing).timeoutMs : 0) } : {}),
         ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {}),
       },

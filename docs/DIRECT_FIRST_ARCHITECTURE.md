@@ -359,7 +359,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 
 **总超时与“无响应”超时是两层**：
 
-- 任务总超时（Native 默认 180 秒）只兜底“整件事跑太久”。路由确定为“生成文档 / 页面产物”后，这一类任务的总超时放宽到 `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS`（默认 8 分钟）——长输出慢但健康；其他任务不放宽。
+- 任务总超时（Native 默认 180 秒）只兜底“整件事跑太久”。路由确定为“生成文档 / 页面产物”后，这一类任务的总超时放宽到 `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS`（默认 8 分钟）——长输出慢但健康。可能查询外部系统的任务放宽到 420 秒（`WORLD_TASK_MS`）：要多步取数，本地小模型一步常要 30～90 秒。其他任务不放宽；设置里填过 Native 时限或设了 `AGENTPOD_NATIVE_TIMEOUT_MS` 的，以设置值为准。
 - 模型调用层（兼容 OpenAI 协议的服务商）改为**流式请求 + 无响应看门狗**（`server/modelStream.ts`）：请求发出后等第一个数据块不超过 `AGENTPOD_MODEL_FIRST_BYTE_MS`，之后两个数据块之间不超过 `AGENTPOD_MODEL_IDLE_MS`，超过就以固定文案（`模型服务连续 N 秒没有返回新内容，已中止`，不含地址）中止并按 504 上抛，**不占满并发槽位等总超时**。服务端忽略 `stream`（直接回 JSON）、或不认 `stream_options`（400 / 422，自动关掉流式重试一次）都照常工作；`AGENTPOD_MODEL_STREAM=0` 整体回到一次性请求。Gemini 这一路未改。
 - 流在没有结束标记时就断了，整次结果丢弃，不把半截内容当完整结果；工具参数不是合法 JSON（多为输出被长度上限截断）时，调用带 `argsError`，生成文件类工具会报错让模型重试，不再拿空参数产出空白文件。
 

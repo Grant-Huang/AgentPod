@@ -70,6 +70,13 @@ export interface DeclarativeLiveDesktopProps {
   onNavigateError: (msg: string) => void;
 }
 
+/** 来源声明的绑定对到清单里的操作 ID；读取记录和组件引用必须用同一个名字，才能互相核对 */
+function resolveBindingId(manifest: DesktopManifest, sourceBinding: string, worldId: string, operationId: string): string {
+  const exact = manifest.operations.find((o) => o.id === sourceBinding);
+  if (exact) return exact.id;
+  return manifest.operations.find((o) => o.worldId === worldId && o.operationId === operationId)?.id ?? sourceBinding;
+}
+
 export function DeclarativeLiveDesktop({
   desktop,
   traceId,
@@ -81,6 +88,7 @@ export function DeclarativeLiveDesktop({
   refreshSeq,
   onStatusUpdate,
   onReadLogChange,
+  onQuote,
   onControlsChange,
   onDryRunPreview,
   onNavigateDesktop,
@@ -167,13 +175,6 @@ export function DeclarativeLiveDesktop({
     const runSessionId = runSessionIdRef.current;
     const tabParams = sanitizeScalarParams(tabState.params);
 
-    const resolveBindingId = (sourceBinding: string, worldId: string, operationId: string): string => {
-      const exact = effectiveManifest.operations.find((o) => o.id === sourceBinding);
-      if (exact) return exact.id;
-      const byOp = effectiveManifest.operations.find((o) => o.worldId === worldId && o.operationId === operationId);
-      return byOp?.id ?? sourceBinding;
-    };
-
     const run = async () => {
       setLoading(true);
       const nextPayloads: Record<string, DeclarativeSourcePayload> = {};
@@ -184,7 +185,7 @@ export function DeclarativeLiveDesktop({
 
       await Promise.all(
         sources.map(async (src) => {
-          const bindingId = resolveBindingId(src.binding, src.worldId, src.operationId);
+          const bindingId = resolveBindingId(effectiveManifest, src.binding, src.worldId, src.operationId);
           const declared = effectiveManifest.operations.find((o) => o.id === bindingId || o.operationId === bindingId);
           const baseParams: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(src.params ?? {})) {
@@ -431,6 +432,8 @@ export function DeclarativeLiveDesktop({
         <DeclarativeDesktopView
           layout={layout}
           sourcePayloads={sourcePayloads}
+          onQuote={onQuote}
+          bindingOf={(src) => effectiveManifest === null ? src.binding : resolveBindingId(effectiveManifest, src.binding, src.worldId, src.operationId)}
           onNavigate={(intent, params) => {
             const cleanParams = sanitizeScalarParams(params);
             const matches = findMatchingDesktops(allDesktops, { intent, params: cleanParams }, desktop.id);

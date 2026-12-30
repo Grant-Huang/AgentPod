@@ -6,6 +6,8 @@ export const executionLimits = {
   first: { label: '兼容网关首块等待', seconds: 120, max: 600 },
   idle: { label: '兼容网关块间空闲', seconds: 60, max: 600 },
 };
+/** 查外部系统的 Native 任务的默认总时限：多步取数，慢模型一步就可能要一两分钟。卡死的请求由块间空闲超时更早中止 */
+export const WORLD_TASK_MS = 420_000;
 export type LimitKey = keyof typeof executionLimits;
 export type TimeoutSettings = Partial<Record<LimitKey, number>>;
 export function limitMs(key: LimitKey, values?: TimeoutSettings): number {

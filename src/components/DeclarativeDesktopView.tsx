@@ -15,6 +15,7 @@ import {
   type DesktopChartModel,
   type DesktopRequiredBlock,
 } from '../shared/desktopBlocks';
+import { describeBlockResult, sanitizeQuote, type DesktopQuote } from '../shared/desktopQuote';
 import {
   DENSITY_TOKENS,
   TYPOGRAPHY_SCALES,
@@ -45,6 +46,10 @@ export interface DeclarativeDesktopViewProps {
   sourcePayloads?: Record<string, DeclarativeSourcePayload>;
   /** 点击声明了 onRowClick 的表格行时触发，仅传声明过的 intent 与字段值 */
   onNavigate?: (intent: string, params: Record<string, string>) => void;
+  /** 划选文字或点组件上的「问问这个」时触发；不传就不显示这两个入口（预览、拆分编辑） */
+  onQuote?: (quote: DesktopQuote) => void;
+  /** 把来源对到读取记录用的绑定名；缺省用来源自己声明的 binding */
+  bindingOf?: (source: LayoutSourceDecl) => string;
 }
 
 const ACCENT_HEX: Record<AccentPaletteId, string> = {
@@ -71,8 +76,42 @@ export function DeclarativeDesktopView({
   blockResults,
   sourcePayloads,
   onNavigate,
+  onQuote,
+  bindingOf,
 }: DeclarativeDesktopViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [picked, setPicked] = useState<{ text: string; left: number; top: number } | null>(null);
+  const canQuote = Boolean(onQuote);
+
+  // 用 selectionchange 而不是 mouseup：键盘划选和触屏长按也能用
+  useEffect(() => {
+    if (!canQuote) return;
+    const update = () => {
+      const el = containerRef.current;
+      const sel = window.getSelection();
+      const text = sel?.toString().trim();
+      if (!el || !sel || !text || !sel.rangeCount || !el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        setPicked(null);
+        return;
+      }
+      const box = el.getBoundingClientRect();
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      setPicked({
+        text,
+        left: Math.max(0, Math.min(rect.left - box.left, box.width - 96)),
+        top: rect.bottom - box.top + 6,
+      });
+    };
+    document.addEventListener('selectionchange', update);
+    return () => document.removeEventListener('selectionchange', update);
+  }, [canQuote]);
+
+  const askSelection = () => {
+    const quote = picked && sanitizeQuote({ kind: 'selection', text: picked.text });
+    window.getSelection()?.removeAllRanges();
+    setPicked(null);
+    if (quote) onQuote?.(quote);
+  };
   const [containerWidth, setContainerWidth] = useState(1120);
 
   useEffect(() => {
@@ -133,13 +172,26 @@ export function DeclarativeDesktopView({
       data-ap-declarative="true"
       data-ap-scale={layout.typography.scale}
       data-ap-density={layout.typography.density}
-      className="w-full min-h-full bg-slate-50/60 text-slate-900"
+      className="relative w-full min-h-full bg-slate-50/60 text-slate-900"
       style={{
         padding: `${density.gapPx + 4}px`,
         maxWidth: layout.maxWidthPx ? `${layout.maxWidthPx}px` : undefined,
         margin: layout.maxWidthPx ? '0 auto' : undefined,
       }}
     >
+      {picked && (
+        <button
+          type="button"
+          data-testid="desktop-ask-selection"
+          className="absolute z-20 select-none rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 shadow-sm hover:bg-slate-50"
+          style={{ left: picked.left, top: picked.top }}
+          // 按下时就取文字：等到 click，触屏浏览器可能已经清掉了选区
+          onPointerDown={(e) => { e.preventDefault(); askSelection(); }}
+          onClick={askSelection}
+        >
+          问问这个
+        </button>
+      )}
       {/* 顶部标题与诚实性元信息（零 pill） */}
       <header className="pb-3 mb-3 border-b border-slate-200 flex flex-wrap items-baseline justify-between gap-2">
         <div className="min-w-0">
@@ -207,6 +259,8 @@ export function DeclarativeDesktopView({
                         scale={scale}
                         density={density}
                         onNavigate={onNavigate}
+                        onQuote={onQuote}
+                        bindingId={src && (bindingOf ? bindingOf(src) : src.binding)}
                       />
                     </div>
                   );
@@ -241,6 +295,8 @@ interface ComponentCardProps {
   scale: (typeof TYPOGRAPHY_SCALES)['standard'];
   density: (typeof DENSITY_TOKENS)['comfortable'];
   onNavigate?: (intent: string, params: Record<string, string>) => void;
+  onQuote?: (quote: DesktopQuote) => void;
+  bindingId?: string;
 }
 
 function ComponentCard({
@@ -253,6 +309,8 @@ function ComponentCard({
   scale,
   density,
   onNavigate,
+  onQuote,
+  bindingId,
 }: ComponentCardProps) {
   const evaluation = useMemo<DesktopBlockResult | null>(() => {
     if (blockResult) return blockResult;
@@ -285,6 +343,14 @@ function ComponentCard({
 
   const observedAt = payload?.time_context?.business_as_of || payload?.time_context?.captured_at;
 
+  // 读取失败的组件也能问（“为什么读不到”）；还没有结果的不显示入口
+  const quoteText = payload && !payload.ok
+    ? `读取失败：${payload.error || '来源暂时不可用'}`
+    : evaluation && describeBlockResult(evaluation);
+  const quote = onQuote && quoteText
+    ? sanitizeQuote({ kind: 'component', label: component.title, text: quoteText, bindingId })
+    : null;
+
   return (
     <article
       className={`h-full rounded-lg border bg-white flex flex-col justify-between ${
@@ -299,6 +365,18 @@ function ComponentCard({
         >
           {component.title}
         </h4>
+        {quote && (
+          <button
+            type="button"
+            data-testid="desktop-ask-component"
+            aria-label={`问问「${component.title}」`}
+            className="ml-auto shrink-0 select-none text-slate-500 hover:text-slate-900 hover:underline"
+            style={{ fontSize: `${scale.meta}px` }}
+            onClick={() => onQuote?.(quote)}
+          >
+            问问这个
+          </button>
+        )}
         <span
           className={`shrink-0 whitespace-nowrap font-medium ${
             effectiveState === 'ok'

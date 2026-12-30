@@ -32,8 +32,12 @@ function project(messages: GatewayTurnMessage[], tight: boolean) {
     }
     if (m.toolName === 'world_describe' && Array.isArray(r.operations) && r.operations.every(object)
         && r.operations.length > 1 && JSON.stringify(r.operations).length > 3000) {
-      const operations = r.operations.map(({id, label, kind, status, capability}) =>
-        old ? {id, status} : {id, label, kind, status, capability});
+      const operations = r.operations.map(({id, label, kind, status, capability, parameters, required_values_from}) => {
+        if (old) return {id, status};
+        // 必填参数和取值来源留在索引里：少了它们，模型会先空参数试一次，白耗一步
+        const required = Array.isArray(parameters) ? parameters.filter(p => object(p) && p.required).map(p => (p as Fields).name) : [];
+        return {id, label, kind, status, capability, ...(required.length ? {required} : {}), ...(required_values_from ? {required_values_from} : {})};
+      });
       return {...m, toolResult: {...r, operations, context_note: '仅操作索引，参数和限制请按 operation_id 查看详情。'}};
     }
     const key = m.toolName === 'run_sql' ? 'rows' : m.toolName === 'world_observe' ? 'objects' : 'data';

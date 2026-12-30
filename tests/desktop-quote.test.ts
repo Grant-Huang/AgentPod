@@ -11,10 +11,12 @@ import {
   MAX_CONTROLS_TOTAL_CHARS,
   QUOTE_MAX_CHARS,
   clampChars,
+  describeBlockResult,
   formatInteractionContext,
   sanitizeControls,
   sanitizeQuote,
 } from '../src/shared/desktopQuote.ts';
+import { desktopBlockEngine, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import { buildReadRecord } from '../src/shared/desktopReadLog.ts';
 
 describe('clampChars', () => {
@@ -154,5 +156,52 @@ describe('formatInteractionContext', () => {
     const q = sanitizeQuote({ kind: 'selection', text: '字'.repeat(1200) })!;
     const t = formatInteractionContext({ quote: q });
     assert.match(t, /共 1200 字，仅带入前 800 字/);
+  });
+});
+
+describe('describeBlockResult：组件引用的正文取宿主算好的结果', () => {
+  const block = (extra: Partial<DesktopRequiredBlock>): DesktopRequiredBlock =>
+    ({ id: 'b', label: '区块', worldId: 'w', operationId: 'op', type: 'list', path: 'data.items', ...extra });
+  const text = (b: DesktopRequiredBlock, data: unknown) =>
+    describeBlockResult(desktopBlockEngine.evaluateBlock(b, desktopBlockEngine.buildRoot({ data })));
+
+  it('单值、统计值带口径、失败和空状态如实写', () => {
+    assert.equal(text(block({ type: 'number', path: 'data.qty' }), { qty: 0 }), '0');
+    assert.match(text(block({ derived: { agg: 'sum', field: 'q' } }), { items: [{ q: 2 }, { q: 3 }] }), /^5，/);
+    assert.match(text(block({ type: 'number', path: 'data.nope' }), { qty: 1 }), /^状态：.*data\.nope/);
+  });
+
+  it('大表给总行数、列名和首尾行，写明省略几行，整段不超过引用上限', () => {
+    const items = Array.from({ length: 80 }, (_, i) => ({ order: `WO-${i + 1}`, qty: i, line: null }));
+    const t = text(block({ columns: [{ key: 'order', label: '工单' }, { key: 'qty', label: '数量' }, { key: 'line', label: '产线' }].slice(0, 2) }), { items });
+    assert.match(t, /^共 80 行/);
+    assert.match(t, /工单 WO-1，数量 0/);
+    assert.match(t, /中间省略 \d+ 行/);
+    assert.ok(t.length <= QUOTE_MAX_CHARS, String(t.length));
+    assert.equal(sanitizeQuote({ kind: 'component', label: 'x', text: t })!.truncated, false);
+  });
+
+  it('九种图都能列出图上的点，不输出 undefined 或 NaN', () => {
+    const items = [
+      { n: 'A', s: '停机', from: '2026-01-01T08:00:00+08:00', to: '2026-01-01T09:00:00+08:00', o: 1, v: 5, w: 9 },
+      { n: 'B', s: '运行', from: '2026-01-01T08:30:00+08:00', to: '2026-01-01T10:00:00+08:00', o: 2, v: 3, w: 4 },
+      { n: 'C', s: '运行', from: '2026-01-01T09:00:00+08:00', to: '2026-01-01T11:00:00+08:00', o: 3, v: 8, w: 6 },
+    ];
+    const charts: Array<[NonNullable<DesktopRequiredBlock['chart']>, RegExp]> = [
+      [{ kind: 'timeline', label: 'n', state: 's', start: 'from', end: 'to', alert: ['停机'] }, /A：停机 .+ 至 /],
+      [{ kind: 'andon', label: 'n', state: 's', order: 'o', alert: ['停机'] }, /A：停机（异常）/],
+      [{ kind: 'pareto', label: 'n', value: 'v' }, /C：8，累计 50\.0%/],
+      [{ kind: 'trend', label: 'to', series: [{ key: 'v', label: '产量' }] }, /产量 最新 8[\s\S]*：3/],
+      [{ kind: 'vsm', label: 'n', process: 'v', wait: 'w', order: 'o' }, /A：加工 5.*，等待 9/],
+      [{ kind: 'spc_control', label: 'n', value: 'v', ucl: 'w' }, /B：3/],
+      [{ kind: 'histogram', label: 'n', value: 'v' }, /：1 个/],
+      [{ kind: 'scatter', label: 'n', x: 'v', y: 'w' }, /A · /],
+      [{ kind: 'combo', label: 'n', value: 'v', line: 'w' }, /A：.* 5[\s\S]*C：6/],
+    ];
+    for (const [chart, expected] of charts) {
+      const t = text(block({ chart }), { items });
+      assert.match(t, expected, chart.kind + '\n' + t);
+      assert.doesNotMatch(t, /undefined|NaN|\[object|^状态/, chart.kind + '\n' + t);
+    }
   });
 });

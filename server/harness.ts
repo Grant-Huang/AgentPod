@@ -15,7 +15,7 @@ import { prepareReuse, recordQuery, reuseSummary } from './exec/queryReuse.ts';
 import { runSplitAnalysis } from './harness/analysis.ts';
 import { exportFinalDraft, runChapterDelivery } from './harness/chapters.ts';
 import type { HarnessContext, HarnessParams } from './harness/context.ts';
-import { finishRun } from './harness/finalAnswer.ts';
+import { finishRun, inventsPlantFigures } from './harness/finalAnswer.ts';
 import { callStepModel } from './harness/modelCall.ts';
 import {
   routeWithSmallModel,
@@ -41,6 +41,9 @@ import {
   PLAN_ANSWER_NUDGE,
   asksAboutWorld,
   looksLikeSkippedWorldTools,
+  NO_LOOKUP,
+  partialReadNudge,
+  UNREAD_FIGURES_NUDGE,
 } from './world/planAnswer.ts';
 
 /** 历史消息压缩：去掉已展示的可视化代码块，近两条保留更长 */
@@ -96,7 +99,14 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         step.stepTools.some(t => t === 'world_query' || t === 'world_observe') &&
         claimsNoPlantData(answer);
       const skipped = step.stepTools.includes('world_list') && !run.worldToolCalled && looksLikeSkippedWorldTools(answer);
-      const noLookup = /(?:不要|无需|禁止|不必|不需要).{0,10}(?:查|读取|调用|联网)/.test(prompt);
+      const invented = inventsPlantFigures(ctx, run, answer);
+      const noLookup = NO_LOOKUP.test(prompt);
+      if (invented && !run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
+        run.planNudged = true;
+        run.conversation.push({ role: 'assistant', text: answer, assistantReasoning: modelResp.reasoning });
+        run.conversation.push({ role: 'user', text: run.worldReadOk ? partialReadNudge([...run.unfinishedReads]) : UNREAD_FIGURES_NUDGE });
+        continue;
+      }
       if ((missingRead || skipped) && !noLookup && asksAboutWorld(prompt, hasFiles)) {
         if (!run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
           run.planNudged = true;

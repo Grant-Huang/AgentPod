@@ -18,6 +18,25 @@ import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
+import { asksSiteFact, countFigures, NO_LOOKUP, partialReadNotice, UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures } from '../world/planAnswer.ts';
+
+/**
+ * 问的是自己工厂的现场数据，这一轮却一次都没读成功，回答里还出现了来路不明的业务数值：判为编造。
+ * 只读到一部分也算：关键查询因参数有误没读成，模型却直接写出了结果。
+ * 实测 9B 会不调工具直接写出整套产量、停机和工单，并注明“数据来源于 MES”。
+ * 给过模型的内容（提问、历史、记忆、工具结果）里有的数字不算；带附件、查过表或附带桌面读数时不判断。
+ */
+export function inventsPlantFigures(ctx: HarnessContext, run: HarnessRun, text: string): boolean {
+  if ((run.worldReadOk && !run.unfinishedReads.size) || !ctx.enabledTools.includes('world_query') || run.lastSqlRows.length ||
+      ctx.tables.length + ctx.docs.length > 0 || ctx.contextConfig?.desktopCanvas ||
+      countFigures(ctx.prompt) > 1 || NO_LOOKUP.test(ctx.prompt) || !asksSiteFact(ctx.prompt)) return false;
+  // 不能用整个 conversation：里面有本轮模型自己刚写的数字
+  const given = [ctx.prompt, ...(ctx.params.history ?? []).map((h) => h.content), ctx.params.rollingSummary ?? '',
+    ctx.contextConfig?.customInstructions ?? '', ctx.cognitiveBlocks.dynamicMemoryBlock,
+    ...run.conversation.filter((m) => m.role === 'tool').map((m) => JSON.stringify(m.toolResult ?? '')),
+  ].join('\n');
+  return unsupportedFigures(text, given);
+}
 
 
 function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
@@ -221,6 +240,13 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
     } else {
       run.finalAnswerText = await synthesizeAnswer(ctx, run);
     }
+  }
+
+  // 纠正过一次仍然编造：没有任何依据就不显示这些数字；历史、提问或联网结果可能是依据时只加提醒
+  if (inventsPlantFigures(ctx, run, run.finalAnswerText)) {
+    const maybeGrounded = run.worldReadOk || run.collectedSources.length > 0 || countFigures(ctx.prompt) > 0 ||
+      (ctx.params.history ?? []).some((h) => countFigures(h.content) > 0);
+    run.finalAnswerText = maybeGrounded ? `${run.worldReadOk ? partialReadNotice([...run.unfinishedReads]) : UNREAD_FIGURES_NOTICE}\n\n${run.finalAnswerText}` : UNREAD_FIGURES_REPLY;
   }
 
   const components = run.series.charts();

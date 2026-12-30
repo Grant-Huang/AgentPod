@@ -323,6 +323,22 @@ export function matchVisibleQueries(prompt: string, operations: CardOperation[])
 }
 
 /**
+ * 必填参数能从哪个查询取得：找一个自己没有必填参数、回包字段里含有全部这些名称的已启用查询。
+ * 例如班次达成要产线、班次、日期，都在“列出班次”的回包里。只作提示，取值仍由模型从真实回包里抄。
+ */
+const freeRequired = (o: CardOperation) => (o.parameters ?? []).filter((p) => p.required && !p.from).map((p) => p.name);
+
+export function parameterSource(names: string[], operations: CardOperation[]): string | undefined {
+  if (!names.length) return undefined;
+  return operations.find((o) => {
+    if (o.kind !== 'query' || o.status !== 'enabled' || o.parameters?.some((p) => p.required)) return false;
+    // 只看明细行里的字段（items[].line、items.line），信封里的同名字段不是候选值
+    const leaves = new Set((o.fields ?? []).filter((f) => /[.[]/.test(f.name)).map((f) => f.name.split(/[.[\]]+/).filter(Boolean).at(-1)));
+    return names.every((n) => leaves.has(n));
+  })?.id;
+}
+
+/**
  * 给模型的卡片视图：只含模型做决策需要的部分。
  * 不含 reason（内部原因代码）、来源版本与映射版本（模型不需要，也不应据此推理）、被 AgentPod 关掉的操作。
  * 默认不带字段明细，避免大卡片撑爆上下文；指定 capability / operation_id 才展开。
@@ -332,12 +348,19 @@ function describeForModel(
   caps: import('./types.ts').WorldCapabilities,
   operations: CardOperation[],
   filter: { capability?: string; operationId?: string },
+  /** 可以拿来取参数的全部可见操作；默认就是要展示的这些 */
+  all: CardOperation[] = operations,
 ): Record<string, unknown> {
+  const fillFrom = (o: CardOperation) => {
+    const from = o.kind === 'query' ? parameterSource(freeRequired(o), all) : undefined;
+    return from ? { required_values_from: from } : {};
+  };
   const detail = Boolean(filter.capability || filter.operationId);
   let ops = operations;
   if (filter.capability) ops = ops.filter((o) => o.capability === filter.capability);
   if (filter.operationId) ops = ops.filter((o) => o.id === filter.operationId);
   const shaped = ops.map((o) => ({
+    ...fillFrom(o),
     id: o.id,
     label: o.label,
     capability: o.capability,
@@ -459,7 +482,7 @@ export async function runWorldTool(
         try {
           const {caps,operations} = await reg.visibleOperations(w.worldId);
           return matchVisibleQueries(prompt,operations).map(({op,score}) => ({
-            score, card:describeForModel(w.worldId,caps,[op],{operationId:op.id})
+            score, card:describeForModel(w.worldId,caps,[op],{operationId:op.id},operations)
           }));
         } catch { return []; }
       }))).flat().sort((a,b) => b.score - a.score) : [];
@@ -503,6 +526,11 @@ export async function runWorldTool(
       const caps = visible?.caps ?? await reg.capabilities(worldId);
       const cardBefore = caps.card;
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
+      const absent = (opBefore?.parameters ?? []).filter((p) => p.required && parsed.value[p.name] === undefined).map((p) => p.name);
+      const source = absent.length ? parameterSource(absent, visible?.operations ?? cardBefore?.operations ?? []) : undefined;
+      if (source) {
+        return { ok: false, code: 'INVALID_ARGUMENT', error: `缺少必填参数「${absent.join('」、「')}」。先查询 ${source}，从返回的同一行里取这些值，不要猜` };
+      }
       const calendar = lookupCalendarForWorld(worldId);
       // Flat scalar arguments: key order must not change the stop decision.
       const stopKey = JSON.stringify([worldId, operation, Object.keys(parsed.value).sort().map(k => [k, parsed.value[k]])]);

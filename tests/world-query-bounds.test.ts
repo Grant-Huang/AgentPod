@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ReferenceLedger, WorldError } from '../server/world/index.ts';
 import { validateQueryArguments } from '../server/world/queryGuard.ts';
+import { parameterSource } from '../server/world/tools.ts';
 import { decodeDescribe } from '../server/world/wire.ts';
 import type { CardOperation } from '../server/world/types.ts';
 
@@ -101,5 +102,24 @@ describe('数值边界：调用前预拦截', () => {
   it('卡片没声明边界的参数不受影响（旧卡片行为不变）', () => {
     const free = op([{ name: 'limit', type: 'integer' }]);
     assert.deepEqual(validateQueryArguments(free, { limit: 100000 }, ctx()), { limit: 100000 });
+  });
+});
+
+describe('缺必填参数：一次说全，并指出从哪里取', () => {
+  const need = (name: string) => ({ name, type: 'string', required: true });
+  const op = (id: string, parameters: unknown[], fields: string[]) =>
+    ({ id, label: id, capability: 'production', kind: 'query', status: 'enabled', parameters, fields: fields.map((name) => ({ name, type: 'string', meaning: name })) }) as any;
+  const attainment = op('read_attainment', ['line', 'shift', 'local_date'].map(need), ['line']);
+  const shifts = op('list_shifts', [], ['items[].line', 'items[].shift', 'items[].local_date']);
+
+  it('三个都缺就一次列出三个', () => {
+    assert.throws(() => validateQueryArguments(attainment, {}, { worldId: 'w', epoch: 'e', refs: new ReferenceLedger() } as any), /「line」、「shift」、「local_date」/);
+  });
+
+  it('只指向明细行里含全部字段、自己又不缺参数的查询', () => {
+    const names = ['line', 'shift', 'local_date'];
+    assert.equal(parameterSource(names, [attainment, shifts]), 'list_shifts');
+    assert.equal(parameterSource([...names, 'batch'], [attainment, shifts]), undefined);
+    assert.equal(parameterSource(names, [op('envelope', [], names)]), undefined, '信封里的同名字段不是候选值');
   });
 });
