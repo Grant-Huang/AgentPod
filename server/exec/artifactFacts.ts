@@ -247,7 +247,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       .replace(/(?:为|是|约|在)$/, '')
       .replace(/达标线(?:换算)?按期率$/, '达标线按期率')
       .replace(/(?:达成\d+(?:\.\d+)?%(?:按期率)?需|达标线(?:换算)?按期率\d+(?:\.\d+)?%对应)按期$/, '达标需按期')
-      .replace(/合格率(?:区间|最低|最高)$/, '合格率')
+      .replace(/合格率(?:区间|最低|最高|可能在?)$/, '合格率')
       // 同一分句内区间的另一端也必须使用相同的分母。不要跨过“占计划”等新指标。
       .replace(/合格率(?:区间)?[为在]?(?:\d+[÷/]\d+[（(])?\d+(?:\.\d+)?%[）)]?(?:[~～—–至-]|到)(?:(?!计划|目标|已判|率)[^，。；、\d]){0,16}$/, '合格率')
       .replace(/合格率[（(](下限|最坏情形)[）)]$/, '合格率下限')
@@ -268,6 +268,11 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
     }
     // A 线的合计不能拿来校验 B 线的数值。
     const line = lineOf(before.split(/[，。；]/).at(-1)!);
+    // “待料占 A 线停机”描述分项时长，保留原产线检查。
+    if (m[2] === '分钟') {
+      const part = before.replace(/占(?:[A-Za-z0-9]+线)?停机$/, '');
+      if (part !== before && facts.some(f => f.unit === '分钟' && part.endsWith(f.label))) before = part;
+    }
     for (const { label, unit, value, upper, line: origin } of facts) {
       if (line && line !== origin) continue;
       if (unit !== m[2] || !before.endsWith(label)) continue;
@@ -333,6 +338,9 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     if (deliveryReport && !period.test(input) && headings.some(label =>
       label.includes('月报') && period.test(label.replace(/\d{4}年\d{1,2}月\d{1,2}日/g, '').replace(/(?:生成|导出)(?:于)?\d{4}[-_.]\d{1,2}/g, ''))))
       throw Error('文件事实核对未通过：未提供统计年月，请从月报标题和文件名中去掉统计期');
+    if (missingPeriod && headings.some(label => label.includes('停机') &&
+        /\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}/.test(label) && !/生成|导出/.test(label)))
+      throw Error('文件事实核对未通过：未提供停机统计日期，请去掉标题和文件名中的日期');
     const progressClaim = /进度(?:大体|基本|总体)?(?:正常|达标)(?!吗|与否)/;
     const unknownPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
     for (const clause of output.split(/[。；！\n]/)) {
@@ -347,7 +355,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
         clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
       const completion = input.includes('暂缓放行') && input.includes('未完成') &&
-        clause.match(/试制(?:阶段)?(?:工作)?已完成(?:本)?阶段(?:任务|工作)/);
+        clause.match(/试制(?:阶段)?(?:工作)?已完成(?:本)?阶段(?:任务|工作)|试制阶段(?:已)?结束(?=[，、]|$)/);
       if (input.includes('复测未完成') && !/尚?未执行|未开始/.test(input) &&
           /复测(?:[^，。；]{1,8}但)?尚?未(?:执行|开始)/.test(clause))
         throw Error('文件事实核对未通过：复测未完成不能推断尚未开始');

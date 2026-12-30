@@ -749,3 +749,17 @@ test('#485 R12 月报标题与文件名共用统计期核验，建议和生成�
   assert.doesNotThrow(() => check(tasks.html, '建议当日排查最大损失项'));
   assert.doesNotThrow(() => check(tasks.html + '当日数据。', '设备故障是当日最大损失项'));
 });
+
+test('#485 R13 停机标题、分项占用时长、试制状态与待判分母', () => {
+  const title = 'A线停机损失简报（2025-03-18）';
+  assert.throws(() => check(tasks.html, title), /统计日期/);
+  assert.doesNotThrow(() => check(tasks.html + '2025-03-18', title));
+  assert.doesNotThrow(() => check(tasks.html, '停机简报（生成于2025-03-18）'));
+  assert.doesNotThrow(() => check(loss, '设备故障占A线停机60分钟'));
+  assert.throws(() => check(loss, '待料占A线停机60分钟'), /15分钟/);
+  assert.throws(() => check(loss, 'A线停机60分钟'), /100分钟/);
+  assert.throws(() => check(tasks.docx, '线束试制阶段结束，进入放行前确认'), /没有依据/);
+  assert.doesNotThrow(() => check(tasks.docx, '试制阶段结束后再确认，复测未完成'));
+  assert.throws(() => check(shift, '实际合格率可能在76%（待判全不合格）至80%之间'), /95%/);
+  assert.doesNotThrow(() => check(shift, '实际合格率可能在95%至100%之间'));
+});
