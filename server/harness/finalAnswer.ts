@@ -40,6 +40,10 @@ export function inventsPlantFigures(ctx: HarnessContext, run: HarnessRun, text: 
 }
 
 
+/** 回答里说数据缺口已经记录或登记。“缺口”也指欠产数量（“计划已登记，缺口 45 件”），那种不算 */
+export const claimsGapRecorded = (text: string) =>
+  /缺口[^。；，,\d\n]{0,8}已经?(?:被)?(?:记录|登记)|已经?(?:把|将)?[^。；，,\d\n]{0,6}(?:记录|登记)(?:为|了|到)?(?:这个|该|此|一个|一条|上述|以上|相关)?(?:数据)?缺口(?!\s*\d)/.test(text);
+
 /** 给过模型的内容（提问、历史、附件、工具结果），用来判断回答里的日期有没有依据。不含模型本轮自己写的话 */
 export function givenToModel(ctx: HarnessContext, run: HarnessRun): string {
   return [userText(ctx), ...run.conversation.filter((m) => m.role === 'tool').map((m) => JSON.stringify(m.toolResult ?? ''))].join('\n');
@@ -294,6 +298,11 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
   if (run.newsSearched && !run.emittedArtifact && !/\[\d+\]/.test(run.finalAnswerText)) {
     run.finalAnswerText += '\n\n## 新闻检索结果\n模型没有整理新闻部分，下面是检索到的原始来源，未经核实：\n' +
       run.collectedSources.slice(0, 8).map((s) => `- [${s.title.replace(/[[\]]/g, '')}](${s.url})`).join('\n');
+  }
+
+  // 说记了缺口，本轮却没有记录成功：更正，免得用户以为已经有人跟进
+  if (ctx.enabledTools.includes('world_query') && ctx.docs.length + ctx.tables.length === 0 && claimsGapRecorded(run.finalAnswerText) && !run.conversation.some((m) => m.role === 'tool' && m.toolName === 'record_gap' && (m.toolResult as { ok?: boolean } | undefined)?.ok)) {
+    run.finalAnswerText += '\n\n> 更正：本轮没有记录数据缺口。需要跟进时，请让我记录这个缺口。';
   }
 
   const components = run.series.charts();
