@@ -1,0 +1,843 @@
+{
+ "note": "R12 权威逐题记录（服务端 trace 即时结果 + download 直接映射）。PPTX-off-r3(R12) 拒绝归属更正为 16ed058 已有合格率口径规则，非 1f9657f 新增已判定分母规则（后者零触发）。",
+ "samples": [
+  {
+   "label": "MD-on-r1",
+   "traceId": "0a5d6d46",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "07:30:32.371",
+     "create": "ok"
+    },
+    {
+     "at": "07:30:34.071",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "f682e9a2",
+     "at": "07:30:32.376",
+     "bytes": 543
+    },
+    {
+     "artifactId": "8e5ebd2a",
+     "at": "07:30:34.073",
+     "bytes": 514
+    }
+   ],
+   "download": {
+    "artifactId": "f682e9a2",
+    "registeredBytes": 543,
+    "fileBytes": 543,
+    "byteMatch": true,
+    "sha256": "7531109b0e06255fa2eebc5f6076da136ee0d944dfb4d9ebe3b0ff85da0dc7ae",
+    "downloadAt": "07:30:39.917"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 1
+  },
+  {
+   "label": "HTML-on-r1",
+   "traceId": "1034b4ed",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "07:31:08.836",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "7cc0792c",
+     "at": "07:31:08.839",
+     "bytes": 1648
+    }
+   ],
+   "download": {
+    "artifactId": "7cc0792c",
+    "registeredBytes": 1648,
+    "fileBytes": 1648,
+    "byteMatch": true,
+    "sha256": "af4e617058d7441df4ded8ff882bec8d72852343cced0f23a448f20e993d76ea",
+    "downloadAt": "07:31:14.558"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r1",
+   "traceId": "81487f05",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "07:31:45.731",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "fa2cafc8",
+     "at": "07:31:45.759",
+     "bytes": 10500
+    }
+   ],
+   "download": {
+    "artifactId": "fa2cafc8",
+    "registeredBytes": 10500,
+    "fileBytes": 10500,
+    "byteMatch": true,
+    "sha256": "10cb60e8d11c265dc4963e4764b5048c7013898c2efd7f4ed2d2ea35c5b54afc",
+    "downloadAt": "07:31:54.243"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r1",
+   "traceId": "70dfe4d5",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "07:32:29.293",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "60cfcc19",
+     "at": "07:32:29.315",
+     "bytes": 75080
+    }
+   ],
+   "download": {
+    "artifactId": "60cfcc19",
+    "registeredBytes": 75080,
+    "fileBytes": 75080,
+    "byteMatch": true,
+    "sha256": "76c04b57d9575cb3dcf880988ee2126a87c2936cb077d9579b7e883faef7b5fd",
+    "downloadAt": "07:32:36.278"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-on-r2",
+   "traceId": "703e9012",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "07:33:03.039",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "7262d21d",
+     "at": "07:33:03.040",
+     "bytes": 624
+    }
+   ],
+   "download": {
+    "artifactId": "7262d21d",
+    "registeredBytes": 624,
+    "fileBytes": 624,
+    "byteMatch": true,
+    "sha256": "503e18ddbc91371852ae396e973504a0a22451b9ebbb6bf806fed4026abb7756",
+    "downloadAt": "07:33:08.324"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r2",
+   "traceId": "ac773390",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "07:33:39.724",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "3e26b60a",
+     "at": "07:33:39.726",
+     "bytes": 1849
+    }
+   ],
+   "download": {
+    "artifactId": "3e26b60a",
+    "registeredBytes": 1849,
+    "fileBytes": 1849,
+    "byteMatch": true,
+    "sha256": "6b3252fec396029f76ef53dafb35e8a7583faa8d52dc492c9463d0b95c1832d3",
+    "downloadAt": "07:33:46.323"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r2",
+   "traceId": "8d956935",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "07:34:14.697",
+     "create": "error"
+    },
+    {
+     "at": "07:34:17.763",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "ed0c5984",
+     "at": "07:34:17.774",
+     "bytes": 10378
+    }
+   ],
+   "download": {
+    "artifactId": "ed0c5984",
+    "registeredBytes": 10378,
+    "fileBytes": 10378,
+    "byteMatch": true,
+    "sha256": "a74a52adfafba12c28210adc70966fe677960e396e6a305fd3d1872e165bc00d",
+    "downloadAt": "07:34:28.028"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-on-r3",
+   "traceId": "44308eb0",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "07:38:34.789",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "ee5b617a",
+     "at": "07:38:34.791",
+     "bytes": 690
+    }
+   ],
+   "download": {
+    "artifactId": "ee5b617a",
+    "registeredBytes": 690,
+    "fileBytes": 690,
+    "byteMatch": true,
+    "sha256": "e759b65cebc755fc5c039246aeb55f87e6be1668a95a3d45b60bce8b9bbdd130",
+    "downloadAt": "07:38:43.068"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r3",
+   "traceId": "8ee269d5",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "07:39:11.095",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "26375b55",
+     "at": "07:39:11.097",
+     "bytes": 1732
+    }
+   ],
+   "download": {
+    "artifactId": "26375b55",
+    "registeredBytes": 1732,
+    "fileBytes": 1732,
+    "byteMatch": true,
+    "sha256": "a0b61f4b4e382024905e0922ca21949a8ee1d3c1ba7ef55bf39d5bb11c9c4347",
+    "downloadAt": "07:39:18.814"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r3",
+   "traceId": "0a4c1ab3",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "07:39:44.911",
+     "create": "error"
+    },
+    {
+     "at": "07:39:47.923",
+     "create": "error"
+    },
+    {
+     "at": "07:39:50.348",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "22b5c66b",
+     "at": "07:39:50.356",
+     "bytes": 10233
+    }
+   ],
+   "download": {
+    "artifactId": "22b5c66b",
+    "registeredBytes": 10233,
+    "fileBytes": 10233,
+    "byteMatch": true,
+    "sha256": "90b97dc4053a0550d116aa0e7838831b687589e38c9aad31d4110b82d34f9f09",
+    "downloadAt": "07:39:56.835"
+   },
+   "deliveredAttempt": 3,
+   "retractionCount": 2,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r3",
+   "traceId": "24cc897c",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "07:40:38.930",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "8043a9fe",
+     "at": "07:40:38.943",
+     "bytes": 82290
+    }
+   ],
+   "download": {
+    "artifactId": "8043a9fe",
+    "registeredBytes": 82290,
+    "fileBytes": 82290,
+    "byteMatch": true,
+    "sha256": "68fa26e411aaf0949969b6d1ddc3c0f02679a822518503a5e93ac3f24220e077",
+    "downloadAt": "07:40:42.950"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r2-retry",
+   "traceId": "667ef7ad",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "07:41:50.409",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "78c51c5f",
+     "at": "07:41:50.418",
+     "bytes": 73544
+    }
+   ],
+   "download": {
+    "artifactId": "78c51c5f",
+    "registeredBytes": 73544,
+    "fileBytes": 73544,
+    "byteMatch": true,
+    "sha256": "cb8861e55088f47a16048a842ade8c887af41bf51fb2b8efc7fafc56690d3fea",
+    "downloadAt": "07:41:53.529"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r1",
+   "traceId": "d4bafef3",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "07:30:51.540",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "a630fca6",
+     "at": "07:30:51.546",
+     "bytes": 539
+    }
+   ],
+   "download": {
+    "artifactId": "a630fca6",
+    "registeredBytes": 539,
+    "fileBytes": 539,
+    "byteMatch": true,
+    "sha256": "3d7a8a2a20481f69d429670fd46beaf12e7c6cd075e8409fef8c182741166e4c",
+    "downloadAt": "07:30:58.542"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r1",
+   "traceId": "7030c8aa",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "07:31:25.510",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "605e9aa5",
+     "at": "07:31:25.516",
+     "bytes": 1588
+    }
+   ],
+   "download": {
+    "artifactId": "605e9aa5",
+    "registeredBytes": 1588,
+    "fileBytes": 1588,
+    "byteMatch": true,
+    "sha256": "35d81210e381c6d3d2c06b1bf7d09e8113bc7410fec1bf755f9be7b820cd2992",
+    "downloadAt": "07:31:32.506"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r1",
+   "traceId": "6144c815",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "07:32:06.231",
+     "create": "error"
+    },
+    {
+     "at": "07:32:08.939",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "5d93449c",
+     "at": "07:32:08.973",
+     "bytes": 10261
+    }
+   ],
+   "download": {
+    "artifactId": "5d93449c",
+    "registeredBytes": 10261,
+    "fileBytes": 10261,
+    "byteMatch": true,
+    "sha256": "8716cb7209d5663000da1270fea92b4da84d22e260660c42e11c1c05d54ac949",
+    "downloadAt": "07:32:18.253"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-off-r1",
+   "traceId": "e51451c5",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "07:32:46.993",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "221a85ec",
+     "at": "07:32:47.021",
+     "bytes": 75748
+    }
+   ],
+   "download": {
+    "artifactId": "221a85ec",
+    "registeredBytes": 75748,
+    "fileBytes": 75748,
+    "byteMatch": true,
+    "sha256": "8de3f5901ee1adfec66dd1a3dfe0f58e08d4a915c9b1e3eff292b4a19a755da6",
+    "downloadAt": "07:32:52.309"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r2",
+   "traceId": "caff97f7",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "07:33:19.504",
+     "create": "error"
+    },
+    {
+     "at": "07:33:21.368",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "ed0dc996",
+     "at": "07:33:21.369",
+     "bytes": 572
+    }
+   ],
+   "download": {
+    "artifactId": "ed0dc996",
+    "registeredBytes": 572,
+    "fileBytes": 572,
+    "byteMatch": true,
+    "sha256": "365f61cb98212753febba7f9b0c4b84b544185d4cf0e8dd1aa9cb81d95a084c2",
+    "downloadAt": "07:33:28.324"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r2",
+   "traceId": "ea3ddf1c",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "07:33:56.882",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "026f19cb",
+     "at": "07:33:56.885",
+     "bytes": 1532
+    }
+   ],
+   "download": {
+    "artifactId": "026f19cb",
+    "registeredBytes": 1532,
+    "fileBytes": 1532,
+    "byteMatch": true,
+    "sha256": "0cade5c4fcb736889bceb74dc71626fe84858c357b2c285785b85553c22cb537",
+    "downloadAt": "07:34:01.993"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r2",
+   "traceId": "0a7a5dc1",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "07:34:40.261",
+     "create": "error"
+    },
+    {
+     "at": "07:34:42.990",
+     "create": "ok"
+    },
+    {
+     "at": "07:34:47.232",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "06c5e1a1",
+     "at": "07:34:43.001",
+     "bytes": 10423
+    },
+    {
+     "artifactId": "fd3ed788",
+     "at": "07:34:47.244",
+     "bytes": 10581
+    }
+   ],
+   "download": {
+    "artifactId": "06c5e1a1",
+    "registeredBytes": 10423,
+    "fileBytes": 10423,
+    "byteMatch": true,
+    "sha256": "2aa4340605eaee858cd923836b46ce2e74a12a2e19414620aa3d149c11c3c0d3",
+    "downloadAt": "07:34:58.055"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 1
+  },
+  {
+   "label": "PPTX-off-r2",
+   "traceId": "e61f8ff5",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "07:38:17.893",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "3f51788a",
+     "at": "07:38:17.906",
+     "bytes": 72586
+    }
+   ],
+   "download": {
+    "artifactId": "3f51788a",
+    "registeredBytes": 72586,
+    "fileBytes": 72586,
+    "byteMatch": true,
+    "sha256": "bd9258840d94287cac50d169b33e5e1ee54d2d565716efc16196f04dbff50728",
+    "downloadAt": "07:38:23.052"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r3",
+   "traceId": "439c6975",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "07:38:53.880",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "d114be6e",
+     "at": "07:38:53.882",
+     "bytes": 523
+    }
+   ],
+   "download": {
+    "artifactId": "d114be6e",
+    "registeredBytes": 523,
+    "fileBytes": 523,
+    "byteMatch": true,
+    "sha256": "dd116c6c1927ff56f6bb3940cae6f67658e7274c1627ad3143de40c3731ccf13",
+    "downloadAt": "07:39:00.980"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r3",
+   "traceId": "30ed311a",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "07:39:28.895",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "d243bc9e",
+     "at": "07:39:28.897",
+     "bytes": 1603
+    }
+   ],
+   "download": {
+    "artifactId": "d243bc9e",
+    "registeredBytes": 1603,
+    "fileBytes": 1603,
+    "byteMatch": true,
+    "sha256": "41ade5cedf8cd2d4109ac97fb1efd907af8e9f7c14b0eb5d9b976865f5b2cfc2",
+    "downloadAt": "07:39:32.884"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r3",
+   "traceId": "05498eaa",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "07:40:10.041",
+     "create": "error"
+    },
+    {
+     "at": "07:40:13.325",
+     "create": "error"
+    },
+    {
+     "at": "07:40:15.886",
+     "create": "ok"
+    },
+    {
+     "at": "07:40:19.950",
+     "create": "error"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "error",
+    "ok",
+    "error"
+   ],
+   "registrations": [
+    {
+     "artifactId": "fa395438",
+     "at": "07:40:15.896",
+     "bytes": 10377
+    }
+   ],
+   "download": {
+    "artifactId": "fa395438",
+    "registeredBytes": 10377,
+    "fileBytes": 10377,
+    "byteMatch": true,
+    "sha256": "bf4fe248717924c31c6d8754ec306b50139a10403f344ab96044e6f8af2d1172",
+    "downloadAt": "07:40:26.880"
+   },
+   "deliveredAttempt": 3,
+   "retractionCount": 3,
+   "postDeliveryCreates": 1
+  },
+  {
+   "label": "PPTX-off-r3",
+   "traceId": "65304a99",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "07:40:56.297",
+     "create": "error"
+    },
+    {
+     "at": "07:41:10.662",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "fb0be2ef",
+     "at": "07:41:10.679",
+     "bytes": 150945
+    }
+   ],
+   "download": {
+    "artifactId": "fb0be2ef",
+    "registeredBytes": 150945,
+    "fileBytes": 150945,
+    "byteMatch": true,
+    "sha256": "66643c571354e73b1ebcc376a9cdf996db2c640b3f30ab612a6af4049890e45a",
+    "downloadAt": "07:41:21.036"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  }
+ ]
+}
