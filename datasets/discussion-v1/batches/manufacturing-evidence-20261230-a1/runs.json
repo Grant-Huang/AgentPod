@@ -1,0 +1,161 @@
+[
+  {
+    "run": "review-before-loss",
+    "kind": "field-review",
+    "material": "field-review",
+    "topic": "停机损失",
+    "model": "qwen4-35b-a3b",
+    "maxOutputTokens": 8192,
+    "promptTokens": 1515,
+    "completionTokens": 8192,
+    "ms": 276967,
+    "finishReason": "length",
+    "readiness": "blocked",
+    "note": "补齐字段清单之前"
+  },
+  {
+    "run": "review-before-rework",
+    "kind": "field-review",
+    "material": "field-review",
+    "topic": "返工",
+    "model": "qwen4-35b-a3b",
+    "maxOutputTokens": 8192,
+    "promptTokens": 2592,
+    "completionTokens": 8192,
+    "ms": 315222,
+    "finishReason": "length",
+    "readiness": "blocked",
+    "note": "补齐字段清单之前"
+  },
+  {
+    "run": "review-after-loss-1",
+    "kind": "field-review",
+    "material": "field-review",
+    "topic": "停机损失",
+    "model": "qwen4-35b-a3b",
+    "maxOutputTokens": 8192,
+    "promptTokens": 1548,
+    "completionTokens": 2612,
+    "ms": 90659,
+    "finishReason": "stop",
+    "readiness": "ready",
+    "note": "补齐字段清单之后"
+  },
+  {
+    "run": "review-after-loss-2",
+    "kind": "field-review",
+    "material": "field-review",
+    "topic": "停机损失",
+    "model": "qwen4-35b-a3b",
+    "maxOutputTokens": 8192,
+    "promptTokens": 1549,
+    "completionTokens": 2058,
+    "ms": 72194,
+    "finishReason": "stop",
+    "readiness": "ready",
+    "note": "补齐字段清单之后"
+  },
+  {
+    "run": "review-after-rework-1",
+    "kind": "field-review",
+    "material": "field-review",
+    "topic": "返工",
+    "model": "qwen4-35b-a3b",
+    "maxOutputTokens": 8192,
+    "promptTokens": 2622,
+    "completionTokens": 8192,
+    "ms": 284483,
+    "finishReason": "length",
+    "readiness": "blocked",
+    "note": "补齐字段清单之后"
+  },
+  {
+    "run": "review-after-rework-2",
+    "kind": "field-review",
+    "material": "field-review",
+    "topic": "返工",
+    "model": "qwen4-35b-a3b",
+    "maxOutputTokens": 8192,
+    "promptTokens": 2603,
+    "completionTokens": 2434,
+    "ms": 96165,
+    "finishReason": "stop",
+    "readiness": "ready",
+    "note": "补齐字段清单之后"
+  },
+  {
+    "run": "review-after-rework-single",
+    "kind": "field-review",
+    "material": "field-review",
+    "topic": "返工",
+    "model": "qwen4-35b-a3b",
+    "maxOutputTokens": 8192,
+    "promptTokens": null,
+    "completionTokens": 2793,
+    "ms": 244000,
+    "finishReason": "stop",
+    "readiness": null,
+    "note": "相同复核输入单独调用一次，未走整轮。耗时按秒取整"
+  },
+  {
+    "run": "review-retry-forced",
+    "kind": "field-review-retry",
+    "material": "field-review",
+    "topic": "返工",
+    "model": "qwen4-35b-a3b",
+    "attempts": [
+      {
+        "maxOutputTokens": 400,
+        "completionTokens": 400,
+        "ms": 12371,
+        "finishReason": "length"
+      },
+      {
+        "maxOutputTokens": 8192,
+        "completionTokens": 2479,
+        "ms": 85435,
+        "finishReason": "stop"
+      }
+    ],
+    "readiness": "ready",
+    "note": "人为压低第一次额度以触发截断，不是自然截断"
+  },
+  {
+    "run": "fmea-sample",
+    "kind": "fmea-check",
+    "material": "fmea-occurrence",
+    "model": null,
+    "simulated": true,
+    "results": [
+      {
+        "item": "PF-01",
+        "count": 20,
+        "exposure": 191,
+        "verdict": "higher"
+      },
+      {
+        "item": "PF-02",
+        "count": 21,
+        "exposure": 266,
+        "verdict": "consistent"
+      },
+      {
+        "item": "PF-03",
+        "count": 5,
+        "exposureHours": 630.2,
+        "verdict": "consistent"
+      },
+      {
+        "item": "PF-04",
+        "count": 0,
+        "exposure": 266,
+        "verdict": "not_seen"
+      },
+      {
+        "item": "PF-05",
+        "verdict": "unmatched"
+      }
+    ],
+    "note": "评分为编造样例，现场为模拟工厂。由代码判定，未调用模型"
+  }
+]
