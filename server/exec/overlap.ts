@@ -89,10 +89,25 @@ function itemsOf(p: string): string[] {
 /** 句子里的首项、末项会带上前后几个字（“可以练复述”），所以首尾对得上也算 */
 const sameItem = (a: string, b: string) => a === b || a.startsWith(b) || a.endsWith(b) || b.startsWith(a) || b.endsWith(a);
 
+/** 表格首列或列表项的名称，按一张表、一份列表分组（列表常被拆成一项一段，连着的算一份） */
+function namedGroups(s: Section): { names: string[]; paragraphs: number[] }[] {
+  const out: { names: string[]; paragraphs: number[]; table: boolean }[] = [];
+  s.paragraphs.forEach((p, i) => {
+    const rows = p.split('\n').filter((l) => /^\s*(?:\||(?:[-*+•]|\d+[.、)])\s)/.test(l));
+    const names = itemsOf(rows.join('\n'));
+    if (!names.length) return;
+    const table = /^\s*\|/.test(rows[0]);
+    const last = out.at(-1);
+    if (last && !table && !last.table && last.paragraphs.at(-1) === i) { last.names.push(...names); last.paragraphs.push(i + 1); } else out.push({ names, paragraphs: [i + 1], table });
+  });
+  return out.map((x) => ({ names: [...new Set(x.names)], paragraphs: x.paragraphs }));
+}
+
 export type Relisted = { chapter: number; owner: number; items: string[]; paragraphs: number[] };
 /**
- * 归别的章讲的成组内容，这一章又列了一遍。两种找法：必讲清单分给了别的章，这里仍提到三项以上且过半；
- * 或两章各有一组并列项，四项以上相同且过半（清单里没有这一组时靠它）
+ * 归别的章讲的成组内容，这一章又列了一遍。三种找法：必讲清单分给了别的章，这里仍提到三项以上且过半；
+ * 一章的表格或列表里的名称，在另一章同一段里出现三项以上且过半，不管用什么标点隔开；
+ * 或两章各有一组并列项，四项以上相同且过半
  */
 export function relisted(sections: Section[], owned: Owned[]): Relisted[] {
   const keys = sections.map((s) => s.paragraphs.map(normalizeQuote));
@@ -103,11 +118,23 @@ export function relisted(sections: Section[], owned: Owned[]): Relisted[] {
     if (found.length < 3 || found.length * 2 < items.length) return [];
     return [{ chapter, owner, items: found, paragraphs: keys[chapter].flatMap((p, i) => (found.some((x) => p.includes(normalizeQuote(x))) ? [i + 1] : [])) }];
   }));
+  const known = (i: number, j: number) => out.some((y) => (y.chapter === i && y.owner === j) || (y.chapter === j && y.owner === i));
+  sections.forEach((s, a) => namedGroups(s).forEach((g) => sections.forEach((_, b) => {
+    if (a === b || known(a, b)) return;
+    keys[b].some((p, k) => {
+      const found = g.names.filter((x) => p.includes(x));
+      // “原因”“做法”这类两个字的通用名称，凑三项不算
+      if (found.length < 3 || found.length * 2 < g.names.length || (found.length === 3 && found.some((x) => x.length < 3))) return false;
+      const owner = ownerOf(Math.min(a, b), Math.max(a, b), found.join(''), owned);
+      out.push({ chapter: owner === a ? b : a, owner, items: found, paragraphs: owner === a ? [k + 1] : g.paragraphs });
+      return true;
+    });
+  })));
   // 列表常被拆成一项一段，所以按整章收集并列项
   const lists = sections.map((s) => s.paragraphs.flatMap((p, i) => itemsOf(p).map((text) => ({ text, at: i + 1 }))));
   lists.forEach((a, i) => lists.slice(i + 1).forEach((b, x) => {
     const j = i + 1 + x;
-    if (out.some((y) => (y.chapter === i && y.owner === j) || (y.chapter === j && y.owner === i))) return;
+    if (known(i, j)) return;
     const common = [...new Set(a.filter((m) => b.some((y) => sameItem(m.text, y.text))).map((m) => m.text))];
     // 只和真正列出这几项的那几段比，免得长章里别的清单冲淡比例
     const group = (list: typeof a) => { const at = new Set(list.filter((m) => common.some((c) => sameItem(m.text, c))).map((m) => m.at)); return new Set(list.filter((m) => at.has(m.at)).map((m) => m.text)).size; };

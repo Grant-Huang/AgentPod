@@ -377,6 +377,13 @@ it('成组内容写法不同也能互比；一句话呼应、术语和论文名�
   const listed = section(...names.map((x) => '- **' + x + '**：说明。'));
   for (const [a, b] of [[sentence, table], [listed, sentence], [table, listed]]) assert.deepEqual(relisted([a, b], none).map((x) => [x.chapter, x.owner, x.items.length]), [[1, 0, 4]]);
   assert.equal(relisted([sentence, table], [own('甲'), own('怎么练', ['复述、限时陈述、追问练习、写后再说各怎么练'])])[0].chapter, 0, '归大纲写明的那一章');
+  // 用分号隔开的分句、散在一段里的说明，也要认得出
+  const clauses = section('先说背景。', '复述能帮人抓住重点；限时陈述提升的是组织速度；追问练习练的是临场反应；写后再说减少停顿。');
+  const byTable = [own('甲'), own('怎么练', ['复述、限时陈述、追问练习、写后再说各怎么练'])];
+  assert.deepEqual(relisted([clauses, table], byTable), [{ chapter: 0, owner: 1, items: names, paragraphs: [2] }]);
+  assert.deepEqual(relisted([clauses, listed], byTable).map((x) => [x.chapter, x.paragraphs]), [[0, [2]]]);
+  assert.deepEqual(relisted([section('复述能帮人抓住重点。', '限时陈述另说。', '追问练习以后再讲。'), table], none), [], '分散在几段里各提一次，不算又列一遍');
+  assert.deepEqual(relisted([section('先看原因，再看做法，最后看例子。'), section('- 原因：甲', '- 做法：乙', '- 例子：丙')], none), [], '通用名称');
   assert.deepEqual(relisted([sentence, section('前面说过复述和追问练习，这里不再展开。')], none), []);
   assert.deepEqual(relisted([sentence, section('可以准备纸笔、录音、计时器、复述，提前放好。')], none), [], '只有一项相同');
   const phrase = '里最值得注意的是最后一行';
