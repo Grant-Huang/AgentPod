@@ -141,7 +141,7 @@ describe('主循环：只写计划不执行', () => {
   });
 
   it('缺条件追问、禁止查询和已读后答空不追加调用', async () => {
-    assert.equal((await run('产线今日产量', [{ text: '请提供产线编号。' }])).bodies.length, 1);
+    assert.equal((await run('产线本周产量', [{ text: '请提供产线编号。' }])).bodies.length, 1);
     assert.equal((await run('不要查 MES，润色这句：暂无产量数据', [{ text: '暂无产量数据。' }])).bodies.length, 1);
     const r = await run('查询工单 WO-X', [
       { tool: 'world_query', args: {world_id:'mes',operation:'mes.work_order.find',arguments_json:'{"order_number":"WO-X"}'} },
@@ -219,7 +219,7 @@ describe('主循环：没读到数据就给出数值', () => {
 
   it('提醒后真的去读了，按读数回答，不加提醒', async () => {
     const r = await run(ASK, [{ text: MADE_UP }, summary, { text: '工单汇总共 3 件。' }]);
-    assert.equal(r.worldCalls, 1);
+    assert.equal(r.worldCalls, 4, '代码先列系统、看说明、读班次清单，模型再读一次');
     assert.equal(r.text, '工单汇总共 3 件。');
   });
 
