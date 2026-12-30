@@ -82,6 +82,36 @@ const ORDER = new RegExp('^(?:第?' + NUMBER + '(?:[.．)](?!\\d)|[、）]|\\s*[
 const ONLY_ORDER = new RegExp('^(?:第?' + NUMBER + '[个类层项条步种点]?|' + LABEL + ')$');
 /** 去掉加粗、转义反斜杠和名称前的编号（“1\\. 甲”“一、甲”“机制一：甲”）；“3.5 倍”这样的数字不动 */
 export const bareName = (s: string) => s.replace(/\*\*/g, '').replace(/\\([^\w\s])/g, '$1').trim().replace(ORDER, '').replace(ORDER, '').trim();
+/** 一句话的字面，太短的不比 */
+const sentencesOf = (s: string) => s.split(/(?<=[。！？!?；;\n])/).map(plain).filter((x) => x.length >= 12).map((key) => ({ key, pairs: pairsOf(key) }));
+/**
+ * text 里有没有哪句话是 around 已经说过的：换了几个字也算。
+ * 改写一段时最容易把下一段的开头、上一段的结论写进来；allowed 是原稿，里面本来就有的不算
+ */
+export function saidAgain(text: string, around: string[], allowed = ''): string | undefined {
+  const near = around.flatMap(sentencesOf);
+  const old = sentencesOf(allowed);
+  const same = (a: { key: string; pairs: Set<string> }, b: { key: string; pairs: Set<string> }) => closeness(a.pairs, b.pairs) >= 0.65;
+  return sentencesOf(text).find((x) => !old.some((y) => same(x, y)) && near.some((y) => same(x, y)))?.key;
+}
+
+/** 同一章里后一段把前一段的话又说了一遍（连续相同的字合计不少于 PASSING）；报后一段 */
+export function repeatedInside(sections: Section[]): Overlap[] {
+  return sections.flatMap((s, chapter) => {
+    const keys = s.paragraphs.map((p) => (/^\s*(?:`{3,}|~{3,}|\|)/.test(p) ? '' : plain(p)));
+    return keys.flatMap((key, n): Overlap[] => {
+      for (let m = 0; m < n; m++) {
+        const marks = new Set<number>();
+        for (let i = 0; i + RUN <= key.length; i++) if (keys[m].includes(key.slice(i, i + RUN))) for (let k = i; k < i + RUN; k++) marks.add(k);
+        if (marks.size < PASSING) continue;
+        const same = [...marks].sort((a, b) => a - b).map((k) => key[k]).join('');
+        return [{ chapter, paragraph: n + 1, owner: chapter, at: m + 1, sample: same.slice(0, 40), size: same.length }];
+      }
+      return [];
+    });
+  });
+}
+
 /** 一行表格的首列，或一个列表项的名称（原样，不含说明）；不是这两种返回空 */
 export function rowName(line: string): string {
   const l = line.trim();

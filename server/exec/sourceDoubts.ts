@@ -144,6 +144,18 @@ export const usesLost = (s: string, doubts: SourceDoubt[]): string | undefined =
   return doubts.find((x) => x.name && key.includes(normalizeQuote(x.name)))?.name;
 };
 
+/** “五个层次”这样带数目的提法 */
+const PROMISE = /(?:[两二三四五六七八九十]|\d{1,2})\s*(?:大|个|种|类|项|层|条)\p{Script=Han}{2}/gu;
+/**
+ * 章名里资料给不出内容的提法，正文没法兑现，去掉。名称查过缺失的直接用；
+ * 只说“名单不全”的，从它引的原句里找带数目的提法，known（清单里列得全的组名）里有的不算
+ */
+export function honestHeading(heading: string, doubts: SourceDoubt[], known: string[]): string {
+  const names = doubts.filter((x) => x.type === 'count').flatMap((x) => [x.name ?? '', ...x.quotes.flatMap((q) => q.match(PROMISE) ?? [])])
+    .filter((x) => x && heading.includes(x) && !known.some((k) => k.includes(x)));
+  return names.length ? names.reduce((s, x) => s.split(x).join(''), heading).replace(/(^|[：:，,、\s])(?:与|和|及|以及|、)|(?:与|和|及|以及|、|的)+(?=$|[：:，,？?])/g, '$1').replace(/^[：:，,、\s]+|[：:，,、\s]+$/g, '') : heading;
+}
+
 const LABEL: Record<SourceDoubt['type'], string> = {
   conflict: '两处说法不同', sum: '合计不符', count: '名单缺失', suspect: '建议核对，仅为模型判断，未查证',
 };

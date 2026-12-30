@@ -131,17 +131,18 @@ export const inventoryRequest = (source: string, prompt: string, candidates: Can
  * 资料里找不到的名称去掉；剩下不足两项的、和前面某组大半重合的不要。
  * candidates 是代码列出的组：模型说不必讲的去掉并记下理由；没有答到的，表格照讲，编号列表不讲
  */
-export function parseInventory(data: any, docs: UploadedDocumentContext[], candidates: Candidate[] = []): { lists: SourceList[]; skipped: string[] } {
+export function parseInventory(data: any, docs: UploadedDocumentContext[], candidates: Candidate[] = []): { lists: SourceList[]; skipped: string[]; /** 该讲但超出上限的组：不逐字查，交给对应章节核对 */ extra: SourceList[] } {
   if (!Array.isArray(data?.lists)) throw Error('缺少 lists');
   const raw = docs.map((d) => normalizeQuote(d.fullText));
   if (candidates.length && !Array.isArray(data.found)) throw Error('缺少 found');
   const out: SourceList[] = [];
   const skipped: string[] = [];
+  const extra: SourceList[] = [];
   candidates.forEach((x, k) => {
     const said = (data.found as any[]).find((y) => Number(y?.n) === k + 1);
     const must = typeof said?.must === 'boolean' ? said.must : x.table;
-    if (must && out.length < MAX_TOTAL) out.push({ id: out.length + 1, title: str(said?.title, 40) || x.title, items: x.items, listed: true });
-    else skipped.push('「' + x.title + '」（' + (must ? '超出上限' : str(said?.why, 80) || '没有说明原因') + '）');
+    if (must) { const to = out.length < MAX_TOTAL ? out : extra; to.push({ id: to.length + 1, title: str(said?.title, 40) || x.title, items: x.items, listed: true }); }
+    else skipped.push('「' + x.title + '」（' + (str(said?.why, 80) || '没有说明原因') + '）');
   });
   const limit = Math.min(MAX_TOTAL, out.length + MAX_LISTS);
   for (const x of data.lists) {
@@ -153,8 +154,22 @@ export function parseInventory(data: any, docs: UploadedDocumentContext[], candi
     if (out.some((y) => sameList(items, y.items))) continue;
     out.push({ id: out.length + 1, title, items });
   }
-  return { lists: out, skipped };
+  return { lists: out, skipped, extra };
 }
+
+/** 超出上限的组归内容最相近的一章；一项都对不上的不派 */
+export function assignExtras(outline: { heading: string; points?: string[] }[], extras: SourceList[]): SourceList[][] {
+  const texts = outline.map((c) => normalizeQuote([c.heading, ...(c.points ?? [])].join('\n')));
+  const out: SourceList[][] = outline.map(() => []);
+  for (const x of extras) {
+    const score = texts.map((t) => x.items.filter((v) => t.includes(normalizeQuote(v))).length + (t.includes(normalizeQuote(x.title)) ? 2 : 0));
+    const best = Math.max(0, ...score);
+    if (best) out[score.indexOf(best)].push(x);
+  }
+  return out;
+}
+/** 这一组在正文里还缺哪几项 */
+export const missingItems = (x: SourceList, text: string) => { const key = normalizeQuote(text); return x.items.filter((v) => !key.includes(normalizeQuote(v))); };
 
 /** 组名已经写明是在安排讲稿 */
 const STAGING = /(?:演讲|叙事|讲述)(?:的)?(?:逻辑|顺序|主线)|(?:[两二三四五六七八九十\d]|各|每)\s*(?:场|讲)(?:讲座|分享|课程)?(?:的|之间的?)?(?:差异|定位|分工|安排|关系|受众)/;

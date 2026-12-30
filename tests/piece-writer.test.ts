@@ -2,7 +2,7 @@
 import { reviewTalk } from '../server/exec/factCheck.ts';
 import { figureObject } from '../server/exec/modelOutput.ts';
 import { applyMends } from '../server/exec/polish.ts';
-import { applyFinalCheck, checkHints, parseFinalCheck, relocate } from '../server/exec/finalCheck.ts';
+import { applyFinalCheck, checkHints, foreignWords, parseFinalCheck, relocate } from '../server/exec/finalCheck.ts';
 import { applyHeadings, lacksHeadings, MAX_PARAGRAPH, parseHeadings, splitLong, tidyStars } from '../server/exec/readable.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -10,10 +10,11 @@ import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
-import { askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, shareWords, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
-import { copiedPassages, relisted, similarPoints } from '../server/exec/overlap.ts';
+import { askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, shareWords, pieceLacks, wordsIn, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
+import { copiedPassages, relisted, repeatedInside, saidAgain, similarPoints } from '../server/exec/overlap.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
+import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
 import { groundingReply } from './grounding-fake.ts';
 
 const pieces = { count: 2, name: '讲座', words: 2000, chapters: 2 };
@@ -89,17 +90,22 @@ it('两稿取较好的：合格就换，没变长或丢了必讲项就留原稿'
   assert.equal(betterDraft(old, [section('另一种办法先听完再回答，所以延迟较高。')], 5000, ['甲方案']), false, '丢了必讲项');
 });
 
-it('篇幅按要点分到各章，总数比下限多要四成', () => {
-  assert.equal(askedWords(5000, 5000), 7000);
+it('篇幅按要点分到各章，总数比下限多要五成', () => {
+  assert.equal(askedWords(5000, 5000), 7500);
+  // 已过下限的不重写；不够的按多 6% 补
+  const s = section(filler('甲', 60));
+  const have = wordsIn([s]);
+  assert.equal(pieceLacks([s], have, []), undefined);
+  assert.equal(pieceLacks([s], have + 1, [])!.words, Math.ceil((have + 1) * 1.06) - have);
   const each = shareWords([chapter('甲', ['1', '2', '3', '4', '5', '6', '7']), chapter('乙', ['1', '2', '3'])], 6400);
   assert.deepEqual(each, [4000, 2400]);
 });
 
 const source = getDocumentContexts([createManualDocumentContext('论文讨论', '甲方案先听完再回答，延迟较高。\n乙方案边听边想，把思考藏在后台进行。\n两种方案都要用独立数据来检验效果。').docId])[0];
 const prompt = '根据附件整理2个讲座，每个讲座不少于2000字，html格式';
-/** 够长又互不重复的正文，避免被去重；句子中间夹着 tag，不同章之间没有连续 12 字相同；不带数字，资料里没有的数字会被删 */
+/** 够长又互不重复的正文，避免被去重；句子中间夹着 tag 和编号字，任何两句之间都没有连续 12 字相同；不带数字，资料里没有的数字会被删 */
 const mark = (i: number) => String.fromCharCode(0x4e00 + i * 7) + String.fromCharCode(0x5200 + i * 11);
-const filler = (tag: string, n: number) => Array.from({ length: n }, (_, i) => tag + mark(i) + '说明：甲方案先听完，' + tag + '再回答，延迟较高，叫作' + mark(i + 200) + '。').join('');
+const filler = (tag: string, n: number) => Array.from({ length: n }, (_, i) => tag + mark(i) + '说明：甲方案先听，' + mark(i + 400) + tag + '再回答，' + mark(i + 600) + '较慢，叫作' + mark(i + 200) + '。').join('');
 
 async function run(t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined, draft?: string, ask = prompt, byModel: (model: string, text: string) => string | undefined = () => undefined) {
   const calls: { model: string; text: string }[] = [];
@@ -326,7 +332,7 @@ it('改写稿由代码把关：数字、依据、长度、照抄、重叠；一�
   assert.deepEqual(parseFinalCheck(fixesText([fix({}), fix({ from: 9, to: 9, why: '越界' }), fix({ chapter: 2, why: '别的篇' })]), make(), [0]).lost, ['越界', '别的篇'], '越界和别篇的不收，但说明是什么问题');
   assert.throws(() => parseFinalCheck(fixesText([fix({ from: 9, to: 9 })]), make(), [0]), /没有写对/);
   assert.throws(() => parseFinalCheck('没有问题。', make(), [0]), /没有“【核对】”/);
-  assert.deepEqual(parseFinalCheck(fixesText([]), make(), [0]), { fixes: [], lost: [] });
+  assert.deepEqual(parseFinalCheck(fixesText([]), make(), [0]), { fixes: [], lost: [], titles: [] });
   // 位置没写或写错时，用抄下的原文找；编号和原文都对不上任何一段的才算没说清
   const at = (head: string, quote: string) => { const [x] = parseFinalCheck('【改写】' + head + '\n原文：' + quote + '\n问题：错\n新稿：\n新的', make(), [0]).fixes; return [x.chapter, x.from, x.to]; };
   assert.deepEqual(at('repeat', '第二段讲乙方案边听边想'), [0, 2, 2]);
@@ -420,6 +426,38 @@ it('成组内容写法不同也能互比；一句话呼应、术语和论文名�
   const echo = '说得慢不等于想得慢，这一点要分清楚';
   assert.deepEqual(copiedPassages([section('先讲原因。' + echo + '。'), section(echo + '。再讲做法。')], none), [], '一句话的呼应');
   assert.deepEqual(copiedPassages([section('它用 retrieval augmented generation with long context 实现。'), section('另一种 retrieval augmented generation with long context 更快。')], none), [], '术语');
+});
+
+it('改写不许把邻段的话写进来；同一章前后段重复也查得出', () => {
+  const make = () => [section('第一段讲背景，说明问题从哪里来。', '第二段讲原因，但是没说清楚是谁。', '这种感觉其实是一种新的学习方式，值得认真对待。后面再讲做法。', '第四段讲做法，分成几步来练习。')];
+  const go = (text: string) => { const s = make(); const r = applyFinalCheck([{ chapter: 0, from: 2, to: 2, type: 'unclear', why: '', evidence: '', text }], s, [source], prompt, () => ''); return [r.rejected[0]?.reason ?? '', s[0].paragraphs[1]]; };
+  assert.match(go('第二段讲原因，说清楚了是写作者。这种感觉其实也是一种新的学习方式，值得认真地对待。')[0], /前后段已经说过/);
+  assert.equal(go('第二段讲原因，这里说清楚了是写作者本人。')[0], '');
+  assert.equal(saidAgain('第一段讲背景，说明问题从哪里来。', ['第一段讲背景，说明问题从哪里来。'], '第一段讲背景，说明问题从哪里来。'), undefined, '原稿里就有的不算');
+  const twice = '企业需要保留原始记录，才能随时回去对照当时的判断';
+  assert.deepEqual(repeatedInside([section(twice + '。', '中间。', '所以说，' + twice + '。'), section('| ' + twice + ' |', twice)]).map((x) => [x.chapter, x.paragraph, x.owner, x.at]), [[0, 3, 0, 1]], '表格里的不算');
+  assert.match(checkHints([section(twice + '。', twice + '。')], [0], '讲座', [], false, [own('甲')])[0], /与本章第 1 段相同/);
+});
+
+it('中文里夹的英文普通词查得出；术语、论文名、代码和资料里的用法放过', () => {
+  assert.deepEqual(foreignWords('这是 underlying 的原因，也有多种profile。', []), ['underlying', 'profile']);
+  assert.deepEqual(foreignWords('用 token 计费，见 Think Aloud 和《a study of mind》，变量 `count` 与 retrieval augmented generation（简称 rag）。', []), []);
+  assert.deepEqual(foreignWords('这是 scaffold 的作用。', ['资料说 scaffold 指脚手架。']), []);
+  assert.deepEqual(foreignWords('这是 underlying 的原因。', ['The underlying cause is slow retrieval.']), ['underlying'], '只在英文原句里出现过的不算术语');
+  const s = [section('第二段讲原因，但是没说清楚。')];
+  assert.match(applyFinalCheck([{ chapter: 0, from: 1, to: 1, type: 'unclear', why: '', evidence: '', text: '第二段讲 underlying 的原因，说清楚了。' }], s, [source], prompt, () => '').rejected[0].reason, /夹了英文词/);
+});
+
+it('资料给不出内容的提法不进章名；核对时可以改章名', async (t) => {
+  const doubt = (quotes: string[], name?: string): SourceDoubt => ({ type: 'count', doc: 1, line: 1, quotes, issue: '名单不全', name });
+  assert.equal(honestHeading('五个方向与五个层次', [doubt(['分成五个层次'], '五个层次')], []), '五个方向');
+  assert.equal(honestHeading('五个方向与五个层次', [doubt(['从五个方向看，分成五个层次'])], ['研究的五个方向']), '五个方向', '清单里列得全的保留');
+  assert.equal(honestHeading('为什么说得慢', [doubt(['分成五个层次'])], []), '为什么说得慢');
+  const { saved, html, error } = await run(t, (x) => (!x.includes('定稿核对') || !x.includes('第 1 章 ') || x.includes('第 3 章 讲座二') ? undefined
+    : '【核对】第 1 章｜论断｜原句\n【改写】第 1 章｜章名｜unclear\n原文：方案\n问题：正文没有逐项讲\n依据：无\n新稿：\n两种方案怎么选\n【完】'));
+  assert.equal(error, undefined);
+  assert.equal(saved.outline[0].heading, '讲座一：两种方案怎么选');
+  assert.match(html!, /讲座一：两种方案怎么选/);
 });
 
 it('归别的讲的内容在写稿请求里单独列成不要写；仍然重复的由核对改，改不掉就标明', async (t) => {

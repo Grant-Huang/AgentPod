@@ -14,7 +14,7 @@ import { normalizeQuote } from './sourceFidelity.ts';
 /** 一篇的分工：回答什么问题、讲什么、哪些留给别的篇 */
 export type PiecePart = { title: string; question: string; covers: string[]; leaves: string };
 /** brief：归别的章展开、本章只能一句带过的内容 */
-export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[]; /** 必讲清单里分给本章的各项 */ must?: string[] };
+export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[]; /** 必讲清单里分给本章的各项 */ must?: string[]; /** 清单放不下的组，讲到时要讲全 */ also?: string[] };
 export type PiecePlan = PiecePart & { chapters: PieceChapter[] };
 type Section = { paragraphs: string[]; takeaway: string };
 
@@ -236,7 +236,7 @@ export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; 
 }
 
 /** 模型实际写出的字数约为要求的 77%（2026 年 12 月两次试跑反推），按这个比例多要 */
-export const askedWords = (floor: number, words: number) => Math.round(Math.max(floor * 1.4, words));
+export const askedWords = (floor: number, words: number) => Math.round(Math.max(floor * 1.5, words));
 /** 每章分多少字：要点多的多分，但不让任何一章太短 */
 export function shareWords(chapters: PieceChapter[], words: number): number[] {
   const weight = chapters.map((c) => c.points.length + 3);
@@ -270,6 +270,7 @@ export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pi
     own.map((c, k) => '- 「' + c.heading + '」约 ' + each[k] + ' 字，' + (each[k] > 1500 ? '3 到 4' : '2 到 3') + ' 节，共约 ' + Math.max(6, Math.round(each[k] / 150)) + ' 段' + (have ? '（原稿 ' + have[k] + ' 字' + (have[k] < each[k] * 0.75 ? '，偏短' : '') + '）' : '')).join('\n') +
     '\n每个要点至少写两段：是什么、为什么这样、具体例子或数字、在什么条件下不成立、读者可以怎么用。不要压缩成提纲，也不要用空话和重复凑字数。' +
     (others.length ? '\n下面这些由别的' + pieces.name + '讲，资料里虽然有，本篇也不要写：不展开，不逐项列出，不举同样的例子；确实绕不开时最多一句话提到。\n' + others.join('\n') + '\n' : '') +
+    own.filter((c) => c.also?.length).map((c) => '「' + c.heading + '」讲到这些成组内容时逐项讲全，不要只挑几项：' + c.also!.join('；') + '。').join('') +
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
     '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
     (p.process ? '' : OFFSTAGE + PLAIN) +
@@ -298,8 +299,9 @@ export const wordsIn = (sections: { paragraphs: string[] }[]) => sections.reduce
 
 /** 字数差多少、哪些必讲项没有讲；都不缺时返回空 */
 export function pieceLacks(sections: Section[], floor: number, must: string[]): { words: number; missing: string[] } | undefined {
-  // 核对时改写会有增减，多留 6%
-  const words = Math.max(0, Math.ceil(floor * 1.06) - wordsIn(sections));
+  // 够下限就不整篇重写（核对时的改写不许低于下限）；要重写时按多 6% 补
+  const have = wordsIn(sections);
+  const words = have >= floor ? 0 : Math.ceil(floor * 1.06) - have;
   const whole = normalizeQuote(sections.map((s) => [...s.paragraphs, s.takeaway].join('\n')).join('\n'));
   const missing = must.filter((x) => !whole.includes(normalizeQuote(x)));
   return words || missing.length ? { words, missing } : undefined;

@@ -8,7 +8,7 @@
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { proven, reviewTalk } from './factCheck.ts';
 import { sentenceUnits } from './grounding.ts';
-import { copiedPassages, relisted, type Owned } from './overlap.ts';
+import { copiedPassages, relisted, repeatedInside, saidAgain, type Owned } from './overlap.ts';
 import { bodyText, processTalk, voiced } from './polish.ts';
 import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
 
@@ -37,6 +37,8 @@ export function checkHints(sections: Section[], chapters: number[], name: string
       '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraphs.join('、') + ' 段又列了一遍' + x.items.slice(0, 8).join('、') + '，这些归' + place(x.owner) + '逐项讲。本章不再逐项列，用一句话说明结论即可，前后要接得上'),
     ...copiedPassages(sections, owned).filter((x) => chapters.includes(x.chapter)).map((x) =>
       '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraph + ' 段有 ' + x.size + ' 字与' + place(x.owner) + '第 ' + x.at + ' 段相同（例如「' + x.sample + '」），内容归那一章，这里要改'),
+    ...repeatedInside(sections).filter((x) => chapters.includes(x.chapter)).map((x) =>
+      '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraph + ' 段有 ' + x.size + ' 字与本章第 ' + x.at + ' 段相同（例如「' + x.sample + '」），只留一处'),
   ].slice(0, 20);
   // 小标题后第一句就说“其中”“这五项”，前面没有可指的东西
   const dangling = chapters.flatMap((i) => sections[i].paragraphs.flatMap((p, k, all) => {
@@ -44,7 +46,8 @@ export function checkHints(sections: Section[], chapters: number[], name: string
     const opening = HEADING.test(first) ? rest.join('') : k && HEADING.test(all[k - 1]) && !all[k - 1].includes('\n') ? p : '';
     return /^(?:其中|上述|以上|这[些几两二三四五六七八九十])/.test(opening) ? ['第 ' + (i + 1) + ' 章第 ' + (k + 1) + ' 段在小标题后开头就说「' + opening.slice(0, 20) + '」，看前文有没有交代所指'] : [];
   }));
-  return [...repeats, ...dangling, ...sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
+  const foreign = chapters.flatMap((i) => foreignWords(bodyText(sections[i]), sources).map((w) => '第 ' + (i + 1) + ' 章夹了英文词「' + w + '」：不是术语、论文名或产品名的，换成中文'));
+  return [...repeats, ...dangling, ...foreign, ...sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
     if (!chapters.includes(i)) return [];
     const where = '第 ' + (i + 1) + ' 章「' + u.text.slice(0, 60) + '」';
     return [
@@ -53,7 +56,17 @@ export function checkHints(sections: Section[], chapters: number[], name: string
   })).slice(0, 30)];
 }
 
-const RULES = '改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近（repeat 可以变短）；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
+/** 写技术内容时通行的小写英文词，不用译 */
+const COMMON_ENGLISH = new Set(['app', 'web', 'vs', 'token', 'tokens', 'prompt', 'prompts', 'agent', 'agents', 'demo', 'bug', 'log', 'api', 'embedding', 'transformer', 'chatbot', 'email', 'wiki', 'json', 'html', 'http', 'https', 'www', 'com']);
+/** 中文句子里单独夹着的小写英文词（“underlying 的原因”）。资料里也这样夹在中文里用的算术语；大写开头的、连着几个词的多半是名称 */
+export function foreignWords(text: string, sources: string[]): string[] {
+  const prose = text.replace(/`[^`\n]*`|https?:\/\/\S+|\{[^}\n]*\}|《[^》\n]*》|[（(][^）)\n]*[）)]/g, ' 、');
+  const alone = (s: string) => [...s.matchAll(/(?<![A-Za-z0-9_.\/-][ ]?)([a-z]{3,})(?![ ]?[A-Za-z0-9_.\/-])/g)].filter((m) => /\p{Script=Han}\s*$/u.test(s.slice(0, m.index)) || /^\s*\p{Script=Han}/u.test(s.slice(m.index + m[1].length))).map((m) => m[1]);
+  const known = new Set(sources.flatMap(alone));
+  return [...new Set(alone(prose))].filter((w) => !known.has(w) && !COMMON_ENGLISH.has(w));
+}
+
+const RULES = '前后段已经说过的话不要写进来，也不要替下一段开头。改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近（repeat 可以变短）；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
   'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场。段首有“### 小标题”的保留。';
 
 export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean; /** 本篇各章要点，去重后用来写充实 */ points: string; /** 字数还能减多少 */ room: string }) {
@@ -65,14 +78,14 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     (p.process ? '' : '- voice：谈稿子、资料或讲座本身的话，例如“这场讲座的讲者”“对听众来说”“资料提到”，也包括拿这份稿子自己的安排或讲法当论据；改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
     '- unclear：“这个框架”“第四条主线”“其中第二层”在前文找不到所指；人物、产品没交代是谁、是什么；没说是谁的个人经历。\n' +
     '- count：说了几个、几项，实际列出的对不上；按资料补齐，资料里没有的改掉数目。\n' +
-    '- language：语病、错别字、只有半句、前后句接不上，小标题里的错字也算。\n' +
+    '- language：语病、错别字、只有半句、前后句接不上、中文里夹了英文普通词，小标题里的错字也算。\n' +
     '本篇要点\n' + p.points + '\n' +
     (p.hints.length ? '代码查到的线索，逐条判断，确有问题才改：\n' + p.hints.map((x) => '  ' + x).join('\n') + '\n' : '') + RULES +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
     '\n只返回纯文本，不要 JSON、代码围栏和开场白。先给每一章写 3 到 5 行“【核对】”，列出关键论断和资料里对应的原句，再写要改的地方，最后一行写“【完】”。格式如下：\n' +
     '【核对】第 1 章｜论断｜资料原句，没有就写“无”\n' +
     '【改写】第 1 章｜第 3 段｜' + Object.keys(TYPES).filter((x) => !p.process || x !== 'voice').join(' 或 ') + '\n原文：逐字抄要改的第一段开头 20 字左右\n问题：一句话说明\n依据：fact 逐字抄资料里能证明的一句，资料里没有就写“无”\n新稿：\n整段新稿，可以有几段\n【完】\n' +
-    '连着几段一起改写成“第 3-5 段”，最多 3 段；改章末结论写成“结论”。同一段有几个问题合成一项；没有问题就不写“【改写】”，最多 20 项。';
+    '连着几段一起改写成“第 3-5 段”，最多 3 段；改章末结论写成“结论”；章名说了正文没有的内容，写成“【改写】第 1 章｜章名｜unclear”，新稿只写新章名，不带“第几讲”。同一段有几个问题合成一项；没有问题就不写“【改写】”，最多 20 项。';
 }
 
 /** 每一项从这样的一行开始；输出被截断时，最后一项不完整，不能用 */
@@ -123,10 +136,17 @@ function parseFix(block: string, sections: Section[], chapters: number[]): Fix |
   };
 }
 /** 位置不存在的不要，数出来记进明细；一项核对都没有，说明没按要求做 */
-export function parseFinalCheck(raw: string, sections: Section[], chapters: number[]): { fixes: Fix[]; lost: string[] } {
+export function parseFinalCheck(raw: string, sections: Section[], chapters: number[]): { fixes: Fix[]; lost: string[]; /** 要改的章名 */ titles: { chapter: number; text: string; why: string }[] } {
   const blocks = blocksOf(raw);
-  const items = blocks.filter((x) => x.startsWith('【改写】'));
-  if (!items.length && !blocks.some((x) => x.startsWith('【核对】'))) throw Error('没有“【核对】”或“【改写】”');
+  const all = blocks.filter((x) => x.startsWith('【改写】'));
+  const titled = (b: string) => /[｜|]\s*章名/.test(b.split('\n')[0]);
+  const titles = all.filter(titled).flatMap((b) => {
+    const chapter = Number(/第\s*(\d+)\s*章/.exec(b)?.[1]) - 1;
+    const text = str(/^\**新稿\**\s*[：:]\**\s*(\S.*)$/m.exec(b)?.[1], 60).replace(/^#+\s*/, '');
+    return chapters.includes(chapter) && text ? [{ chapter, text, why: str(/^\**问题\**\s*[：:]\s*(.+)$/m.exec(b)?.[1], 200) }] : [];
+  });
+  const items = all.filter((b) => !titled(b));
+  if (!all.length && !blocks.some((x) => x.startsWith('【核对】'))) throw Error('没有“【核对】”或“【改写】”');
   const lost: string[] = [];
   const fixes = items.slice(0, 24).flatMap((b) => {
     const fix = parseFix(b, sections, chapters);
@@ -135,7 +155,7 @@ export function parseFinalCheck(raw: string, sections: Section[], chapters: numb
   });
   if (items.length > 24) lost.push('另有 ' + (items.length - 24) + ' 处超出上限');
   if (items.length && !fixes.length) throw Error('“【改写】”没有写对第几章第几段');
-  return { fixes, lost };
+  return { fixes, lost, titles };
 }
 
 const oldText = (x: Fix, s: Section) => (x.from ? s.paragraphs.slice(x.from - 1, x.to).join('\n') : s.takeaway);
@@ -178,6 +198,8 @@ function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], 
     if (added) return '新稿里又谈到了稿子、资料或讲座本身：「' + added.slice(0, 40) + '」';
     if (x.type === 'voice' && had.length && has.length >= had.length) return '「' + has[0].slice(0, 40) + '」还在谈稿子、资料或讲座本身';
   }
+  const english = foreignWords(x.text, docs.map((d) => d.fullText)).find((w) => !old.includes(w));
+  if (english) return '夹了英文词「' + english + '」，换成中文';
   const [was, now] = [normalizeQuote(old).length, normalizeQuote(x.text).length];
   // 去掉重复时可以只留一句；全篇字数由 allowed 把关
   if (now < was * (x.type === 'repeat' ? 0.1 : 0.5) || now > was * 1.7 + 80) return '长度与原来差得太多（原来 ' + was + ' 字，改写稿 ' + now + ' 字）';
@@ -205,6 +227,9 @@ export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: Uploade
   for (const x of usable.sort((a, b) => a.chapter - b.chapter || b.from - a.from)) {
     const s = sections[x.chapter];
     const next: Section = { paragraphs: [...s.paragraphs], takeaway: s.takeaway };
+    // 从后往前换，后面的段落已是新稿，所以按现在的稿子比；去重的改写不许仍与邻段相同
+    const said = x.from && saidAgain(x.text, [...s.paragraphs.slice(Math.max(0, x.from - 3), x.from - 1), ...s.paragraphs.slice(x.to, x.to + 2)], x.type === 'repeat' ? '' : oldText(x, s));
+    if (said) { rejected.push({ ...x, reason: '「' + said.slice(0, 40) + '」是前后段已经说过的' }); continue; }
     if (x.from) {
       const first = s.paragraphs[x.from - 1].split('\n')[0];
       // 漏了小标题的补上，免得内容归到上一节

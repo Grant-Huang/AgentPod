@@ -8,7 +8,7 @@ import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFi
 import { markdownChapter, passages, writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
 import { bareName, rowName } from '../server/exec/overlap.ts';
-import { assignConcepts, assignLists, belongsElsewhere, inventoryRequest, isArrangement, parseInventory, sourceLists, unclaimed } from '../server/exec/inventory.ts';
+import { assignConcepts, assignExtras, assignLists, missingItems, belongsElsewhere, inventoryRequest, isArrangement, parseInventory, sourceLists, unclaimed } from '../server/exec/inventory.ts';
 import { applySentences, isItem, nearestLines, parseTrims, quotesSource, sentenceUnits } from '../server/exec/grounding.ts';
 import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
 import { dropBackrefs, dropRepeats, parseVoice, tidyStructure, voiced } from '../server/exec/polish.ts';
@@ -99,6 +99,12 @@ it('资料里的表格和编号列表由代码列出，模型只判断要不要�
   assert.deepEqual(judged([{ n: 1, must: false, why: '随口举例' }, { n: 2, must: true }]).skipped, ['「缺陷与研究方向」（随口举例）']);
   assert.deepEqual(judged([]).lists.map((x) => [x.id, x.title]), [[1, '缺陷与研究方向']], '没答到的：表格照讲，编号列表不讲；重复的不再收');
   assert.throws(() => parseInventory({ lists: [] }, [doc], found), /缺少 found/);
+  // 超出上限的不丢：归内容最相近的一章，由它核对缺哪几项
+  const many = Array.from({ length: 18 }, (_, i) => ({ title: '组' + i, items: ['项' + i + '甲', '项' + i + '乙'], table: true }));
+  const full = parseInventory({ lists: [], found: [] }, [doc], many);
+  assert.deepEqual([full.lists.length, full.extra.map((x) => x.title)], [16, ['组16', '组17']]);
+  assert.deepEqual(assignExtras([{ heading: '甲章' }, { heading: '乙章', points: ['讲项17甲'] }], full.extra).map((x) => x.map((y) => y.title)), [[], ['组17']]);
+  assert.deepEqual(missingItems(full.extra[1], '这里讲了项 17 甲。'), ['项17乙']);
   // 小标题：前文写明有几个、实际也正好有几个才收；转义编号去掉，网页残留的“# %”不打断，整句正文不当组名
   const listsOf = (...lines: string[]) => sourceLists([{ ...source, fullText: lines.join('\n') }]);
   const groups = listsOf('# 资料', '## 三个方向', '### 1\\. 记忆外置', '说明。', '#### 细节', '### 2\\. **分工协作**：各做一段', '# %', '### 3. 先想再说', '## 演讲逻辑', '这里可以讲几个自己观察到的现象。', '| 环节 | 说明 |', '|---|---|', '| 1\\. 开场设问 | 一 |', '| 2\\. 中段展开 | 二 |', '| 3\\. 收尾回扣 | 三 |');
