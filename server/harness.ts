@@ -28,7 +28,7 @@ import { HarnessRun } from './harness/runState.ts';
 import { describeModelAction, needsBoardStep, planStep } from './harness/step.ts';
 import { runWebSearchCall } from './harness/contentTools.ts';
 import { runToolCall } from './harness/toolDispatch.ts';
-import { prefetchPlant } from './harness/plantPrefetch.ts';
+import { outputScope, prefetchPlant } from './harness/plantPrefetch.ts';
 import { selectToolsForWorkflow } from './harness/toolSelection.ts';
 import { fixedBrandBodyCount, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { getEnabledSkills } from './skills.ts';
@@ -119,6 +119,11 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       !run.collectedSources.length && !ctx.news.private && asksNewsAndPlant(prompt)) {
     await searchNews(ctx, run, newsPart(prompt));
     if (ctx.enabledTools.includes('world_list')) await prefetchPlant(ctx, run);
+  } else if (!ctx.deviceList && !ctx.routeSources && routeDecision.workflow === 'general_qa' && !run.worldToolCalled &&
+      ctx.tables.length + ctx.docs.length === 0 && !ctx.contextConfig?.desktopCanvas && !NO_LOOKUP.test(prompt) &&
+      ctx.enabledTools.includes('world_list') && ctx.enabledTools.includes('world_query') && asksSiteFact(prompt) && outputScope(prompt)) {
+    // 只问自己工厂某天或上一班的产量：同样先读好，不让模型猜班次和日期
+    await prefetchPlant(ctx, run);
   }
   while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
     throwIfAborted(signal);
@@ -154,7 +159,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       if (corrected === 'stop') break;
       // 各班产量已由代码读好，回答里却没有任何一班：工厂这一半漏了，提醒一次
       // 不看日期（新闻里也有）；太短的班次名如 A、B 会撞上普通文字，也不作数
-      if (run.prefetchedShifts.length && !run.planNudged && run.stepCount < maxSteps &&
+      if (run.prefetchedShifts.length && run.newsSearchTried && !run.planNudged && run.stepCount < maxSteps &&
           !run.prefetchedShifts.some((v) => v.length > 2 && (modelResp.text || '').includes(v)) &&
           !/\d\s*件|达成率|合格|当班|上一班/.test(modelResp.text || '')) {
         run.planNudged = true;

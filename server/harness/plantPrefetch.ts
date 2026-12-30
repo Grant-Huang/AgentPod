@@ -1,8 +1,9 @@
 /**
- * 新闻和工厂一起问时，工厂这一半里没有选择余地的读取由代码先做。
+ * 问自己工厂今天、昨天、前天、当班或上一班的产量时，没有选择余地的读取由代码先做。
  *
- * 实测本地 9B：列系统、看能力说明、读班次清单各占一次模型往返，时间和额度常在读到产量前用完；
- * 自己挑班次又常把还没开始的班当成“上一班”。来源已登记每个班次的状态，该读哪几班可以由代码确定。
+ * 实测本地 9B：列系统、看能力说明、读班次清单各占一次模型往返，和新闻一起问时常在读到产量前用完时间和额度；
+ * 自己挑班次会把还没开始的班当成“上一班”，还会拿现实日期推“昨天”，或只写一段调用代码当答案。
+ * 来源已登记每个班次的状态和站点日期，该读哪几班、当天合计多少都可以由代码确定。
  * 读取全部走模型同一套工具（授权、核对、审计不变），结果按模型自己调用工具的样子写进对话。
  */
 import { asksOutput, NEWS } from '../world/planAnswer.ts';
@@ -13,40 +14,65 @@ import type { StepPlan } from './step.ts';
 import { runToolCall } from './toolDispatch.ts';
 
 type Row = Record<string, unknown>;
-export interface ShiftRead { label: string; args: { line: string; shift: string; local_date: string } }
+export interface ShiftRead { label: string; day?: string; product?: string; args: { line: string; shift: string; local_date: string } }
+/** 要读的范围：days 是往前数几天（0 今天、1 昨天、2 前天），previous 是上一班 */
+export interface OutputScope { days: number[]; previous: boolean }
+
+const DAY_NAMES = ['今天', '昨天', '前天'];
+
+/** 站点日期往前数 n 天。只做日历加减，不涉及时区 */
+const daysBefore = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
 /**
- * 从班次清单回包里定出要读的班：来源业务日当天已开始的各班，加上一班；同一班只读一次，
- * 既是当天又是上一班时两个身份都写上。多条产线、清单不全或状态不明时返回空，交给模型处理。
+ * 从班次清单回包里定出要读的班，以及清单里没有登记班次的日子。同一班只读一次，多个身份都写上；还没开始的班不读。
+ * 多条产线、清单不全或状态不明时返回空，交给模型处理。
  */
-export function shiftsToRead(result: Row | undefined): ShiftRead[] {
-  const marks = result?.registered_shifts as { lines?: Array<{ line: string; current_shift: Row | null; previous_shift: Row | null }> } | undefined;
+export function shiftsToRead(result: Row | undefined, scope: OutputScope): { reads: ShiftRead[]; missing: string[] } {
+  const none = { reads: [], missing: [] };
+  const marks = result?.registered_shifts as { lines?: Array<{ line: string; previous_shift: Row | null }> } | undefined;
   const data = result?.data as Row | undefined;
   const items = data?.items;
   // 还有下一页：别的产线可能在后面，不能当成只有一条
   const more = [data?.next_offset, data?.next_cursor].some((v) => v !== undefined && v !== null && v !== '');
-  if (more || result?.truncated || marks?.lines?.length !== 1 || !Array.isArray(items)) return [];
+  if (more || result?.truncated || marks?.lines?.length !== 1 || !Array.isArray(items)) return none;
   const { line, previous_shift: previous } = marks.lines[0];
   const today = (result?.relative_window as { today?: { date?: string } } | undefined)?.today?.date;
-  const rows = (items as Row[]).filter((r) => r.line === line);
-  if (!today || new Set((items as Row[]).map((r) => r.line)).size !== 1) return [];
-  const isPrevious = (r: Row) => !!previous && r.shift === previous.shift && r.local_date === previous.local_date;
+  const rows = items as Row[];
+  if (!today || !/^\d{4}-\d{2}-\d{2}$/.test(today) || rows.some((r) => r.line !== line)) return none;
+  const dayName = new Map(scope.days.map((n) => [daysBefore(today, n), DAY_NAMES[n]]));
   const reads = rows.flatMap((r) => {
-    const started = r.local_date === today && (r.status === 'in_progress' || r.status === 'ended');
-    if (!started && !isPrevious(r)) return [];
-    const roles = [started && (r.status === 'in_progress' ? '今天，当班' : '今天，已结束'), isPrevious(r) && '上一班'].filter(Boolean);
-    return [{ label: `${roles.join('；')}（${r.local_date} ${r.shift}）`, args: { line, shift: String(r.shift), local_date: String(r.local_date) } }];
+    const date = String(r.local_date);
+    const started = r.status === 'in_progress' || r.status === 'ended';
+    const day = started ? dayName.get(date) : undefined;
+    const isPrevious = scope.previous && !!previous && r.shift === previous.shift && date === previous.local_date;
+    if (!day && !isPrevious) return [];
+    const roles = [day && `${day}，${r.status === 'in_progress' ? '当班' : '已结束'}`, isPrevious && '上一班'].filter(Boolean);
+    return [{ label: `${roles.join('；')}（${date} ${r.shift}）`, ...(day ? { day: date } : {}), product: String(r.product ?? ''),
+      args: { line, shift: String(r.shift), local_date: date } }];
   });
+  const missing = [...dayName].filter(([date]) => !rows.some((r) => r.local_date === date)).map(([date, name]) => `${name}（${date}）`);
   // 一天通常不超过三班；更多说明清单和预期不同，不替模型决定
-  return reads.length <= 4 ? reads : [];
+  return reads.length <= 3 * scope.days.length + 1 ? { reads, missing } : none;
 }
 
-/** 工厂那一半问的是不是今天、当班或上一班的产量。新闻小段里的“今天”不算；昨天、上周等历史产量交给模型按日期查 */
-export function asksCurrentOutput(prompt: string): boolean {
+/** 按天合计合格数。这一天要读的班有一班没读成、没有合格数或产品不同，就不给合计 */
+export function dayTotals(read: Array<{ read: ShiftRead; qualified?: unknown }>): Array<{ date: string; shifts: string[]; qualified_quantity: number }> {
+  return [...new Set(read.map((r) => r.read.day))].filter((d): d is string => !!d).flatMap((date) => {
+    const own = read.filter((r) => r.read.day === date);
+    if (own.some((r) => typeof r.qualified !== 'number') || new Set(own.map((r) => r.read.product)).size !== 1) return [];
+    return [{ date, shifts: own.map((r) => r.read.args.shift), qualified_quantity: own.reduce((sum, r) => sum + (r.qualified as number), 0) }];
+  });
+}
+
+/** 工厂那一半问的是哪几天、是否问上一班的产量；都不是时返回 undefined（上周、指定日期等交给模型查）。新闻小段里的“今天”不算 */
+export function outputScope(prompt: string): OutputScope | undefined {
   const plant = prompt.split(/[。？！?!；;，,\n]/).filter((part) => !NEWS.test(part)).join('，');
   // 新闻和工厂写在同一小段里拆不开时，看整句
   const text = asksOutput(plant) ? plant : prompt;
-  return asksOutput(text) && /今[天日]|目前|至今|当班|这[一个]*班|上一?个?班/.test(text);
+  if (!asksOutput(text)) return undefined;
+  const days = [/今[天日]|目前|至今|当班|这[一个]*班/, /昨[天日晚]/, /(?<!大)前[天日](?!气)/].flatMap((re, n) => (re.test(text) ? [n] : []));
+  const previous = /上一?个?班/.test(text);
+  return days.length || previous ? { days, previous } : undefined;
 }
 
 /** 先做能确定的读取。只有一个可用外部系统时才往下读；读到达成数据才算本轮查过业务 */
@@ -68,16 +94,30 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   if (usable.length !== 1 || !ctx.enabledTools.includes('world_describe')) return void restore();
   const world_id = usable[0].world_id;
   await call('world_describe', { world_id });
-  const ops = asksCurrentOutput(ctx.prompt) ? await shiftReadOperations(world_id) : {};
-  if (!ops.list) return void restore();
-  const reads = shiftsToRead(await call('world_query', { world_id, operation: ops.list, arguments_json: '{}' }));
+  const scope = outputScope(ctx.prompt);
+  const ops = scope ? await shiftReadOperations(world_id) : {};
+  if (!scope || !ops.list) return void restore();
+  const listResult = await call('world_query', { world_id, operation: ops.list, arguments_json: '{}' });
   restore();
-  if (!ops.attainment) return;
-  for (const { label, args } of reads) {
-    const result = await call('world_query', { world_id, operation: ops.attainment, arguments_json: JSON.stringify(args) });
-    // 写明这份数据是哪一班，免得模型再推一遍；也写明产线范围，实测模型会去猜不存在的 LINE-B、LINE-C
+  const { reads, missing } = shiftsToRead(listResult, scope);
+  const annotate = (extra: Row, result: Row | undefined) => {
     const last = run.conversation.at(-1);
-    if (last?.role === 'tool' && result) last.toolResult = { shift_role: label, line_scope: `班次清单只登记了 ${args.line} 一条产线。除非用户点名，不要猜其他产线编号，也不要当成全厂合计`, ...result };
+    if (last?.role === 'tool' && result) last.toolResult = { ...extra, ...result };
+  };
+  if (missing.length) annotate({ no_registered_shift: `班次清单里没有${missing.join('、')}的班次，如实说明没有登记，不要用其他日期代替` }, listResult);
+  if (!ops.attainment) return;
+  const done: Array<{ read: ShiftRead; qualified?: unknown }> = [];
+  for (const read of reads) {
+    const { label, args } = read;
+    const result = await call('world_query', { world_id, operation: ops.attainment, arguments_json: JSON.stringify(args) });
+    done.push({ read, qualified: result?.ok ? (result.data as Row | undefined)?.qualified_quantity : undefined });
+    const totals = done.length === reads.length ? dayTotals(done) : [];
+    // 写明这份数据是哪一班，免得模型再推一遍；也写明产线范围，实测模型会去猜不存在的 LINE-B、LINE-C
+    annotate({
+      shift_role: label,
+      line_scope: `班次清单只登记了 ${args.line} 一条产线。除非用户点名，不要猜其他产线编号，也不要当成全厂合计`,
+      ...(totals.length ? { day_totals: totals, day_totals_note: '由程序按天相加的合格数，待检不计入；还没开始的班不在内。直接引用，不要重算' } : {}),
+    }, result);
     if (result?.ok) run.prefetchedShifts.push(args.shift);
   }
 }
