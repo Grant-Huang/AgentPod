@@ -4,7 +4,9 @@
  *
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
-import { BODY, FONT, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
+import { sharedIn } from './overlap.ts';
+import { normalizeQuote } from './sourceFidelity.ts';
+import { BODY, diagramCrossings, FONT, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
 import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 
@@ -20,11 +22,11 @@ export interface PlacedFigure { after: number; spec: FigureSpec }
 export const FIGURE_GUIDE =
   '先判断本章最值得画的内容是什么结构，再选对应的图型，不要把什么都画成方框连线：\n' +
   '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点，gate 不超过 25 字\n' +
-  '- compare：同一组维度下比较 2–4 个对象、做法或前后状态。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
+  '- compare：同一组维度下比较 2–4 个对象、做法或前后状态；对象有 5–7 个时，把对象写成 rows、维度写成 columns。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
   '- checks：依次过关的检查、排查或拦截，多数关有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理（没有就留空），不要写成缺陷描述。同一个对象要逐关通过、前一关不过就到不了后一关，才用它；范围内外的清单、待办和已定未定的事项、并列的要求都不是过关，用 compare 或 relation，或者不画。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–8 项\n' +
   '- cycle：最后一步的结果确实回到第一步、反复进行。{"type":"cycle","title":"","subtitle":"","steps":[{"title":"","detail":""}],"center":"循环的作用"}，3–6 步\n' +
   '- relation：以上都不合适的分流汇合、层级依赖。{"type":"relation","title":"","subtitle":"","zones":[{"id":"a","title":"","beside":false,"nodes":[{"id":"n1","title":"","detail":""}]}],"edges":[{"from":"n1","to":"n2","label":"","kind":"main"}]}；' +
-  '两组内容只是一一对应、不超过 7 组时用 compare，不用 relation；' +
+  '两组内容只是一一对应、不超过 7 组时，或者一个起点分到五项以上再汇到一处时，用 compare，不用 relation；' +
   'zones 从上到下排，2–4 个，同级的给后一个写 beside: true；共 5–12 个节点；kind 默认用 main，确有需要才用 optional（可选）、feedback（结果回到前面的环节）、support（支撑）；对整个分区的关系直接连分区 id，每个节点至少有一条关系\n' +
   '正文说有几条就画几条，不要合并或漏掉；超过上限时换一种放得下的图型，或者不画。\n' +
   'title 用一句话写出本章判断，不超过 24 字；各项标题不超过 10 字，说明不超过 20 字，可留空。';
@@ -32,17 +34,19 @@ export const FIGURE_GUIDE =
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
 export type DrawnFigure = { chapter: number; spec: FigureSpec };
 
-export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = ''): string {
+export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** 重画时用户的意见；most 是还能画几张 */ again: { note?: string; most?: number } = {}): string {
+  const most = again.most ?? MAX_FIGURES;
   return (
     '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
-    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，全章 1–' + MAX_FIGURES + ' 张。用户要求每章配图，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。' +
+    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，' + (most === 1 ? '只画 1 张。' : '全章 1–' + most + ' 张。用户要求每章配图，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。') +
     'after 是正文里方括号中的段落编号，图会紧跟在那一段后面：选图所解释的内容刚讲完的那一段，不要一律放到章末；概括全章的图可以写 0，放在正文之前作导读。每张图只画它附近那部分内容。\n' +
     FIGURE_GUIDE + '\n' +
     (drawn.length
       ? '前面各章已经画过：' + drawn.map((d) => '第 ' + d.chapter + ' 章 ' + figureType(d.spec) + '「' + d.spec.title + '」').join('；') +
         '。不要重复同样的内容；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型。\n'
       : '') +
-    '只用本章正文里的内容和数字，不补充新事实，也不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
+    '' + (again.note ? '用户对这一章的图提了意见，必须照做：' + again.note + '\n' : '') +
+    '只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
     '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
@@ -89,18 +93,21 @@ function diagramOf(item: any): unknown {
  * 校验一章的配图。有问题时抛错，让模型带着原因改一次；
  * final 为真（已经改过一次）时尽量保住能用的图：位置不对的放到章末，不合格或多出来的去掉。
  */
-export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false): PlacedFigure[] {
+export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false, /** 只重画其中一张时，留下不动的那张 */ kept: PlacedFigure[] = []): PlacedFigure[] {
+  const most = MAX_FIGURES - kept.length;
   if (data?.skip === true) return [];
   // 模型偶尔省掉外层，直接给一张图：没有位置信息，放到章末
   const items: any[] = Array.isArray(data?.figures) ? data.figures : [{ after: paragraphs.length, diagram: data }];
   const chapter = paragraphs.join('\n\n') + '\n' + takeaway;
   const errors: string[] = [];
   const placed: PlacedFigure[] = [];
-  if (items.length > MAX_FIGURES) errors.push('一章最多 ' + MAX_FIGURES + ' 张图，现在是 ' + items.length + ' 张');
-  items.slice(0, MAX_FIGURES).forEach((item, i) => {
+  if (items.length > most) errors.push((kept.length ? '这次只画 ' : '一章最多 ') + most + ' 张图，现在是 ' + items.length + ' 张');
+  items.slice(0, most).forEach((item, i) => {
     const label = '第 ' + (i + 1) + ' 张图：';
     try {
       const spec = parseChapterFigure(diagramOf(item), chapter);
+      const poor = tangled(spec) || sameTable(spec, paragraphs) || invented(spec, chapter);
+      if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
       const digits = typeof item.after === 'string' ? /^\s*\[?\s*(\d+)\s*\]?\s*$/.exec(item.after)?.[1] : undefined;
       const wanted = digits === undefined ? item.after : Number(digits);
@@ -108,7 +115,7 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       if (!valid) errors.push(label + 'after 应为 0–' + paragraphs.length + ' 的段落编号');
       const after = settleAfter(valid ? wanted : paragraphs.length, paragraphs);
       // 两张图之间至少要有一段正文，小标题不算
-      const crowded = placed.some((x) => paragraphs.slice(Math.min(x.after, after), Math.max(x.after, after)).every(bareHeading));
+      const crowded = [...kept, ...placed].some((x) => paragraphs.slice(Math.min(x.after, after), Math.max(x.after, after)).every(bareHeading));
       if (crowded) errors.push(label + '和另一张图挨在一起，请放到不同的内容后面，或只留一张');
       else placed.push({ after, spec });
     } catch (e) {
@@ -117,6 +124,36 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
   });
   if (errors.length && !(final && placed.length)) throw Error(errors.join('\n'));
   return placed.sort((a, b) => a.after - b.after);
+}
+
+/** 连线太乱的关系图：分到五项以上再汇到一处的必然绕行；其余按最好的摆法数交叉 */
+export function tangled(spec: FigureSpec): string {
+  if (!('edges' in spec)) return '';
+  const next = (id: string) => new Set(spec.edges.filter((e) => e.from === id).map((e) => e.to));
+  const hub = [...new Set(spec.edges.map((e) => e.from))].some((id) => {
+    const out = [...next(id)];
+    return out.length >= 5 && out.some((x) => [...next(x)].some((to) => out.filter((y) => next(y).has(to)).length >= 5));
+  });
+  if (hub) return '一个起点分到五项以上、再汇到一处，连线会绕行交叉。改用 compare：各项写成 rows，每项的特点、前提写成 columns';
+  const crossings = diagramCrossings(spec);
+  return crossings > 2 ? '连线有 ' + crossings + ' 处交叉，看不清。减少关系，或改用 compare' : '';
+}
+/** 对照表的各行（或各列）就是正文里某张表的各行：等于把表重画一遍 */
+function sameTable(spec: FigureSpec, paragraphs: string[]): string {
+  if (!('rows' in spec)) return '';
+  const tables = paragraphs.join('\n').split(/\n(?!\s*\|)/).map((x) => x.split('\n').filter((l) => /^\s*\|/.test(l)).map((l) => normalizeQuote(l.split('|')[1] ?? '')).filter(Boolean)).filter((x) => x.length > 2);
+  const same = [spec.rows.map((r) => r.title), spec.columns].some((names) => {
+    const own = names.map(normalizeQuote);
+    return tables.some((t) => own.filter((v) => t.includes(v)).length >= Math.max(3, own.length * 0.7));
+  });
+  return same ? '正文里已经有这张表，不要重画。换本章别的内容画' : '';
+}
+/** 图里的字在正文里几乎找不到的各处；太短的看不出来 */
+export const unfamiliar = (spec: FigureSpec, chapter: string): string[] => figureTexts(spec).slice(2).filter((x) => normalizeQuote(x).length >= 4 && sharedIn(x, chapter) < 0.34);
+function invented(spec: FigureSpec, chapter: string): string {
+  const strange = unfamiliar(spec, chapter);
+  const all = figureTexts(spec).slice(2).filter((x) => normalizeQuote(x).length >= 4).length;
+  return strange.length >= 4 && strange.length >= all * 0.4 ? '图里这些内容在正文里找不到：' + strange.slice(0, 6).join('、') + '。只画正文写明的内容，正文撑不起这张图就换别的内容' : '';
 }
 
 const DIGITS = '零一二三四五六七八九十';
@@ -190,7 +227,9 @@ export function stepsHtml(items: string[], id: string, parallel = false): string
     lines.forEach((l, k) => out.push('<text x="' + (wordy ? 18 : mid) + '" y="' + (y + 11 + size + k * line) + '" text-anchor="' + (wordy ? 'start' : 'middle') + '" font-size="' + size + '" fill="#163348">' + esc(l) + '</text>'));
     y += height + (parallel ? 12 : 26);
   });
-  const svg = '<svg viewBox="-8 -8 ' + (boxW + 16) + ' ' + (y - (parallel ? 12 : 26) + 16) + '" aria-label="' + esc(items.join(parallel ? '、' : ' → ')) + '" font-family="' + FONT + '">' + out.join('') + '</svg>';
+  // 说明文字太长会被净化拦下；读屏时有开头几项就够，完整内容在框里
+  const label = items.join(parallel ? '、' : ' → ');
+  const svg = '<svg viewBox="-8 -8 ' + (boxW + 16) + ' ' + (y - (parallel ? 12 : 26) + 16) + '" aria-label="' + esc(label.length > 200 ? label.slice(0, 200) + '…' : label) + '" font-family="' + FONT + '">' + out.join('') + '</svg>';
   return '<figure class="diagram">' + fixedSize(sanitizeSvg(svg, { idPrefix: 'steps' + id + '-' }).svg) + '</figure>';
 }
 

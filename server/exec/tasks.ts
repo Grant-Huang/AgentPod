@@ -8,7 +8,7 @@ import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, writingPlan } from './documentPlan.ts';
 import { matchWriting } from './small/flow.ts';
 import { loadFinal, saveFinal, type LatestFinal } from './finalDraft.ts';
-import { withRework } from './rework.ts';
+import { withRedraw, withRework } from './rework.ts';
 import { reusableMaterials } from './materials.ts';
 import { pageFinal } from './pageEdit.ts';
 import { limitMs, WORLD_TASK_MS, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
@@ -356,15 +356,18 @@ export class TaskManager {
     return task;
   }
 
-  /** 失败/取消/被中断的任务可重试：复用原输入，产生新的 Agent Run。带 rework 时按意见只改点到的章，已完成的也可以 */
-  retry(taskId: string, rework?: unknown): TaskRecord {
+  /** 失败/取消/被中断的任务可重试：复用原输入，产生新的 Agent Run。带 rework 时按意见只改点到的章，带 redraw 时只重画指定的图，已完成的也可以 */
+  retry(taskId: string, changes: { rework?: unknown; redraw?: unknown } = {}): TaskRecord {
+    const { rework, redraw } = changes;
+    const editing = rework !== undefined || redraw !== undefined;
+    if (rework !== undefined && redraw !== undefined) throw new Error('rework 和 redraw 一次只能用一种');
     const task = this.must(taskId);
     const kept = this.inputs.get(taskId);
-    if (rework !== undefined && kept?.exportAs) throw new Error('这个任务只是导出，请对写出文稿的那个任务返修');
-    if (rework !== undefined && kept && ['failed', 'cancelled', 'completed'].includes(task.state)) {
+    if (editing && kept?.exportAs) throw new Error('这个任务只是导出，请对写出文稿的那个任务返修');
+    if (editing && kept && ['failed', 'cancelled', 'completed'].includes(task.state)) {
       // 按章返修：交付过的从定稿接着改，没交付的从断点接着改；意见不合格时什么都不动
       const from = kept.checkpoint ?? (kept.finalId ? loadFinal(kept.finalId)?.checkpoint : undefined);
-      const draft = withRework(from?.draft, rework);
+      const draft = redraw !== undefined ? withRedraw(from?.draft, redraw) : withRework(from?.draft, rework);
       kept.checkpoint = { ...from!, draft };
     } else if (!['failed', 'cancelled'].includes(task.state)) throw new Error(`仅失败或已取消的任务可重试（当前: ${task.state}）`);
     if (!this.inputs.has(taskId)) throw new Error('缺少原始输入，无法重试');

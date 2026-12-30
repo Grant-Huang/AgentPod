@@ -27,7 +27,7 @@ import {
 } from './acceptance.ts';
 import { isReaderGap, parseReader, readerRequest, stillThere, takeSkipped, wantsProcess } from './readerCheck.ts';
 import { applyProof, parseProof, proofRequest, type Typo } from './proofread.ts';
-import { asksLess, asksMore, banned, contentOf, mentions, reworkChapters, reworkLines, type Rework } from './rework.ts';
+import { asksLess, asksMore, banned, contentOf, mentions, reworkChapters, reworkLines, type RedrawNote, type Rework } from './rework.ts';
 import { parsePlaces, listPlaceRequest, rowLine, rowsFor, thinRows, unplaced, type Candidate, assignConcepts, assignExtras, assignLists, missingItems, belongsElsewhere, isArrangement, othersConcepts, inventoryRequest, inventoryText, listLine, parseInventory, sourceLists, unclaimed, type SourceList } from './inventory.ts';
 import { applyCuts, applyMends, nearRevised, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, tidyStructure, voiced, voiceRequest,
 } from './polish.ts';
@@ -47,7 +47,7 @@ import { answerCheckRequest, answerRequest, asksQuestion, parseAnswer, parseAnsw
 import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, placeRequest } from './coverage.ts';
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
-import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure , stepsHtml } from './chapterFigure.ts';
+import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure , stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
   SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -914,6 +914,9 @@ export async function writeChapters(p: {
     /** 按章返修（rework.ts）；reworked 是最近一次改动了哪几章，从 1 数 */
     rework: saved.rework as Rework | undefined,
     reworked: saved.reworked as number[] | undefined,
+    /** 还要重画的图；redrawn 是已经重画过的章，从 1 数 */
+    redraw: saved.redraw as RedrawNote[] | undefined,
+    redrawn: saved.redrawn as number[] | undefined,
     /** 整篇写作时，段落和小标题是否已整理 */
     readable: Boolean(saved.readable),
     cards: (saved.cards ?? []) as Card[],
@@ -2158,7 +2161,9 @@ export async function writeChapters(p: {
       review.complaints.forEach((x, k) => {
         const lacking = answers.notes.get(k);
         // 说没落实之后又改过的，没有人再看，也不能算落实
-        if (lacking !== '') state.unmet.push({ chapter: Number(/^第 (\d+) 章/.exec(x)![1]) - 1, text: '返修意见' + (lacking ? '没有落实' + (done ? '，之后又改了一次，请核对' : '') + '：' : '没能确认有没有落实：') + x.slice(0, 120) + (lacking ? '（还差：' + lacking + '）' : '') });
+        const chapter = Number(/^第 (\d+) 章/.exec(x)![1]) - 1;
+        if (lacking && trace.some((y) => y.startsWith('第 ' + (chapter + 1) + ' 章'))) state.alerts.push({ where: '第 ' + (chapter + 1) + ' 章', text: '这条返修意见在最后一轮又改了一次，改完没有再复查，请看一眼：' + x.slice(0, 120) });
+        else if (lacking !== '') state.unmet.push({ chapter, text: '返修意见' + (lacking ? '没有落实：' : '没能确认有没有落实：') + x.slice(0, 120) + (lacking ? '（还差：' + lacking + '）' : '') });
       });
       const left = (list: number[]) => list.map((n) => fresh[n]).filter(({ i, text }) => contentOf(current.sections[i]).includes(text));
       const [kept, unsure] = [left(answers.baseless), left(answers.silent)];
@@ -2836,7 +2841,11 @@ export async function writeChapters(p: {
     const strongDraw = sectionReviewer && modelKey(sectionReviewer.endpoint) !== modelKey(stages.sections.endpoint) ? sectionReviewer : undefined;
     for (let i = 0; i < n; i++) {
       const section = draft.sections[i];
-      if (section.figures) continue;
+      const job = state.redraw?.find((x) => x.chapter === i + 1);
+      // 指定重画时，别的章有没有图都不动
+      if (state.redraw || state.redrawn ? !job : section.figures) continue;
+      const keep = job?.figure ? (section.figures ?? []).filter((_, k) => k !== job.figure! - 1) : [];
+      const again = { note: job?.note, most: keep.length ? 1 : undefined };
       // 连续几章都不成，多半是模型不擅长：后面各章直接请强模型画一次，没有强模型就只试一次
       const hard = broken >= MAX_AUDIT_FAILURES;
       // 引用标记不进图；段数不变，图的位置仍对得上
@@ -2846,7 +2855,7 @@ export async function writeChapters(p: {
       let figures: PlacedFigure[] | undefined;
       // 合格但图型连续重复的图：请模型重选一次，重选不成仍用它
       let spare: PlacedFigure[] | undefined;
-      const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figures ?? []).map((x) => ({ chapter: k + 1, spec: x.spec })));
+      const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figures ?? []).map((x) => ({ chapter: k + 1, spec: x.spec }))).concat(keep.map((x) => ({ chapter: i + 1, spec: x.spec })));
       let misread = false;
       let byStrong = false;
       // 本章负责的各份清单各成一组；同一份分给几章时只画本章那几项
@@ -2867,13 +2876,13 @@ export async function writeChapters(p: {
         figures = await optional(ask(
           strongTurn ? strongDraw : stages.sections,
           '绘制第 ' + (i + 1) + ' 章图示' + (strongTurn ? '（强模型）' : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
-          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.flow.map(stripCitations), drawn, error),
+          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error, again),
           FIGURE_TOKENS,
-          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0),
+          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep),
           (reason) => { error = reason; return undefined; },
         ), undefined);
         const { wrong, minor } = figures?.length && sectionReviewer && !auditStopped ? await optional(ask(
-          sectionReviewer, '核对第 ' + (i + 1) + ' 章图示', figureCheckRequest(figures.map((x) => x.spec), texts, takeaway), 1500, parseFigureCheck, () => ({ wrong: '', minor: '' }),
+          sectionReviewer, '核对第 ' + (i + 1) + ' 章图示', figureCheckRequest(figures.map((x) => x.spec), texts, takeaway, { note: job?.note, strange: figures.flatMap((x) => unfamiliar(x.spec, texts.join('\n') + '\n' + takeaway)) }), 1500, parseFigureCheck, () => ({ wrong: '', minor: '' }),
         ), { wrong: '', minor: '' }) : { wrong: '', minor: '' };
         if (minor && !wrong) state.reviewed.push('第 ' + (i + 1) + ' 章图示措辞与正文略有出入，仍采用：' + minor);
         if (wrong) {
@@ -2884,7 +2893,7 @@ export async function writeChapters(p: {
           if (spare) break;
           continue;
         }
-        const repeated = figures && attempt === 0 ? repeatedFigure(figures, drawn) : '';
+        const repeated = figures && attempt === 0 && !job ? repeatedFigure(figures, drawn) : '';
         if (repeated) {
           spare = figures;
           figures = undefined;
@@ -2899,9 +2908,10 @@ export async function writeChapters(p: {
       if (spare && !figures?.length) figures = spare;
       // 强模型画成的不算轻量模型恢复了
       broken = figures && !byStrong ? 0 : misread ? broken : broken + 1;
-      if (figures) section.figures = figures;
+      if (figures || job) section.figures = [...keep, ...(figures ?? [])].sort((a, b) => a.after - b.after);
+      if (job && !figures?.length) state.unmet.push({ chapter: i, text: keep.length ? '第 ' + job.figure + ' 张图重画后仍不合格，已去掉' : '图重画后仍不合格' });
       // 没有关系图时由代码画：先用正文里“名称＋说明”的各项，都是核对过的原句；没有才用写作时给的步骤，要对照正文
-      if (!figures?.length) {
+      if (!section.figures?.length) {
         // 小节标题或只有序号的，不是步骤
         const headings = new Set(texts.flatMap((x) => x.split('\n')).flatMap((l) => /^\s*#{1,6}\s+(.+)$/.exec(l)?.[1] ?? []).map(normalizeQuote));
         const steps = section.flow.map(stripCitations).filter((x) => !headings.has(normalizeQuote(x)) && !/^[（(]?(?:[一二三四五六七八九十]+|\d+)[）)、.．]*$/.test(x.trim()));
@@ -2915,6 +2925,18 @@ export async function writeChapters(p: {
           section.flow = [draft.outline[i].focus, takeaway].filter(Boolean);
           if (wrong) state.reviewed.push('第 ' + (i + 1) + ' 章步骤图与正文不一致，改用问题和结论画图：' + wrong);
         } else section.flow = steps;
+        // 整段抄进方框的不算图；正文已有表格的也不再抄一遍。没有像样的图就不放，写进未达标
+        const table = texts.flatMap((x) => x.split('\n')).filter((l) => /^\s*\|/.test(l)).map(normalizeQuote).join('\n');
+        const copied = section.flow.filter((x) => table.includes(normalizeQuote(x.split(/[：:]/)[0]))).length >= section.flow.length * 0.7;
+        if (state.whole && (section.flow.some((x) => x.length > 60) || section.flow.join('').length > 320 || (!items.length && (wrong || steps.length < 2)) || (table && copied))) {
+          section.flow = [];
+          delete section.parallel;
+          state.reviewed.push('第 ' + (i + 1) + ' 章没有画成合格的图，备用图只能照抄正文，不放');
+        }
+      }
+      if (job) {
+        state.redraw = state.redraw!.filter((x) => x !== job);
+        state.redrawn = [...(state.redrawn ?? []), i + 1];
       }
       save();
     }
@@ -2938,6 +2960,18 @@ export async function writeChapters(p: {
     }
   };
   const outputNotes: string[] = [];
+  // 一张图排不出来只去掉这一张，不能让整篇交不出去
+  current.sections.forEach((s, i) => {
+    const fine = (draw: () => string) => {
+      try { return Boolean(draw()); } catch (e) {
+        state.unmet.push({ chapter: i, text: '有一张图排版出错，已去掉' });
+        state.reviewed.push('第 ' + (i + 1) + ' 章的图排版出错：' + String(e).slice(0, 200));
+        return false;
+      }
+    };
+    if (s.figures?.length) s.figures = s.figures.filter((x) => fine(() => figureHtml(x.spec, 'check')));
+    else if (canDraw && s.flow.length > 1 && !fine(() => stepsHtml(s.flow.map(stripCitations), 'check', s.parallel))) s.flow = [];
+  });
   // 有附件的分章路径沿用原审核。原样导出不重新解释用户问题。
   const factSource = p.exportOnly || docs.length ? undefined : { prompt, docs };
   /** 同一份定稿转成一种格式 */
@@ -3074,7 +3108,7 @@ export async function writeChapters(p: {
       type: 'text_delta',
       delta:
         (unmet.length ? '**未达标**：补写后仍有 ' + unmet.length + ' 处不合格，请处理后再使用。\n' + unmet.map((x) => '- ' + x).join('\n') + '\n\n' : '') +
-        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (state.reworked ? (state.reworked.length ? '这次按意见改了第 ' + state.reworked.join('、') + ' 章，其余章节没动。' : '这次的返修意见没有改动正文。') : '') + (made.length ? '同一份定稿另有 ' + made.join('、') + ' 版。' : '') + outputNotes.map((x) => x + '。').join('') + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : strange.length ? '已按附件整理，但部分数字在附件里找不到出处，使用前请核对。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
+        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (state.reworked ? (state.reworked.length ? '这次按意见改了第 ' + state.reworked.join('、') + ' 章，其余章节没动。' : '这次的返修意见没有改动正文。') : '') + (state.redrawn ? '这次只重画了第 ' + state.redrawn.join('、') + ' 章的图，正文没有改动。' : '') + (made.length ? '同一份定稿另有 ' + made.join('、') + ' 版。' : '') + outputNotes.map((x) => x + '。').join('') + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : strange.length ? '已按附件整理，但部分数字在附件里找不到出处，使用前请核对。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
         lengthNote(plan, draft, draft.sections.map((s) => stripCitations(s.paragraphs.join('\n\n')))) +
         (written.length ? written.map((x) => x.label + '约 ' + x.words + ' 字').join('、') + '。' : '') +
         (missing.length ? '第 ' + missing.join('、') + ' 章未能生成图示，仅有正文。' : '') +

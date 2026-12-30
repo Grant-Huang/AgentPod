@@ -101,9 +101,9 @@ it('重试时带意见：断点里存下意见；意见不合格时任务和断�
   const settle = async () => { for (let i = 0; i < 200 && !['failed', 'completed'].includes(manager.get(task.taskId)!.state); i++) await new Promise((r) => setTimeout(r, 5)); };
   await settle();
   assert.equal(manager.get(task.taskId)!.state, 'failed');
-  assert.throws(() => manager.retry(task.taskId, [{ chapter: 7, issue: '漏' }]), /1 到 2/);
+  assert.throws(() => manager.retry(task.taskId, { rework: [{ chapter: 7, issue: '漏' }] }), /1 到 2/);
   assert.equal(manager.get(task.taskId)!.state, 'failed');
-  manager.retry(task.taskId, [{ chapter: 1, issue: '漏了一行' }]);
+  manager.retry(task.taskId, { rework: [{ chapter: 1, issue: '漏了一行' }] });
   await settle();
   assert.equal(read(seen[1]!).rework.notes[0].issue, '漏了一行');
 });

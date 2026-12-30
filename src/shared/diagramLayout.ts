@@ -301,6 +301,9 @@ function planBands(zones: ZoneSpec[], maxCols: number): Band[] {
 }
 
 /** 排版并输出 SVG 源码（未净化）；调用方应接着走 sanitizeSvg */
+/** 最好的摆法仍有几处交叉 */
+export const diagramCrossings = (spec: DiagramSpec): number => leastCrossings(spec).crossings;
+
 export function layoutDiagram(spec: DiagramSpec): string {
   return prepareDiagram(spec, true)();
 }

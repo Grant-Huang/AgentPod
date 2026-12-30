@@ -37,6 +37,7 @@ export function withRework(draft: string | undefined, raw: unknown): string {
   const count = saved.outline?.length ?? 0;
   if (!saved.whole) throw new Error('按章返修只支持整篇写作（按篇要求字数）的稿件');
   if (!count || saved.sections?.length !== count || saved.sections.some((s: unknown) => !s)) throw new Error('稿件还没写完，请先重试到写完再返修');
+  if (saved.redraw?.length) throw new Error('图还没重画完，请先重试到做完再返修');
   if (!Array.isArray(raw) || !raw.length) throw new Error('rework 要是数组，至少写一条意见');
   if (raw.length > MAX_NOTES) throw new Error('一次最多 ' + MAX_NOTES + ' 条意见');
   const notes = raw.map((x: any, i): ReworkNote => {
@@ -79,10 +80,34 @@ export function withRework(draft: string | undefined, raw: unknown): string {
   }
   // 这几章的结论以返修后重新核对的为准
   const unmet = (saved.unmet ?? []).filter((x: { chapter: number }) => !targets.includes(x.chapter));
-  return CHAPTERS + JSON.stringify({ ...saved, outline, unmet, reworked: undefined, rework });
+  return CHAPTERS + JSON.stringify({ ...saved, outline, unmet, reworked: undefined, redraw: undefined, redrawn: undefined, rework });
 }
 
 /** 发给第 only 几章所在那一篇的意见 */
 export const reworkLines = (notes: ReworkNote[], only: number[]) => notes.filter((x) => only.includes(x.chapter - 1) || (x.moveTo && only.includes(x.moveTo - 1))).map((x) =>
   '第 ' + x.chapter + ' 章' + (x.paragraph ? '（原来第 ' + x.paragraph + ' 段）' : '') + (x.type ? '｜' + x.type : '') + '：' + x.issue +
   (x.moveTo ? '。这部分内容改由第 ' + x.moveTo + ' 章讲：第 ' + x.moveTo + ' 章补全，第 ' + x.chapter + ' 章最多一句带过' : '') + (x.evidence ? '。资料依据：' + x.evidence : ''));
+
+/** 重画哪一章的图；figure 是第几张（从 1 数），不写就重画整章的图；note 是意见 */
+export type RedrawNote = { chapter: number; figure?: number; note?: string };
+/** 只重画指定的图：正文、章名和其他图都不动。意见存进断点；画好之前旧图留在断点里 */
+export function withRedraw(draft: string | undefined, raw: unknown): string {
+  if (!draft?.startsWith(CHAPTERS)) throw new Error('这个任务没有可以重画的分章稿件');
+  const saved = JSON.parse(draft.slice(CHAPTERS.length));
+  const count = saved.outline?.length ?? 0;
+  if (!saved.plan?.visual) throw new Error('这份稿件没有要求配图');
+  if (!count || saved.sections?.length !== count || saved.sections.some((s: unknown) => !s)) throw new Error('稿件还没写完，请先重试到写完再重画');
+  if (saved.rework) throw new Error('返修还没做完，请先重试到做完再重画');
+  if (!Array.isArray(raw) || !raw.length) throw new Error('redraw 要是数组，至少写一章');
+  const redraw = raw.map((x: any, i): RedrawNote => {
+    const bad = (why: string) => new Error('第 ' + (i + 1) + ' 条重画意见' + why);
+    if (!Number.isInteger(x?.chapter) || x.chapter < 1 || x.chapter > count) throw bad('的 chapter 要是 1 到 ' + count + ' 的整数');
+    const have = saved.sections[x.chapter - 1].figures?.length ?? 0;
+    if (x.figure !== undefined && (!Number.isInteger(x.figure) || x.figure < 1 || x.figure > have)) throw bad(have ? '的 figure 要是 1 到 ' + have + ' 的整数' : '不能写 figure：这一章现在没有图');
+    return { chapter: x.chapter, ...(x.figure ? { figure: x.figure } : {}), ...(str(x.note, 400) ? { note: str(x.note, 400) } : {}) };
+  });
+  if (new Set(redraw.map((x) => x.chapter)).size < redraw.length) throw new Error('同一章只写一条；两张都要重画时不写 figure');
+  // 上次重画留下的结论作废；正文的结论照旧
+  const unmet = (saved.unmet ?? []).filter((x: { chapter: number; text: string }) => !(redraw.some((y) => y.chapter === x.chapter + 1) && /^(?:第 \d+ 张)?图重画后仍不合格/.test(x.text)));
+  return CHAPTERS + JSON.stringify({ ...saved, unmet, reworked: undefined, redrawn: undefined, redraw });
+}

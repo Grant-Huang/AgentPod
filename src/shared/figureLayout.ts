@@ -103,6 +103,7 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
     };
   } else if (type === 'compare') {
     // 把“维度”这一列也算进来的：每行的单元格都正好少一个，且第一列名就是“维度”之类，去掉它
+    turnTable(root);
     const names = Array.isArray(root.columns) ? root.columns : [];
     const counts = (Array.isArray(root.rows) ? root.rows : []).map((r) => (Array.isArray(obj(r).cells) ? obj(r).cells as unknown[] : []).length);
     const extra = names.length > 2 && /^(?:比较|对比)?(?:维度|项目|方面|指标)$/.test(str(names[0])) && counts.length > 0 && counts.every((n) => n === names.length - 1);
@@ -149,6 +150,17 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
   }
   if (errors.length > 0) throw reject(errors.slice(0, 12).map((e) => label + e));
   return spec;
+}
+
+/** 比较对象 5–7 个、维度 2–4 个：一行放不下这么多列，行列对调，内容一字不改。名称太长或格数不齐的不动，由后面的校验说明 */
+function turnTable(root: Record<string, unknown>): void {
+  const columns = Array.isArray(root.columns) ? root.columns.map(str) : [];
+  const rows = Array.isArray(root.rows) ? root.rows.map(obj) : [];
+  const even = rows.every((r) => Array.isArray(r.cells) && r.cells.length === columns.length);
+  if (columns.length < 5 || columns.length > 7 || rows.length < 2 || rows.length > 4 || !even || columns.some((c) => Array.from(c).length > 12)) return;
+  root.columns = rows.map((r) => str(r.title));
+  root.rows = columns.map((title, i) => ({ title, cells: rows.map((r) => (r.cells as unknown[])[i]) }));
+  root.highlight = '';
 }
 
 /** 模型用“无”之类填空，意思就是没有不通过的去向 */

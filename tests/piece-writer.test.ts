@@ -17,7 +17,7 @@ import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } 
 import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
 import { groundingReply } from './grounding-fake.ts';
 import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
-import { withRework } from '../server/exec/rework.ts';
+import { withRedraw, withRework } from '../server/exec/rework.ts';
 
 const pieces = { count: 2, name: '讲座', words: 2000, chapters: 2 };
 const chapter = (heading: string, points = ['要点']) => ({ heading, ask: heading + '怎么看', points });
@@ -638,4 +638,53 @@ it('按意见删掉没有依据的内容：标成 fact 也能删短；要求去�
   assert.doesNotMatch(fixed.text, /未达标/);
   const kept = await run(t, (x) => (x.includes('读者提过的意见') ? answer() : undefined), draft);
   assert.match(kept.text, /未达标[^]*要求去掉的「甲类人员更看重水方面的细节」还在/);
+});
+
+const drawPrompt = prompt + '，要有svg配图';
+const drawing = (x: string) => x.includes('配图，只返回');
+it('只重画指定的图：正文和其他图逐字不变，除画图和核对外不调用模型；意见交给画图和核对', async (t) => {
+  const two = JSON.stringify({ figures: [{ after: 0, diagram: JSON.parse(compare('导读图')).figures[0].diagram }, JSON.parse(compare('两种方案')).figures[0]] });
+  const first = await run(t, (x) => (drawing(x) ? (/为第 4 章/.test(x) ? two : compare('两种方案')) : undefined), undefined, drawPrompt);
+  assert.equal(first.error, undefined);
+  assert.equal(first.saved.sections[3].figures.length, 2);
+  const draft = withRedraw(first.saves.at(-1), [{ chapter: 4, figure: 1, note: '不写听众关注什么' }, { chapter: 2 }]);
+  const again = await run(t, (x) => (drawing(x) ? compare('重画的图').replace('"after":1', '"after":0') : undefined), draft, drawPrompt);
+  assert.equal(again.error, undefined);
+  assert.ok(again.calls.every((c) => drawing(c.text) || c.text.includes('核对图示与正文是否一致')), '没有别的调用');
+  const strip = (d: any) => d.sections.map((s: any) => ({ ...s, figures: undefined, parallel: undefined }));
+  assert.deepEqual(strip(again.saved), strip(first.saved), '正文不变');
+  assert.deepEqual(again.saved.outline, first.saved.outline);
+  for (const i of [0, 2]) assert.deepEqual(again.saved.sections[i], first.saved.sections[i]);
+  const names = again.saved.sections[3].figures.map((x: any) => x.spec.title);
+  assert.deepEqual(names, ['重画的图', '两种方案'], '只换第 1 张');
+  assert.equal(again.calls.filter((c) => c.text.includes('不写听众关注什么')).length, 2, '画图和核对都看得到意见');
+  assert.match(again.text, /这次只重画了第 2、4 章的图，正文没有改动/);
+  assert.throws(() => withRedraw(first.saves.at(-1), [{ chapter: 1, figure: 2 }]), /figure 要是 1 到 1/);
+  assert.throws(() => withRedraw(first.saves.at(-1), [{ chapter: 1 }, { chapter: 1 }]), /同一章只写一条/);
+  // 重画过之后再返修：改过的章照样重新配图
+  const next = JSON.parse(withRework(again.saves.at(-1), [{ chapter: 1, issue: '读不通' }]).slice(12));
+  assert.equal(next.redrawn, undefined);
+});
+
+it('一章始终画不成、小节标题又长又多：不放抄正文的方框，成品照样生成，其余图不受影响', async (t) => {
+  const long = Array.from({ length: 9 }, (_, i) => '### ' + mark(i) + '这一小节的标题写得特别长，用来说明第' + '一二三四五六七八九'[i] + '类情形\n\n' + filler(mark(i + 30), 8)).join('\n\n');
+  const { saved, error, html, text } = await run(t, (x) => (
+    x.includes('现在一次写完整个讲座1') ? '## 方案\n' + long + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : drawing(x) ? (/为第 1 章/.test(x) ? '不是 JSON' : compare('两种方案')) : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  assert.ok(html, '成品生成了');
+  assert.deepEqual(saved.sections.map((s: any) => s.figures?.length ?? 0), [0, 1, 1, 1]);
+  assert.equal((html!.match(/<figure class="diagram">/g) ?? []).length, 3);
+  assert.match(text, /第 1 章[^\n]*图/);
+});
+
+it('断点里有一张排不出来的图，装配时只去掉这一张，不调用模型', async (t) => {
+  const first = await run(t, (x) => (drawing(x) ? compare('两种方案') : undefined), undefined, drawPrompt);
+  const broken = JSON.parse(first.saves.at(-1)!.slice(12));
+  broken.sections[1].figures[0].spec.rows = null;
+  const again = await run(t, () => undefined, 'chapters-v1\n' + JSON.stringify(broken), drawPrompt);
+  assert.equal(again.error, undefined);
+  assert.equal(again.calls.length, 0);
+  assert.equal((again.html!.match(/<figure class="diagram">/g) ?? []).length, 3);
+  assert.match(again.text, /第 2 章有一张图排版出错，已去掉/);
 });
