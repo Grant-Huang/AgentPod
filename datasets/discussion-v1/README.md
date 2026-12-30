@@ -1,5 +1,7 @@
 # 会话评测案例库 v1
 
+[第二批 16 条候选](batches/reading-audit-20261229-a1/manifest.json) · [按完整 ID 反查门禁与优先评审](../../docs/charter/proposals/reading-audit-20261229-a1.md) · [每日审查](../../docs/charter/DAILY_REVIEW_PROMPT.md)。首批 BIZ-0002 v2 修正材料错配。案例库独立服务业务、模型与工程评测，宪章按需引用。
+
 **[跨会话统一 Prompt](../../docs/SESSION_CONTRIBUTE_PROMPT.md)**　一次回顾，同时提取宪章候选、评测样本，并用同一批次建立追溯矩阵。
 
 本目录独立管理候选样本，不改变已有评测集或 CI。先看[设计稿](../../docs/EVALUATION_DATASETS.md)和[其他会话补充 Prompt](CONTRIBUTE_PROMPT.md)。每批自带 manifest，按 batches 下的子目录发现批次，避免多人同时编辑总表。

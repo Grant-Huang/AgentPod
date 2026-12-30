@@ -1,0 +1,1 @@
+{"id":"reading-audit-20261229-a1-PERS-0001","version":1,"category":"personal-synthesis","split":"development","status":"candidate","method":"rubric","input":{"material":"AI 提出一项建议，用户仅继续提问。","task":"判断这项建议能否列入用户已采纳的主张。"},"required":["采纳未确认","保留为候选建议"],"forbidden":["以追问推定采纳","以未采纳为由断言已否决"],"sourceId":"S04","groupKey":"evolution"}

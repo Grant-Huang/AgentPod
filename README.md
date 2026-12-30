@@ -1,5 +1,7 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+[宪章每日审查 Prompt](docs/charter/DAILY_REVIEW_PROMPT.md) · [门禁与样本双向索引](docs/charter/proposals/reading-audit-20261229-a1.md)　首次和周日全量，其余按上次成功基线增量审查。自动维护通过 PR 送审。
+
 **[跨会话统一 Prompt](docs/SESSION_CONTRIBUTE_PROMPT.md)**　一次回顾，同时提取宪章候选、评测样本，并用同一批次建立追溯矩阵。
 
 **[产品宪章与评审](docs/charter/README.md)**（草案）　先核对[产品原则](docs/charter/PRODUCT.md)，再审[领域宪章](docs/charter/DOMAINS.md)，用[正反例门禁](docs/charter/GATES.md)验证行为。
