@@ -8,6 +8,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { getWorkbookSession } from './excelToSql.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { checkPages } from './harness/pageCheck.ts';
+import { looksSourced, NEWS_NUDGE, planNews } from './harness/newsEvidence.ts';
 import { prepareReading } from './harness/reading.ts';
 import { readingGaps, wantsFullReview } from './exec/readingPlan.ts';
 import { documentOutput, documentOutputs } from './exec/documentPlan.ts';
@@ -15,9 +16,8 @@ import { prepareReuse, recordQuery, reuseSummary } from './exec/queryReuse.ts';
 import { runSplitAnalysis } from './harness/analysis.ts';
 import { exportFinalDraft, runChapterDelivery } from './harness/chapters.ts';
 import type { HarnessContext, HarnessParams } from './harness/context.ts';
-import { finishRun, inventsPlantFigures } from './harness/finalAnswer.ts';
+import { finishRun, givenToModel, inventsPlantFigures, newsUnavailable } from './harness/finalAnswer.ts';
 import { callStepModel } from './harness/modelCall.ts';
-import { missingNewsQuery } from './harness/newsGrounding.ts';
 import {
   routeWithSmallModel,
   shouldBypassSmallModelRouter,
@@ -33,6 +33,7 @@ import { fixedBrandBodyCount, preparePptxRequest, type PptxRequest } from './ppt
 import { getEnabledSkills } from './skills.ts';
 import { nativeRuntime } from './thinking.ts';
 import { isProcessRouteDrawing } from './exec/router.ts';
+import type { ModelReasoning } from './gateway.ts';
 import { parseQueryArguments } from './world/tools.ts';
 import { routeSources, routeArtifact } from './world/approvedRoute.ts';
 import { hasConfiguredWorlds } from './world/index.ts';
@@ -65,9 +66,10 @@ function compressHistoryTurn(text: string, idx: number, total: number): string {
   return `${stripped.slice(0, limit)}…（历史内容已精简）`;
 }
 
-/** 由代码发起一次新闻检索，结果按工具调用写进对话 */
+/** 由代码检索一次新闻，结果按模型自己调用工具的样子写进对话 */
 async function searchNews(ctx: HarnessContext, run: HarnessRun, query: string): Promise<void> {
   const call = { id: `call_news_${Date.now()}`, name: 'web_search', args: { query } };
+  run.newsSearchTried = true;
   run.conversation.push({ role: 'assistant', text: '', assistantToolCalls: [call] });
   await runWebSearchCall({
     call, stepCount: run.stepCount, emit: ctx.emit, conversation: run.conversation, prompt: query,
@@ -75,6 +77,35 @@ async function searchNews(ctx: HarnessContext, run: HarnessRun, query: string): 
     routeDecision: { workflow: 'news_search' },
     collectedSources: run.collectedSources, settings: ctx.settings, params: ctx.params, recordUsage: run.recordUsage,
   });
+  run.newsSearched = run.collectedSources.length > 0;
+}
+
+/**
+ * 模型没有任何来源就写新闻时的处理。返回 'retry' 再走一步，'stop' 已给出如实答复，undefined 不需要处理。
+ * 有对话历史时原话常常不完整（“那国外的呢”），先提醒模型自己写检索词；其余直接由代码检索，不多花一次模型调用。
+ */
+async function correctNews(ctx: HarnessContext, run: HarnessRun, answer: string, reasoning?: ModelReasoning): Promise<'retry' | 'stop' | undefined> {
+  const { news } = ctx;
+  // 带附件时不催促检索：回答多半依据附件，对不上的编号和日期在收尾时处理
+  if (run.collectedSources.length || (news.guard !== 'whole' && news.guard !== 'part') || ctx.tables.length + ctx.docs.length > 0) return undefined;
+  if (!news.explicit && !looksSourced(answer, givenToModel(ctx, run))) return undefined;
+  const canSearch = ctx.enabledTools.includes('web_search');
+  const searched = run.conversation.some((m) => m.role === 'tool' && m.toolName === 'web_search');
+  const followUp = ctx.params.history.length > 0 || !news.query;
+  if (canSearch && !searched && followUp && !run.newsNudged && run.stepCount < ctx.maxSteps) {
+    run.newsNudged = true;
+    run.conversation.push({ role: 'assistant', text: answer, assistantReasoning: reasoning });
+    run.conversation.push({ role: 'user', text: NEWS_NUDGE });
+    return 'retry';
+  }
+  if (canSearch && news.query && !run.newsSearchTried) {
+    // 编造的回答不写进对话，避免模型照着它再写一遍
+    await searchNews(ctx, run, news.query);
+    if (run.newsSearched) return 'retry';
+  }
+  if (news.guard !== 'whole') return undefined;
+  run.finalAnswerText = newsUnavailable(run);
+  return 'stop';
 }
 
 /** 多轮工具循环；模型调用失败且无法继续时返回 false（错误事件已发出） */
@@ -84,9 +115,8 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
   const discovery = new Set<string>();
   // 同时问新闻和工厂：新闻由代码先检索一次。交给模型时，步数常被其中一半用完，另一半没查就作答
   if (!ctx.deviceList && ctx.enabledTools.includes('web_search') && ctx.enabledTools.includes('world_query') &&
-      !run.collectedSources.length && asksNewsAndPlant(prompt)) {
+      !run.collectedSources.length && !ctx.news.private && asksNewsAndPlant(prompt)) {
     await searchNews(ctx, run, newsPart(prompt));
-    run.newsSearched = run.collectedSources.length > 0;
   }
   while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
     throwIfAborted(signal);
@@ -117,15 +147,9 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact。' });
         continue;
       }
-      // 没检索就答新闻：丢掉这份草稿，由代码检索一次后重写。只提醒模型不够，弱模型会照样编
-      const newsQuery = missingNewsQuery(ctx, run);
-      if (newsQuery) {
-        run.newsRetried = true;
-        await searchNews(ctx, run, newsQuery);
-        // 还有步数就接着走；没有来源或步数用完时，留给收尾处理
-        if (run.collectedSources.length && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) continue;
-        if (run.collectedSources.length) break;
-      }
+      const corrected = await correctNews(ctx, run, modelResp.text || '', modelResp.reasoning);
+      if (corrected === 'retry') continue;
+      if (corrected === 'stop') break;
       // 能力发现不等于业务读取。未查即答空和只写计划共用一次纠正机会。
       const hasFiles = ctx.tables.length + ctx.docs.length > 0;
       const answer = modelResp.text || '';
@@ -301,6 +325,16 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
   }
   run.recordUsage(settings.lightweight, 'lightweight', routeDecision.usage);
 
+  // 附件按用户实际带的算，解析失败的也算；这时代码不拿原话去联网
+  const news = planNews(prompt, routeDecision.workflow,
+    tables.length + docs.length > 0 || !!params.workbookId || !!params.docIds?.length || !!params.publicDocIds?.length, history.length > 0);
+  if (news.offline && routeDecision.workflow === 'news_search') {
+    // 新闻流程的指令要求“必须先检索”，不能联网时改走对应的普通流程
+    routeDecision.workflow = docs.length ? 'document_qa' : tables.length ? 'excel_sql_analysis' : 'general_qa';
+    routeDecision.matchedSkillIds = docs.length ? ['doc-context-reader'] : tables.length ? ['excel-sql-analytics'] : [];
+    routeDecision.reason = news.declined ? '按要求不联网，直接回答' : '处理已给出的内容，不联网';
+  }
+
   const matchedSkills = enabledSkills.filter((s) =>
     routeDecision.matchedSkillIds.includes(s.id)
   );
@@ -325,7 +359,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     prompt,
     enterpriseAssets,
     tables.length + docs.length > 0,
-  );
+  ).filter((t) => t !== 'web_search' || !news.offline);
   const output = documentOutput(prompt);
   const outputs = documentOutputs(prompt);
   let pptxRequest: PptxRequest | undefined;
@@ -370,7 +404,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
 
   const ctx: HarnessContext = {
     params, prompt, settings, contextConfig, emit, signal, enterpriseAssets, workbookId, session, tables, docs,
-    enabledSkills, promptSkills, routeDecision, enabledTools, output, outputs, pptxRequest, cognitiveBlocks, deviceList,
+    enabledSkills, promptSkills, routeDecision, enabledTools, news, output, outputs, pptxRequest, cognitiveBlocks, deviceList,
     fixedBrand: tables.length === 0 ? fixedBrandBodyCount(pptxRequest) : undefined,
     longDelivery: routeDecision.workflow === 'artifact_creation' && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000,
     // 同时问新闻和工厂要查的更多，多给两步

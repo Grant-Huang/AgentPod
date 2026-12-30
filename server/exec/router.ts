@@ -49,7 +49,7 @@ const SVG_OBJECTS = '信息图|流程图|示意图|架构图|海报|图标|logo|
 // ── L2 Native：数据/文档/搜索/业务系统/日程/报告生成等「确定性工具 + 有限步骤」 ──
 const NATIVE_HINTS: { re: RegExp; reason: string; ruleId: RoutingRuleId }[] = [
   { re: /(mes|erp|qms|wms|scm|crm)\b|质量异常|不良率|良率|工单|报工|设备.{0,4}(状态|数据|报警)|库存|采购/i, reason: '业务系统数据查询', ruleId: 'world_query' },
-  { re: /(联网|搜索|搜一下|检索|最新|新闻|热搜|今天.{0,6}(发生|新闻)|(今[天日]|最近|近期|有什么|有哪些).{0,16}(头条(?!号|文章|标题|推文)|资讯)|\bnews\b)/i, reason: '需要联网检索', ruleId: 'web_search' },
+  { re: /(联网|搜索|搜一下|检索|最新|新闻|热搜|今天.{0,6}(发生|新闻)|(今[天日]|最近|近期|有什么|有哪些).{0,16}(头条(?!号|文章|标题|推文)|资讯)|\b(latest|recent|today'?s?|breaking|top)\b.{0,40}\b(news|headlines)\b)/i, reason: '需要联网检索', ruleId: 'web_search' },
   { re: /(日程|会议|待办|提醒|预约|排期|日历)/, reason: '日程/任务管理', ruleId: 'agenda' },
   { re: /(生成|创建|制作|导出|写一份|做一份).{0,20}(报告|报表|文档)/i, reason: '文档/报告生成', ruleId: 'document' },
   { re: /(汇总|统计|聚合|排名|占比|趋势|对比分析|可视化|图表|看板|仪表盘|同比|环比)/, reason: '数据汇总/可视化', ruleId: 'analysis' },

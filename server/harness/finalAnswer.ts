@@ -16,7 +16,7 @@ import { invokeGatewayModel, writingInstruction } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
-import { groundNews } from './newsGrounding.ts';
+import { cleanCitations, dropUnsourced, looksSourced, noNewsReply, OFFLINE_NEWS_NOTICE, PARTIAL_NEWS_NOTICE } from './newsEvidence.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
 import { asksSiteFact, countFigures, NO_LOOKUP, partialReadNotice, UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures } from '../world/planAnswer.ts';
@@ -39,6 +39,44 @@ export function inventsPlantFigures(ctx: HarnessContext, run: HarnessRun, text: 
   return unsupportedFigures(text, given);
 }
 
+
+/** 给过模型的内容（提问、历史、附件、工具结果），用来判断回答里的日期有没有依据。不含模型本轮自己写的话 */
+export function givenToModel(ctx: HarnessContext, run: HarnessRun): string {
+  return [userText(ctx), ...run.conversation.filter((m) => m.role === 'tool').map((m) => JSON.stringify(m.toolResult ?? ''))].join('\n');
+}
+const userText = (ctx: HarnessContext) =>
+  [ctx.prompt, ...ctx.params.history.map((h) => h.content), ctx.params.rollingSummary ?? '', ...ctx.docs.map((d) => d.fullText)].join('\n');
+
+/** 一条来源都没有时的答复，按检索的实际情况说明原因 */
+export function newsUnavailable(run: HarnessRun): string {
+  const searches = run.conversation.filter((m) => m.role === 'tool' && m.toolName === 'web_search');
+  const ok = searches.some((m) => (m.toolResult as { ok?: boolean } | undefined)?.ok);
+  return noNewsReply(!searches.length ? 'skipped' : ok ? 'empty' : 'failed');
+}
+
+/** 交付前核对新闻：没有来源就不把带日期、带引用的内容当结果；留下的 [n] 都对得上真实来源 */
+function verifyNews(ctx: HarnessContext, run: HarnessRun): void {
+  const { news } = ctx;
+  if (news.guard === 'none' && !run.newsSearchTried) return;
+  const given = givenToModel(ctx, run);
+  const sourced = run.collectedSources.length > 0;
+  if (!sourced && news.guard === 'whole' && (news.explicit || looksSourced(run.finalAnswerText, given))) {
+    run.finalAnswerText = newsUnavailable(run);
+    return;
+  }
+  // 混问由小模型路由到其他流程时，guard 是 none，但代码已试着检索过，同样只去掉新闻部分
+  if (!sourced && (news.guard === 'part' || news.guard === 'none')) {
+    const kept = dropUnsourced(run.finalAnswerText, given, !ctx.docs.length && !ctx.tables.length);
+    if (kept.removed || news.explicit || news.guard === 'none') run.finalAnswerText = `${PARTIAL_NEWS_NOTICE}\n\n${kept.text}`.trim();
+  }
+  if (news.declined && looksSourced(run.finalAnswerText, given)) run.finalAnswerText = `${OFFLINE_NEWS_NOTICE}\n\n${run.finalAnswerText}`;
+  // 要求检索时，历史回答里的旧编号不能沿用；处理用户给出的文字时，原有编号照留
+  const mark = news.guard === 'mark' || news.private;
+  const cleaned = cleanCitations(run.finalAnswerText, run.collectedSources, mark ? userText(ctx) : '', !mark);
+  run.finalAnswerText = cleaned.text;
+  // 引用全是编的：把真实来源列出来
+  if (sourced && cleaned.removed && !/\[\d+\]/.test(cleaned.text)) run.newsSearched = true;
+}
 
 function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
   if (!text) return;
@@ -250,7 +288,7 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
     run.finalAnswerText = maybeGrounded ? `${run.worldReadOk ? partialReadNotice([...run.unfinishedReads]) : UNREAD_FIGURES_NOTICE}\n\n${run.finalAnswerText}` : UNREAD_FIGURES_REPLY;
   }
 
-  run.finalAnswerText = groundNews(ctx, run, run.finalAnswerText);
+  verifyNews(ctx, run);
 
   // 新闻检索过却一条都没引用：把来源原样列出，不让这一半悄悄漏掉
   if (run.newsSearched && !run.emittedArtifact && !/\[\d+\]/.test(run.finalAnswerText)) {

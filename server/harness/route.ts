@@ -247,7 +247,7 @@ export function shouldBypassSmallModelRouter(
   if (
     tables.length === 0 &&
     docs.length === 0 &&
-    /(新闻(?!稿)|资讯|头条(?!号|文章|标题|推文)|热搜|联网|\bnews\b|搜索.{0,20}(最新|今[日天]|近期|动态)|(最新|今[日天]|近期).{0,12}(动态|消息|进展|发布))/i.test(lower)
+    /(新闻(?!稿)|资讯|头条(?!号|文章|标题|推文)|热搜|联网|\b(?:latest|recent|today'?s?|breaking|top)\b.{0,40}\b(?:news|headlines)\b|搜索.{0,20}(最新|今[日天]|近期|动态)|(最新|今[日天]|近期).{0,12}(动态|消息|进展|发布))/i.test(lower)
   ) {
     return {
       workflow: 'news_search',
