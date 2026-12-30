@@ -1,9 +1,11 @@
-/** 数据的代码汇总：只看结构，不认识业务字段；计数、排名、分组和没有记录的对象都由代码给出。 */
+/** 数据的代码合计：只看结构，不认识业务字段；计数、排名、分组和没有记录的对象都由代码给出。 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { absentObjects, digestData } from '../server/exec/dataDigest.ts';
+import { absentObjects, digestData, fitFacts } from '../server/exec/dataDigest.ts';
+import { shareRoom, summaryFirst } from '../server/exec/dataMaterials.ts';
 
-const text = (value: unknown, units = {}, limit = 8000) => digestData(value, limit, units)!.summary.join('\n');
+const text = (value: unknown, units = {}, partial = false) => digestData(value, { units, partial }).facts.join('\n');
+const whole = (value: unknown, units = {}) => { const d = digestData(value, { units }); return [...d.facts, ...d.lines].join('\n'); };
 const interval = (equipment_id: string, state: string | null, start_at: number, end_at: number | null) => ({ equipment_id, state, start_at, end_at, ongoing: end_at === null });
 const window = { from_minute: 0, to_minute: 120 };
 
@@ -35,26 +37,98 @@ it('列名改成没有含义的代号，分组、排名和点名的结果不变'
   };
   const a = named(['parcel', 'region', 'status', 'variance']);
   assert.equal(a, named(['k_one', 'k_two', 'k_three', 'k_four']));
-  assert.match(a, /按 #2：open 2 条（P-1、P-3）；closed 1 条（P-4）。另有空值 1 条/);
+  assert.match(a, /按 #2：open 2 条，#3 合计 10（P-1、P-3）；closed 1 条（P-4）。另有空值 1 条/);
   assert.match(a, /#3 从大到小：P-1、P-3 并列 5；P-2 -7；从小到大：P-2 -7；P-1、P-3 并列 5。另有 1 条空值，不参加排名/);
 });
 
-it('只合计单位是分钟的列；空值单独计数；像小计的行不混进合计；清单以外的合计值排在明细前面', () => {
+it('写明单位的列才给总计；空值单独计数；像小计的行不混进合计；清单以外的合计值排在明细前面', () => {
   const items = [1, 2, 3].map((n) => ({ order: 'WO-' + n, stage: n < 3 ? 'wait' : 'run', quantity: n, delay: n === 3 ? null : n * 10, priority: 0 }));
-  const { summary, rows } = digestData({ items, pass_rate: 0.847 }, 4000, { 'items.delay': 'min', 'items.quantity': '件' })!;
-  assert.match(summary[0], /共 3 条，delay 合计 30（1 条为空，未计）/);
-  assert.doesNotMatch(summary.join('\n'), /quantity 合计/);
-  assert.equal(rows[0], 'pass_rate：0.847');
-  assert.ok(rows.some((r) => /每条都相同：priority=0/.test(r)));
+  const { facts, lines } = digestData({ items, pass_rate: 0.847 }, { units: { 'items.delay': 'min', 'items.quantity': '件' } });
+  assert.match(facts[0], /共 3 条，delay 合计 30（1 条为空，未计），quantity 合计 6$/);
+  assert.match(facts[1], /以下数字列代码没有算总计：priority。.*按下面的明细计算/);
+  assert.equal(lines[0], 'pass_rate：0.847');
+  assert.ok(lines.some((r) => /各行都相同：priority=0/.test(r)));
   const rollup = text({ rows: [[null, 30], ['a', 10], ['b', 20], ['a', 10], ['b', 20]].map(([site, wait_minutes]) => ({ site, wait_minutes })) });
   assert.match(rollup, /可能是小计或总计/);
   assert.doesNotMatch(rollup, /合计 \d/);
 });
 
-it('汇总放不下时说明还有几行；没有清单时不处理', () => {
-  const items = Array.from({ length: 40 }, (_, i) => ({ equipment_id: 'M' + (i % 20), state: i % 2 ? 'idle' : 'run' }));
-  assert.match(digestData({ items }, 200)!.summary.at(-1)!, /另有 \d+ 行汇总因篇幅没有列出/);
-  assert.equal(digestData({ total: 3 }, 200), undefined);
+it('合计放不下时跳过并说明还有几行；没有清单时没有合计', () => {
+  assert.deepEqual(fitFacts(['12345', '678901234', 'abc'], 11), ['12345', 'abc', '合计：篇幅有限，另有 1 条分组或排名没有写出。这不表示数据缺了记录，需要时按明细计算']);
+  assert.deepEqual(digestData({ total: 3 }), { facts: [], lines: ['total：3'] });
+});
+
+it('按合计重算比率，不取各行平均；按天也能分组；换成没有含义的列名结果不变', () => {
+  const rows = [['2030-01-01', 'A', 100, 90, 0.9], ['2030-01-02', 'A', 300, 210, 0.7], ['2030-01-01', 'B', 80, 78, 0.975], ['2030-01-02', 'B', 20, 13, 0.65]];
+  const named = (keys: string[]) => text({ items: rows.map((r) => Object.fromEntries(r.map((v, i) => [keys[i], v]))) }, { ['items.' + keys[4]]: 'ratio' });
+  const out = named(['day', 'shift', 'known', 'passed', 'rate']);
+  assert.match(out, /shift=A：2 条，rate（passed÷known）=300÷400=75%/);
+  assert.match(out, /按 day：.*2030-01-02 2 条，rate（passed÷known）=223÷320=69\.69%/);
+  assert.match(named(['c1', 'c2', 'c3', 'c4', 'c5']), /c2=A：2 条，c5（c4÷c3）=300÷400=75%/);
+});
+
+it('只有单位相同的两列相除才写成百分数：单件用电不写', () => {
+  const items = [['L1', 'a', 45, 100, 0.45], ['L2', 'a', 60, 80, 0.75], ['L3', 'b', 10, 40, 0.25]].map(([line, kind, energy, output, per_unit]) => ({ line, kind, energy, output, per_unit }));
+  assert.match(text({ items }, { 'items.energy': 'kWh', 'items.output': '件' }), /按 kind：a 2 条，per_unit（energy÷output）=105÷180=0\.583（L1、L2）/);
+  assert.match(text({ items }, { 'items.energy': '件', 'items.output': '件' }), /=105÷180=58\.33%/);
+});
+
+it('来源给的汇总行按数值认出来，不与明细相加，也不参加排名', () => {
+  const groups = [[null, 43200, 15000], ['A', 21600, 9000], ['B', 21600, 6000]].map(([center, planned_minutes, running_minutes]) => ({ center, planned_minutes, running_minutes }));
+  const out = text({ groups }, {}, true);
+  assert.match(out, /共 2 条（不含 1 条来源汇总行，明细编号把它也排在内），planned_minutes 合计 43200，running_minutes 合计 15000/);
+  assert.match(out, /running_minutes 从大到小：A 9000；B 6000/);
+  assert.doesNotMatch(out, /86400|A.*15000/);
+  assert.ok(out.split('\n').every((x) => x.includes('只算本次返回的 2 行，不是全部')), '分页时每行都写明');
+  assert.match(whole({ groups }), /groups 第1条（汇总行，已包含其他行，不能再相加）/);
+});
+
+it('缺数据的对象逐个点名，不参加排名；嵌套字段保留上级名，相同或全空的列只写一次', () => {
+  const items = ['M1', 'M2', 'G1', 'G2'].map((id, i) => ({ id, site: 'S', note: null, state: { use: i < 2 ? 0.5 + i / 10 : null, run: i < 2 ? 50 + i : null } }));
+  const out = whole({ items }, { 'items.state.use': 'ratio' });
+  assert.match(out, /没有数据（空值，不是 0）的有 2 个（G1、G2），缺 state\{use、run\}/);
+  assert.match(out, /state\.use 从大到小：M2 60%；M1 50%。另有 2 条空值，不参加排名/);
+  assert.match(out, /items 第1条：id=M1；state\{use=0\.5；run=50\}/);
+  assert.match(out, /items 第3条：id=G1；其余 2 个字段没有数据/);
+  assert.equal(out.match(/site=S/g)?.length, 1);
+  assert.match(out, /各行都没有数据（空值，不是 0）：note/);
+});
+
+it('来源写明单位的才给总计；没写单位的只在同一对象或批次内相加，不断言来源没写单位', () => {
+  const items = [['a1', 'P', 400, 1.5], ['a2', 'P', 120, 2], ['a3', 'Q', 130, 0.5]].map(([id, lot, used, weight]) => ({ id, lot, used, weight }));
+  const out = text({ items }, { 'items.weight': 't' });
+  assert.match(out, /^合计 items：共 3 条，weight 合计 4$/m);
+  assert.match(out, /按 lot：P 2 条，weight 合计 3\.5，used 合计 520（a1、a2）；/);
+  assert.doesNotMatch(out, /没有写单位/);
+  assert.match(out, /以下数字列代码没有算总计：used。/);
+});
+
+it('比率、复合单位、小时天数、时间点、带小数或各行相同的无单位列都不相加', () => {
+  const items = [['a1', 'P', 3, 9, 2.5, 5, 10, 0.4], ['a2', 'P', 5, 7, 1.5, 5, 20, 0.6], ['a3', 'Q', 8, 4, 3.5, 5, 30, 0.8]]
+    .map(([id, kind, due_day, since, goal, level, speed, share]) => ({ id, kind, due_day, since, goal, level, speed, share }));
+  assert.doesNotMatch(text({ items }, { 'items.since': 'h', 'items.speed': '件/天', 'items.share': 'ratio' }), /合计 \d/);
+});
+
+it('逐行写了单位时，单位一致的组才相加', () => {
+  const items = [['a1', 'P', 3, '件'], ['a2', 'P', 5, '件'], ['a3', 'Q', 8, '件'], ['a4', 'Q', 9, '箱']].map(([id, kind, qty, unit]) => ({ id, kind, qty, unit }));
+  const line = text({ items }).split('\n').find((x) => x.includes('按 kind'))!;
+  assert.match(line, /P 2 条，qty 合计 8/);
+  assert.doesNotMatch(line, /合计 17/);
+});
+
+it('整份放得下时合计一行不略，哪怕合计比明细长；放不下时写明略去的是汇总、不是记录', () => {
+  const summary = ['合计 a：' + '甲'.repeat(100), '合计 b：' + '乙'.repeat(100)];
+  const lines = ['items 第1条：id=a', 'items 第2条：id=b'];
+  const all = summaryFirst(['来源'], summary, lines, 400);
+  assert.equal(all, ['来源', ...summary, ...lines].join('\n'));
+  const cut = summaryFirst(['来源'], summary, lines, 230);
+  assert.match(cut, /另有 1 条分组或排名没有写出。这不表示数据缺了记录/);
+});
+
+it('篇幅先满足短素材，省下的留给长的，总数不超', () => {
+  assert.deepEqual(shareRoom([1000, 30_000, 5000], 48_000), [1000, 30_000, 5000]);
+  assert.deepEqual(shareRoom([1000, 90_000, 60_000], 49_000), [1000, 24_000, 24_000]);
+  assert.deepEqual(shareRoom([], 100), []);
 });
 
 it('别的数据里有、这份没有记录的对象由代码点名；没取全或同一项查询换条件时不比', () => {
@@ -64,4 +138,32 @@ it('别的数据里有、这份没有记录的对象由代码点名；没取全�
   assert.equal(absentObjects(stock, [count]), undefined);
   assert.equal(absentObjects({ ...count, cut: true }, [stock]), undefined);
   assert.equal(absentObjects({ ...count, source: 'a' }, [stock]), undefined);
+});
+
+it('逐行单位混杂或缺失时不能用字段单位强行汇总，同单位子组仍可合计', () => {
+  const items = [{ lot: 'A', unit: '件', qty: 3 }, { lot: 'A', unit: '件', qty: 5 }, { lot: 'B', unit: '箱', qty: 9 }];
+  const out = text({ items }, { 'items.qty': '件' });
+  assert.doesNotMatch(out, /qty 合计 17/);
+  assert.match(out, /lot=A：2 条，qty 合计 8/);
+  assert.doesNotMatch(text({ items: items.map(r => ({ ...r, unit: null })) }), /qty 合计/);
+});
+
+it('比率不能引用自身，不能把缺失比率行补进分子分母，整数比率也须严格吻合', () => {
+  assert.doesNotMatch(text({ items: [{ cost: 0.45, count: 1 }, { cost: 0.65, count: 1 }] }), /cost（cost÷count）/);
+  const records = [{ a: 3, b: 4, rate: 0.75 }, { a: 2, b: 4, rate: 0.5 }];
+  const units = { 'items.rate': 'ratio' };
+  assert.doesNotMatch(text({ items: [...records, { a: 90, b: 100, rate: null }] }, units), /95÷108/);
+  assert.doesNotMatch(text({ items: [...records, { a: 60, b: 100, rate: 1 }] }, units), /rate（a÷b）/);
+});
+
+it('空编号行逐条验算，不因一条总计排除其他明细', () => {
+  const items = [{ id: 'A', a: 2, b: 3 }, { id: 'B', a: 3, b: 4 }, { id: null, a: 5, b: 7 }, { id: null, a: 8, b: 9 }];
+  assert.doesNotMatch(whole({ items }), /第4条（汇总行/);
+  assert.match(text({ items: [items[2], items[0], items[1], items[3]] }), /第4条 9/);
+});
+
+it('时间点即使明确标为 min 也不求和，普通数字字符串不按年月日期推算时长', () => {
+  assert.doesNotMatch(text({ items: [{ first_minute: 5 }, { first_minute: 7 }] }, { 'items.first_minute': 'min' }), /first_minute 合计/);
+  assert.doesNotMatch(text({ items: [{ from: 0, to: 5 }, { from: 5, to: '2026-01-01T00:00:00Z' }] }), /共 \d+ 分钟/);
+  assert.doesNotMatch(text({ items: [{ from: '1', to: '5' }, { from: '5', to: '9' }] }), /共 \d+ 分钟/);
 });
