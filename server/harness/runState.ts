@@ -83,6 +83,14 @@ export class HarnessRun {
   /** 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次） */
   worldToolCalled = false;
   worldReadAttempted = false;
+  /** 至少一次业务读取成功：之后回答里的数值才可能有依据 */
+  worldReadOk = false;
+  /** 卡片指出能取到必填参数的查询：有它就不必向用户要产线、班次这些值 */
+  parameterSource = '';
+  /** 同时问新闻和工厂时，新闻那一半已由代码检索成功 */
+  newsSearched = false;
+  /** 因参数有误没读成、之后也没补读成功的查询（操作 ID） */
+  readonly unfinishedReads = new Set<string>();
   planNudged = false;
   deviceStage: 'list' | 'describe' | 'read' | 'present' = 'list';
 
@@ -101,6 +109,7 @@ export class HarnessRun {
     this.collectedSources = [...reused.sources];
     this.worldToolCalled = reused.usedWorld;
     this.worldReadAttempted = reused.usedWorld;
+    this.worldReadOk = reused.usedWorld;
   }
 
   readonly recordUsage = (

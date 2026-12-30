@@ -66,6 +66,8 @@ function stepToolsFor(ctx: HarnessContext, run: HarnessRun, phase: StepPlan['pha
     }
     if (phase !== 'prepare' && t !== 'create_artifact') return false;
     if (run.boardStep) return t === 'emit_report_ui';
+    // 新闻那一半开头已由代码检索过，收起联网工具，步数留给工厂数据
+    if (t === 'web_search' && run.newsSearched) return false;
     if (t === 'emit_report_ui') {
       if (run.emittedSurface || run.boardFailed) return false;
       if (routeDecision.workflow === 'excel_sql_analysis' && tables.length > 0 && run.lastSqlRows.length === 0 && run.stepCount === 1) {

@@ -157,6 +157,9 @@ export type SourceReadGate = <T>(source: { worldId: string; operation: string; k
 
 const directRead: SourceReadGate = (_source, call) => call();
 
+/** 操作名不在卡片里。主循环据此区分“写错名字”和“缺参数没读成” */
+export const NO_SUCH_QUERY = '该世界没有这项查询操作';
+
 export class WorldRegistry {
   // 缺少实例时，不能把重启/重新握手前的游标当成当前来源的游标。
   private readonly sessions = new Map<string, string>();
@@ -703,7 +706,7 @@ export class WorldRegistry {
     // 没有 1.2 卡片 / 卡片里一项 query 都没有：这个世界不提供命名查询
     if (!card || !card.operations.some((o) => o.kind === 'query')) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
     const op = card.operations.find((o) => o.kind === 'query' && o.id === operation);
-    if (!op) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项查询操作');
+    if (!op) throw new WorldError('INVALID_ARGUMENT', NO_SUCH_QUERY);
     if (op.status === 'not_connected') throw new WorldError('UNSUPPORTED_CAPABILITY', `该世界未接入「${op.label}」`);
     // query 按操作 id 逐项收窄（没有共用入口，不同于 observe 的（对象类型，取法））
     if (this.policy?.disabledOps(worldId).has(op.id)) throw new WorldError('ACCESS_DENIED', `「${op.label}」已被管理员关闭`);

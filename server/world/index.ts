@@ -2,7 +2,7 @@
 export * from './types.ts';
 export * from './errors.ts';
 export type { WorldBackend } from './backend.ts';
-export { WorldRegistry, QUERY_RESULT_MAX_CHARS, type ConnectResult, type WorldRegistration, type WorldSummary, type WorldUnavailable, type WorldOverview, type SourceChange } from './registry.ts';
+export { NO_SUCH_QUERY, WorldRegistry, QUERY_RESULT_MAX_CHARS, type ConnectResult, type WorldRegistration, type WorldSummary, type WorldUnavailable, type WorldOverview, type SourceChange } from './registry.ts';
 export { FileWorldPolicy, fingerprintOf, type DisconnectRecord, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 export { McpStdioCaller, type StdioOptions } from './stdioCaller.ts';
 export { checkWorldUrl, McpHttpCaller, type HttpOptions } from './httpCaller.ts';

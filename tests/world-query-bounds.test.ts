@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ReferenceLedger, WorldError } from '../server/world/index.ts';
 import { validateQueryArguments } from '../server/world/queryGuard.ts';
+import { parameterSource, shiftMarks } from '../server/world/tools.ts';
 import { decodeDescribe } from '../server/world/wire.ts';
 import type { CardOperation } from '../server/world/types.ts';
 
@@ -102,4 +103,45 @@ describe('数值边界：调用前预拦截', () => {
     const free = op([{ name: 'limit', type: 'integer' }]);
     assert.deepEqual(validateQueryArguments(free, { limit: 100000 }, ctx()), { limit: 100000 });
   });
+});
+
+describe('缺必填参数：一次说全，并指出从哪里取', () => {
+  const need = (name: string) => ({ name, type: 'string', required: true });
+  const op = (id: string, parameters: unknown[], fields: string[]) =>
+    ({ id, label: id, capability: 'production', kind: 'query', status: 'enabled', parameters, fields: fields.map((name) => ({ name, type: 'string', meaning: name })) }) as any;
+  const attainment = op('read_attainment', ['line', 'shift', 'local_date'].map(need), ['line']);
+  const shifts = op('list_shifts', [], ['items[].line', 'items[].shift', 'items[].local_date']);
+
+  it('三个都缺就一次列出三个', () => {
+    assert.throws(() => validateQueryArguments(attainment, {}, { worldId: 'w', epoch: 'e', refs: new ReferenceLedger() } as any), /「line」、「shift」、「local_date」/);
+  });
+
+  it('只指向明细行里含全部字段、自己又不缺参数的查询', () => {
+    const names = ['line', 'shift', 'local_date'];
+    assert.equal(parameterSource(names, [attainment, shifts]), 'list_shifts');
+    assert.equal(parameterSource([...names, 'batch'], [attainment, shifts]), undefined);
+    assert.equal(parameterSource(names, [op('envelope', [], names)]), undefined, '信封里的同名字段不是候选值');
+  });
+});
+
+it('班次清单：按来源状态标出每条产线的当前班和最近结束的班，状态缺失就不标', () => {
+  const row = (line: string, shift: string, day: string, status?: string) =>
+    ({ line, shift, local_date: day, start_at: `${day}T06:00:00-08:00`, end_at: `${day}T14:00:00-08:00`, status });
+  const marks = shiftMarks({ items: [
+    row('L1', 'A', '2026-12-25', 'ended'), row('L1', 'A', '2026-12-27', 'in_progress'), row('L1', 'B', '2026-12-26', 'ended'),
+    row('L2', 'A', '2026-12-27', 'upcoming'),
+  ] })!;
+  assert.deepEqual(marks.lines.map((l) => [l.line, l.current_shift?.local_date, l.previous_shift?.shift, l.previous_shift?.local_date]),
+    [['L1', '2026-12-27', 'B', '2026-12-26']]);
+  assert.equal(shiftMarks({ items: [row('L1', 'A', '2026-12-27')] }), undefined);
+});
+
+it('班次清单只读到一部分、或按班次日期筛过时，不把看到的最后一班当成上一班', () => {
+  const ended = (day: string, status = 'ended') => ({ line: 'L1', shift: 'A', local_date: day, end_at: `${day}T14:00:00Z`, status });
+  const old = [ended('2026-12-01'), ended('2026-12-02')];
+  assert.equal(shiftMarks({ items: old, next_offset: 2 }), undefined);
+  assert.equal(shiftMarks({ items: old }, {}, true), undefined);
+  assert.equal(shiftMarks({ items: old }, { shift: 'A' }), undefined);
+  assert.equal(shiftMarks({ items: old }, { line: 'L1' })?.lines[0].previous_shift?.local_date, '2026-12-02');
+  assert.equal(shiftMarks({ items: [ended('2026-12-03', 'in_progress'), ...old], next_offset: 3 })?.lines[0].previous_shift?.local_date, '2026-12-02');
 });
