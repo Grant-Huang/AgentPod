@@ -179,7 +179,8 @@ it('数字找不到出处：返工一次；仍有就写明', async () => {
   const fixed = await run('分析工单拖期的影响因素');
   assert.equal(analyses().length, 2);
   assert.match(analyses()[1].text, /找不到：.*43\.7%/);
-  assert.doesNotMatch(fixed.said, /43\.7|没有在材料里直接找到/);
+  // 只拦编造的 43.7；接收时刻的秒数可能碰巧是 43.7xx（如 21:43.730），不能算残留
+  assert.doesNotMatch(fixed.said, /43\.7(?!\d)|没有在材料里直接找到/);
   answers = ['拖期率 43.7%[资料1]。', '拖期率 43.7%[资料1]。'];
   assert.match((await run('分析工单拖期的影响因素')).said, /没有在材料里直接找到[^\n]*43\.7%/);
 });

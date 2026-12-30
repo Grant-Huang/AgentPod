@@ -334,6 +334,7 @@ export function upsertMemoryEntry(input: {
   category?: MemoryCategory;
   scope?: MemoryScope;
   scopeRef?: string;
+  workbookId?: string;
   source?: 'manual' | 'chat_extract' | 'tool';
   confidence?: number;
 }): {
@@ -353,7 +354,9 @@ export function upsertMemoryEntry(input: {
   const now = new Date().toISOString();
   const scope: MemoryScope = input.scope === 'workbook' ? 'workbook' : 'global';
 
-  const activeMemories = snap.memories.filter((m) => m.status === 'active' && sameScope(m, { scope, scopeRef: input.scopeRef }));
+  const workbookId = scope === 'workbook' ? input.workbookId?.trim() : undefined;
+  if (scope === 'workbook' && !workbookId) throw new Error('请先绑定工作簿。');
+  const activeMemories = snap.memories.filter((m) => m.status === 'active' && sameScope(m, { scope, workbookId }));
 
   // 1. Exact duplicate content -> refresh timestamp
   const exactContentMatch = activeMemories.find(
@@ -391,7 +394,7 @@ export function upsertMemoryEntry(input: {
       content: cleanContent,
       category: input.category || keyMatch.category,
       scope,
-      scopeRef: input.scopeRef?.trim() || keyMatch.scopeRef,
+      workbookId, scopeRef: input.scopeRef?.trim() || keyMatch.scopeRef,
       status: 'disputed',
       conflictWithId: keyMatch.id,
       conflictNote: `与已有记忆「${keyMatch.content.slice(0, 60)}」存在口径或数值差异，待确认裁决。`,
@@ -410,7 +413,7 @@ export function upsertMemoryEntry(input: {
     content: cleanContent,
     category: input.category || 'fact',
     scope,
-    scopeRef: input.scopeRef?.trim() || undefined,
+    workbookId, scopeRef: input.scopeRef?.trim() || undefined,
     status: 'active',
     source: input.source || 'manual',
     confidence: input.confidence ?? 0.9,
@@ -835,6 +838,7 @@ export function buildDirectHeader(maxChars: number, query = ""): string {
 export function buildCognitivePromptBlocks(params: {
   queryText: string;
   workbookName?: string;
+  workbookId?: string;
 }): {
   stableHeader: string;
   dynamicMemoryBlock: string;
@@ -867,7 +871,7 @@ export function buildCognitivePromptBlocks(params: {
   const queryTokens = tokenizeForSimilarity(params.queryText);
   // 匹配范围后再排序，避免同名片段或冲突提醒泄露其他工作簿内容。
   const visible = snap.memories.filter(m => m.scope === 'global' ||
-    (m.scope === 'workbook' && !!m.scopeRef && m.scopeRef === params.workbookName));
+    sameScope(m, { scope: 'workbook', workbookId: params.workbookId }));
   const activeMemories = visible.filter(m => m.status === 'active');
   const disputedMemories = visible.filter(m => m.status === 'disputed');
 
@@ -901,7 +905,7 @@ export function buildCognitivePromptBlocks(params: {
     memLines.push(`## 已激活长期记忆（预算上限 ${MEMORY_TOKEN_BUDGET} tok）`);
     for (const m of selected) {
       memLines.push(
-        `- [${m.category}${m.scope === 'workbook' && m.scopeRef ? `:${m.scopeRef}` : ''}] **${m.key}**：${m.content}`
+        `- [${m.category}${m.scope === 'workbook' && params.workbookName ? `:${params.workbookName}` : ''}] **${m.key}**：${m.content}`
       );
     }
   }
@@ -1131,7 +1135,7 @@ function glossaryMapping(c: MemoryCandidate, quote: string, sentence: string,
   c.impact = '词典确认后，会议转写中的“' + c.content + '”将标注为“' + c.key + '”，原文保留。';
 }
 
-function filterProposal(item: Extracted, prompt: string, workbookName: string | undefined,
+function filterProposal(item: Extracted, prompt: string, workbookName: string | undefined, workbookId: string | undefined,
   candidates: MemoryCandidate[], diagnostics: ExtractionDiagnostics): FilterReason | undefined {
   if (typeof item?.key !== 'string' || !item.key.trim() || typeof item.content !== 'string' || !item.content.trim())
     return 'missing_fields';
@@ -1190,12 +1194,12 @@ function filterProposal(item: Extracted, prompt: string, workbookName: string | 
   if (!localBook && (/工作簿/.test(sentence) || item.scope === 'workbook')) return 'invalid_scope';
   const workbook = item.scope === 'workbook' || localBook;
   if ((!workspaceAlias && item.scope !== undefined && !['workbook', 'global'].includes(item.scope)) ||
-      (workbook && (section !== 'memory' || !workbookName?.trim())) ||
+      (workbook && (section !== 'memory' || !workbookName?.trim() || !workbookId?.trim())) ||
       /(?:其他|另一|别的)工作簿/.test(sentence)) return 'invalid_scope';
   if (localBook && item.scope !== 'workbook') diagnostics.corrections.push('workbook_scope');
   const c: MemoryCandidate = {
     key: item.key.trim(), content: item.content.trim(), category, impact: item.impact.trim().slice(0, 180),
-    scope: workbook ? 'workbook' : 'global', scopeRef: workbook ? workbookName : undefined,
+    scope: workbook ? 'workbook' : 'global', scopeRef: workbook ? workbookName : undefined, workbookId: workbook ? workbookId : undefined,
   };
   if (c.content.length > 480 || c.key.length > 60) return 'too_long';
   if (section === 'memory') {
@@ -1236,6 +1240,7 @@ export async function detectMemoryCandidatesWithLLM(params: {
   userPrompt: string;
   assistantReply: string;
   workbookName?: string;
+  workbookId?: string;
   endpoint?: ModelEndpointConfig;
 }): Promise<{ candidates: MemoryCandidate[]; outcome: MemoryDetectOutcome; usage?: TokenUsage; diagnostics: ExtractionDiagnostics }> {
   readSnapshot();
@@ -1299,7 +1304,7 @@ ${separate ? '分开审核：business 仅业务定义，presentation 仅呈现�
     const candidates: MemoryCandidate[] = [];
     for (const item of items.slice(0, 3)) {
       if (candidates.length === 2) break;
-      const reason = filterProposal(item, prompt, params.workbookName, candidates, diagnostics);
+      const reason = filterProposal(item, prompt, params.workbookName, params.workbookId, candidates, diagnostics);
       if (reason) diagnostics.filtered[reason] = (diagnostics.filtered[reason] ?? 0) + 1;
     }
     const skipped = items.length - candidates.length - Object.values(diagnostics.filtered).reduce((n, v) => n + v, 0);
@@ -1313,8 +1318,8 @@ function aliases(text: string) {
   return [...new Set(text.split('、').map(s => s.trim()).filter(Boolean))];
 }
 
-function sameScope(m: MemoryEntry, c: Pick<MemoryCandidate, 'scope' | 'scopeRef'>): boolean {
-  return m.scope === c.scope && (c.scope === 'global' || m.scopeRef === c.scopeRef?.trim());
+function sameScope(m: MemoryEntry, c: Pick<MemoryCandidate, 'scope' | 'workbookId'>): boolean {
+  return m.scope === c.scope && (c.scope === 'global' || (!!m.workbookId && m.workbookId === c.workbookId?.trim()));
 }
 
 type Match = NonNullable<MemoryReview['existing']>;
@@ -1330,12 +1335,12 @@ function reviewCandidate(input: unknown) {
     throw new Error('候选类别或内容无效。');
   const [section, label] = cognitionKinds[category];
   const workbook = raw.scope === 'workbook';
-  if ((!workbook && (raw.scopeRef || (raw.scope !== undefined && raw.scope !== 'global'))) ||
-      (workbook && (section !== 'memory' || typeof raw.scopeRef !== 'string' || !raw.scopeRef.trim())))
+  if ((!workbook && (raw.workbookId || raw.scopeRef || (raw.scope !== undefined && raw.scope !== 'global'))) ||
+      (workbook && (section !== 'memory' || typeof raw.workbookId !== 'string' || !raw.workbookId.trim() || typeof raw.scopeRef !== 'string' || !raw.scopeRef.trim())))
     throw new Error('工作簿范围无效。');
   const candidate: MemoryCandidate = {
     category, key: raw.key.trim(), content: raw.content.trim(),
-    scope: workbook ? 'workbook' : 'global', scopeRef: workbook ? raw.scopeRef : undefined,
+    scope: workbook ? 'workbook' : 'global', scopeRef: workbook ? raw.scopeRef : undefined, workbookId: workbook ? raw.workbookId.trim() : undefined,
   };
   const { key, content } = candidate;
   const snap = editSnapshot();

@@ -141,7 +141,7 @@ flowchart LR
 
 ### 3.2.2 流式请求与无响应超时
 
-兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：收到 `[DONE]` 就结束读取，不等连接关闭（有的代理会一直保持连接，否则完整结果会被误判为卡死）；健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止；任务总超时不再是唯一防线。断流不完整的结果整体丢弃；服务商中途返回错误（包括智谱内容审核那种不带 `data:` 前缀的错误行）按错误原因提示，不报成断线。工具参数被截断时带 `argsError` 交给调用方处理。主循环的模型调用被任务总超时中止时，失败原因里会追加最后一次调用的进度（数据块数、正文 / 思考 / 工具参数字数），用来分清“请求卡死”和“一直有数据只是太慢”（例如本地模型长时间输出思考内容，块间看门狗不会触发）。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
+兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：收到 `[DONE]` 就结束读取，不等连接关闭（有的代理会一直保持连接，否则完整结果会被误判为卡死）；健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止（只有心跳、没有内容时最多等到上限的 3 倍）；任务总超时不再是唯一防线。断流不完整的结果整体丢弃；服务商中途返回错误（包括智谱内容审核那种不带 `data:` 前缀的错误行）按错误原因提示，不报成断线。工具参数被截断时带 `argsError` 交给调用方处理。主循环的模型调用被任务总超时中止时，失败原因里会追加最后一次调用的进度（数据块数、正文 / 思考 / 工具参数字数），用来分清“请求卡死”和“一直有数据只是太慢”（例如本地模型长时间输出思考内容，块间看门狗不会触发）。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
 
 ### 3.3 密钥分离与本地安全边界
 
@@ -303,7 +303,7 @@ Taste 与系统核心能力咬合运转：
 
 ### 7.4 落地现状与后续深化
 
-1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteRule` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与偏好」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及普通会话回答完成后的四类认知提炼、预览与多选确认（跟随系统轻量档，本地提炼使用温度 0 和 llama.cpp JSON Schema 约束，格式错误仅同模型重试一次，诊断只记枚举和计数）。第五轮回放仅允许本机回环轻量端点，固定 36 题各独立运行三次，另测 6 道新题与只读历史。结构约束允许空结果。明确的单一简称关系可约束名称字段，当前工作簿范围由服务端绑定。业务记忆中新增的数字或日期拒绝，清晰单一的周期起点可回退至原句。口径和呈现要求可分别返回零或一项，混合候选拒绝。工作簿记忆和争议提示按完整文件名隔离，同名文件仍共用范围。准则走提案审批，别名须核对原话方向，新词进入待确认区（`POST /api/cognition/memories/detect`、`POST /api/cognition/memories/preview`、`POST /api/cognition/memories/commit`）；
+1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteRule` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与偏好」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及普通会话回答完成后的四类认知提炼、预览与多选确认（跟随系统轻量档，本地提炼使用温度 0 和 llama.cpp JSON Schema 约束，格式错误仅同模型重试一次，诊断只记枚举和计数）。第五轮回放仅允许本机回环轻量端点，固定 36 题各独立运行三次，另测 6 道新题与只读历史。结构约束允许空结果。明确的单一简称关系可约束名称字段，当前工作簿范围由服务端绑定。业务记忆中新增的数字或日期拒绝，清晰单一的周期起点可回退至原句。口径和呈现要求可分别返回零或一项，混合候选拒绝。工作簿记忆、去重、合并和争议提示按 workbookId 隔离。scopeRef 仅显示文件名，旧条目缺 ID 不自动匹配。重新上传会产生新 ID。准则走提案审批，别名须核对原话方向，新词进入待确认区（`POST /api/cognition/memories/detect`、`POST /api/cognition/memories/preview`、`POST /api/cognition/memories/commit`）；
 2. **后续深化方向**：更大规模记忆的语义向量召回与多用户作用域隔离。
 
 ---

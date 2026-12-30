@@ -17,10 +17,12 @@ const manifest = {
 const noop = () => {};
 const desktop = {id:'desk',name:'产量看板',description:''};
 const version = {id:'v1',manifest,html:'<script>window.injected = true</script>'};
+window.quotes = [];
 window.mount = (seq, preview) => root.render(
   <DeclarativeLiveDesktop traceId="78200000-0000-4000-8000-000000000000" desktop={desktop} tabState={{desktopId:'desk'}} version={version}
     previewManifest={preview ? manifest : undefined} allDesktops={[]} refreshSeq={seq}
-    onStatusUpdate={patch => { window.lastStatus = {...window.lastStatus, ...patch}; }} onNavigateDesktop={noop} onPickNavigationCandidate={noop} onNavigateError={noop}/>
+    onStatusUpdate={patch => { window.lastStatus = {...window.lastStatus, ...patch}; }} onNavigateDesktop={noop} onPickNavigationCandidate={noop} onNavigateError={noop}
+    onQuote={preview ? undefined : (q => window.quotes.push(q))}/>
 );
 `;
 
@@ -85,8 +87,18 @@ test('声明式桌面在 Chromium 中直接读数，限流重试、失败隐藏�
   assert.equal(await value('782').count(), 0);
   await mount(2);
   await visible('0');
+  // 引用：点组件上的入口，以及划选文字后的浮动入口（#477）
+  const quotes = () => page.evaluate(() => (window as any).quotes);
+  await page.getByTestId('desktop-ask-component').click();
+  assert.deepEqual((await quotes())[0], { kind: 'component', label: '产量', text: '0', truncated: false, originalLength: 1, bindingId: 'read' });
+  assert.equal(await page.getByTestId('desktop-ask-selection').count(), 0);
+  await page.evaluate(() => window.getSelection()!.selectAllChildren(document.querySelector('article h4')!));
+  await page.getByTestId('desktop-ask-selection').click();
+  assert.deepEqual((await quotes()).slice(1), [{ kind: 'selection', label: '划选文字', text: '产量', truncated: false, originalLength: 2 }]);
+  await page.getByTestId('desktop-ask-selection').waitFor({ state: 'detached' });
   await mount(3, true);
   await visible('964');
+  assert.equal(await page.getByTestId('desktop-ask-component').count(), 0, '预览不能引用');
   assert.equal(await value('0').count(), 0);
   assert.deepEqual(calls, [...Array(4).fill('/api/desktops/desk/invoke:read'), '/api/desktops/preview-invoke:read']);
   assert.ok(sessions[0]);

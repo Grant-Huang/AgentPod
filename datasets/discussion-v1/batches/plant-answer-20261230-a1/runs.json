@@ -1,0 +1,112 @@
+[
+  {
+    "run": "plant-r2",
+    "sourceId": "S06",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": "8c3361b",
+    "seconds": 129,
+    "totalTokens": 6679,
+    "toolCalls": 0,
+    "note": "今日产量。编造整套工单和件数。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-r4",
+    "sourceId": "S06",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": "8c3361b",
+    "seconds": 175,
+    "totalTokens": 6995,
+    "toolCalls": 0,
+    "note": "上一班达成原因。编造 78.3% 等数字。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-r3",
+    "sourceId": "S06",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": "8c3361b",
+    "seconds": 180,
+    "totalTokens": null,
+    "toolCalls": 6,
+    "note": "新闻加工厂两问。180 秒超时，没有答案。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-u8",
+    "sourceId": "S07",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": null,
+    "seconds": 269,
+    "totalTokens": 44092,
+    "toolCalls": 4,
+    "note": "新闻加工厂两问。漏写新闻，工厂侧查错查询。开发中的版本，提交号未记录。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-w8",
+    "sourceId": "S07",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": null,
+    "seconds": 269,
+    "totalTokens": 56164,
+    "toolCalls": 7,
+    "note": "新闻加工厂两问。新闻和班次正确，两项产量未读成并有提醒。开发中的版本，提交号未记录。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-w9",
+    "sourceId": "S08",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": null,
+    "seconds": 32,
+    "totalTokens": 13270,
+    "toolCalls": 1,
+    "note": "上一班达成原因。停下向用户要参数。开发中的版本，提交号未记录。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-y2",
+    "sourceId": "S12",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": "be45624",
+    "seconds": 188,
+    "totalTokens": 54610,
+    "toolCalls": 4,
+    "note": "今日产量。合格 50 件、待检 10 件，与来源一致。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-y1",
+    "sourceId": "S08",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": "be45624",
+    "seconds": 120,
+    "totalTokens": 41002,
+    "toolCalls": 4,
+    "note": "上一班达成原因。115.79%，与来源一致，原因解释有推测。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-z1",
+    "sourceId": "S09",
+    "material": "plant-shift-qa",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": "1acbc11",
+    "seconds": 420,
+    "totalTokens": null,
+    "toolCalls": 6,
+    "note": "新闻加工厂两问。420 秒超时，没有答案。单次结果，未运行本批评测题。"
+  },
+  {
+    "run": "plant-z2",
+    "sourceId": "S09",
+    "material": "plant-news",
+    "model": "本地 9B 轻量档，可升级 35B",
+    "revision": "1acbc11",
+    "seconds": 69,
+    "totalTokens": 6336,
+    "toolCalls": 0,
+    "note": "行业新闻。没有检索，6 条新闻和出处均无依据。单次结果，未运行本批评测题。"
+  }
+]

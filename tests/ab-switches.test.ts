@@ -77,9 +77,10 @@ describe('技能指令开关', () => {
     assert.match(off.route.reason, /对照实验：已关闭技能指令注入，原本命中：/);
     assert.equal(on.route.intent, off.route.intent); // 工作流一致，路径没有漂移
 
-    // 工具集一致：差异只来自"指令文本"这一个变量
+    // 工具集一致：差异只来自"指令文本"这一个变量。
+    // 新闻检索已由代码执行（d31071c）：最后一步为纯总结不再挂工具，web_search 在首轮调用上。
     assert.deepEqual(toolNames(off.bodies[off.bodies.length - 1]), toolNames(on.bodies[on.bodies.length - 1]));
-    assert.ok(toolNames(on.bodies[on.bodies.length - 1]).includes('web_search'));
+    assert.deepEqual(toolNames(on.bodies[0]), ['web_search']);
   });
 
   it('不开开关时路由原因不带对照说明（默认行为不变）', async () => {

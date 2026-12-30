@@ -1315,6 +1315,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
         : '这次没能整理出可用的规格：模型输出未包含有效规格 JSON，已保留原规格。请重试一次，或把需求再说具体些。';
 
   const normalizedChanged = JSON.stringify(spec) !== JSON.stringify(prevSpec);
+  // 去掉/恢复改的是设计方案。不说清楚，用户刷新桌面看到图还在，会以为没生效
+  if (turnDecisions.length && normalizedChanged) reply += '\n\n以上只更新了设计方案。重新生成并固化后，工作桌面的页面才会变化。';
   let auditGaps = 0;
 
   const reviewAddedGaps: string[] = [];

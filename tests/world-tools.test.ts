@@ -25,6 +25,7 @@ import {
   type WorldConfigEntry,
 } from '../server/world/index.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
+import { ReferenceLedger } from '../server/world/queryGuard.ts';
 import { listAllTools } from '../server/skills.ts';
 
 const FAKE_WORLD = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
@@ -254,6 +255,19 @@ describe('world 工具（真实 stdio 子进程）', () => {
     const badType: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'secret' });
     assert.deepEqual([badType.ok, badType.code], [false, 'UNSUPPORTED_CAPABILITY']);
     assert.ok(!JSON.stringify(badType).includes('SECRET'), '服务端 message 不得转发给模型');
+    await getWorldRegistry().close();
+  });
+
+  it('来源登记了班次状态时，同一份回包不再说当班和上一班不可用（否则模型会照抄“不可用”）', async () => {
+    writeCfg([{ id: 'mes', label: 'MES', domain: 'mes', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a', ATTAINMENT: 'on', SHIFTS: 'on' } }]);
+    const shifts: any = await runWorldTool('world_query', { world_id: 'mes', operation: 'mes.production.shifts', arguments_json: '{}' }, { refs: new ReferenceLedger() });
+    assert.equal(shifts.ok, true, JSON.stringify(shifts));
+    assert.deepEqual([shifts.registered_shifts.lines[0].previous_shift.shift, shifts.registered_shifts.lines[0].previous_shift.local_date], ['B', '2026-12-26']);
+    assert.ok(!('previous_shift' in shifts.relative_window) && !('current_shift' in shifts.relative_window));
+    // 其他查询没有班次清单，写明去哪里查，而不是只说不可用
+    const order: any = await runWorldTool('world_query', { world_id: 'mes', operation: 'mes.work_order.find', arguments_json: '{"order_number":"WO-1"}' }, { refs: new ReferenceLedger() });
+    assert.match(order.relative_window.previous_shift.reason, /mes\.production\.shifts.*registered_shifts/);
+    assert.equal(order.relative_window.previous_shift.kind, 'unavailable', JSON.stringify(order));
     await getWorldRegistry().close();
   });
 

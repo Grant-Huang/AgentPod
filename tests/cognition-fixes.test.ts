@@ -374,11 +374,11 @@ it('普通会话做班前会简报时，模型收到一次结构指令，隔离�
 });
 
 it('逐条确认，同范围合并预览不写入，过期确认拒绝，替代保留编号', async () => {
-  const old = { key: '交班时间', scope: 'workbook', scopeRef: '甲', content: '早班八点交班' };
+  const old = { key: '交班时间', scope: 'workbook', scopeRef: '甲', workbookId: 'book-a', content: '早班八点交班' };
   const next = { ...old, content: '晚班六点交班' };
   assert.throws(() => cognition.saveMemoryCandidates([old, next]));
   const id = cognition.saveMemoryCandidates([old])[0].entry.id;
-  assert.equal(cognition.saveMemoryCandidates([{ ...old, scopeRef: '乙' }])[0].action, 'created');
+  assert.equal(cognition.saveMemoryCandidates([{ ...old, workbookId: 'book-b' }])[0].action, 'created');
   assert.throws(() => cognition.saveMemoryCandidates([next]));
   const f = await fakeModel(['{"content":"早班八点、晚班六点交班"}']);
   try {
@@ -695,21 +695,31 @@ describe('#468 第三轮：只校正有证据的候选', () => {
     }
   });
 
-  it('工作簿限定不允许扩大、无绑定拒绝，检索不按文件名片段匹配', async () => {
+  it('工作簿限定不允许扩大、无绑定拒绝，同名不同 ID 隔离，改名不改变范围', async () => {
     const q = '仅限当前工作簿，以后合格率统一按总件数计算';
     const item = make(q, 'metric_def', '检验专用口径');
     assert.equal((await replay(q, [item])).diagnostics.filtered.invalid_scope, 1);
     const f = await fakeModel([JSON.stringify({ memories: [item] })]);
     try {
       const r = await cognition.detectMemoryCandidatesWithLLM({
-        userPrompt: q, assistantReply: '', endpoint: f.endpoint, workbookName: '检验.xlsx',
+        userPrompt: q, assistantReply: '', endpoint: f.endpoint, workbookName: '检验.xlsx', workbookId: 'first',
       });
       assert.deepEqual(r.diagnostics.corrections, ['workbook_scope']);
       assert.equal(r.candidates[0].scopeRef, '检验.xlsx');
       assert.throws(() => cognition.saveMemoryCandidates([{ ...r.candidates[0], scope: 'global' }]));
       cognition.saveMemoryCandidates(r.candidates);
-      const context = (workbookName?: string) => cognition.buildCognitivePromptBlocks({ queryText: item.key, workbookName }).dynamicMemoryBlock;
-      assert.ok(context('检验.xlsx').includes(item.key));
+      const context = (workbookName?: string, workbookId?: string) => cognition.buildCognitivePromptBlocks({ queryText: item.key, workbookName, workbookId }).dynamicMemoryBlock;
+      const noId = await cognition.detectMemoryCandidatesWithLLM({
+        userPrompt: q, assistantReply: '', endpoint: f.endpoint, workbookName: '检验.xlsx',
+      });
+      assert.equal(noId.diagnostics.filtered.invalid_scope, 1);
+      assert.equal(r.candidates[0].workbookId, 'first');
+      assert.ok(context('检验.xlsx', 'first').includes(item.key));
+      assert.ok(context('改名.xlsx', 'first').includes(item.key));
+      assert.ok(!context('检验.xlsx', 'second').includes(item.key));
+      assert.ok(!context('检验.xlsx').includes(item.key));
+      assert.throws(() => cognition.saveMemoryCandidates([{ ...r.candidates[0], workbookId: undefined }]));
+      assert.throws(() => cognition.upsertMemoryEntry({ key: item.key, content: q, scope: 'workbook', source: 'tool' }));
       assert.ok(!context('其他检验.xlsx').includes(item.key));
       assert.ok(!context().includes(item.key));
     } finally { f.close(); }
@@ -792,4 +802,53 @@ describe('#468 第三轮：只校正有证据的候选', () => {
     assert.equal((await replay(prompt, [a, a])).diagnostics.filtered.duplicate, 1);
     assert.deepEqual(cognition.getCognitionSnapshot(), before);
   });
+});
+
+it('同名不同内容的工作簿经真实上传、预览和确认后互不注入或合并', async () => {
+  const { default: express } = await import('express');
+  const { default: ExcelJS } = await import('exceljs');
+  const { registerApiRoutes } = await import('../server/appRoutes.ts');
+  const app = express();
+  app.use(express.json());
+  registerApiRoutes(app);
+  const srv = http.createServer(app);
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = srv.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/api/';
+    async function upload(value: number) {
+      const book = new ExcelJS.Workbook();
+      book.addWorksheet('line').addRows([['产线', '产量'], ['A', value]]);
+      const body = new FormData();
+      body.append('file', new Blob([new Uint8Array(await book.xlsx.writeBuffer())]), 'shift.xlsx');
+      const response = await fetch(base + 'workbook/upload', { method: 'POST', body });
+      assert.equal(response.status, 200);
+      return (await response.json()).workbookId as string;
+    }
+    const a = await upload(110);
+    const b = await upload(220);
+    assert.notEqual(a, b);
+    const key = '班次产量口径';
+    const post = (route: string, workbookId?: string) => fetch(base + 'cognition/memories/' + route, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmed: true, decision: { mode: 'create' }, candidates: [
+        { key, content: '班次产量仅含已入库数量', category: 'metric_def', scope: 'workbook', scopeRef: 'shift.xlsx', workbookId },
+      ] }),
+    });
+    assert.equal((await post('commit')).status, 400);
+    assert.equal((await post('commit', 'missing')).status, 400);
+    assert.equal((await post('commit', a)).status, 200);
+    const read = (workbookId: string) => cognition.buildCognitivePromptBlocks({
+      queryText: key, workbookName: 'shift.xlsx', workbookId,
+    }).dynamicMemoryBlock;
+    assert.ok(read(a).includes(key));
+    assert.ok(!read(b).includes(key));
+    const preview = await post('preview', b);
+    assert.equal(preview.status, 200);
+    assert.equal((await preview.json()).existing, undefined);
+    assert.equal((await post('commit', b)).status, 200);
+  } finally {
+    srv.close();
+  }
 });

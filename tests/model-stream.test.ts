@@ -199,6 +199,12 @@ describe('invokeGatewayModel：流式与无响应超时（回环假服务）', (
       req.on('end', () => {
         hits++;
         lastBody = JSON.parse(b || '{}');
+        if (mode === 'json-stall') {
+          // 一次性响应：发了响应头和半截正文后不再出声
+          res.setHeader('content-type', 'application/json');
+          res.write('{"choices":[');
+          return;
+        }
         if (mode === 'json') {
           // 服务端忽略 stream，直接回一次性 JSON
           res.setHeader('content-type', 'application/json');
@@ -219,6 +225,19 @@ describe('invokeGatewayModel：流式与无响应超时（回环假服务）', (
           return;
         }
         if (mode === 'silent') return; // 连响应头都不发
+        if (mode === 'ping-only' || mode === 'ping-then-reply') {
+          // 只发心跳注释；ping-then-reply 在几次心跳后正常作答（模拟排队或读长提示词）
+          let n = 0;
+          const timer = setInterval(() => {
+            if (mode === 'ping-then-reply' && ++n > 4) {
+              clearInterval(timer);
+              return res.end(sse({ choices: [{ delta: { content: '等到了' }, finish_reason: 'stop' }] }, 'data: [DONE]\n\n'));
+            }
+            res.write(': ping\n\n');
+          }, 50);
+          res.on('close', () => clearInterval(timer));
+          return;
+        }
         if (mode === 'slow-reasoning') {
           // 一直有数据、只有思考内容、永远不结束（模拟本地模型长时间“思考”）
           const timer = setInterval(() => res.write(sse({ choices: [{ delta: { reasoning_content: '想' } }] })), 25);
@@ -309,6 +328,34 @@ describe('invokeGatewayModel：流式与无响应超时（回环假服务）', (
     mode = 'silent';
     await withEnv({ AGENTPOD_MODEL_FIRST_BYTE_MS: '150', AGENTPOD_MODEL_IDLE_MS: '5000' }, async () => {
       await assert.rejects(call(), (e: unknown) => e instanceof GatewayHttpError && /没有开始返回/.test(e.message));
+    });
+  });
+
+  it('一次性响应的正文读到一半卡住：同样按时中止，之后的请求不受影响（#474）', { timeout: 5000 }, async () => {
+    await withEnv({ AGENTPOD_MODEL_FIRST_BYTE_MS: '150', AGENTPOD_MODEL_IDLE_MS: '150' }, async () => {
+      mode = 'json-stall';
+      await assert.rejects(call(), (e: unknown) => e instanceof GatewayHttpError && e.code === 'model_idle_timeout');
+      mode = 'json';
+      assert.equal((await call()).text, '一次性回复');
+    });
+  });
+
+  it('只有心跳、没有内容：最多等到上限的 3 倍就中止，之后的请求不受影响（#474）', { timeout: 5000 }, async () => {
+    await withEnv({ AGENTPOD_MODEL_FIRST_BYTE_MS: '200', AGENTPOD_MODEL_IDLE_MS: '5000' }, async () => {
+      mode = 'ping-only';
+      const t0 = Date.now();
+      await assert.rejects(call(), (e: unknown) => e instanceof GatewayHttpError && /没有开始返回/.test(e.message));
+      const ms = Date.now() - t0;
+      assert.ok(ms >= 500 && ms < 2000, `应在约 600 毫秒时中止，实际 ${ms}`);
+      mode = 'stream';
+      assert.equal((await call()).text, '流式回复');
+    });
+  });
+
+  it('心跳期间等得比上限久、但没到 3 倍就有内容：正常作答', { timeout: 5000 }, async () => {
+    mode = 'ping-then-reply';
+    await withEnv({ AGENTPOD_MODEL_FIRST_BYTE_MS: '150', AGENTPOD_MODEL_IDLE_MS: '5000' }, async () => {
+      assert.equal((await call()).text, '等到了');
     });
   });
 

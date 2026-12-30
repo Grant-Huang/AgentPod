@@ -16,9 +16,71 @@ import { invokeGatewayModel, writingInstruction } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
+import { cleanCitations, dropUnsourced, looksSourced, noNewsReply, OFFLINE_NEWS_NOTICE, PARTIAL_NEWS_NOTICE } from './newsEvidence.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
+import { asksSiteFact, countFigures, NO_LOOKUP, partialReadNotice, UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures } from '../world/planAnswer.ts';
 
+/**
+ * 问的是自己工厂的现场数据，这一轮却一次都没读成功，回答里还出现了来路不明的业务数值：判为编造。
+ * 只读到一部分也算：关键查询因参数有误没读成，模型却直接写出了结果。
+ * 实测 9B 会不调工具直接写出整套产量、停机和工单，并注明“数据来源于 MES”。
+ * 给过模型的内容（提问、历史、记忆、工具结果）里有的数字不算；带附件、查过表或附带桌面读数时不判断。
+ */
+export function inventsPlantFigures(ctx: HarnessContext, run: HarnessRun, text: string): boolean {
+  if ((run.worldReadOk && !run.unfinishedReads.size) || !ctx.enabledTools.includes('world_query') || run.lastSqlRows.length ||
+      ctx.tables.length + ctx.docs.length > 0 || ctx.contextConfig?.desktopCanvas ||
+      countFigures(ctx.prompt) > 1 || NO_LOOKUP.test(ctx.prompt) || !asksSiteFact(ctx.prompt)) return false;
+  // 不能用整个 conversation：里面有本轮模型自己刚写的数字
+  const given = [ctx.prompt, ...(ctx.params.history ?? []).map((h) => h.content), ctx.params.rollingSummary ?? '',
+    ctx.contextConfig?.customInstructions ?? '', ctx.cognitiveBlocks.dynamicMemoryBlock,
+    ...run.conversation.filter((m) => m.role === 'tool').map((m) => JSON.stringify(m.toolResult ?? '')),
+  ].join('\n');
+  return unsupportedFigures(text, given);
+}
+
+
+/** 回答里说数据缺口已经记录或登记。“缺口”也指欠产数量（“计划已登记，缺口 45 件”），那种不算 */
+export const claimsGapRecorded = (text: string) =>
+  /缺口[^。；，,\d\n]{0,8}已经?(?:被)?(?:记录|登记)|已经?(?:把|将)?[^。；，,\d\n]{0,6}(?:记录|登记)(?:为|了|到)?(?:这个|该|此|一个|一条|上述|以上|相关)?(?:数据)?缺口(?!\s*\d)/.test(text);
+
+/** 给过模型的内容（提问、历史、附件、工具结果），用来判断回答里的日期有没有依据。不含模型本轮自己写的话 */
+export function givenToModel(ctx: HarnessContext, run: HarnessRun): string {
+  return [userText(ctx), ...run.conversation.filter((m) => m.role === 'tool').map((m) => JSON.stringify(m.toolResult ?? ''))].join('\n');
+}
+const userText = (ctx: HarnessContext) =>
+  [ctx.prompt, ...ctx.params.history.map((h) => h.content), ctx.params.rollingSummary ?? '', ...ctx.docs.map((d) => d.fullText)].join('\n');
+
+/** 一条来源都没有时的答复，按检索的实际情况说明原因 */
+export function newsUnavailable(run: HarnessRun): string {
+  const searches = run.conversation.filter((m) => m.role === 'tool' && m.toolName === 'web_search');
+  const ok = searches.some((m) => (m.toolResult as { ok?: boolean } | undefined)?.ok);
+  return noNewsReply(!searches.length ? 'skipped' : ok ? 'empty' : 'failed');
+}
+
+/** 交付前核对新闻：没有来源就不把带日期、带引用的内容当结果；留下的 [n] 都对得上真实来源 */
+function verifyNews(ctx: HarnessContext, run: HarnessRun): void {
+  const { news } = ctx;
+  if (news.guard === 'none' && !run.newsSearchTried) return;
+  const given = givenToModel(ctx, run);
+  const sourced = run.collectedSources.length > 0;
+  if (!sourced && news.guard === 'whole' && (news.explicit || looksSourced(run.finalAnswerText, given))) {
+    run.finalAnswerText = newsUnavailable(run);
+    return;
+  }
+  // 混问由小模型路由到其他流程时，guard 是 none，但代码已试着检索过，同样只去掉新闻部分
+  if (!sourced && (news.guard === 'part' || news.guard === 'none')) {
+    const kept = dropUnsourced(run.finalAnswerText, given, !ctx.docs.length && !ctx.tables.length);
+    if (kept.removed || news.explicit || news.guard === 'none') run.finalAnswerText = `${PARTIAL_NEWS_NOTICE}\n\n${kept.text}`.trim();
+  }
+  if (news.declined && looksSourced(run.finalAnswerText, given)) run.finalAnswerText = `${OFFLINE_NEWS_NOTICE}\n\n${run.finalAnswerText}`;
+  // 要求检索时，历史回答里的旧编号不能沿用；处理用户给出的文字时，原有编号照留
+  const mark = news.guard === 'mark' || news.private;
+  const cleaned = cleanCitations(run.finalAnswerText, run.collectedSources, mark ? userText(ctx) : '', !mark);
+  run.finalAnswerText = cleaned.text;
+  // 引用全是编的：把真实来源列出来
+  if (sourced && cleaned.removed && !/\[\d+\]/.test(cleaned.text)) run.newsSearched = true;
+}
 
 function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
   if (!text) return;
@@ -221,6 +283,26 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
     } else {
       run.finalAnswerText = await synthesizeAnswer(ctx, run);
     }
+  }
+
+  // 纠正过一次仍然编造：没有任何依据就不显示这些数字；历史、提问或联网结果可能是依据时只加提醒
+  if (inventsPlantFigures(ctx, run, run.finalAnswerText)) {
+    const maybeGrounded = run.worldReadOk || run.collectedSources.length > 0 || countFigures(ctx.prompt) > 0 ||
+      (ctx.params.history ?? []).some((h) => countFigures(h.content) > 0);
+    run.finalAnswerText = maybeGrounded ? `${run.worldReadOk ? partialReadNotice([...run.unfinishedReads]) : UNREAD_FIGURES_NOTICE}\n\n${run.finalAnswerText}` : UNREAD_FIGURES_REPLY;
+  }
+
+  verifyNews(ctx, run);
+
+  // 新闻检索过却一条都没引用：把来源原样列出，不让这一半悄悄漏掉
+  if (run.newsSearched && !run.emittedArtifact && !/\[\d+\]/.test(run.finalAnswerText)) {
+    run.finalAnswerText += '\n\n## 新闻检索结果\n模型没有整理新闻部分，下面是检索到的原始来源，未经核实：\n' +
+      run.collectedSources.slice(0, 8).map((s) => `- [${s.title.replace(/[[\]]/g, '')}](${s.url})`).join('\n');
+  }
+
+  // 说记了缺口，本轮却没有记录成功：更正，免得用户以为已经有人跟进
+  if (ctx.enabledTools.includes('world_query') && ctx.docs.length + ctx.tables.length === 0 && claimsGapRecorded(run.finalAnswerText) && !run.conversation.some((m) => m.role === 'tool' && m.toolName === 'record_gap' && (m.toolResult as { ok?: boolean } | undefined)?.ok)) {
+    run.finalAnswerText += '\n\n> 更正：本轮没有记录数据缺口。需要跟进时，请让我记录这个缺口。';
   }
 
   const components = run.series.charts();

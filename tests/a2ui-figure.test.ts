@@ -59,6 +59,22 @@ it('正文里的 composite 代码块同样支持', () => {
   assert.match(html, /data-testid="a2ui-figure"/);
 });
 
+const inline = (lang: string, value: unknown) => renderToStaticMarkup(React.createElement(InlineVisualCodeBlock, { lang, code: JSON.stringify(value) }));
+
+it('洞察代码块写成 bullets 要点列表时照常画成卡片，不露出 JSON', () => {
+  const html = inline('insight', { title: 'SPC 判定', bullets: ['各 53 子组，0 超限点', '后半样本 SD 略降'] });
+  assert.match(html, /<li>各 53 子组，0 超限点<\/li>/);
+  assert.doesNotMatch(html, /bullets|<pre/);
+});
+
+it('图表代码块画不出来时给出提示并收起源码；json 代码块仍直接显示', () => {
+  const bad = { type: 'xbar_r', title: '子组均值对比', data: { width: { center: 10002.7 } } };
+  const html = inline('chart', bad);
+  assert.match(html, /^<details(?![^>]*open)[^>]*><summary[^>]*>「子组均值对比」没有画出来/);
+  assert.match(html, /xbar_r/);
+  assert.match(inline('json', bad), /^<pre/);
+});
+
 it('收集到工作桌面时去掉图示，数据组件保留', () => {
   const store = new DraftStore(path.join(mkdtempSync(path.join(tmpdir(), 'draft-')), 'd.json'));
   const component = normalize([board([kpi, figure])]).out[0];

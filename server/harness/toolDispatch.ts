@@ -71,6 +71,14 @@ export async function runToolCall(
   if (call.name === 'run_sql' && workbookId) {
     await runSqlCall(ctx, run, call, workbookId);
   } else if (call.name === 'web_search') {
+    // 不只是收起工具：弱模型会调用没给它的工具。用户给出的文字不能整段当作检索词发出去
+    const query = String(call.args.query ?? '').trim();
+    const refused = ctx.news.offline ? '本轮不联网。请直接根据用户给出的内容回答，不要编造来源。'
+      : ctx.news.private && (!query || query.length > 80) ? '检索词要简短：只写主题和时间，不要粘贴用户给出的文字。' : '';
+    if (refused) {
+      run.conversation.push({ role: 'tool', toolCallId: call.id, toolName: call.name, toolResult: { ok: false, error: refused } });
+      return;
+    }
     await runWebSearchCall({ ...toolCall, prompt, routeDecision, collectedSources: run.collectedSources, settings, params, recordUsage: run.recordUsage });
   } else if (call.name === 'create_artifact') {
     const review = ctx.docs.length && !run.lastSqlRows.length ? reviewDelivery(ctx, run, true) : undefined;

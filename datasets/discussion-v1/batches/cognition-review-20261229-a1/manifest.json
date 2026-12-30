@@ -1,0 +1,54 @@
+{
+  "batch": "cognition-review-20261229-a1",
+  "formatVersion": 1,
+  "baseline": "526c6abea9e6b90e3a15d2f1b97f0936c85bd464",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "runs": "runs.json",
+  "total": 20,
+  "files": [
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 2,
+      "sha256": "93389a79eda5c78342dad93aee5885358f01e183b117a57b0003ce2abf28646c"
+    },
+    {
+      "category": "claim-evolution",
+      "label": "观点演进与依赖",
+      "file": "claim-evolution.jsonl",
+      "count": 2,
+      "sha256": "56d83921711fa35970c760fec76b4b4cc7d958ee9776888657cf795bc2127fe4"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 3,
+      "sha256": "e64cfcd2be2354b13fbfb830874c881b3c02a7375d486992ff6ab352bf6064bb"
+    },
+    {
+      "category": "memory",
+      "label": "记忆与上下文",
+      "file": "memory.jsonl",
+      "count": 11,
+      "sha256": "10e0c593a64f6186c865f7ae3b2a80b508c35ffdaf65ad4f68add418ff7072ec"
+    },
+    {
+      "category": "business",
+      "label": "制造业务与工具",
+      "file": "business.jsonl",
+      "count": 1,
+      "sha256": "6fccb21ef5e04ed53b83f0ff1dbe84002b7d8399c38695e65ce527ed4345cc8c"
+    },
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 1,
+      "sha256": "04f26e7fd4e03f0ef19b2810233ddbad8884ca0e603a87deeb6b972c208ebda1"
+    }
+  ]
+}
