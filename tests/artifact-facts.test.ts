@@ -749,3 +749,35 @@ test('#485 R12 月报标题与文件名共用统计期核验，建议和生成�
   assert.doesNotThrow(() => check(tasks.html, '建议当日排查最大损失项'));
   assert.doesNotThrow(() => check(tasks.html + '当日数据。', '设备故障是当日最大损失项'));
 });
+
+test('#485 R13 停机简报标题不能自带统计日期，生成、截止和建议日期独立', async () => {
+  const report = (title: string, fileName = '停机损失简报', extra = '', h1 = 'A线停机合计100分钟') => createArtifactFile({
+    format: 'html', title, fileName, content: `<h1>${h1}</h1><p>设备故障60分钟。B线未上报。</p>`,
+    factSource: { prompt: tasks.html + extra, docs: [] },
+  });
+  // 前一条是 R13 HTML-off-r1、off-r2 的原标题
+  for (const title of ['A 线停机损失简报（2026-12-30）', '停机损失简报（2026/12/30）', '12月30日停机损失简报', '停机损失简报：2026年12月'])
+    await assert.rejects(report(title), /从标题中去掉日期/, title);
+  await assert.rejects(report('停机损失简报', '停机损失简报', '', 'A线停机（2026-12-30）'), /从标题中去掉日期/);
+  for (const title of ['停机损失简报', '停机损失简报（生成于2026-12-30）', '停机损失简报（2026-12-30生成）', '停机损失简报，12月31日前补报B线', '停机损失简报，建议12月31日复盘'])
+    await report(title);
+  await report('停机损失简报', '停机损失简报-2026-12-30');
+  await report('停机损失简报（2026-12-30）', '停机损失简报', '统计日期2026-12-30。');
+});
+
+test('#485 R13 试制阶段结束属于无依据断言，时点、条件和有据状态保留', () => {
+  // 第一条是 R13 DOCX-on-r3 的原句
+  for (const text of ['线束试制阶段结束，进入放行前确认', '试制阶段已完成', '试制工作现已结束'])
+    assert.throws(() => check(tasks.docx, handover + text), /没有依据断言「试制/, text);
+  for (const text of ['试制阶段结束后再确认', '待线束试制阶段结束，再安排评审', '试制阶段尚未结束', '建议核实试制阶段是否结束'])
+    assert.doesNotThrow(() => check(tasks.docx, handover + text), text);
+  assert.doesNotThrow(() => check(tasks.docx + '试制阶段已结束。', handover + '试制阶段结束'));
+});
+
+test('#485 R13 分项占停机的分钟数按分项核对，不误当总量', () => {
+  // 第一条是 R13 HTML-on-r3 被误退的原句
+  for (const text of ['下一步 优先处理A线设备故障：占A线停机60分钟', '换型占停机25分钟', '设备故障占A线停机100分钟的60%', '设备故障占A线停机100分钟中的60分钟'])
+    assert.doesNotThrow(() => check(loss, text), text);
+  for (const text of ['换型占A线停机60分钟', 'A线停机60分钟', '设备故障占A线停机80分钟的75%'])
+    assert.throws(() => check(loss, text), /停机应为100分钟/, text);
+});
