@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildChartMetaSummary,
+  axisNumberFormatter,
+  controlLimitFormatter,
   formatAxisNumber,
   formatShortAxisLabel,
   getAdaptiveTickMaxLen,
@@ -9,6 +11,22 @@ import {
 } from '../src/shared/a2uiFormat.ts';
 
 describe('A2UI 图表可读性格式化与导出工具 (a2uiFormat)', () => {
+  it('axisNumberFormatter：数值大、跨度小时各刻度能分清，其余沿用紧凑格式', () => {
+    const f = axisNumberFormatter(9976.9, 10026.7);
+    assert.deepEqual([9978.7, 9993.7, 10008.7, 10023.7].map(f), ['9,979', '9,994', '10,009', '10,024']);
+    const small = axisNumberFormatter(50000.01, 50000.05);
+    assert.equal(new Set([50000.01, 50000.02, 50000.03, 50000.04].map(small)).size, 4);
+    assert.equal(axisNumberFormatter(0, 240000)(120000), '12万');
+    assert.equal(axisNumberFormatter(5, 5)(12500), '1.25万');
+  });
+
+  it('controlLimitFormatter：按上下限间距取小数位', () => {
+    const f = controlLimitFormatter(9979.948435243923, 10025.45533834099);
+    assert.deepEqual([10002.701886792456, 10025.45533834099, 9979.948435243923].map(f), ['10002.7', '10025.46', '9979.95']);
+    assert.equal(controlLimitFormatter(0.0101, 0.0123)(0.01124567), '0.011246');
+    assert.equal(controlLimitFormatter(5, 5)(5), '5');
+  });
+
   it('formatAxisNumber 紧凑格式化大数值、小数与负数', () => {
     assert.equal(formatAxisNumber(0), '0');
     assert.equal(formatAxisNumber(42), '42');

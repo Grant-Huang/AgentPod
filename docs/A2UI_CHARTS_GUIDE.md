@@ -264,4 +264,6 @@
 10. **按列写的数据**：约定仍是逐行数组；模型写成 `{labels, values}` 或 `{labels, series:[{name, values}]}`，或把内容整个包在 `chart` 字段里时，由 `src/shared/chartRows.ts` 转换，长度对不上就不猜。正文组合看板里仍画不出来的图表，换成一张提示卡。
 11. **工具参数**：`emit_report_ui` 只声明常用字段。图表和表格的数据都写在 `dataJson`，省略时用最近一次查询的结果；阈值和口径写在 `optionsJson`（`{"thresholds":{…},"meta":{…}}`）；试算字段只在能查询外部系统时声明。正文代码块的写法不变。
 12. **桌面版面**：由 `src/components/DeclarativeDesktopView.tsx` 根据布局清单和容器宽度分配列数。桌面只展示宿主支持的可核验图型。
+13. **控制图的刻度与控制限**：数据跨度不到数值的 10% 时，纵轴写完整数字而不缩写成“万”，免得多个刻度显示成同一个数；控制限和 σ 的小数位按上下限间距取，只影响显示，判异仍用原值；控制限文字放在绘图区右侧。实现见 `src/shared/a2uiFormat.ts`，回归见 `tests/spc-chart-browser.test.ts`。
+14. **画不出来的正文代码块**：`insight` 块写成 `bullets` 要点列表时按洞察卡显示；`chart` 等可视化块仍无法识别时给出提示，源码收起、可点开；`json` 块可能是用户要的代码，照常直接显示。
 

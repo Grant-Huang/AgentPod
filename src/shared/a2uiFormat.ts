@@ -44,6 +44,33 @@ export function formatAxisNumber(value: unknown): string {
   return num.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 }
 
+/**
+ * 数据跨度远小于数值本身时（如 9978～10026）的 Y 轴格式：缩写成“万”会让多个刻度显示成同一个数，
+ * 所以改写完整数字，小数位按刻度间隔取；其余情况沿用紧凑格式。
+ */
+export function axisNumberFormatter(min: number, max: number): (value: unknown) => string {
+  const span = Math.abs(max - min);
+  const largest = Math.max(Math.abs(min), Math.abs(max));
+  if (!Number.isFinite(span) || span === 0 || span >= largest * 0.1) return formatAxisNumber;
+  const digits = decimalsFor(span / 4, 0); // 图上约 5 个刻度，间隔约为跨度的四分之一
+  return (value) => {
+    const num = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(num) ? num.toLocaleString('zh-CN', { maximumFractionDigits: digits }) : String(value ?? '');
+  };
+}
+
+/** 控制限与 σ 的显示：小数位按上下限的间距取，约保留间距的四位有效数字，不写出整串浮点数 */
+export function controlLimitFormatter(lcl: number, ucl: number): (value: number) => string {
+  const digits = decimalsFor(Math.abs(ucl - lcl), 3);
+  return (value) => (Number.isFinite(value) ? String(Number(value.toFixed(digits))) : String(value));
+}
+
+/** 让 size 这个量级显示出 1 + extra 位有效数字所需的小数位数 */
+function decimalsFor(size: number, extra: number): number {
+  if (!Number.isFinite(size) || size <= 0) return 4;
+  return Math.min(10, Math.max(0, extra - Math.floor(Math.log10(size))));
+}
+
 function trimTrailingZeros(raw: string): string {
   return raw.replace(/\.?0+$/, '');
 }
