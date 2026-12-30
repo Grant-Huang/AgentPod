@@ -1,0 +1,17 @@
+{
+ "label": "DOCX-off-r3",
+ "appPort": 8094,
+ "t0": "2026-12-30T17:15:34.592Z",
+ "tSent": "2026-12-30T17:15:36.058Z",
+ "tDone": "2026-12-30T17:15:50.098Z",
+ "tFile": "2026-12-30T17:15:51.298Z",
+ "genMs": 14040,
+ "totalMs": 16706,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-DOCX-off-r3"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。",
+ "downloaded": "DOCX-off-r3.docx"
+}

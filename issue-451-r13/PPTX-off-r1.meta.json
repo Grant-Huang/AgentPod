@@ -1,0 +1,17 @@
+{
+ "label": "PPTX-off-r1",
+ "appPort": 8094,
+ "t0": "2026-12-30T17:11:14.528Z",
+ "tSent": "2026-12-30T17:11:16.000Z",
+ "tDone": "2026-12-30T17:11:24.036Z",
+ "tFile": "2026-12-30T17:11:25.211Z",
+ "genMs": 8036,
+ "totalMs": 10683,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-PPTX-off-r1"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待",
+ "downloaded": "PPTX-off-r1.pptx"
+}
