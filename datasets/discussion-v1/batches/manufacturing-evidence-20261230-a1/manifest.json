@@ -1,0 +1,61 @@
+{
+  "batch": "manufacturing-evidence-20261230-a1",
+  "formatVersion": 1,
+  "baseline": "8c3361b5a9d7eeb2d0cbc0f9dc9aabd1bb82a60a",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "runs": "runs.json",
+  "total": 30,
+  "files": [
+    {
+      "category": "business",
+      "label": "制造业务与工具",
+      "file": "business.jsonl",
+      "count": 9,
+      "sha256": "f201186d6999f8e32931f2288168c3671e59ac4ced1834115e8328c302f1da9b"
+    },
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 7,
+      "sha256": "322370a7fa4ccbb79dafed802ced2549c4657d3de91eb0e88e44342c999b4224"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 6,
+      "sha256": "48b1c51c2a10b92f81c41f0e8903a3e3f8ae1ebf9aea4569591eb286e9465791"
+    },
+    {
+      "category": "artifacts",
+      "label": "交付质量",
+      "file": "artifacts.jsonl",
+      "count": 2,
+      "sha256": "53f61d4f70804cae4dda30434c0feb485f8cc887846eb200525a318c62d837e3"
+    },
+    {
+      "category": "attribution",
+      "label": "主体与归属",
+      "file": "attribution.jsonl",
+      "count": 2,
+      "sha256": "0bd50123e0865a0c280cd73967d4d20849e47877d656bb28e08f1ae4597f50da"
+    },
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 2,
+      "sha256": "85f0a183ed777bed21dd830d41f6cd2a565e4517b4bc5f89267b262edd342d6c"
+    },
+    {
+      "category": "claim-evolution",
+      "label": "观点演进与依赖",
+      "file": "claim-evolution.jsonl",
+      "count": 2,
+      "sha256": "407cb7093c56402f1cc95ec8cdf143b75654b27947f6b36d564aafa193497236"
+    }
+  ]
+}

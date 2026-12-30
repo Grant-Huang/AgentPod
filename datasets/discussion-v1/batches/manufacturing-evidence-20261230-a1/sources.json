@@ -1,0 +1,74 @@
+{
+  "S01": {
+    "kind": "run_summary",
+    "anchor": "首次逐个只读模拟工厂 36 个查询接口后的汇总，含超期数矛盾、盘点实盘为 0、机床首检分布和故障记录。仅存聚合数字。"
+  },
+  "S02": {
+    "kind": "run_summary",
+    "anchor": "对照来源源码后更正盘点与超期原因，见 docs/MOM_MCP_GAP.md 的 G13、G14。"
+  },
+  "S03": {
+    "kind": "run_summary",
+    "anchor": "返工、停机损失的线上复核数字，见 docs/MOM_MCP_GAP.md 的 G16、G19 及 PR #458 说明。"
+  },
+  "S04": {
+    "kind": "reported_regression",
+    "anchor": "MOM-MCP PR #593 评审意见给出的窗口用例及修复后的复测回复。"
+  },
+  "S05": {
+    "kind": "run_summary",
+    "anchor": "PR #496 模拟 FMEA 样例对线上模拟工厂的核对结果。评分和分档为编造的样例值，现场次数为模拟数据。"
+  },
+  "S06": {
+    "kind": "reported_regression",
+    "anchor": "tests/fmea-check.test.ts 的既有合成输入，非实测。"
+  },
+  "S07": {
+    "kind": "user_requirement",
+    "anchor": "用户称 MOM-MCP 的 issue 已完成并要求复核，随后的只读核对结果。"
+  },
+  "S08": {
+    "kind": "run_summary",
+    "anchor": "MOM-MCP PR #592–594 合并后、线上重新部署前的状态，以及次日由另一 Agent 写交接、本会话补做七天复测的记录。"
+  },
+  "S09": {
+    "kind": "user_requirement",
+    "anchor": "用户发出合并 PR #496 后中断操作，随后询问任务是否完成。"
+  },
+  "S10": {
+    "kind": "run_summary",
+    "anchor": "等待用户决定是否提交 issue 期间收到的 PR 状态通知，见 PR #422 阶段。"
+  },
+  "S11": {
+    "kind": "run_summary",
+    "anchor": "PR #422 的 Node 22 检查失败及根因修复，回归见 tests/source-dag.test.ts。"
+  },
+  "S12": {
+    "kind": "run_summary",
+    "anchor": "PR #413 本地模型流式调用失败的两轮诊断，回归见 tests/model-stream.test.ts。"
+  },
+  "S13": {
+    "kind": "run_summary",
+    "anchor": "PR #494、#495 字段复核截断的多轮诊断与重试验证，数字见本批 runs.json。"
+  },
+  "S14": {
+    "kind": "run_summary",
+    "anchor": "PR #494 固化页面在浏览器中核对时发现的显示错误。"
+  },
+  "S15": {
+    "kind": "run_summary",
+    "anchor": "PR #496 自查中发现的样例标记丢失问题。"
+  },
+  "S16": {
+    "kind": "run_summary",
+    "anchor": "PR #422 核对主题数量时发现运行脚本的日志过滤影响计数。"
+  },
+  "S17": {
+    "kind": "user_requirement",
+    "anchor": "用户答复“按推荐方案定”所对应的三处口径，以及 PR #592 说明中另行披露的默认时段变化。"
+  },
+  "S18": {
+    "kind": "run_summary",
+    "anchor": "提交返工接口缺口前按对方最新代码核对时的发现，见 docs/MOM_MCP_GAP.md 的 G16。"
+  }
+}
