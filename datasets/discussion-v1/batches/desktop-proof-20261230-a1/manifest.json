@@ -1,0 +1,47 @@
+{
+  "batch": "desktop-proof-20261230-a1",
+  "formatVersion": 1,
+  "baseline": "4a5fb7175f09be4b14148bac948a18ed80351010",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "runs": "runs.json",
+  "total": 13,
+  "files": [
+    {
+      "category": "business",
+      "label": "制造业务与工具",
+      "file": "business.jsonl",
+      "count": 3,
+      "sha256": "a95b72edb1ea77fd51401fd66f6a1825bd2616c15f5cf3c0e3b2d17bbcf91a61"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 3,
+      "sha256": "80acf5c6eb00618507cf97046cf3c6e5edfd4d1590ff079d13f21aa0b3f25190"
+    },
+    {
+      "category": "memory",
+      "label": "记忆与上下文",
+      "file": "memory.jsonl",
+      "count": 2,
+      "sha256": "685a237a7fbe5321b1079116eef5a7e97e20b48a8112aa8d6dea8d655ea604f5"
+    },
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 2,
+      "sha256": "a6774ffdf1c86deb96a1b87d598d23c663b142d25aa006d4225add7d949f1f1f"
+    },
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 3,
+      "sha256": "8fe82c56784cdeef20e6cbb8d884aa955ec046fb31cb0934dc4fc529252be567"
+    }
+  ]
+}

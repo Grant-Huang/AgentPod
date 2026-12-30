@@ -1,0 +1,32 @@
+[
+  {
+    "run": "desktop-local-79cb42c",
+    "sourceId": "S09",
+    "material": "desktop471-preview",
+    "revision": "79cb42c",
+    "command": "npm test",
+    "node": "24.22.3",
+    "tests": 2449,
+    "suites": 408,
+    "passed": 2449,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "note": "历史本地全量回归，含模拟接口。未运行本批评测题，不代表现场验收。"
+  },
+  {
+    "run": "desktop-local-8a81be8",
+    "sourceId": "S09",
+    "material": "desktop471-spc",
+    "revision": "8a81be8",
+    "command": "npm test",
+    "node": "24.22.3",
+    "tests": 2451,
+    "suites": 408,
+    "passed": 2451,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "note": "历史本地全量回归，含模拟接口。未运行本批评测题，不代表现场验收。"
+  }
+]

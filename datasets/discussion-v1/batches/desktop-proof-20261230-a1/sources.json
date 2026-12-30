@@ -1,0 +1,38 @@
+{
+  "S01": {
+    "kind": "user_requirement",
+    "anchor": "接手 #471 至分工交接。用户多次指定先全量检查再合并，由用户安排部署 Agent，等待期间推进独立任务，最终要求交接剩余工作。"
+  },
+  "S02": {
+    "kind": "reported_regression",
+    "anchor": "#472 评论 8160258394、8161419509。旧版隔离实例能画出控制图，未见桌面实体。自动化冻结原因未定。"
+  },
+  "S03": {
+    "kind": "reported_result",
+    "anchor": "#472 评论 8164536611。9f36adf 仿真来源复测摘要，查询对账、草稿、已有桌面旁证及 F 统计相互独立。未获得原始业务记录。"
+  },
+  "S04": {
+    "kind": "user_correction",
+    "anchor": "用户反复提醒复测已回报。早期查询可见五条，后续同一工单出现第六条 8164536611。缓存是用户提出的可能原因。"
+  },
+  "S05": {
+    "kind": "local_regression",
+    "anchor": "79cb42c 前后 Chromium 模拟接口。旧断网断言实见直接与上游读取记录残留，修复后等待、失败及恢复断言通过。见 tests/desktop-blocks-browser.test.ts。"
+  },
+  "S06": {
+    "kind": "local_regression",
+    "anchor": "用户明确要求完成三个 P0。8a81be8 的 tests/world-query-harness.test.ts 使用临时存储、模拟制造来源和实际草稿路由，含零桌面、改名、截断、重放与重开。"
+  },
+  "S07": {
+    "kind": "acceptance_criteria",
+    "anchor": "#472 的 C、D 清单及 tests/world-query-harness.test.ts 中旧基础版本删除回归。双标签现场结果未见，仿真水位可固定。"
+  },
+  "S08": {
+    "kind": "handoff_record",
+    "anchor": "#472 评论 8166256066、8166327378 与 #483 交接。隔离执行范围与开发侧 88 项模拟验证为他方记录，非现场结论。"
+  },
+  "S09": {
+    "kind": "local_run",
+    "anchor": "本会话开发侧两次最终 npm test 输出，分别对应 79cb42c 和 8a81be8 提交前的工作树。前一次曾因时间基准回调断言未同步出现单项失败。"
+  }
+}
