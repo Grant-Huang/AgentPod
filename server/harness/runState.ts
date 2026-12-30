@@ -87,8 +87,12 @@ export class HarnessRun {
   worldReadOk = false;
   /** 卡片指出能取到必填参数的查询：有它就不必向用户要产线、班次这些值 */
   parameterSource = '';
-  /** 同时问新闻和工厂时，新闻那一半已由代码检索成功 */
+  /** 新闻已由代码检索成功（同时问新闻和工厂，或模型没有检索就作答） */
   newsSearched = false;
+  /** 代码已经替模型检索过一次新闻，不论成败 */
+  newsSearchTried = false;
+  /** 已提醒过一次“先检索再写新闻” */
+  newsNudged = false;
   /** 因参数有误没读成、之后也没补读成功的查询（操作 ID） */
   readonly unfinishedReads = new Set<string>();
   planNudged = false;
