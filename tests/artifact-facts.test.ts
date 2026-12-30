@@ -802,3 +802,20 @@ test('R14 达标门槛、开工状态与放行执行人分别核对', () => {
   assert.throws(() => check(source, row), /授权/);
   assert.doesNotThrow(() => check(source + '现场负责人执行放行。', row));
 });
+
+test('R15 放行所处环节和生产状态不能从未完成推断', () => {
+  const source = '只依据已给事实。' + handover;
+  for (const line of ['试制工作推进至放行条件确认环节。', '在试制放行评审环节，复测尚未完成。'])
+    assert.throws(() => check(source, line), /没有依据/);
+  assert.doesNotThrow(() => check(source, '建议在试制放行评审环节复核。尚未推进至放行阶段。'));
+  assert.doesNotThrow(() => check(source, '在放行评审环节前完成复测。'));
+  assert.throws(() => check('只依据已给事实。' + shift, '剩余200件尚未生产'), /开工/);
+  assert.doesNotThrow(() => check('只依据已给事实。' + shift, '剩余200件尚未完成'));
+});
+
+test('R15 部分待判可先处理，停机小时按时长核对', () => {
+  assert.throws(() => check(shift, '建议优先处理400件待判品'), /40件/);
+  assert.doesNotThrow(() => check(shift, '建议优先处理20件待判品'));
+  assert.throws(() => check(loss, '设备故障0.6小时'), /1小时/);
+  assert.doesNotThrow(() => check(loss, '设备故障1小时，A线停机合计1.67小时'));
+});

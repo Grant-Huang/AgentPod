@@ -140,8 +140,8 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           errors.add('按期率低于目标，尚未达标');
       }
     }
-    if (done[1] === '完成' && actual < total && !/未开始|未开工|待产|未生产/.test(source)) {
-      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:未开始|未开工|待产|未生产)$');
+    if (done[1] === '完成' && actual < total && !/尚?未(?:开始|开工|生产)|待产/.test(source)) {
+      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:尚?未(?:开始|开工|生产)|待产)$');
       if (text.split(/[，。；！\n]/).some(part => unstarted.test(part))) {
         const reason = '剩余计划量只表示未完成，无法判断是否已经开工';
         if (strict) errors.add(reason);
@@ -170,6 +170,12 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         // 同批待判只能增加确认量。省略分母时，两个端点也必须共享一个可行口径。
         for (const clause of text.split(/[。；\n]/)) {
           if (!clause.includes('待判') || /班末|复判|撤销|调整计划/.test(clause)) continue;
+          // 可以先处理一部分，但不能超过同批待判总数。
+          if (!/其他批|下一批|假设|若|是否|[？?]/.test(clause)) {
+            for (const item of clause.matchAll(/(\d+)(件|单|台|套)待判品/g))
+              if (item[2] === unit && +item[1] > +pending[1])
+                errors.add('待判品数量不能超过本批待判总数' + pending[1] + unit);
+          }
           const lower = clause.match(/(?:使合格数|实际合格数可能)低于(?:已确认的?)?(\d+)(?![\d.%])(件|单|台|套)?/);
           if (lower && +lower[1] <= confirmed && !/不会|不能|并非|不可能|是否|[？?]/.test(clause) &&
               (!lower[2] || lower[2] === unit))
@@ -245,10 +251,13 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
     }
   }
   if (!facts.length) return [];
+  // 同一时长按成稿单位核对，避免把小时数直接与分钟比较。
+  for (const fact of facts.filter(f => f.unit === '分钟'))
+    put(fact.label, '小时', fact.value / 60);
   // 先匹配来源里的完整分项，避免“设备故障停机”同时命中“停机”。
   facts.sort((a, b) => b.label.length - a.label.length);
   // 一次扫描成稿，按指标和单位配对，按成稿精度比较。未绑定指标的数字只作来源提醒。
-  for (const m of text.matchAll(/(\d+(?:\.\d+)?)(%|个百分点|分钟|件|单|台|套)/g)) {
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)(%|个百分点|分钟|小时|件|单|台|套)/g)) {
     let before = text.slice(Math.max(0, m.index - 80), m.index).split('\n').at(-1)!
       .replace(/(?:为|是|约|在)$/, '')
       .replace(/达标线(?:换算)?按期率$/, '达标线按期率')
@@ -298,7 +307,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           /^(?:待判品?|产品|物料)?(?:的)?(?:判定|复测|检验|复核|检测|检查)/.test(text.slice(m.index + m[0].length))) break;
       if (label === '合格率' && /已判(?:定)?(?:件|量)?$/.test(prefix)) break;
       // 未知分项或小计无法证明是整线总量。
-      if (unit === '分钟' && totals.includes(label) &&
+      if ((unit === '分钟' || unit === '小时') && totals.includes(label) &&
           !/(?:^|[，。；、-]|线)$/.test(prefix)) break;
       const low = roundedLike(value, m[1]), high = roundedLike(upper ?? value, m[1]);
       if (+m[1] < low || +m[1] > high) {
@@ -363,7 +372,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?(?:停机(?:损失|时间)?(?:合计|共)?\d+分钟|最大(?:停机)?损失)/.test(clause))
         throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
       const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
-        clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得|方可|才可|才能)(?:进入|处于|已(?:推进|进行)[至到])放行[^，。；]{0,6}(?:阶段|环节)/);
+        clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得|方可|才可|才能)(?:进入|处于|已?(?:推进|进行)[至到]|(?:^|[，、])在(?:试制)?)放行[^，。；]{0,6}(?:阶段|环节)(?!前|后|时|之前|之后|吗|与否)/);
       const pace = unknownPace &&
         clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
