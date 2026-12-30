@@ -20,6 +20,12 @@ const MAX_SUMS = 4;
 const MAX_RANKS = 5;
 /** 来源写明单位是比率的列才换算成百分数：只看取值在 0～1 之间，会把单件 0.45 度电写成 45% */
 const RATIO = /^(?:ratio|fraction|比率|比例)$/i;
+/** 写明了单位也不能相加的：比率、百分比、温度、“每件 / 每天”这类复合单位；小时和天数多是周期或距今多久，也不加 */
+const NOT_ADDITIVE = /^(?:ratio|fraction|比率|比例|h|hr|hrs|hours?|d|days?|小时|天|日)$|[%％℃℉°/每]|\bper\b/i;
+/** 时间点和“每单位多少”的通用写法：due_day、first_minute、shots_per_day；相加没有意义 */
+const POINT = /(?:^|[_.])(?:day|hour|minute|time|date|at|week|month|year|age)$|(?:^|[_.])(?:age|per)_|_per(?:_|$)/i;
+/** 逐行写单位的列 */
+const UNIT_COLUMN = /(?:^|[_.])(?:unit|uom)$|^(?:计量)?单位$/i;
 const MINUTES = /^(?:min|minutes?|分钟?)$/i;
 const NUMERIC = /^[+-]?\d+(?:\.\d+)?$/;
 const MOMENT = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}|$)/;
@@ -201,14 +207,25 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const id = identifier(rows, texts);
   // 没有唯一编号时，重复出现、取值最多的文字列就是被反复记录的对象（设备、客户、班次）
   const entity = id ? undefined : groups.filter((g) => g.known === 'text').reduce<(typeof groups)[number] | undefined>((a, b) => (!a || b.by.size > a.by.size ? b : a), undefined);
-  // 只合计单位是分钟的列：别的数量可能单位不同，相加没有意义；年龄是时点值，也不相加
+  // 单位不同的数相加没有意义。来源写明了单位的列，整张清单和各分组都合计；没写单位的整数列只在同一对象、同一批次内合计并注明。
+  // 没写单位又带小数的多是比率或目标值，各行相同的多是标准值，都不合计
   // 对象列有空值的，那几行可能是小计或总计，再相加会重复，也不合计
   const rollup = !spans && Boolean(entity?.by.has('空值'));
   const sums = rollup ? [] : numbers.filter((c) => minutes(c) && !/(?:^|_)age(?:_|$)/i.test(c) && !pair?.includes(c) && !ratios.has(c)).slice(0, MAX_SUMS);
-  const measure = (at: number[]) => {
+  const inputs = new Set([...ratios.values()].flat()); // 比率的算式里已经写了它们的合计
+  const rowUnit = columns.find((c) => UNIT_COLUMN.test(c));
+  const countable = rollup ? [] : numbers.filter((c) => !minutes(c) && !POINT.test(c) && !pair?.includes(c) && !ratios.has(c) && !inputs.has(c));
+  const declared = countable.filter((c) => unitOf(c) && !NOT_ADDITIVE.test(unitOf(c))).slice(0, MAX_SUMS);
+  const unlabeled = countable.filter((c) => !unitOf(c) && !UNIT_COLUMN.test(c) && rows.every((r) => blank(r[c]) || Number.isInteger(Number(r[c]))) &&
+    new Set(rows.map((r) => show(r[c]))).size > 1).slice(0, MAX_SUMS);
+  const caution = rowUnit || !unlabeled.length ? '' : '（' + fields(unlabeled) + ' 来源没有写单位，单位相同时合计才有意义）';
+  /** own：这些行属于同一个对象或批次 */
+  const measure = (at: number[], own = false) => {
     const parts = [at.length + ' 条'];
     if (spans) parts.push('共 ' + round(at.reduce((s, i) => s + spans[i], 0)) + ' 分钟');
-    for (const c of sums) {
+    // 逐行写了单位的，单位一致才相加
+    const loose = rowUnit ? (new Set(at.map((i) => show(rows[i][rowUnit]))).size === 1 ? unlabeled : []) : own ? unlabeled : [];
+    for (const c of [...sums, ...declared, ...loose]) {
       const known = at.filter((i) => !blank(rows[i][c]));
       if (known.length) parts.push(c + ' 合计 ' + round(known.reduce((s, i) => s + Number(rows[i][c]), 0)) + (known.length < at.length ? '（' + (at.length - known.length) + ' 条为空，未计）' : ''));
     }
@@ -231,8 +248,9 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     (rollup ? '。有 ' + entity!.by.get('空值')!.length + ' 条没有 ' + entity!.column + '，可能是小计或总计，比较时不要与其他行混在一起' : '')];
   for (const { column, by } of [...categories, ...(categories.length ? [] : groups.filter((g) => g !== entity))]) {
     const missing = by.get('空值');
-    lines.push(title + ' 按 ' + column + '：' + sorted(by).map(([k, at]) => k + ' ' + measure(at) + (id ? '（' + names(at.map((i) => String(rows[i][id]))) + '）' : '')).join('；') +
-      (missing ? '。另有空值 ' + measure(missing) + '，不是一种取值，不参加比较' : ''));
+    const own = !days.includes(column);
+    lines.push(title + ' 按 ' + column + '：' + sorted(by).map(([k, at]) => k + ' ' + measure(at, own) + (id ? '（' + names(at.map((i) => String(rows[i][id]))) + '）' : '')).join('；') +
+      (missing ? '。另有空值 ' + measure(missing) + '，不是一种取值，不参加比较' : '') + (own ? caution : ''));
   }
   if (entity) {
     // 逐个取值给出对象排名；一个对象也没有记录的单独点名
@@ -249,7 +267,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     for (const [k, at] of list) {
       const own = split ? group(rows, split.column, at) : undefined;
       if (own && own.size === 1 && own.has('空值')) continue;
-      lines.push(title + ' ' + entity.column + '=' + k + '：' + (own ? [...sorted(own).map(([v, x]) => split!.column + '=' + v + ' ' + measure(x)), ...(own.has('空值') ? ['空值 ' + measure(own.get('空值')!)] : [])].join('；') : measure(at)));
+      lines.push(title + ' ' + entity.column + '=' + k + '：' + (own ? [...(at.length > 1 && (declared.length || unlabeled.length) ? ['共 ' + measure(at, true)] : []), ...sorted(own).map(([v, x]) => split!.column + '=' + v + ' ' + measure(x)), ...(own.has('空值') ? ['空值 ' + measure(own.get('空值')!)] : [])].join('；') : measure(at, true)) + (!own || at.length > 1 ? caution : ''));
     }
   }
   if (id) {
@@ -270,7 +288,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     lines.push(title + ' ' + c + ' 从大到小：' + ranking(items, write(c), isRatio(c) ? MAX_GROUPS : MAX_RANKED) + low + (items.length < rows.length ? '。另有 ' + (rows.length - items.length) + ' 条空值，不参加排名' : ''));
   }
   // 只给一部分合计时，模型会以为题目要的都在这里，不再自己算其余的，所以写明哪些列没有合计
-  const summed = new Set([...sums, ...(rollup ? [] : [...ratios.values()].flat())]);
+  const summed = new Set([...sums, ...declared, ...(rowUnit && new Set(rows.map((r) => show(r[rowUnit]))).size === 1 ? unlabeled : []), ...(rollup ? [] : [...ratios.values()].flat())]);
   const rest = numbers.filter((c) => !summed.has(c) && !isRatio(c) && !pair?.includes(c));
   if (rest.length) lines.splice(1, 0, title + ' 以下数字列代码没有算总计：' + fields(rest) + '。报告需要它们的总计、各行的比率或差额时，按下面的明细计算；等待时长、目标值这类相加没有意义的除外');
   if (empty.length && empty.length < columns.length) lines.push(title + ' 全部为空的列（没有记录，不等于 0）：' + fields(empty));
