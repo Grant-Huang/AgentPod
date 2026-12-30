@@ -13,6 +13,7 @@ import type { getWorkbookSession } from '../excelToSql.ts';
 import type { documentOutput, documentOutputs, FileFormat } from '../exec/documentPlan.ts';
 import type { QueryRecord } from '../exec/queryReuse.ts';
 import type { PptxRequest } from '../pptxRequest.ts';
+import type { NewsPlan } from './newsEvidence.ts';
 import type { SmallModelRoutingResult } from './route.ts';
 
 /** runHarnessSession 的入参 */
@@ -74,6 +75,8 @@ export interface HarnessContext {
   routeSimulation?: boolean;
   routeSources?: Awaited<ReturnType<typeof import('../world/approvedRoute.ts').routeSources>>;
   enabledTools: SkillToolId[];
+  /** 能否联网、新闻回答是否必须有来源 */
+  news: NewsPlan;
   output: ReturnType<typeof documentOutput>;
   outputs: ReturnType<typeof documentOutputs>;
   pptxRequest?: PptxRequest;

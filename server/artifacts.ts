@@ -370,7 +370,7 @@ export async function createArtifactFile(params: {
   }
 
   if (params.factSource && params.format !== 'svg') {
-    const notes = checkArtifactFacts(params.factSource, params.title + '\n' + previewContent, params.format === 'html');
+    const notes = checkArtifactFacts(params.factSource, params.title + '\n' + previewContent, params.format === 'html', finalFileName);
     if (notes.length) warnings = [...notes, ...(warnings ?? [])];
   }
   const meta: GeneratedArtifact = {

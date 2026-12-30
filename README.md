@@ -83,6 +83,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - `web_search` 接入 Tavily Search API 获取实时新闻与公开网页正文，随后由系统配置的轻量小模型提炼带 `[1]`、`[2]` 编号与可点击外链的结构化简报。
 - **时效控制**：`web_search` 支持 `topic`（`general` / `news` / `finance`）、`time_range`（`day` / `week` / `month` / `year`）与域名限定。模型未显式传参时，按检索词与用户原话推断（"今日"→近 1 天等）；**文档、手册、论文类问题不自动加时间过滤**——`time_range` 按发布日期过滤，会丢掉发布日期较旧的官方文档。带时间窗口无结果时自动放宽一次并在轨迹中如实标注。
 - **新闻链路省调用**：新闻工作流直接把带 `[n]` 编号、站点与发布时间的原始片段交给回答步骤，一次完成筛选、摘要与引用，不再单独跑一次摘要模型；DAG 研究员、技能导入等其他调用方仍使用"检索 + 轻量摘要"。
+- **新闻必须有来源**：只问新闻、模型却没有检索就作答时，由代码检索一次再回答；有对话历史时先提醒模型自己写检索词。仍没有来源就直说没有查到，不列出带日期或引用的新闻。回答里的 `[n]` 逐个核对，对不上真实来源的去掉。翻译或润色给出的新闻、明确要求不联网时不提供联网工具；带附件时代码不会自行检索。规则按措辞判断，没覆盖的说法仍可能漏判；`[n]` 核对的是编号，不核对该来源是否支持这句话。
 - **运行时日期**：系统提示会注入服务端当前日期（时区取 `AGENTPOD_TIMEZONE`，缺省为服务器本地时区），避免模型凭印象编造年月。
 - **限流与回退**：OpenAI 兼容通道遇到 429 时按 `Retry-After`（或错误正文里的 "try again in …"）原地等待并重试；没写要等多久时按 2 秒起翻倍再试，额度用完或欠费不重试。对话里等待超过 20 秒才升级强模型，分章写作最多重试 4 次；若升级模型本身不可用（如已下线返回 404），回退到轻量模型完成本轮回答。
 
@@ -90,7 +91,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 普通会话生成文件时，DOCX 会检查实际段落、列表和表格数据。停机分项与整线总量分别核对。已完成数量能由合格和待判数量完整解释时，演示文稿各页沿用同一批次的合格率范围，计划占比单独计算。
 
-普通会话生成制造运营短简报时，系统核算交付、停机或班次构成，模型选择重点、限制和行动。首轮能覆盖输入数字的简单单份短稿优先使用精简的 `create_artifact`，HTML 用横条比较，PPTX 用可编辑的构成条，首页为行动预留两行，长说明另页呈现，MD 和 DOCX 保留精简正文。指定结构、顺序、图型、表格、明细、品牌或页数时保留完整正文路径。无警告的单次单文件 brief 成功后结束工具循环。同批待判情景须共用分母，同项上下限与算式冲突时退回。延期上限和当期延期分开核算。详见[文件交付与回放](docs/TASTE_WRITING_CONTRACT.md#普通会话制造运营短简报)。
+普通会话生成制造运营短简报时，系统核算交付、停机或班次构成，模型选择重点、限制和行动。首轮能覆盖输入数字的简单单份短稿优先使用精简的 `create_artifact`，HTML 用横条比较，PPTX 用可编辑的构成条，首页为行动预留两行，长说明另页呈现，MD 和 DOCX 保留精简正文。明确指定叙述顺序时不提供固定版式 brief。指定结构、图型、表格、明细、品牌或页数时保留完整正文路径。无警告的单次单文件 brief 成功后结束工具循环。同批待判情景须共用分母，同项上下限与算式冲突时退回。延期上限和当期延期分开核算。详见[文件交付与回放](docs/TASTE_WRITING_CONTRACT.md#普通会话制造运营短简报)。
 
 普通会话按交付意图或成稿请求应用写作画像。指定 MD、HTML、DOCX、PPTX 格式保留结构偏好，明确要求列表、段落或模板时优先采用当次结构。
 
@@ -402,7 +403,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等；small/ 是评测中的小模型写作流程（默认关闭）
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
 │   ├── harness.ts             # Native 主流程：路由 → 分章写作 / DAG / 多轮工具循环 → 收尾
-│   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ a2ui（看板组件归一化）/ chapters（分章写作）/ analysis（取数后单独写分析，默认关闭）/ finalAnswer（收尾）
+│   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ newsEvidence（新闻来源约束）/ a2ui（看板组件归一化）/ chapters（分章写作）/ analysis（取数后单独写分析，默认关闭）/ finalAnswer（收尾）
 │   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
 │   ├── dagScripts.ts          # M3 确定性 DAG 脚本节点注册白名单
 │   ├── workflowTemplates.ts   # 可审核工作流候选、固定依赖版本与安全退出
@@ -529,6 +530,9 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── TASTE_451_R7_REVIEW.md          # 第六轮补证与第七轮原件逐份裁决
     ├── TASTE_451_R8_REVIEW.md          # 第八轮原件逐份复核与补证缺口
     ├── TASTE_451_R9_REVIEW.md          # 第九轮授权、合格下限与现场阅读复核
+    ├── TASTE_451_R10_REVIEW.md         # 第十轮原件、退回修订与事实核对
+    ├── TASTE_451_R11_REVIEW.md         # 第十一轮原件复核及补证缺口
+    ├── TASTE_451_R12_REVIEW.md         # 第十二轮交付与证据差异
     ├── TASTE_SYSTEM_DESIGN.md          # Taste 系统设计
     ├── TASTE_WRITING_CONTRACT.md       # 写作画像对接与验收
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
