@@ -34,6 +34,7 @@ import {
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, reviewTalk, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
+import { copiedPassages, type Owned } from './overlap.ts';
 import { applyFinalCheck, BLOCK, checkHints, finalCheckRequest, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
@@ -1738,8 +1739,8 @@ export async function writeChapters(p: {
   for (const [k, group] of groups.entries()) {
     if (state.drafted.includes(k)) continue;
     const plans = groups.map((g, x): PiecePlan => ({
-      title: plan.pieces!.name + (x + 1), question: g.map((i) => current.outline[i].ask).filter(Boolean).join(' '), covers: [], leaves: '',
-      chapters: g.map((i) => ({ heading: bareHeading(i), ask: current.outline[i].ask ?? '', points: current.outline[i].points ?? [], brief: current.outline[i].brief })),
+      title: state.split?.parts[x]?.title ?? plan.pieces!.name + (x + 1), question: g.map((i) => current.outline[i].ask).filter(Boolean).join(' '), covers: [], leaves: state.split?.parts[x]?.leaves ?? '',
+      chapters: g.map((i) => ({ heading: bareHeading(i), ask: current.outline[i].ask ?? '', points: current.outline[i].points ?? [], brief: current.outline[i].brief, must: current.outline[i].must })),
     }));
     const label = plan.pieces!.name + (k + 1);
     const cautions = doubtCautions(state.sourceDoubts ?? []);
@@ -1972,12 +1973,14 @@ export async function writeChapters(p: {
     }
   };
   /** 整篇写作的定稿核对：一篇一次查完，按段改写；没采用的带着原因重写一次，仍不行的列为未达标 */
+  /** 每章归它讲的内容，判断重复时改哪一章 */
+  const owned = (): Owned[] => current.outline.map((c) => ({ heading: c.heading, points: c.points ?? [], must: c.must ?? [] }));
   const checkPiece = async (k: number, group: number[], reviewer: NonNullable<Stage['review']>) => {
     const label = plan.pieces!.name + (k + 1);
     const headings = current.outline.map((c) => c.heading);
     const unread = () => alertUser(label, '没有对照全文核对，请自行核对依据、重复和口吻');
     if (auditStopped) return unread();
-    const hints = [...checkHints(current.sections, group, plan.pieces!.name, docs.map((d) => d.fullText), wantsProcess(prompt)),
+    const hints = [...checkHints(current.sections, group, plan.pieces!.name, docs.map((d) => d.fullText), wantsProcess(prompt), owned()),
       ...numberHints(current.sections), ...(state.settled ?? []).map((x) => settledBrief([x]).split('\n')[1].replace(/^- /, '最终说法 ')),
       ...group.flatMap((i) => current.sections[i].paragraphs.flatMap(promises).slice(0, 3).map((x) => '第 ' + (i + 1) + ' 章「' + x + '」：数一数实际讲到几项')),
       ...group.flatMap((i) => headingCountProblems(headings[i], bodyText(current.sections[i])).map((x) => '第 ' + (i + 1) + ' 章' + x))];
@@ -2063,6 +2066,14 @@ export async function writeChapters(p: {
       if (state.checked.includes(k)) continue;
       await checkPiece(k, group, sectionReviewer!);
       state.checked.push(k);
+      if (k === groups.length - 1) {
+        // 全部改完再比一遍：仍有整段重复的如实列出，不悄悄放过
+        const left = copiedPassages(current.sections, owned()).filter((x) => x.size >= 30);
+        for (const [i, o] of new Map(left.map((x) => [x.chapter + '.' + x.owner, [x.chapter, x.owner] as const])).values()) {
+          const own = left.filter((x) => x.chapter === i && x.owner === o);
+          state.unmet.push({ chapter: i, text: '第 ' + own.map((x) => x.paragraph).sort((a, b) => a - b).join('、') + ' 段与第 ' + (o + 1) + ' 章有 ' + own.reduce((n, x) => n + x.size, 0) + ' 字相同，没能改掉' });
+        }
+      }
       save();
     }
   }

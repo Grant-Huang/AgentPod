@@ -8,6 +8,7 @@
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { proven, reviewTalk } from './factCheck.ts';
 import { sentenceUnits } from './grounding.ts';
+import { copiedPassages, relisted, type Owned } from './overlap.ts';
 import { bodyText, processTalk, voiced } from './polish.ts';
 import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
 
@@ -24,23 +25,32 @@ const HEADING = /^\s*#{3,6}\s+\S/;
 const lines = (s: Section) => s.paragraphs.map((p, k) => '[' + (k + 1) + '] ' + p).join('\n') + '\n[0] 结论：' + s.takeaway;
 
 /** 谈讲座本身的话：只作为线索交给审核，资料本来就在讲怎么办讲座时由它判断 */
-const stageTalk = (name: string) => new RegExp('(?:这|本|前面?几?|上|下)一?(?:场|个|次|篇|讲)?' + name + '|' + name + '(?:的)?(?:听众|观众|讲者|现场|开头|结尾|里|中)|(?:听众|讲者)(?:朋友)?|前面?几(?:场|讲)');
+const stageTalk = (name: string) => new RegExp('(?:这|本|前面?几?|上|下)一?(?:场|个|次|篇|讲)?' + name + '|' + name + '(?:的)?(?:听众|观众|讲者|现场|开头|结尾|里|中)|(?:听众|讲者)(?:朋友)?|前面?几(?:场|讲)|(?:这|本|上|下)(?:一|个)*章节?|(?:本次|这次)讨论|讨论中');
 
 /** 代码能指出的可疑处；是不是问题由审核判断 */
-export function checkHints(sections: Section[], chapters: number[], name: string, sources: string[], process: boolean): string[] {
-  const seen = new Map<string, number>();
+export function checkHints(sections: Section[], chapters: number[], name: string, sources: string[], process: boolean, owned: Owned[]): string[] {
+  const place = (i: number) => '第 ' + (i + 1) + ' 章「' + owned[i].heading + '」';
   const talk = stageTalk(name);
-  return sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
-    const key = normalizeQuote(u.text);
-    const before = seen.get(key);
-    if (key.length >= 12) seen.set(key, before ?? i);
+  // 重复放在最前面，写明归哪一章：这一篇看不到后面的篇，只能靠代码告诉它
+  const repeats = [
+    ...relisted(sections, owned).filter((x) => chapters.includes(x.chapter)).map((x) =>
+      '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraphs.join('、') + ' 段又列了一遍' + x.items.slice(0, 8).join('、') + '，这些归' + place(x.owner) + '逐项讲，本章最多一句话带过'),
+    ...copiedPassages(sections, owned).filter((x) => chapters.includes(x.chapter)).map((x) =>
+      '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraph + ' 段有 ' + x.size + ' 字与' + place(x.owner) + '第 ' + x.at + ' 段相同（例如「' + x.sample + '」），内容归那一章，这里要改'),
+  ].slice(0, 20);
+  // 小标题后第一句就说“其中”“这五项”，前面没有可指的东西
+  const dangling = chapters.flatMap((i) => sections[i].paragraphs.flatMap((p, k, all) => {
+    const [first, ...rest] = p.split('\n');
+    const opening = HEADING.test(first) ? rest.join('') : k && HEADING.test(all[k - 1]) && !all[k - 1].includes('\n') ? p : '';
+    return /^(?:其中|上述|以上|这[些几两二三四五六七八九十])/.test(opening) ? ['第 ' + (i + 1) + ' 章第 ' + (k + 1) + ' 段在小标题后开头就说「' + opening.slice(0, 20) + '」，看前文有没有交代所指'] : [];
+  }));
+  return [...repeats, ...dangling, ...sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
     if (!chapters.includes(i)) return [];
     const where = '第 ' + (i + 1) + ' 章「' + u.text.slice(0, 60) + '」';
     return [
-      ...(key.length >= 12 && before !== undefined ? [where + '在第 ' + (before + 1) + ' 章已逐字出现过'] : []),
       ...(!process && (talk.test(u.text) || voiced(u.text).length || processTalk(u.text, sources).length) ? [where + '像在谈稿子、讲座或资料本身'] : []),
     ];
-  })).slice(0, 30);
+  })).slice(0, 30)];
 }
 
 const RULES = '改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
@@ -51,7 +61,7 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     '以下是待核对的成稿，不是依据；段落前是编号，[0] 是章末结论。\n' + p.chapters.map((i) => '第 ' + (i + 1) + ' 章 ' + p.headings[i] + '\n' + lines(p.sections[i])).join('\n\n') +
     '\n\n定稿核对：只有这一次机会，下面几类一次查全，有问题的把所在段落重写。措辞喜好不报，标明“本文判断”的个人看法不算没有依据。\n' +
     '- fact：数字、时间、因果、归属与资料不符，或资料里没有依据；资料前后说法不同时以后来确定的为准。\n' +
-    '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。先出现的保留，改后出现的：换成资料里还没讲到的相关内容，长度相近。一两句的回扣不算。\n' +
+    '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。改法是换成资料里还没讲到的相关内容，长度相近。一两句的回扣不算。\n' +
     (p.process ? '' : '- voice：谈稿子、资料或讲座本身的话，例如“这场讲座的讲者”“对听众来说”“资料提到”，改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
     '- unclear：“这个框架”“第四条主线”“其中第二层”在前文找不到所指；人物、产品没交代是谁、是什么；没说是谁的个人经历。\n' +
     '- count：说了几个、几项，实际列出的对不上；按资料补齐，资料里没有的改掉数目。\n' +
@@ -60,7 +70,7 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
     '\n只返回纯文本，不要 JSON、代码围栏和开场白。先给每一章写 3 到 5 行“【核对】”，列出关键论断和资料里对应的原句，再写要改的地方，最后一行写“【完】”。格式如下：\n' +
     '【核对】第 1 章｜论断｜资料原句，没有就写“无”\n' +
-    '【改写】第 1 章｜第 3 段｜' + Object.keys(TYPES).filter((x) => !p.process || x !== 'voice').join(' 或 ') + '\n问题：一句话说明\n依据：fact 逐字抄资料里能证明的一句，资料里没有就写“无”\n新稿：\n整段新稿，可以有几段\n【完】\n' +
+    '【改写】第 1 章｜第 3 段｜' + Object.keys(TYPES).filter((x) => !p.process || x !== 'voice').join(' 或 ') + '\n原文：逐字抄要改的第一段开头 20 字左右\n问题：一句话说明\n依据：fact 逐字抄资料里能证明的一句，资料里没有就写“无”\n新稿：\n整段新稿，可以有几段\n【完】\n' +
     '连着几段一起改写成“第 3-5 段”，最多 3 段；改章末结论写成“结论”。同一段有几个问题合成一项；没有问题就不写“【改写】”，最多 20 项。';
 }
 
@@ -74,19 +84,40 @@ const blocksOf = (raw: string) => {
 const none = (s: string) => (/^[“"]?(?:无|没有)[”"]?[。.]?$/.test(s) ? '' : s);
 const newText = (s: string) => s.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1').replace(/^\[\d+\]\s*/gm, '').replace(/^结论：/, '').trim().slice(0, 3000);
 
-/** 一项改写；看不出是哪一章哪一段的返回空 */
-function parseFix(block: string): Fix | undefined {
+/** 这句原文在哪一章哪一段；找不到或不止一处时返回空 */
+function locate(quote: string, sections: Section[], chapters: number[]): { chapter: number; at: number } | undefined {
+  const key = normalizeQuote(quote.replace(/^\[\d+\]/, '').replace(/^结论：/, '').split(/…|\.{3}/)[0]);
+  if (key.length < 8) return undefined;
+  const found = chapters.flatMap((chapter) => [...sections[chapter].paragraphs.flatMap((p, k) => (normalizeQuote(p).includes(key) ? [{ chapter, at: k + 1 }] : [])),
+    ...(normalizeQuote(sections[chapter].takeaway).includes(key) ? [{ chapter, at: 0 }] : [])]);
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** 一项改写。位置写漏、写错时用抄下的原文找；仍看不出是哪一段的返回空 */
+function parseFix(block: string, sections: Section[], chapters: number[]): Fix | undefined {
   const [head, ...rest] = block.split('\n');
   const chapter = /第\s*(\d+)\s*章/.exec(head);
   const place = /第\s*(\d+)(?:\s*段)?(?:\s*(?:[-–—~～、]|到|至)\s*(?:第\s*)?(\d+))?\s*段/.exec(head.replace(/第\s*\d+\s*章/, ''));
-  if (!chapter || (!place && !/结论/.test(head))) return undefined;
-  const from = place ? Number(place[1]) : 0;
   const detail = rest.join('\n');
   const start = /^\**新稿\**\s*[：:]\**[ \t]*/m.exec(detail);
   const before = start ? detail.slice(0, start.index) : detail;
   const field = (name: string) => str(new RegExp('^\\**' + name + '\\**\\s*[：:]\\**\\s*(.*)$', 'm').exec(before)?.[1], 400);
+  const quote = field('原文');
+  let own = chapter && (place || /结论/.test(head)) ? { chapter: Number(chapter[1]) - 1, from: place ? Number(place[1]) : 0, to: place ? Number(place[2] ?? place[1]) : 0 } : undefined;
+  const valid = own && chapters.includes(own.chapter) && (own.from ? own.to >= own.from && own.to - own.from < 3 && own.to <= sections[own.chapter].paragraphs.length : own.to === 0);
+  const key = normalizeQuote(quote);
+  // 编号存在、但抄的原文不在那里：多半是数错了段，以原文为准
+  const matches = valid && (key.length < 8 || normalizeQuote(own!.from ? sections[own!.chapter].paragraphs.slice(own!.from - 1, own!.to).join('') : sections[own!.chapter].takeaway).includes(key));
+  if (!matches) {
+    const at = locate(quote, sections, chapters);
+    if (at) {
+      const span = at.at && valid && own!.from ? own!.to - own!.from : 0;
+      own = { chapter: at.chapter, from: at.at, to: Math.min(at.at + span, sections[at.chapter].paragraphs.length) };
+      if (!at.at) own.to = 0;
+    } else if (!valid) return undefined;
+  }
   return {
-    chapter: Number(chapter[1]) - 1, from, to: place ? Number(place[2] ?? place[1]) : 0, type: (Object.keys(TYPES) as Kind[]).find((x) => head.includes(x)) ?? 'unclear',
+    ...own!, type: (Object.keys(TYPES) as Kind[]).find((x) => head.includes(x)) ?? 'unclear',
     why: field('问题').slice(0, 200), evidence: none(field('依据')), text: start ? newText(detail.slice(start.index + start[0].length)) : '',
   };
 }
@@ -95,8 +126,7 @@ export function parseFinalCheck(raw: string, sections: Section[], chapters: numb
   const blocks = blocksOf(raw);
   const items = blocks.filter((x) => x.startsWith('【改写】'));
   if (!items.length && !blocks.some((x) => x.startsWith('【核对】'))) throw Error('没有“【核对】”或“【改写】”');
-  const fixes = items.slice(0, 24).flatMap((b) => parseFix(b) ?? []).filter((x) => chapters.includes(x.chapter) && (x.from === 0 ? x.to === 0
-    : x.to >= x.from && x.to - x.from < 3 && x.to <= sections[x.chapter].paragraphs.length));
+  const fixes = items.slice(0, 24).flatMap((b) => parseFix(b, sections, chapters) ?? []);
   if (items.length && !fixes.length) throw Error('“【改写】”没有写对第几章第几段');
   return { fixes, lost: items.length - fixes.length };
 }

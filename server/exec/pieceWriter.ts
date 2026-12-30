@@ -8,12 +8,13 @@
 import { countEffectiveWords } from '../dagEngine.ts';
 import { stripCitations } from './citations.ts';
 import type { Pieces } from './outlineContract.ts';
+import { similarPoints } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 
 /** 一篇的分工：回答什么问题、讲什么、哪些留给别的篇 */
 export type PiecePart = { title: string; question: string; covers: string[]; leaves: string };
 /** brief：归别的章展开、本章只能一句带过的内容 */
-export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[] };
+export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[]; /** 必讲清单里分给本章的各项 */ must?: string[] };
 export type PiecePlan = PiecePart & { chapters: PieceChapter[] };
 type Section = { paragraphs: string[]; takeaway: string };
 
@@ -57,6 +58,7 @@ export const pointsRequest = (source: string, parts: PiecePart[], pieces: Pieces
   partLines(parts, pieces) + '\n' +
   (done.some(Boolean) ? '已经列好的，不要重复其中的内容\n' + done.flatMap((x, i) => (x && !only.includes(i) ? [pieces.name + (i + 1) + '：' + x.chapters.map((c) => c.heading + '（' + c.points.join('、').slice(0, 200) + '）').join('；')] : [])).join('\n') + '\n' : '') +
   (notes.length ? '上次的问题，这次必须改掉：' + notes.join('；') + '\n' : '') +
+  '每个' + pieces.name + '只能有 ' + pieces.chapters + ' 到 ' + chapterLimit(pieces) + ' 行“## ”，多一章整个作废。内容多就把相近的并进同一章，写成它的要点，不要另立一章；写完数一遍。\n' +
   '只返回纯文本，不要 JSON、表格、代码围栏和开场白。每个' + pieces.name + '一行“# ”，每章一行“## ”，竖线前是不带序号的章名（不超过 30 字）、竖线后是本章回答的问题；每条要点单独一行，以“- ”开头，不分层级。格式如下：\n' +
   only.map((i) => '# ' + pieces.name + (i + 1) + '\n## 章名 | 本章回答的问题\n- 要点\n- 要点').join('\n');
 
@@ -108,7 +110,7 @@ function readOutline(raw: string, only: number[], pieces: Pieces): { part: numbe
     const point = /^(\s*)(?:[-•·]\s*|[*+]\s+|\d+(?:[.、)](?!\d))\s*)(\S.*)$/.exec(line);
     // 缩进的下级条目和折行接在上一条后面，不丢内容
     if (chapter.points.length && /^(?: {2,}|\t)/.test(line)) chapter.points[chapter.points.length - 1] = (chapter.points.at(-1)! + '；' + (point?.[2] ?? line.trim())).slice(0, 400);
-    else if (point && chapter.points.length < 16) chapter.points.push(point[2].trim().slice(0, 400));
+    else if (point && chapter.points.length < 40) chapter.points.push(point[2].trim().slice(0, 400));
   }
   return found;
 }
@@ -146,9 +148,15 @@ const planLines = (plans: PiecePlan[], pieces: Pieces, only?: number) => plans.f
 const auditLines = (plans: PiecePlan[], pieces: Pieces) => plans.map((x, i) => pieces.name + (i + 1) + '《' + x.title + '》\n' +
   x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + '\n' + c.points.map((v, n) => '    [' + (i + 1) + '.' + (k + 1) + '.' + (n + 1) + '] ' + v).join('\n')).join('\n')).join('\n');
 
+/** 代码比出来的相近要点，让审核逐对判断；是不是同一内容仍由它定 */
+const closePoints = (plans: PiecePlan[]) => {
+  const pairs = similarPoints(plans.flatMap((x, i) => x.chapters.flatMap((c, k) => c.points.map((text, n) => ({ id: [i + 1, k + 1, n + 1].join('.'), chapter: i + '.' + k, text })))));
+  return pairs.length ? '\n这几对要点字面相近，逐对判断是不是同一内容，是的都写进 same：' + pairs.join('；') : '';
+};
+
 export const auditRequest = (plans: PiecePlan[], pieces: Pieces, process: boolean) =>
   '审核下面的大纲，只看用户要求。先逐条对照各' + pieces.name + '、各章的要点，把讲同一内容的归成一组写进 same，换了说法、详略不同的也算（同一个研究、概念、例子，同一组原因或步骤）；keep 是最该展开讲它的那一条，repeat 是其余各条。只是用到同一个概念、讲的是新内容的不算。再找出两类章节写进 drop：一是与用户要的内容无关、听众用不上的' +
-  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 写要点编号的最后一位。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) +
+  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 写要点编号的最后一位。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) + closePoints(plans) +
   '\n返回单个 JSON 对象，编号照抄方括号里的，没有就返回空数组；引用文字用「」，不要用英文双引号：{"same":[{"keep":"1.2.3","repeat":["3.1.2"],"what":"重复的内容，10 字以内"}],"drop":[{"part":1,"chapter":2,"points":[],"why":"原因"}]}';
 
 export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapter: number; points: number[]; why: string }[] => {
@@ -225,7 +233,13 @@ export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pi
   const own = plans[index].chapters;
   const each = shareWords(own, p.words);
   const have = p.redo?.sections.map((s) => wordsIn([s]));
-  return intro(p.source) + '全文大纲\n' + planLines(plans, pieces) + '\n\n' +
+  const mine = new Set(own.flatMap((c) => c.must ?? []));
+  // 别的篇要讲的单独列成“不要写”，不和本篇大纲混在一起：资料全文里都有，混着列时模型会顺手写进来
+  const others = plans.flatMap((x, i) => (i === index ? [] : x.chapters.map((c) => {
+    const must = (c.must ?? []).filter((y) => !mine.has(y));
+    return '- ' + pieces.name + (i + 1) + '「' + c.heading + '」：' + c.points.join('；') + (must.length ? '；逐项讲' + must.join('、') : '');
+  })));
+  return intro(p.source) + '本篇大纲\n' + planLines(plans, pieces, index) + '\n\n' +
     (p.written ? '前面已经写好的内容，不要重复里面讲过的研究、例子和结论，需要时一句话带过\n' + p.written + '\n\n' : '') + p.cautions +
     (p.redo ? '下面是' + label + '的原稿，不合格，要整篇重写。\n' + writtenText(own.map((c) => c.heading), p.redo.sections) + '\n\n原稿的问题：' +
       [p.redo.words ? '正文只有 ' + wordsIn(p.redo.sections) + ' 字，还差约 ' + p.redo.words + ' 字' : '', p.redo.missing.length ? '没有讲到' + p.redo.missing.join('、') : ''].filter(Boolean).join('；') +
@@ -233,6 +247,7 @@ export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pi
     (p.redo ? '现在重写整个' : '现在一次写完整个') + label + '《' + plans[index].title + '》，输出完整的一篇，正文不少于 ' + p.words + ' 字。篇幅按下面分配，写完一章对照一次，不够就把要点再展开，不要提前收尾：\n' +
     own.map((c, k) => '- 「' + c.heading + '」约 ' + each[k] + ' 字，' + (each[k] > 1500 ? '3 到 4' : '2 到 3') + ' 节，共约 ' + Math.max(6, Math.round(each[k] / 150)) + ' 段' + (have ? '（原稿 ' + have[k] + ' 字' + (have[k] < each[k] * 0.75 ? '，偏短' : '') + '）' : '')).join('\n') +
     '\n每个要点至少写两段：是什么、为什么这样、具体例子或数字、在什么条件下不成立、读者可以怎么用。不要压缩成提纲，也不要用空话和重复凑字数。' +
+    (others.length ? '\n下面这些由别的' + pieces.name + '讲，资料里虽然有，本篇也不要写：不展开，不逐项列出，不举同样的例子；确实绕不开时最多一句话提到。\n' + others.join('\n') + '\n' : '') +
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
     '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
     (p.process ? '' : OFFSTAGE + PLAIN) +

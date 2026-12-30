@@ -11,6 +11,7 @@ import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 import { askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, shareWords, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
+import { copiedPassages, relisted, similarPoints } from '../server/exec/overlap.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { groundingReply } from './grounding-fake.ts';
@@ -22,6 +23,7 @@ const pointsText = (...parts: [number, ReturnType<typeof chapter>[]][]) => parts
 type FixText = { chapter: number; from: number; to: number; type: string; why: string; evidence: string; text: string };
 /** 定稿核对的分块格式 */
 const fixesText = (list: FixText[]) => ['【核对】第 1 章｜论断｜原句', ...list.map((x) => '【改写】第 ' + x.chapter + ' 章｜' + (x.from ? '第 ' + x.from + (x.to > x.from ? '-' + x.to : '') + ' 段' : '结论') + '｜' + x.type + '\n问题：' + x.why + '\n依据：' + (x.evidence || '无') + '\n新稿：\n' + x.text), '【完】'].join('\n');
+const own = (heading: string, points: string[] = [], must: string[] = []) => ({ heading, points, must });
 const section = (...paragraphs: string[]) => ({ paragraphs, takeaway: '' });
 
 it('分工的篇数由代码核对，说明实际返回了几项', () => {
@@ -86,9 +88,9 @@ it('篇幅按要点分到各章，总数比下限多要四成', () => {
 
 const source = getDocumentContexts([createManualDocumentContext('论文讨论', '甲方案先听完再回答，延迟较高。\n乙方案边听边想，把思考藏在后台进行。\n两种方案都要用独立数据来检验效果。').docId])[0];
 const prompt = '根据附件整理2个讲座，每个讲座不少于2000字，html格式';
-/** 够长又互不重复的正文，避免被去重；不带数字，资料里没有的数字会被删 */
+/** 够长又互不重复的正文，避免被去重；句子中间夹着 tag，不同章之间没有连续 12 字相同；不带数字，资料里没有的数字会被删 */
 const mark = (i: number) => String.fromCharCode(0x4e00 + i * 7) + String.fromCharCode(0x5200 + i * 11);
-const filler = (tag: string, n: number) => Array.from({ length: n }, (_, i) => tag + mark(i) + '说明：甲方案先听完再回答，延迟较高，叫作' + mark(i + 200) + '。').join('');
+const filler = (tag: string, n: number) => Array.from({ length: n }, (_, i) => tag + mark(i) + '说明：甲方案先听完，' + tag + '再回答，延迟较高，叫作' + mark(i + 200) + '。').join('');
 
 async function run(t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined, draft?: string, ask = prompt, byModel: (model: string, text: string) => string | undefined = () => undefined) {
   const calls: { model: string; text: string }[] = [];
@@ -292,11 +294,17 @@ it('改写稿由代码把关：数字、依据、长度、照抄、重叠；一�
   assert.throws(() => parseFinalCheck(fixesText([fix({ from: 9, to: 9 })]), make(), [0]), /没有写对/);
   assert.throws(() => parseFinalCheck('没有问题。', make(), [0]), /没有“【核对】”/);
   assert.deepEqual(parseFinalCheck(fixesText([]), make(), [0]), { fixes: [], lost: 0 });
+  // 位置没写或写错时，用抄下的原文找；编号和原文都对不上任何一段的才算没说清
+  const at = (head: string, quote: string) => { const [x] = parseFinalCheck('【改写】' + head + '\n原文：' + quote + '\n问题：错\n新稿：\n新的', make(), [0]).fixes; return [x.chapter, x.from, x.to]; };
+  assert.deepEqual(at('repeat', '第二段讲乙方案边听边想'), [0, 2, 2]);
+  assert.deepEqual(at('第 1 章｜第 3 段｜repeat', '第二段讲乙方案边听边想'), [0, 2, 2], '数错了段，以原文为准');
+  assert.deepEqual(at('第 1 章｜第 2 段｜repeat', '记错了的一句原文内容'), [0, 2, 2], '原文抄错但编号有效，按编号');
   const [quoted] = parseFinalCheck(fixesText([fix({ from: 1, to: 2, text: '### 起点\n他说"先听"，见 {图}。\n\n第二段。' }), fix({ from: 0, to: 0 })]), make(), [0]).fixes;
   assert.deepEqual([quoted.from, quoted.to, quoted.text], [1, 2, '### 起点\n他说"先听"，见 {图}。\n\n第二段。'], '正文里的英文引号和括号不影响解析');
   const moved = both.s[0];
   assert.deepEqual([relocate(parseFinalCheck(fixesText([fix({ from: 3, to: 3 })]), make(), [0]).fixes[0], '第三段讲两种方案都要检验效果。', moved)?.from], [4]);
-  assert.match(checkHints([section('同一句完整的话在两章里都出现过。'), section('同一句完整的话在两章里都出现过。')], [1], '讲座', [], false)[0], /第 1 章已逐字出现过/);
+  assert.match(checkHints([section('同一句完整的话在两章里都出现过。'), section('同一句完整的话在两章里都出现过。')], [1], '讲座', [], false, [own('甲'), own('乙')])[0], /第 2 章第 1 段有 \d+ 字与第 1 章「甲」第 1 段相同/);
+  assert.match(checkHints([section('### 五项研究\n其中有五项值得说明。')], [0], '讲座', [], false, [own('甲')])[0], /小标题后开头就说「其中/);
 });
 
 it('改过的句子：只动它前后一段；与它重复的句子可以删；核对用语不写进正文', () => {
@@ -332,6 +340,35 @@ it('大纲里讲同一内容的要点只留一处展开，别处改成一句带�
   assert.deepEqual(got.plans[0], plans[0]);
   assert.equal(got.merged.length, 2);
   assert.deepEqual(mergeSame({}, plans).merged, [], '模型没给时不改');
+});
+
+it('跨章重复由代码找：改不归它的那一章，哪怕它先写；清单重列、相近要点也找得出', () => {
+  const same = '写作可以摆脱实时限制，所以口头一般的人书面完全可能很强';
+  const sections = [section('开头。', '先说结论：' + same + '。', '复述、限时陈述、追问三项都要练。'), section('训练分几步。', same + '，这一点常被忽略。')];
+  const owned = [own('为什么说得慢', ['口头表达的实时限制']), own('怎么训练', ['写作摆脱实时限制，口头一般的人书面可以很强'], ['复述', '限时陈述', '追问'])];
+  const [hit, ...more] = copiedPassages(sections, owned);
+  assert.deepEqual([hit.chapter, hit.paragraph, hit.owner, hit.at, more.length], [0, 2, 1, 2, 0], '内容归第 2 章，改第 1 章');
+  assert.equal(copiedPassages(sections, [own('甲'), own('乙')])[0].chapter, 1, '大纲看不出归谁时留先出现的');
+  assert.deepEqual(copiedPassages([section('见《一篇名字特别特别长的论文标题》。'), section('读《一篇名字特别特别长的论文标题》。')], [own('甲'), own('乙')]), [], '同引一篇论文不算');
+  assert.deepEqual(relisted(sections, owned), [{ chapter: 0, owner: 1, items: ['复述', '限时陈述', '追问'], paragraphs: [3] }]);
+  assert.deepEqual(similarPoints([{ id: '1.3.1', chapter: 'a', text: '区分受缺陷启发和因自身缺陷而研究' }, { id: '2.3.2', chapter: 'b', text: '受缺陷启发与因自身缺陷而研究不是一回事' }, { id: '2.3.3', chapter: 'b', text: '睡眠对记忆巩固的作用' }]), ['[1.3.1] 与 [2.3.2]']);
+});
+
+it('归别的讲的内容在写稿请求里单独列成不要写；仍然重复的由核对改，改不掉就标明', async (t) => {
+  const copied = '乙方案把思考藏在后台进行，所以听起来几乎没有停顿，用户也察觉不到它在想';
+  const { calls, saved, text, error } = await run(t, (x) => {
+    const n = /现在一次写完整个讲座(\d)/.exec(x)?.[1];
+    if (!n) return;
+    return (n === '1' ? ['方案', '延迟'] : ['检验', '数据']).map((h, i) => '## ' + h + '\n' + (i ? '' : copied + '。\n\n') + filler(h, 60) + '\n\n> 结论：' + h + '很重要。').join('\n\n');
+  });
+  assert.equal(error, undefined);
+  const write = calls.find((c) => c.text.includes('现在一次写完整个讲座1'))!.text;
+  assert.match(write, /本篇大纲[^]*1\.1 方案[^]*由别的讲座讲[^]*- 讲座2「检验」：要点/);
+  assert.doesNotMatch(write, /2\.1 检验/, '别的讲不再混在本篇大纲里');
+  const checks = calls.filter((c) => c.text.includes('以下是待核对的成稿')).map((c) => c.text);
+  assert.ok(!/字与第/.test(checks[0]) && /第 3 章第 \d+ 段有 \d+ 字与第 1 章「讲座一：方案」第 \d+ 段相同/.test(checks[1]));
+  assert.ok(saved.unmet.some((x: { chapter: number; text: string }) => x.chapter === 2 && /字相同，没能改掉/.test(x.text)));
+  assert.match(text, /^\*\*未达标\*\*/);
 });
 
 it('过长的段落在句末拆开，一字不改；引号里不断开，列表和代码不动', () => {
