@@ -249,7 +249,7 @@ const PLAIN = '直接讲内容，像一篇写给读者的文章：不提“资�
   '说“第几条”“这个框架”“上述几点”之前，前文必须已经列出来；说了有几项就逐项写全。';
 
 /** written：前面各篇的成稿，放在请求里避免重复。redo：初稿不合格时带上原稿和缺口，要求整篇重写 */
-export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; written: string; cautions: string; visual: boolean; process: boolean; redo?: { sections: Section[]; words: number; missing: string[] } }) {
+export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; /** 必讲项在资料表格里的整行 */ rows?: string[]; written: string; cautions: string; visual: boolean; process: boolean; redo?: { sections: Section[]; words: number; missing: string[] } }) {
   const { pieces, index, plans } = p;
   const label = pieces.name + (index + 1);
   const own = plans[index].chapters;
@@ -272,6 +272,7 @@ export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pi
     (others.length ? '\n下面这些由别的' + pieces.name + '讲，资料里虽然有，本篇也不要写：不展开，不逐项列出，不举同样的例子；确实绕不开时最多一句话提到。\n' + others.join('\n') + '\n' : '') +
     own.filter((c) => c.also?.length).map((c) => '「' + c.heading + '」讲到这些成组内容时逐项讲全，不要只挑几项：' + c.also!.join('；') + '。').join('') +
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
+    (p.rows?.length ? '其中这些在资料里是表格的整行，讲每一项时把对应内容一起讲到，不能只提名称：' + p.rows.join('；') + '。' : '') +
     '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
     (p.process ? '' : OFFSTAGE + PLAIN) +
     '人物、产品和专有名称第一次出现时，用一句话交代是谁、是什么；资料没说明的改成一般说法，不直接用名字。个人经历要说清是谁的，说不清就改成一般说法，不写“最初以为”“有一个习惯”这样没有主语的话。除专有名称和通用缩写外都用中文，不写半中半英的词。\n' +

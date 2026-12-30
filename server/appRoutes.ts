@@ -1173,7 +1173,7 @@ export function registerApiRoutes(app: express.Router): void {
 
   app.post('/api/tasks/:id/retry', (req, res) => {
     try {
-      res.json({ task: taskManager.retry(req.params.id) });
+      res.json({ task: taskManager.retry(req.params.id, req.body?.rework) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : '重试失败' });
     }

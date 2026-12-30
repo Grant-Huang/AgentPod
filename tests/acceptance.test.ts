@@ -1,4 +1,5 @@
 /** 交付前验收：查出缺口后补写再验。模型用本地假服务代替，不验证写作质量 */
+import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { it } from 'node:test';
@@ -92,7 +93,8 @@ it('资料里的表格和编号列表由代码列出，模型只判断要不要�
     '```', '1. 代码甲', '2. 代码乙', '3. 代码丙', '```', '后来又列了一次', '| 缺陷 | 例子 |', '|---|---|', '| 冲动作答 | 一 |', '| 顾此失彼 | 二 |', '| 记不住 | 三 |'].join('\n');
   const doc = { ...source, fullText: text };
   const found = sourceLists([doc]);
-  assert.deepEqual(found, [{ title: '缺陷与研究方向', items: ['冲动作答', '顾此失彼', '记不住'], table: true }, { title: '常见做法', items: ['分段说', '画草图', '找人复述'], table: false }]);
+  assert.deepEqual(found[0].rows?.[normalizeQuote('顾此失彼')], [{ name: '研究方向', text: '分工' }], '保留整行');
+  assert.deepEqual(found.map(({ title, items, table }) => ({ title, items, table })), [{ title: '缺陷与研究方向', items: ['冲动作答', '顾此失彼', '记不住'], table: true }, { title: '常见做法', items: ['分段说', '画草图', '找人复述'], table: false }]);
   assert.match(inventoryRequest(text, '写讲座', found), /\[1\] 表格「缺陷与研究方向」：冲动作答、顾此失彼、记不住/);
   const judged = (list: object[]) => parseInventory({ lists: [{ title: '同一组', items: ['冲动作答', '记不住'] }], found: list }, [doc], found);
   assert.deepEqual(judged([{ n: 1, must: false, why: '随口举例' }, { n: 2, must: true }]).lists.map((x) => x.title), ['常见做法', '同一组']);
@@ -107,7 +109,7 @@ it('资料里的表格和编号列表由代码列出，模型只判断要不要�
   assert.deepEqual(missingItems(full.extra[1], '这里讲了项 17 甲。'), ['项17乙']);
   assert.deepEqual(missingItems({ id: 1, title: '甲', items: ['边听边说 / 边想边说', '只听 / 不说'] }, '边想边说与边听边说不同，也有人只听。'), ['只听 / 不说']);
   // 小标题：前文写明有几个、实际也正好有几个才收；转义编号去掉，网页残留的“# %”不打断，整句正文不当组名
-  const listsOf = (...lines: string[]) => sourceLists([{ ...source, fullText: lines.join('\n') }]);
+  const listsOf = (...lines: string[]) => sourceLists([{ ...source, fullText: lines.join('\n') }]).map(({ title, items, table }) => ({ title, items, table }));
   const groups = listsOf('# 资料', '## 三个方向', '### 1\\. 记忆外置', '说明。', '#### 细节', '### 2\\. **分工协作**：各做一段', '# %', '### 3. 先想再说', '## 演讲逻辑', '这里可以讲几个自己观察到的现象。', '| 环节 | 说明 |', '|---|---|', '| 1\\. 开场设问 | 一 |', '| 2\\. 中段展开 | 二 |', '| 3\\. 收尾回扣 | 三 |');
   assert.deepEqual(groups, [{ title: '演讲逻辑', items: ['开场设问', '中段展开', '收尾回扣'], table: true }, { title: '三个方向', items: ['记忆外置', '分工协作', '先想再说'], table: false }]);
   assert.deepEqual(listsOf('## 相关研究', '有三项研究值得看。', '**1\\. 甲研究（2020）**', '说明。', '**2\\. 乙研究（2021）**', '说明。', '**3\\. 丙研究（2022）**', '说明。', '## 用法', '常见的有四种模式：', '**先听后说**', '一。', '**边听边说**', '二。', '**只听不说**', '三。', '**只说不听**', '四。').map((x) => [x.title, x.items]),

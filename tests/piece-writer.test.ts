@@ -16,6 +16,7 @@ import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
 import { groundingReply } from './grounding-fake.ts';
+import { withRework } from '../server/exec/rework.ts';
 
 const pieces = { count: 2, name: '讲座', words: 2000, chapters: 2 };
 const chapter = (heading: string, points = ['要点']) => ({ heading, ask: heading + '怎么看', points });
@@ -121,7 +122,8 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
       : text.includes('确定分工：') ? JSON.stringify({ title: '两讲', parts: [{ title: '选方案', question: '怎么选', covers: ['两种方案'], leaves: '检验' }, { title: '做检验', question: '怎么验', covers: ['独立数据'], leaves: '' }] })
       : text.includes('列出要点：') ? pointsText(...names.map((x, i): [number, ReturnType<typeof chapter>[]] => [i + 1, x.map((h) => chapter(h))]))
       : text.includes('审核下面的大纲') ? '{"drop":[]}'
-      : text.includes('定稿核对') ? fixesText([])
+      : text.includes('定稿核对') || text.includes('按意见返修') ? fixesText([])
+      : text.includes('校对下面的成稿') ? '{"typos":[]}'
       : text.includes('现在一次写完') ? names[Number(/现在一次写完整个讲座(\d)/.exec(text)![1]) - 1].map((h) => '## ' + h + '\n' + filler(h, 60) + '\n\n> 结论：' + h + '很重要。').join('\n\n')
       : '{}');
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -542,4 +544,47 @@ it('整篇流程：长段拆开、小标题补齐之后才核对', async (t) => 
     assert.ok(s.paragraphs.every((p: string) => p.length <= MAX_PARAGRAPH));
   }
   assert.doesNotMatch(text, /小标题不足/);
+});
+
+it('按章返修：只改点到的章，复查、重画、写明改了哪几章；没改动的意见列为未达标', async (t) => {
+  const first = await run(t, () => undefined);
+  assert.equal(first.error, undefined);
+  const base = first.saved;
+  const draft = withRework(first.saves.at(-1), [{ chapter: 3, paragraph: 1, type: '漏讲', issue: '没说检验要用独立数据' }, { chapter: 2, issue: '读不通' }]);
+  const added = '检验时必须换一批没见过的独立数据，否则看不出真实效果。';
+  const second = await run(t, (x) => (x.includes('按意见返修') && x.includes('没说检验要用独立数据')
+    ? fixesText([{ chapter: 3, from: 1, to: 1, type: 'gap', why: '漏讲', evidence: '', text: base.sections[2].paragraphs[0] + added }]) : undefined), draft);
+  assert.equal(second.error, undefined);
+  assert.equal(count(second.calls, '现在一次写完'), 0, '不重写');
+  const notes = second.calls.filter((c) => c.text.includes('按意见返修'));
+  assert.equal(notes.length, 2, '只有涉及的篇');
+  assert.equal(second.calls.filter((c) => c.text.includes('读者提过的意见')).length, 2, '改完各复查一遍');
+  assert.ok(second.calls.filter((c) => c.text.includes('校对下面的成稿')).every((c) => !/第 [14] 章\n/.test(c.text)), '只校对返修的章');
+  for (const i of [0, 1, 3]) assert.deepEqual(second.saved.sections[i], base.sections[i], '没改的章连同图原样保留');
+  assert.ok(second.saved.sections[2].paragraphs.join('').includes(added));
+  assert.equal(second.calls.filter((c) => c.text.includes('只写第')).length, 0);
+  assert.equal(second.saved.rework, undefined);
+  assert.match(second.text, /这次按意见改了第 3 章，其余章节没动/);
+  assert.match(second.text, /第 2 章返修意见没有改动正文：读不通/);
+  assert.match(second.html!, /没见过的独立数据/);
+});
+
+it('返修中断后接着做，不重复已做完的步骤', async (t) => {
+  const first = await run(t, () => undefined);
+  const draft = withRework(first.saves.at(-1), [{ chapter: 1, issue: '读不通' }]);
+  const cut = await run(t, () => undefined, draft);
+  const middle = cut.saves.find((x) => JSON.parse(x.slice(12)).rework?.done.length === 1)!;
+  const rest = await run(t, () => undefined, middle);
+  assert.equal(rest.error, undefined);
+  assert.equal(count(rest.calls, '按意见返修'), 0);
+  assert.equal(count(rest.calls, '读者提过的意见'), 1);
+});
+
+it('大纲没提到的清单请模型指定归哪章，不让第一篇因此整篇重写', async (t) => {
+  const { calls, saved, error } = await run(t, (x) => x.includes('必讲清单：从头到尾找出') ? '{"lists":[{"title":"检验材料","items":["独立数据","检验效果"]}]}'
+    : x.includes('没有写明归哪一章') ? '{"places":[{"id":1,"chapter":3}]}' : undefined);
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '没有写明归哪一章'), 1);
+  assert.equal(count(calls, '现在重写整个讲座1'), 0);
+  assert.ok(!saved.outline[0].must?.length && saved.outline[2].must.includes('独立数据'));
 });

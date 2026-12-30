@@ -3,7 +3,7 @@
  * 不靠大纲模型自觉：漏列就整组不讲，后面的验收也发现不了。
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
-import { bareName, rowName } from './overlap.ts';
+import { alike, bareName, rowName, sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 
 export type SourceList = { id: number; title: string; items: string[]; /** 由代码从资料里列出，组名可能只是所在的小标题 */ listed?: true };
@@ -20,7 +20,39 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice
 /** 两组名称大半相同，就是同一组 */
 const sameList = (a: string[], b: string[]) => a.filter((v) => b.some((w) => normalizeQuote(w) === normalizeQuote(v))).length > Math.min(a.length, b.length) * 0.6;
 
-export type Candidate = { title: string; items: string[]; table: boolean };
+/** 表格一行里名称以外的各格；name 是列名 */
+type Cell = { name: string; text: string };
+export type Candidate = { title: string; items: string[]; table: boolean; /** 表格的整行，键是去掉标点的名称 */ rows?: Record<string, Cell[]> };
+const cellsOf = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map((x) => x.replace(/\*\*/g, '').trim());
+/** 每一行名称对应的其余各格 */
+function rowCells(rows: string[], head: string[]): Record<string, Cell[]> {
+  return Object.fromEntries(rows.flatMap((l) => {
+    const name = normalizeQuote(rowName(l));
+    const cells = cellsOf(l);
+    const at = cells.findIndex((x) => normalizeQuote(bareName(x)) === name);
+    const rest = cells.flatMap((text, k) => (k > at && text ? [{ name: head[k] ?? '', text }] : []));
+    return name && at >= 0 && rest.length ? [[name, rest]] : [];
+  }));
+}
+/** 这一组对应资料里哪张表的整行；不是从表格来的返回空。每次从资料现取，不存进断点 */
+export const rowsFor = (items: string[], candidates: Candidate[]) => candidates.find((x) => x.rows && sameList(items, x.items) && items.some((v) => x.rows![normalizeQuote(v)]))?.rows;
+/** “甲（对应的研究方向：乙）”：写作时连同整行一起给 */
+export const rowLine = (item: string, rows?: Record<string, Cell[]>) => {
+  const cells = rows?.[normalizeQuote(item)];
+  return item + (cells ? '（' + cells.map((x) => (x.name ? x.name + '：' : '') + x.text).join('；').slice(0, 300) + '）' : '');
+};
+/** 名称讲了、同一行的对应内容却没讲的各项。换了说法也算讲到，所以只能当线索；太短的格（“高”“是”）判断不了，不算 */
+export function thinRows(items: string[], rows: Record<string, Cell[]> | undefined, paragraphs: string[]): string[] {
+  if (!rows) return [];
+  const whole = normalizeQuote(paragraphs.join('\n'));
+  return items.flatMap((item) => {
+    const gone = (rows[normalizeQuote(item)] ?? []).filter(({ text }) => {
+      const key = normalizeQuote(text);
+      return key.length >= 4 && !whole.includes(key) && !paragraphs.some((p) => sharedIn(text, p) >= 0.6);
+    });
+    return gone.length ? [rowLine(item, { [normalizeQuote(item)]: gone })] : [];
+  });
+}
 const COUNT = /([两二三四五六七八九十]|\d{1,2})\s*(?:大|个|种|类|项|篇|条|步|层|点|组|方面)/g;
 const DIGITS = '零一二三四五六七八九十';
 /** 一句话里说了有几个 */
@@ -36,10 +68,10 @@ const BOLD_LEVEL = 7;
  */
 export function sourceLists(docs: UploadedDocumentContext[]): Candidate[] {
   const all: Candidate[] = [];
-  const add = (names: string[], title: string, table: boolean, max = 16) => {
+  const add = (names: string[], title: string, table: boolean, max = 16, rows?: Record<string, Cell[]>) => {
     const items = [...new Map(names.filter((x) => { const n = normalizeQuote(x).length; return n >= 2 && n <= max; }).map((x) => [normalizeQuote(x), x] as const)).values()];
     // 多数项是整句话的不是名称清单
-    if (items.length >= 3 && items.length * 2 > names.filter(Boolean).length) all.push({ title: (title || '并列项').slice(0, 40), items: items.slice(0, MAX_ITEMS), table });
+    if (items.length >= 3 && items.length * 2 > names.filter(Boolean).length) all.push({ title: (title || '并列项').slice(0, 40), items: items.slice(0, MAX_ITEMS), table, ...(rows && Object.keys(rows).length ? { rows } : {}) });
   };
   for (const doc of docs) {
     /** 当前所在的各级小标题；组名取它，或紧挨着的一句短引语 */
@@ -65,7 +97,7 @@ export function sourceLists(docs: UploadedDocumentContext[]): Candidate[] {
       const names = group.rows.map(rowName);
       // 分隔行（|---|）上面的是表头
       const cut = group.table ? group.rows.findIndex((l) => /^[|\s:-]+$/.test(l.trim())) + 1 : 0;
-      add(names.slice(cut), lead || path.at(-1)?.text || (cut ? names[0] : ''), group.table);
+      add(names.slice(cut), lead || path.at(-1)?.text || (cut ? names[0] : ''), group.table, 16, group.table ? rowCells(group.rows.slice(cut), cut > 1 ? cellsOf(group.rows[cut - 2]) : []) : undefined);
       group = undefined;
     };
     let fenced = false;
@@ -190,6 +222,26 @@ export const inventoryText = (lists: SourceList[]) => lists.length
 /** 没有任何一章认领的清单 */
 export const unclaimed = (lists: SourceList[], outline: Chapter[]) => lists.filter((x) => !outline.some((c) => c.lists?.includes(x.id)));
 
+/** 大纲各章都没怎么提到、代码派不准的清单：请大纲模型指定，不能硬塞给第一章 */
+export function unplaced(lists: SourceList[], outline: { heading: string; points?: string[] }[]): SourceList[] {
+  const texts = outline.map((c) => normalizeQuote([c.heading, ...(c.points ?? [])].join('\n')));
+  return lists.filter((x) => !texts.some((t) => t.includes(normalizeQuote(x.title)) || x.items.filter((v) => t.includes(normalizeQuote(v))).length >= Math.max(2, x.items.length * 0.3)));
+}
+export const listPlaceRequest = (lists: SourceList[], outline: { heading: string; points?: string[] }[]) =>
+  '下面几组内容成稿必须逐项讲到，但大纲没有写明归哪一章。为每一组选内容最合适的一章，看这组内容要说明什么问题，不看顺序；每组都要选。\n大纲\n' +
+  outline.map((c, i) => (i + 1) + '. ' + c.heading + '：' + (c.points ?? []).join('；')).join('\n') + '\n待安排\n' + lists.map(listLine).join('\n') +
+  '\n返回单个 JSON 对象，id 照抄方括号里的编号：{"places":[{"id":1,"chapter":2}]}';
+/** 清单编号 → 章（从 0 数） */
+export function parsePlaces(data: any, lists: SourceList[], chapters: number): Map<number, number> {
+  if (!Array.isArray(data?.places)) throw Error('缺少 places');
+  const out = new Map<number, number>(data.places.flatMap((x: any): [number, number][] => {
+    const [id, chapter] = [Number(x?.id), Number(x?.chapter) - 1];
+    return lists.some((y) => y.id === id) && Number.isInteger(chapter) && chapter >= 0 && chapter < chapters ? [[id, chapter]] : [];
+  }));
+  if (!out.size) throw Error('places 里没有有效的编号');
+  return out;
+}
+
 /** 把清单落到各章的 must：认领的章里谁写到了这一项就归谁；没人认领的，归内容最相近的一章 */
 export function assignLists<T extends Chapter>(outline: T[], lists: SourceList[], cards: Card[], from = 0): T[] {
   const open = outline.flatMap((c, i) => (c.keep === undefined && i >= from ? [i] : []));
@@ -197,9 +249,12 @@ export function assignLists<T extends Chapter>(outline: T[], lists: SourceList[]
   const byId = new Map(cards.map((c) => [c.id, c]));
   const texts = outline.map((c) => normalizeQuote([c.heading, c.focus, c.claim ?? '', ...c.cards.flatMap((id) => [byId.get(id)?.claim ?? '', byId.get(id)?.quote ?? ''])].join('\n')));
   const must = outline.map((c) => [...(c.must ?? [])]);
+  const plain = outline.map((c) => [c.heading, c.focus, c.claim ?? ''].join('；').split('；'));
   for (const x of lists) {
     const claimed = open.filter((i) => outline[i].lists?.includes(x.id));
-    const score = (i: number) => x.items.filter((v) => texts[i].includes(normalizeQuote(v))).length + (texts[i].includes(normalizeQuote(x.title)) ? 2 : 0);
+    const score = (i: number) => x.items.filter((v) => texts[i].includes(normalizeQuote(v))).length + (texts[i].includes(normalizeQuote(x.title)) ? 2 : 0) +
+      // 一项都没逐字提到时看字面相近，否则总是落到第一章
+      Math.max(0, ...plain[i].map((v) => alike(x.title, v))) * 0.9;
     const main = claimed.length ? claimed : [[...open].sort((a, b) => score(b) - score(a))[0]];
     const home = [...main].sort((a, b) => score(b) - score(a))[0];
     for (const item of x.items) {

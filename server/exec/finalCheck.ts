@@ -8,12 +8,12 @@
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { proven, reviewTalk } from './factCheck.ts';
 import { sentenceUnits } from './grounding.ts';
-import { copiedPassages, relisted, repeatedInside, saidAgain, type Owned } from './overlap.ts';
+import { borrowed, copiedPassages, relisted, repeatedInside, saidAgain, type Owned } from './overlap.ts';
 import { bodyText, processTalk, voiced } from './polish.ts';
 import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
 
 type Section = { paragraphs: string[]; takeaway: string };
-const TYPES = { fact: '与资料不符或没有依据', repeat: '与别处重复', voice: '谈到了稿子或讲座本身', unclear: '所指不明或没有交代', count: '说的数目与列出的不符', language: '读不通' };
+const TYPES = { fact: '与资料不符或没有依据', repeat: '与别处重复', voice: '谈到了稿子或讲座本身', unclear: '所指不明或没有交代', count: '说的数目与列出的不符', gap: '漏了该讲的内容', language: '读不通' };
 type Kind = keyof typeof TYPES;
 /** from、to 是段落编号，从 1 数；都为 0 时是章末结论 */
 export type Fix = { chapter: number; from: number; to: number; type: Kind; why: string; evidence: string; text: string; /** 要去掉的就是与同章另一段的重复，原稿里有的也不放过 */ inside?: true };
@@ -69,15 +69,18 @@ export function foreignWords(text: string, sources: string[]): string[] {
 const RULES = '前后段已经说过的话不要写进来，也不要替下一段开头。改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近（repeat 可以变短）；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
   'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场。段首有“### 小标题”的保留。';
 
-export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean; /** 本篇各章要点，去重后用来写充实 */ points: string; /** 字数还能减多少 */ room: string }) {
+export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean; /** 本篇各章要点，去重后用来写充实 */ points: string; /** 字数还能减多少 */ room: string; /** 返修意见：只处理这些，其余段落不动 */ notes?: string[] }) {
   return '以下是资料全文。\n' + p.source + '\n\n' + (p.earlier ? '以下是前面已经定稿的内容，只用来查重复。\n' + p.earlier + '\n\n' : '') +
     '以下是待核对的成稿，不是依据；段落前是编号，[0] 是章末结论。\n' + p.chapters.map((i) => '第 ' + (i + 1) + ' 章 ' + p.headings[i] + '\n' + lines(p.sections[i])).join('\n\n') +
-    '\n\n定稿核对：只有这一次机会，下面几类一次查全，有问题的把所在段落重写。措辞喜好不报，标明“本文判断”的个人看法不算没有依据。\n' +
+    (p.notes?.length ? '\n\n按意见返修：读者通读后提了下面的意见，每条都要对照资料改到，把所在段落重写；意见没点到的段落不动。意见与资料不符时以资料为准，在“【核对】”里写明。编号按现在的稿子，意见里的段号可能已经变了，按内容找。\n' + p.notes.map((x) => '  ' + x).join('\n') + '\n改动只归入下面几类，各类的要求也要遵守：\n' :
+    '\n\n定稿核对：只有这一次机会，下面几类一次查全，有问题的把所在段落重写。') +
+    '措辞喜好不报，标明“本文判断”的个人看法不算没有依据。\n' +
     '- fact：数字、时间、因果、归属与资料不符，或资料里没有依据；资料前后说法不同时以后来确定的为准。\n' +
     '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。先把重复的压成一句带过，再用下面“本篇要点”里资料有依据、还没讲透的内容把这一段写充实；没有可写的就只留那一句，不要凑字。' + p.room + '一两句的回扣、术语、论文名和必要的限定说明不算。\n' +
     (p.process ? '' : '- voice：谈稿子、资料或讲座本身的话，例如“这场讲座的讲者”“对听众来说”“资料提到”，也包括拿这份稿子自己的安排或讲法当论据；改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
     '- unclear：“这个框架”“第四条主线”“其中第二层”在前文找不到所指；人物、产品没交代是谁、是什么；没说是谁的个人经历。\n' +
     '- count：说了几个、几项，实际列出的对不上；按资料补齐，资料里没有的改掉数目。\n' +
+    '- gap：线索里写明漏了的内容，确实没讲、又属于本篇的，在讲那一组的段落里按资料补全，新稿可以比原稿长。换了说法讲到的不算漏。\n' +
     '- language：语病、错别字、只有半句、前后句接不上、中文里夹了英文普通词，小标题里的错字也算。\n' +
     '本篇要点\n' + p.points + '\n' +
     (p.hints.length ? '代码查到的线索，逐条判断，确有问题才改：\n' + p.hints.map((x) => '  ' + x).join('\n') + '\n' : '') + RULES +
@@ -178,7 +181,7 @@ function withoutDoubleHeading(x: Fix, s: Section): string {
 }
 
 /** 改写稿不能用的原因；能用时返回空。name 是一篇叫什么（讲座），用户要的就是策划方案时不传，不查口吻 */
-function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], prompt: string, name?: string): string {
+function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], prompt: string, name?: string, moved: number[] = []): string {
   const old = oldText(x, sections[x.chapter]);
   if (!x.text) return '没有给出改写稿';
   if (normalizeQuote(x.text) === normalizeQuote(old)) return '与原文相同';
@@ -202,25 +205,29 @@ function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], 
   if (english) return '夹了英文词「' + english + '」，换成中文';
   const [was, now] = [normalizeQuote(old).length, normalizeQuote(x.text).length];
   // 去掉重复时可以只留一句；全篇字数由 allowed 把关
-  if (now < was * (x.type === 'repeat' ? 0.1 : 0.5) || now > was * 1.7 + 80) return '长度与原来差得太多（原来 ' + was + ' 字，改写稿 ' + now + ' 字）';
+  if (now < was * (x.type === 'repeat' ? 0.1 : 0.5) || now > (x.type === 'gap' ? was * 3 + 600 : was * 1.7 + 80)) return '长度与原来差得太多（原来 ' + was + ' 字，改写稿 ' + now + ' 字）';
   // 改写稿里新写的句子，不能是别处已有的原句；原稿里就有的不算，否则这一段别的问题也改不了
   const mine = normalizeQuote(old);
-  const rest = sections.map((s, i) => (i !== x.chapter ? bodyText(s) : x.from ? [...s.paragraphs.filter((_, k) => k < x.from - 1 || k >= x.to), s.takeaway].join('\n') : s.paragraphs.join('\n'))).map(normalizeQuote);
+  const rest = sections.map((s, i) => (moved.includes(i) ? '' : i !== x.chapter ? bodyText(s) : x.from ? [...s.paragraphs.filter((_, k) => k < x.from - 1 || k >= x.to), s.takeaway].join('\n') : s.paragraphs.join('\n'))).map(normalizeQuote);
   const copied = sentenceUnits({ paragraphs: x.text.split('\n'), takeaway: '' }).find((u) => { const k = normalizeQuote(u.text); return k.length >= 12 && !mine.includes(k) && rest.some((r) => r.includes(k)); });
-  return copied ? '「' + copied.text.slice(0, 40) + '」在别处已经写过' : '';
+  if (copied) return '「' + copied.text.slice(0, 40) + '」在别处已经写过';
+  // 换几个字搬来别章的观点当理由，因果多半不通；短句容易碰巧相近，不比
+  const far = sections.flatMap((s, i) => (i === x.chapter || moved.includes(i) ? [] : [...s.paragraphs, s.takeaway].map((text) => ({ i, text }))));
+  const again = borrowed(x.text, far, old, x.type === 'repeat' ? 30 : 20);
+  return again ? '「' + again.text.slice(0, 40) + '」是第 ' + (again.i + 1) + ' 章讲的内容，不要搬到这里' : '';
 }
 
 /**
  * 逐项替换。编号按核对时的原稿，所以同一章从后往前换；重叠的只用第一项。
  * allowed 判断整篇换完还行不行（字数、必讲内容），返回不行的原因
  */
-export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: UploadedDocumentContext[], prompt: string, allowed: (chapter: number, next: Section) => string, name?: string): { done: Fix[]; rejected: Rejected[] } {
+export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: UploadedDocumentContext[], prompt: string, allowed: (chapter: number, next: Section) => string, name?: string, /** 内容要从哪几章挪到这一章，与它们相同不算重复 */ movedTo: (chapter: number) => number[] = () => []): { done: Fix[]; rejected: Rejected[] } {
   const done: Fix[] = [];
   const rejected: Rejected[] = [];
   const taken = new Map<number, [number, number][]>();
   const usable = fixes.map((x) => ({ ...x, text: withoutDoubleHeading(x, sections[x.chapter]) })).filter((x) => {
     const own = taken.get(x.chapter) ?? [];
-    const reason = own.some(([a, b]) => x.from <= b && x.to >= a) ? '与另一处改写重叠' : unusable(x, sections, docs, prompt, name);
+    const reason = own.some(([a, b]) => x.from <= b && x.to >= a) ? '与另一处改写重叠' : unusable(x, sections, docs, prompt, name, movedTo(x.chapter));
     if (reason) rejected.push({ ...x, reason }); else taken.set(x.chapter, [...own, [x.from, x.to]]);
     return !reason;
   });

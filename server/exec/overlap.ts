@@ -28,6 +28,16 @@ function closeness(a: Set<string>, b: Set<string>): number {
   return small.size ? [...small].filter((x) => big.has(x)).length / small.size : 0;
 }
 
+/** 两截文字的相近程度，0 到 1 */
+export const alike = (a: string, b: string) => closeness(pairsOf(a), pairsOf(b));
+/** a 的字面有多少出现在 b 里，0 到 1；b 可以比 a 长得多 */
+export function sharedIn(a: string, b: string): number {
+  const [x, y] = [pairsOf(a), pairsOf(b)];
+  return x.size ? [...x].filter((v) => y.has(v)).length / x.size : 0;
+}
+/** 文字里的小写英文词 */
+export const foreignTerms = (s: string) => s.match(/[a-z]{3,}/g) ?? [];
+
 /** 不同章里字面相近的要点，最像的在前。ids 用大纲审核的编号 */
 export function similarPoints(items: { id: string; chapter: string; text: string }[], limit = 15): string[] {
   const all = items.map((x) => ({ ...x, pairs: pairsOf(x.text) })).filter((x) => x.pairs.size >= 5);
@@ -93,6 +103,18 @@ export function saidAgain(text: string, around: string[], allowed = ''): string 
   const old = sentencesOf(allowed);
   const same = (a: { key: string; pairs: Set<string> }, b: { key: string; pairs: Set<string> }) => closeness(a.pairs, b.pairs) >= 0.65;
   return sentencesOf(text).find((x) => !old.some((y) => same(x, y)) && near.some((y) => same(x, y)))?.key;
+}
+/**
+ * text 新带进了别章的哪句话。allowed 是原稿，它本来就讲过那句话的不算；
+ * 只看原稿有没有讲过那句，不看新句像不像原句：把别章的话接在原句后面写长，新句仍然很像原句。min 以下的短句碰巧相近，不比
+ */
+export function borrowed(text: string, chapters: { i: number; text: string }[], allowed: string, min: number): { i: number; text: string } | undefined {
+  const [mine, old] = [sentencesOf(text), sentencesOf(allowed)];
+  const has = (list: typeof mine, y: (typeof mine)[number]) => list.some((x) => x.key.length >= min && closeness(x.pairs, y.pairs) >= 0.65);
+  for (const { i, text: far } of chapters) {
+    const y = sentencesOf(far).find((x) => x.key.length >= min && has(mine, x) && !has(old, x));
+    if (y) return { i, text: y.key };
+  }
 }
 
 /** 同一章里后一段把前一段的话又说了一遍（连续相同的字合计不少于 PASSING）；报后一段 */
