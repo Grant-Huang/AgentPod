@@ -168,8 +168,8 @@ export function assignExtras(outline: { heading: string; points?: string[] }[], 
   }
   return out;
 }
-/** 这一组在正文里还缺哪几项 */
-export const missingItems = (x: SourceList, text: string) => { const key = normalizeQuote(text); return x.items.filter((v) => !key.includes(normalizeQuote(v))); };
+/** 这一组在正文里还缺哪几项；“甲 / 乙”连写的，两个名称分开出现也算讲到 */
+export const missingItems = (x: SourceList, text: string) => { const key = normalizeQuote(text); return x.items.filter((v) => !v.split(/[/／]/).every((y) => key.includes(normalizeQuote(y)))); };
 
 /** 组名已经写明是在安排讲稿 */
 const STAGING = /(?:演讲|叙事|讲述)(?:的)?(?:逻辑|顺序|主线)|(?:[两二三四五六七八九十\d]|各|每)\s*(?:场|讲)(?:讲座|分享|课程)?(?:的|之间的?)?(?:差异|定位|分工|安排|关系|受众)/;

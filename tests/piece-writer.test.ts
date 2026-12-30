@@ -434,6 +434,13 @@ it('改写不许把邻段的话写进来；同一章前后段重复也查得出'
   assert.match(go('第二段讲原因，说清楚了是写作者。这种感觉其实也是一种新的学习方式，值得认真地对待。')[0], /前后段已经说过/);
   assert.equal(go('第二段讲原因，这里说清楚了是写作者本人。')[0], '');
   assert.equal(saidAgain('第一段讲背景，说明问题从哪里来。', ['第一段讲背景，说明问题从哪里来。'], '第一段讲背景，说明问题从哪里来。'), undefined, '原稿里就有的不算');
+  // 小标题、表格、列表和旁边的解说用词相近是正常写法
+  const intro = '下面比较甲方案和乙方案的延迟高低';
+  for (const x of ['### ' + intro, '| ' + intro + ' | 说明 |', '- ' + intro]) assert.equal(saidAgain(intro + '。', [x]), undefined);
+  assert.ok(saidAgain(intro + '。', [intro + '，先看表格。']));
+  // 去跨章重复时，原稿里本来就与邻段相近的句子不拦；专门去同章重复的要拦
+  const echo = (inside?: true) => { const s = [section('甲方案要先听完整句话才开始回答。', '所以甲方案要先听完整句话才能开始回答。这里还有一句多余的重复内容要去掉。')]; return applyFinalCheck([{ chapter: 0, from: 2, to: 2, type: 'repeat', why: '', evidence: '', text: '所以甲方案要先听完整句话才能开始回答。', ...(inside ? { inside } : {}) }], s, [source], prompt, () => '').done.length; };
+  assert.deepEqual([echo(), echo(true)], [1, 0]);
   const twice = '企业需要保留原始记录，才能随时回去对照当时的判断';
   assert.deepEqual(repeatedInside([section(twice + '。', '中间。', '所以说，' + twice + '。'), section('| ' + twice + ' |', twice)]).map((x) => [x.chapter, x.paragraph, x.owner, x.at]), [[0, 3, 0, 1]], '表格里的不算');
   assert.match(checkHints([section(twice + '。', twice + '。')], [0], '讲座', [], false, [own('甲')])[0], /与本章第 1 段相同/);
@@ -452,6 +459,12 @@ it('资料给不出内容的提法不进章名；核对时可以改章名', asyn
   const doubt = (quotes: string[], name?: string): SourceDoubt => ({ type: 'count', doc: 1, line: 1, quotes, issue: '名单不全', name });
   assert.equal(honestHeading('五个方向与五个层次', [doubt(['分成五个层次'], '五个层次')], []), '五个方向');
   assert.equal(honestHeading('五个方向与五个层次', [doubt(['从五个方向看，分成五个层次'])], ['研究的五个方向']), '五个方向', '清单里列得全的保留');
+  // 章名省了修饰词、数字写法不同也认得出；修饰词不同、数目不同、序数的不算
+  const lost = [doubt(['发展分五个层次'], '五个发展层次')];
+  assert.deepEqual(['五个方向与五个层次', '五个发展层次：由浅入深', '智能的 5 个层次', '五个能力层次', '四个层次的智能', '第五个层次'].map((x) => honestHeading(x, lost, ['研究的五个方向'])),
+    ['五个方向', '由浅入深', '智能', '五个能力层次', '四个层次的智能', '第五个层次']);
+  assert.equal(honestHeading('四个层次的智能', [doubt([], '四个发展层次')], ['智能的四个层次']), '四个层次的智能', '别处列得全的保留');
+  assert.equal(honestHeading('五个发展方向', [doubt(['共五个发展层次。'])], []), '五个发展方向', '没有名称时不把半个词当提法');
   assert.equal(honestHeading('为什么说得慢', [doubt(['分成五个层次'])], []), '为什么说得慢');
   const { saved, html, error } = await run(t, (x) => (!x.includes('定稿核对') || !x.includes('第 1 章 ') || x.includes('第 3 章 讲座二') ? undefined
     : '【核对】第 1 章｜论断｜原句\n【改写】第 1 章｜章名｜unclear\n原文：方案\n问题：正文没有逐项讲\n依据：无\n新稿：\n两种方案怎么选\n【完】'));

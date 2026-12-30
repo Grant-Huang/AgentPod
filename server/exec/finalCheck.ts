@@ -16,7 +16,7 @@ type Section = { paragraphs: string[]; takeaway: string };
 const TYPES = { fact: '与资料不符或没有依据', repeat: '与别处重复', voice: '谈到了稿子或讲座本身', unclear: '所指不明或没有交代', count: '说的数目与列出的不符', language: '读不通' };
 type Kind = keyof typeof TYPES;
 /** from、to 是段落编号，从 1 数；都为 0 时是章末结论 */
-export type Fix = { chapter: number; from: number; to: number; type: Kind; why: string; evidence: string; text: string };
+export type Fix = { chapter: number; from: number; to: number; type: Kind; why: string; evidence: string; text: string; /** 要去掉的就是与同章另一段的重复，原稿里有的也不放过 */ inside?: true };
 export type Rejected = Fix & { reason: string; /** 这几段的原文；别处改动后编号会变，按它说明是哪一段 */ was?: string };
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -227,8 +227,8 @@ export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: Uploade
   for (const x of usable.sort((a, b) => a.chapter - b.chapter || b.from - a.from)) {
     const s = sections[x.chapter];
     const next: Section = { paragraphs: [...s.paragraphs], takeaway: s.takeaway };
-    // 从后往前换，后面的段落已是新稿，所以按现在的稿子比；去重的改写不许仍与邻段相同
-    const said = x.from && saidAgain(x.text, [...s.paragraphs.slice(Math.max(0, x.from - 3), x.from - 1), ...s.paragraphs.slice(x.to, x.to + 2)], x.type === 'repeat' ? '' : oldText(x, s));
+    // 从后往前换，后面的段落已是新稿，所以按现在的稿子比；专门去掉同章重复的，不许仍与邻段相同
+    const said = x.from && saidAgain(x.text, [...s.paragraphs.slice(Math.max(0, x.from - 3), x.from - 1), ...s.paragraphs.slice(x.to, x.to + 2)], x.inside ? '' : oldText(x, s));
     if (said) { rejected.push({ ...x, reason: '「' + said.slice(0, 40) + '」是前后段已经说过的' }); continue; }
     if (x.from) {
       const first = s.paragraphs[x.from - 1].split('\n')[0];

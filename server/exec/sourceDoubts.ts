@@ -144,16 +144,31 @@ export const usesLost = (s: string, doubts: SourceDoubt[]): string | undefined =
   return doubts.find((x) => x.name && key.includes(normalizeQuote(x.name)))?.name;
 };
 
-/** “五个层次”这样带数目的提法 */
-const PROMISE = /(?:[两二三四五六七八九十]|\d{1,2})\s*(?:大|个|种|类|项|层|条)\p{Script=Han}{2}/gu;
+const MEASURE = '(?:大|个|种|类|项|层|条)';
+const NUMERAL = '(?:[两二三四五六七八九十]|\\d{1,2})';
+const numeralOf = (s: string) => { const k = '零一二三四五六七八九十'.indexOf(s); return k >= 0 ? k : s === '两' ? 2 : Number(s); };
+/** 原句里“五个层次”这样带数目、后面不再接字的提法 */
+const PROMISE = new RegExp(NUMERAL + MEASURE + '\\p{Script=Han}{2}(?!\\p{Script=Han})', 'gu');
 /**
- * 章名里资料给不出内容的提法，正文没法兑现，去掉。名称查过缺失的直接用；
- * 只说“名单不全”的，从它引的原句里找带数目的提法，known（清单里列得全的组名）里有的不算
+ * text 里和 name 是同一个提法的说法：数目相同，中心词相同，修饰词可以省（“五个发展层次”写成“五个层次”）。
+ * 修饰词不同的是另一件事（“五个能力层次”）；不带数目的名称按原样找
  */
+function phrasesOf(text: string, name: string): string[] {
+  const parts = new RegExp('^(' + NUMERAL + ')' + MEASURE + '?(\\p{Script=Han}{2,})$', 'u').exec(name.trim());
+  if (!parts) return text.includes(name) ? [name] : [];
+  const [, count, rest] = parts;
+  const found = text.matchAll(new RegExp('(' + NUMERAL + ')\\s*' + MEASURE + '?(\\p{Script=Han}{0,4}?' + rest.slice(-2) + ')', 'gu'));
+  return [...found].filter((m) => text[m.index - 1] !== '第' && numeralOf(m[1]) === numeralOf(count) && (rest.endsWith(m[2]) || m[2].endsWith(rest))).map((m) => m[0]);
+}
+/** 标题里资料给不出内容的提法。known 是清单里列得全的组名，里面有同一说法的不算 */
+export function lostPhrases(heading: string, doubts: SourceDoubt[], known: string[]): string[] {
+  const names = doubts.filter((x) => x.type === 'count').flatMap((x) => (x.name ? [x.name] : x.quotes.flatMap((q) => q.match(PROMISE) ?? [])));
+  return [...new Set(names.flatMap((x) => phrasesOf(heading, x)))].filter((x) => !known.some((k) => k.includes(x)));
+}
+/** 章名里资料给不出内容的提法，正文没法兑现，去掉 */
 export function honestHeading(heading: string, doubts: SourceDoubt[], known: string[]): string {
-  const names = doubts.filter((x) => x.type === 'count').flatMap((x) => [x.name ?? '', ...x.quotes.flatMap((q) => q.match(PROMISE) ?? [])])
-    .filter((x) => x && heading.includes(x) && !known.some((k) => k.includes(x)));
-  return names.length ? names.reduce((s, x) => s.split(x).join(''), heading).replace(/(^|[：:，,、\s])(?:与|和|及|以及|、)|(?:与|和|及|以及|、|的)+(?=$|[：:，,？?])/g, '$1').replace(/^[：:，,、\s]+|[：:，,、\s]+$/g, '') : heading;
+  const names = lostPhrases(heading, doubts, known);
+  return names.length ? names.reduce((s, x) => s.split(x).join(''), heading).replace(/(^|[：:，,、\s])(?:与|和|及|以及|、|的)+|(?:与|和|及|以及|、|的)+(?=\s*(?:$|[：:，,？?]))/g, '$1').replace(/^[：:，,、\s]+|[：:，,、\s]+$/g, '') : heading;
 }
 
 const LABEL: Record<SourceDoubt['type'], string> = {

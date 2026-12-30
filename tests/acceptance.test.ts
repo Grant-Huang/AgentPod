@@ -105,6 +105,7 @@ it('资料里的表格和编号列表由代码列出，模型只判断要不要�
   assert.deepEqual([full.lists.length, full.extra.map((x) => x.title)], [16, ['组16', '组17']]);
   assert.deepEqual(assignExtras([{ heading: '甲章' }, { heading: '乙章', points: ['讲项17甲'] }], full.extra).map((x) => x.map((y) => y.title)), [[], ['组17']]);
   assert.deepEqual(missingItems(full.extra[1], '这里讲了项 17 甲。'), ['项17乙']);
+  assert.deepEqual(missingItems({ id: 1, title: '甲', items: ['边听边说 / 边想边说', '只听 / 不说'] }, '边想边说与边听边说不同，也有人只听。'), ['只听 / 不说']);
   // 小标题：前文写明有几个、实际也正好有几个才收；转义编号去掉，网页残留的“# %”不打断，整句正文不当组名
   const listsOf = (...lines: string[]) => sourceLists([{ ...source, fullText: lines.join('\n') }]);
   const groups = listsOf('# 资料', '## 三个方向', '### 1\\. 记忆外置', '说明。', '#### 细节', '### 2\\. **分工协作**：各做一段', '# %', '### 3. 先想再说', '## 演讲逻辑', '这里可以讲几个自己观察到的现象。', '| 环节 | 说明 |', '|---|---|', '| 1\\. 开场设问 | 一 |', '| 2\\. 中段展开 | 二 |', '| 3\\. 收尾回扣 | 三 |');

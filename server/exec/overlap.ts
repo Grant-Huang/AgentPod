@@ -82,10 +82,10 @@ const ORDER = new RegExp('^(?:第?' + NUMBER + '(?:[.．)](?!\\d)|[、）]|\\s*[
 const ONLY_ORDER = new RegExp('^(?:第?' + NUMBER + '[个类层项条步种点]?|' + LABEL + ')$');
 /** 去掉加粗、转义反斜杠和名称前的编号（“1\\. 甲”“一、甲”“机制一：甲”）；“3.5 倍”这样的数字不动 */
 export const bareName = (s: string) => s.replace(/\*\*/g, '').replace(/\\([^\w\s])/g, '$1').trim().replace(ORDER, '').replace(ORDER, '').trim();
-/** 一句话的字面，太短的不比 */
-const sentencesOf = (s: string) => s.split(/(?<=[。！？!?；;\n])/).map(plain).filter((x) => x.length >= 12).map((key) => ({ key, pairs: pairsOf(key) }));
+/** 正文句子的字面，太短的不比。小标题、表格、列表本来就会和旁边的解说用同样的词，不比 */
+const sentencesOf = (s: string) => s.split('\n').filter((l) => !/^\s*(?:#{1,6}\s|\||[-*+•]\s|\d+[.、)]\s)/.test(l)).join('\n').split(/(?<=[。！？!?；;\n])/).map(plain).filter((x) => x.length >= 12).map((key) => ({ key, pairs: pairsOf(key) }));
 /**
- * text 里有没有哪句话是 around 已经说过的：换了几个字也算。
+ * text 里有没有哪句话是 around 已经说过的：较短一句的两字组合有 65% 落在另一句里就算，所以加几个字、少几个字也认得出。
  * 改写一段时最容易把下一段的开头、上一段的结论写进来；allowed 是原稿，里面本来就有的不算
  */
 export function saidAgain(text: string, around: string[], allowed = ''): string | undefined {
