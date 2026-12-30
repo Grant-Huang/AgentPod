@@ -126,14 +126,27 @@ describe('新闻必须有检索来源', () => {
     assert.match(offline, /没有联网[\s\S]*一般性回答/);
   });
 
+  it('热搜也能补检索；上文已有出处时，检索失败不丢掉回答', async () => {
+    const hot = await ask('今天热搜有哪些', [{ text: FAKE }, { text: '真实新闻摘要 [1]。' }]);
+    assert.equal(searches[0]?.query, '今天热搜有哪些');
+    assert.match(hot, /真实新闻摘要/);
+    const kept = await ask('今天的新闻里哪些和芯片有关', [{ text: '甲与芯片有关。' }],
+      { found: false, history: [{ role: 'user', content: '今天有什么新闻' }, { role: 'assistant', content: '甲 [1]' }] });
+    assert.match(kept, /没有本轮检索来源[\s\S]*甲与芯片有关/);
+  });
+
   it('识别边界', () => {
-    for (const q of [Q, '今天科技头条有哪些', '帮我查一下：今天的 AI 新闻', '搜一下本周汽车新闻', '新闻汇总', '近期资讯']) {
+    for (const q of [Q, '今天科技头条有哪些', '帮我查一下：今天的 AI 新闻', '搜一下本周汽车新闻', '新闻汇总', '近期资讯', '国内新闻', 'AI新闻', '给我讲讲OpenAI的新闻',
+      '半导体新闻 2026年12月', 'latest AI news', '写一份最近半导体新闻的简报', '今天有什么新闻？怎么看待这些新闻', '查一下最近的芯片新闻，要求：'.padEnd(80, '详细')]) {
       assert.equal(asksForNews(q), true, q);
     }
-    for (const q of ['新闻学专业好就业吗', '写新闻稿', '怎么查最新新闻', '新闻的五要素是什么', `总结：${'某厂今天发布新闻。'.repeat(8)}`]) {
+    for (const q of ['新闻学专业好就业吗', '写新闻稿', '怎么查最新新闻', '新闻的五要素有哪些', '查一下新闻联播几点播', '知识库里找一下新闻发布流程',
+      '有什么好的新闻App推荐', '这几条新闻里有哪些共同点', '什么是新闻', '有哪些头条标题技巧', 'Translate this news today', `总结：${'某厂今天发布新闻。'.repeat(8)}`]) {
       assert.equal(asksForNews(q), false, q);
     }
     // 头条、资讯也要走有联网工具的流程，不让单次直答凭空写
-    assert.equal(fastRoute({ prompt: '今天科技头条有哪些', tables: [], docs: [] } as any)?.target, 'native');
+    for (const prompt of ['今天科技头条有哪些', 'latest AI news']) {
+      assert.equal(fastRoute({ prompt, tables: [], docs: [] } as any)?.target, 'native', prompt);
+    }
   });
 });
