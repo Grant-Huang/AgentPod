@@ -15,7 +15,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { StreamEvent } from '../src/shared/types.ts';
 import {
-  asksSiteFact, looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE,
+  asksNewsAndPlant, asksSiteFact, newsPart, looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE,
   UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures,
 } from '../server/world/planAnswer.ts';
 
@@ -310,4 +310,15 @@ it('同时问新闻和工厂：新闻由代码先查一次，之后只给工厂�
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     tavily.close();
   }
+});
+
+it('只问行业新闻不算混问；公开的产能话题不算在问自己工厂', () => {
+  for (const q of ['最近半导体设备行业有什么新闻？', '今天有哪些工业事件的新闻', '钢铁和汽车新闻有哪些']) {
+    assert.equal(asksNewsAndPlant(q), false, q);
+    assert.equal(asksSiteFact(q), false, q);
+  }
+  assert.equal(asksNewsAndPlant('今天的制造业新闻和我们工厂今天的产量'), true);
+  assert.equal(newsPart('今天的制造业新闻和我们工厂今天的产量'), '今天的制造业新闻');
+  for (const q of ['中国目前新能源汽车产能利用率是多少？', '目前光伏产能过剩有多严重']) assert.equal(asksSiteFact(q), false, q);
+  for (const q of ['我们工厂目前产能是多少', 'LINE-A 目前产能是多少', '中国区各产线今天产量', '目前产能是多少']) assert.equal(asksSiteFact(q), true, q);
 });

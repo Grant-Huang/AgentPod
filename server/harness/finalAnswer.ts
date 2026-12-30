@@ -250,7 +250,7 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
   }
 
   // 新闻检索过却一条都没引用：把来源原样列出，不让这一半悄悄漏掉
-  if (run.newsSearched && !/\[\d+\]/.test(run.finalAnswerText)) {
+  if (run.newsSearched && !run.emittedArtifact && !/\[\d+\]/.test(run.finalAnswerText)) {
     run.finalAnswerText += '\n\n## 新闻检索结果\n模型没有整理新闻部分，下面是检索到的原始来源，未经核实：\n' +
       run.collectedSources.slice(0, 8).map((s) => `- [${s.title.replace(/[[\]]/g, '')}](${s.url})`).join('\n');
   }

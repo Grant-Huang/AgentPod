@@ -98,11 +98,15 @@ export const PLAN_ANSWER_NOTICE =
 const SITE_TIME = /[今昨前][天日]|[本这上]一?个?(?:周|月|班)|当班|当前|目前|现在|近期|最近|过去|截至|刚才/;
 const SITE_OBJECT = /[各每哪][条个台张]?(?:产线|生产线|班次|班组|工位|工段|工序|设备|机台|工单|车间)/;
 const GENERIC = /怎么算|怎么计算|如何计算|通常|行业|一般(?:是|为|要|多少|怎么)|假设|假如|举例|示例|样例|模板|演示/;
+/** 公开的宏观、市场话题（“中国目前汽车产能利用率”）：没有点名本厂或具体对象时，不是在问自己工厂 */
+const PUBLIC_TOPIC = /全球|全国|国内|中国|美国|欧洲|日本|市场|产业|过剩|光伏|新能源/;
 export function asksSiteFact(text: string, hasFiles = false): boolean {
   // OEE 等设备指标不在“工厂现场词”里，点名了具体对象或本厂才算
   const equipment = !hasFiles && /\bOEE\b|稼动率|停机(?:时间|时长|率)/i.test(text) && (CODE_OR_DATE.test(text) || PLANT_SPOKEN.test(text));
   if ((!equipment && !asksAboutWorld(text, hasFiles)) || GENERIC.test(text) || (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text))) return false;
-  return SITE_TIME.test(text) || SITE_OBJECT.test(text) || PLANT_SPOKEN.test(text) || CODE_OR_DATE.test(text);
+  if (NEWS.test(text) && !asksNewsAndPlant(text)) return false;
+  if (SITE_OBJECT.test(text) || PLANT_SPOKEN.test(text) || CODE_OR_DATE.test(text)) return true;
+  return SITE_TIME.test(text) && !PUBLIC_TOPIC.test(text);
 }
 
 /** 带业务单位的数值。年份、序号、“3 条建议”不算 */
@@ -151,13 +155,17 @@ export const findParametersNudge = (operation: string) =>
 export const asksForParameters = (answer: string) =>
   /(?:提供|指定|告知|告诉我|补充|确认|需要|明确|哪[条个一])[\s\S]{0,120}(?:产线|班次|日期|\bline|\bshift|local_date)/i.test(answer);
 
-/** 一句话里既要外面的新闻，又要自己工厂的数据 */
+const NEWS = /新闻(?!稿)|资讯|头条/;
+/** 按句读和并列词拆成小段 */
+const clauses = (text: string) => text.split(/[。？！?!；;\n，,]|以及|还有|另外|同时|和/).map((c) => c.trim()).filter(Boolean);
+/** 一句话里既要外面的新闻，又要自己工厂的数据。工厂部分须在新闻之外单独问到：“半导体设备行业有什么新闻”只是新闻 */
 export const asksNewsAndPlant = (text: string) =>
-  /新闻(?!稿)|资讯|头条/.test(text) && !NO_LOOKUP.test(text) && asksAboutWorld(text);
-/** 混问里要联网检索的那几句，去掉工厂部分，避免拿本厂产量去搜新闻 */
+  NEWS.test(text) && !NO_LOOKUP.test(text) && clauses(text).some((c) => !NEWS.test(c) && asksSiteFact(c));
+/** 混问里要联网检索的部分：去掉问工厂的小段，避免拿本厂内容去搜新闻 */
 export const newsPart = (text: string) =>
-  text.split(/[。？！?!；;\n]/).filter((part) => /新闻(?!稿)|资讯|头条/.test(part))
-    .map((part) => part.split(/[，,]/).filter((c) => /新闻(?!稿)|资讯|头条/.test(c) || !asksAboutWorld(c)).join('，')).join('；').trim();
+  text.split(/[。？！?!；;\n]/).filter((part) => NEWS.test(part))
+    .map((part) => (clauses(part).some((c) => !NEWS.test(c) && asksSiteFact(c))
+      ? clauses(part).filter((c) => NEWS.test(c) || !asksAboutWorld(c)).join('，') : part.trim())).join('；');
 
 /** 问的是产量或计划达成 */
 export const asksOutput = (text: string) => /产量|产出|达成|多少件|几件/.test(text) && !/不良|报废|返工|质量/.test(text);

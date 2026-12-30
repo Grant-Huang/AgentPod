@@ -329,13 +329,19 @@ export function matchVisibleQueries(prompt: string, operations: CardOperation[])
 /**
  * 班次清单（shift_plans）里每条产线的当前班和上一班。只按来源给出的状态和结束时刻判断，不推算班历：
  * 弱模型会把进行中的班说成“上一班”。状态缺失就不给。
+ * 筛选过班次、日期或翻过页的结果不标：其中最近结束的一班未必是真正的上一班。
+ * 只读到一部分时，要看得见这条产线进行中或未开始的班，才能确认已结束的班读到了最近一班。
  */
-export function shiftMarks(data: Record<string, unknown>) {
+export function shiftMarks(data: Record<string, unknown>, args: Record<string, unknown> = {}, truncated = false) {
+  if (Object.keys(args).some((k) => k !== 'line' && k !== 'limit')) return undefined;
+  const more = [data.next_offset, data.next_cursor].some((v) => v !== undefined && v !== null && v !== '');
+  const partial = truncated || more;
   const rows = (Array.isArray(data.items) ? data.items : []).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object');
   const brief = (r?: Record<string, unknown>) => r && { shift: r.shift, local_date: r.local_date, start_at: r.start_at, end_at: r.end_at };
   const end = (r: Record<string, unknown>) => Date.parse(String(r.end_at));
   const lines = [...new Set(rows.map((r) => r.line))].filter((l) => typeof l === 'string').slice(0, 20).map((line) => {
     const own = rows.filter((r) => r.line === line);
+    if (partial && !own.some((r) => r.status === 'in_progress' || r.status === 'upcoming')) return { line, current_shift: null, previous_shift: null };
     const ended = own.filter((r) => r.status === 'ended' && Number.isFinite(end(r))).sort((a, b) => end(b) - end(a));
     return { line, current_shift: brief(own.find((r) => r.status === 'in_progress')) ?? null, previous_shift: brief(ended[0]) ?? null };
   }).filter((l) => l.current_shift || l.previous_shift);
@@ -688,7 +694,7 @@ export async function runWorldTool(
         truncated: Boolean(truncated || r.truncated),
         timeContext: r.timeContext,
       }, ctx);
-      const shifts = /^shift_plans@/.test(op?.produces ?? '') ? shiftMarks(r.data) : undefined;
+      const shifts = /^shift_plans@/.test(op?.produces ?? '') ? shiftMarks(r.data, parsed.value, Boolean(r.truncated)) : undefined;
       return {
         ...head,
         ...sessionTime,

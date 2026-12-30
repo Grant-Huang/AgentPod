@@ -135,3 +135,13 @@ it('班次清单：按来源状态标出每条产线的当前班和最近结束�
     [['L1', '2026-12-27', 'B', '2026-12-26']]);
   assert.equal(shiftMarks({ items: [row('L1', 'A', '2026-12-27')] }), undefined);
 });
+
+it('班次清单只读到一部分、或按班次日期筛过时，不把看到的最后一班当成上一班', () => {
+  const ended = (day: string, status = 'ended') => ({ line: 'L1', shift: 'A', local_date: day, end_at: `${day}T14:00:00Z`, status });
+  const old = [ended('2026-12-01'), ended('2026-12-02')];
+  assert.equal(shiftMarks({ items: old, next_offset: 2 }), undefined);
+  assert.equal(shiftMarks({ items: old }, {}, true), undefined);
+  assert.equal(shiftMarks({ items: old }, { shift: 'A' }), undefined);
+  assert.equal(shiftMarks({ items: old }, { line: 'L1' })?.lines[0].previous_shift?.local_date, '2026-12-02');
+  assert.equal(shiftMarks({ items: [ended('2026-12-03', 'in_progress'), ...old], next_offset: 3 })?.lines[0].previous_shift?.local_date, '2026-12-02');
+});
