@@ -1,0 +1,155 @@
+{
+ "note": "R12 逐格下载映射（不含会话标识）",
+ "samples": [
+  {
+   "label": "DOCX-off-r1",
+   "genMs": 16032,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-off-r2",
+   "genMs": 22021,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-off-r3",
+   "genMs": 22041,
+   "poll": "DONE",
+   "pageTitle": "线束试制交接纪要生成"
+  },
+  {
+   "label": "DOCX-on-r1",
+   "genMs": 14037,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-on-r2",
+   "genMs": 18036,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-on-r3",
+   "genMs": 16039,
+   "poll": "DONE",
+   "pageTitle": "线束试制交接纪要生成"
+  },
+  {
+   "label": "HTML-off-r1",
+   "genMs": 10034,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-off-r2",
+   "genMs": 8056,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-off-r3",
+   "genMs": 6052,
+   "poll": "DONE",
+   "pageTitle": "产线停机损失可视化简报"
+  },
+  {
+   "label": "HTML-on-r1",
+   "genMs": 8027,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-on-r2",
+   "genMs": 10030,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-on-r3",
+   "genMs": 10037,
+   "poll": "DONE",
+   "pageTitle": "停机损失简报制作与可视化"
+  },
+  {
+   "label": "MD-off-r1",
+   "genMs": 10030,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-off-r2",
+   "genMs": 12038,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-off-r3",
+   "genMs": 10041,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-on-r1",
+   "genMs": 10024,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-on-r2",
+   "genMs": 8035,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-on-r3",
+   "genMs": 12047,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-off-r1",
+   "genMs": 8023,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-off-r2",
+   "genMs": 10036,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-off-r3",
+   "genMs": 30043,
+   "poll": "DONE",
+   "pageTitle": "生产班前会进度与风险简报"
+  },
+  {
+   "label": "PPTX-on-r1",
+   "genMs": 10041,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-on-r2-retry",
+   "genMs": 6039,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-on-r2",
+   "genMs": 180013,
+   "poll": "TIMEOUT",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-on-r3",
+   "genMs": 8041,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  }
+ ]
+}

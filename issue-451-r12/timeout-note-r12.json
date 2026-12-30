@@ -1,0 +1,7 @@
+{
+ "note": "R12 唯一超时格：PPTX-on-r2（180s TIMEOUT 未下载，单列补跑）",
+ "window": "07:34:2x–07:37:2x（proxy-r12-8293 偏移后无任何请求——该样本全程未发出模型调用）",
+ "evidence": "proxy 时间线：上一 ON 调用 07:34:21（DOCX-on-r2 末次），下一 ON 调用 07:38:30（MD-on-r3 首请求）——中间 249s 覆盖超时窗，零请求",
+ "rootCauseClass": "前端层停滞（未发起调用），非模型延迟、非校验循环",
+ "retry": "PPTX-on-r2-retry 单次补跑 DONE 6.0s 下载成功（原题重发，会话全新）"
+}

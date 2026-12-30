@@ -1,0 +1,16 @@
+{
+ "note": "R12 臂分离请求级证明与用量（写作偏好注入块）",
+ "on": {
+  "requests": 21,
+  "withStyleInjection": 21,
+  "tokensTotal": 111615,
+  "maxSinglePrompt": 7122
+ },
+ "off": {
+  "requests": 23,
+  "withStyleInjection": 0,
+  "tokensTotal": 126857,
+  "maxSinglePrompt": 7904
+ },
+ "models": "全程 glm-5.3-flash Native，升级 0 次"
+}

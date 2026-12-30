@@ -1,0 +1,17 @@
+{
+ "label": "DOCX-on-r3",
+ "appPort": 8093,
+ "t0": "2026-12-30T07:39:39.254Z",
+ "tSent": "2026-12-30T07:39:40.713Z",
+ "tDone": "2026-12-30T07:39:56.752Z",
+ "tFile": "2026-12-30T07:39:57.937Z",
+ "genMs": 16039,
+ "totalMs": 18683,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-DOCX-on-r3"
+ ],
+ "pageTitle": "线束试制交接纪要生成",
+ "taskPreview": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。",
+ "downloaded": "DOCX-on-r3.docx"
+}

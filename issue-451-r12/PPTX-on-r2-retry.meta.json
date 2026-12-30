@@ -1,0 +1,17 @@
+{
+ "label": "PPTX-on-r2-retry",
+ "appPort": 8093,
+ "t0": "2026-12-30T07:41:45.937Z",
+ "tSent": "2026-12-30T07:41:47.407Z",
+ "tDone": "2026-12-30T07:41:53.446Z",
+ "tFile": "2026-12-30T07:41:54.632Z",
+ "genMs": 6039,
+ "totalMs": 8695,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-PPTX-on-r2-retry"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待",
+ "downloaded": "PPTX-on-r2-retry.pptx"
+}
