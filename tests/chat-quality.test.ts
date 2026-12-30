@@ -110,3 +110,31 @@ test('审核模型的引文由代码核实，对不上的不采用；没写完�
   for (let i = 0; i < 4; i++) { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); t.mock.timers.tick(30_000); }
   await failed;
 });
+
+test('版式只统计正文，结论的小标题不能凑数，正文恰好 300 字不报', () => {
+  const one = { ...pieces, count: 1, chapters: 1 };
+  const layout = (body: string, takeaway = '') => checks(page(chapter('讲座一', body, { takeaway })), { pieces: one }).filter(x => x === 'layout');
+  assert.deepEqual(layout('甲'.repeat(300), '<p>' + '乙'.repeat(301) + '</p>'), []);
+  assert.deepEqual(layout('甲'.repeat(301)), ['layout']);
+  const paragraphs = ['甲', '乙', '丙', '丁'].map(k => k.repeat(200)).join('</p><p>');
+  assert.deepEqual(layout(paragraphs, '<h3>附注一</h3><h4>附注二</h4>'), ['layout']);
+});
+
+test('配图审查只接受本章图文各自的引文，不串章或反向取证', async (t) => {
+  const html = page(chapter('一', '可能转入返修工序', { figure: '确定转入返修工序' }), chapter('二', '复检合格后放行', { figure: '放行数量' }));
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body)).messages[0].content as string;
+    seen.push(prompt);
+    const issues = prompt.startsWith('第1章') && prompt.includes('配图文字') ? [
+      { chapter: 1, quote: '确定转入返修工序', against: '可能转入返修工序', why: '可能变确定' },
+      { chapter: 1, quote: '放行数量', against: '复检合格后放行', why: '串章' },
+      { chapter: 1, quote: '可能转入返修工序', against: '确定转入返修工序', why: '引文颠倒' },
+    ] : [];
+    return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: JSON.stringify({ issues }) }, finish_reason: 'stop' }] }) + '\n\n');
+  });
+  const got = await judge(html, { url: 'http://x', model: 'm' });
+  assert.deepEqual([got.problems.length, got.dropped], [1, 2]);
+  assert.match(got.problems[0].detail, /可能变确定/);
+  assert.ok(seen.some(s => s.includes('不同的章')));
+});

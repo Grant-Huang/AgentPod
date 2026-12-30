@@ -33,10 +33,12 @@ export function chapters(html) {
     const rest = s.replace(/<figure\b[\s\S]*?<\/figure>/gi, '').replace(/<svg\b[\s\S]*?<\/svg>/gi, '').replace(/<a\b[^>]*href="#top"[\s\S]*?<\/a>/gi, '');
     const heading = text(/<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(rest)?.[1] ?? '');
     const takeaway = [...rest.matchAll(/<aside\b[^>]*>([\s\S]*?)<\/aside>/gi)].map((m) => text(m[1])).join('\n');
-    const body = text(rest.replace(/<h2\b[\s\S]*?<\/h2>/i, '').replace(/<aside\b[\s\S]*?<\/aside>/gi, ''));
+    const prose = rest.replace(/<h2\b[\s\S]*?<\/h2>/i, '').replace(/<aside\b[\s\S]*?<\/aside>/gi, '');
+    const body = text(prose);
     // 可读性只看版式：小标题个数和最长一段的字数
-    const subheads = (rest.match(/<h[34]\b/gi) ?? []).length;
-    const longest = Math.max(0, ...[...rest.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => countWords(text(m[1]))));
+    const subheads = (prose.match(/<h[34]\b/gi) ?? []).length;
+    let longest = 0;
+    for (const m of prose.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)) longest = Math.max(longest, countWords(text(m[1])));
     return { heading, body, takeaway, subheads, longest, figures: figures.map((f) => [...f.matchAll(/<(?:text|tspan)\b[^>]*>([^<]+)</gi)].map((m) => unescape(m[1]).trim()).filter(Boolean).join(' / ')) };
   });
 }
@@ -159,8 +161,8 @@ const REPLY = '拿不准的不报，措辞、文风、详略不报。只返回�
 export async function judge(html, options) {
   const list = chapters(html);
   const name = (c, i) => '第' + (i + 1) + '章 ' + c.heading;
-  const jobs = list.flatMap((c, i) => (c.figures.length ? [{ check: 'judge-figure', prompt: name(c, i) + '\n' + c.body + '\n\n配图文字（按出现顺序）：\n' + c.figures.join('\n') +
-    '\n\n逐个核对配图里每个名称和它下面的内容，在正文里是不是说的同一件事。只报配图与正文不符，例如把甲的内容标成乙；把“可能”画成确定、连线指向错的对象也算；简写、概括不算。quote 填配图文字，against 填正文。' + REPLY }] : []));
+  const jobs = list.flatMap((c, i) => (c.figures.length ? [{ check: 'judge-figure', chapter: i + 1, prompt: name(c, i) + '\n' + c.body + '\n\n配图文字（按出现顺序）：\n' + c.figures.join('\n') +
+    '\n\n逐个核对配图里每个名称和它下面的内容，在正文里是不是说的同一件事。只报配图与正文不符，例如把甲的内容标成乙；把“可能”画成确定、文字明确写错关联对象也算。仅提供文字，不推断图中连线方向；简写、概括不算。quote 填配图文字，against 填正文。' + REPLY }] : []));
   jobs.unshift({ check: 'judge-contradiction', prompt: list.map((c, i) => name(c, i) + '\n' + c.body + '\n结论：' + c.takeaway).join('\n\n') +
     '\n\n以上是一份成品。只报三类问题：一、前后说法互相矛盾；二、后文说前文讲过某内容，实际没有讲，against 留空；' +
     '三、两个不同的章把同一组内容（例如同样几条原因、同样几个概念的解释）都完整展开讲了一遍，换了措辞也算，quote 和 against 各填一章里的一句，同一组只报一次。后文用一两句话回扣前文不算。' + REPLY });
@@ -174,7 +176,10 @@ export async function judge(html, options) {
     '用户要的本来就是策划方案时，第一类不算；为引出下一部分而写的过渡句、对适用范围的说明不算。同一段只报最严重的一句，against 留空。' + REPLY });
   const source = flat(list.map((c) => c.heading + c.body + c.takeaway + c.figures.join('')).join(''));
   // 引文允许用省略号跳过中间内容，每一段都要在成品里找得到
-  const quoted = (s) => String(s ?? '').split(/…+|\.{3,}/).every((part) => source.includes(flat(part)));
+  const quoted = (s, inText = source) => {
+    const parts = String(s ?? '').split(/…+|\.{3,}/).map(flat).filter(Boolean);
+    return parts.join('').length >= 4 && parts.every((part) => inText.includes(part));
+  };
   /** @type {{tokens: number, dropped: number, problems: {check: string, where: string, detail: string}[]}} */
   const out = { tokens: 0, dropped: 0, problems: [] };
   // 同时最多 2 个请求；限流或没写完时隔 5、15、30 秒再试，仍失败就整份算没审完
@@ -192,7 +197,11 @@ export async function judge(html, options) {
       const got = await retry(job.prompt);
       out.tokens += got.tokens;
       for (const x of got.issues) {
-        if (flat(x.quote).length < 4 || !quoted(x.quote) || !quoted(x.against)) out.dropped++;
+        const chapter = list[Number(x.chapter) - 1];
+        const supported = job.check === 'judge-figure'
+          ? Number(x.chapter) === job.chapter && chapter.figures.some((f) => quoted(x.quote, flat(f))) && quoted(x.against, flat(chapter.body))
+          : quoted(x.quote) && (!x.against || quoted(x.against));
+        if (!Number.isInteger(Number(x.chapter)) || !chapter || !supported) out.dropped++;
         else out.problems.push({ check: job.check, where: '第 ' + x.chapter + ' 章', detail: '「' + x.quote + '」' + (x.against ? ' 对照「' + x.against + '」' : '') + '：' + x.why });
       }
     }
