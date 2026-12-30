@@ -28,6 +28,7 @@ import { HarnessRun } from './harness/runState.ts';
 import { describeModelAction, needsBoardStep, planStep } from './harness/step.ts';
 import { runWebSearchCall } from './harness/contentTools.ts';
 import { runToolCall } from './harness/toolDispatch.ts';
+import { prefetchPlant } from './harness/plantPrefetch.ts';
 import { selectToolsForWorkflow } from './harness/toolSelection.ts';
 import { fixedBrandBodyCount, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { getEnabledSkills } from './skills.ts';
@@ -117,6 +118,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
   if (!ctx.deviceList && ctx.enabledTools.includes('web_search') && ctx.enabledTools.includes('world_query') &&
       !run.collectedSources.length && !ctx.news.private && asksNewsAndPlant(prompt)) {
     await searchNews(ctx, run, newsPart(prompt));
+    if (ctx.enabledTools.includes('world_list')) await prefetchPlant(ctx, run);
   }
   while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
     throwIfAborted(signal);
@@ -150,6 +152,16 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       const corrected = await correctNews(ctx, run, modelResp.text || '', modelResp.reasoning);
       if (corrected === 'retry') continue;
       if (corrected === 'stop') break;
+      // 各班产量已由代码读好，回答里却没有任何一班：工厂这一半漏了，提醒一次
+      // 不看日期（新闻里也有）；太短的班次名如 A、B 会撞上普通文字，也不作数
+      if (run.prefetchedShifts.length && !run.planNudged && run.stepCount < maxSteps &&
+          !run.prefetchedShifts.some((v) => v.length > 2 && (modelResp.text || '').includes(v)) &&
+          !/\d\s*件|达成率|合格|当班|上一班/.test(modelResp.text || '')) {
+        run.planNudged = true;
+        run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
+        run.conversation.push({ role: 'user', text: '工厂部分还没有回答。上面 shift_role 标明的班次数据已经读到，请把新闻和工厂两部分一起完整写出。' });
+        continue;
+      }
       // 能力发现不等于业务读取。未查即答空和只写计划共用一次纠正机会。
       const hasFiles = ctx.tables.length + ctx.docs.length > 0;
       const answer = modelResp.text || '';
