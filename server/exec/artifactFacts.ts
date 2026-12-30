@@ -13,6 +13,10 @@ const compact = (s: string) => s.replace(/[\s*#|·：:]/g, '').replace(/％/g, '
 const roundedLike = (value: number, shown: string) =>
   Number(value.toFixed(Math.min(100, shown.split('.')[1]?.length ?? 0)));
 const otherBasis = /(?:目标|要求|计划|预计|上期|未|不|班末)$/;
+// “试制阶段结束”是状态断言；“试制阶段结束后 / 前”“待试制阶段结束”只是在说时点或条件
+const trialEnded = /(?<!(?:待|等|直到|直至)[^，。；]{0,8})试制(?:阶段(?:工作)?|工作)(?:已经?|现已)?(?:结束|完成)(?!后|之后|以后|前|之前|以前|时|吗|与否|条件|标准)/;
+// 完整日期或年月。单独的“12-30”可能是编号或区间，不认作日期
+const calendarDate = /(?<!\d)(?:(?:19|20)\d{2}[-_./年]\d{1,2}(?:[-_./月]\d{1,2}[日号]?|月)?|\d{1,2}月(?:\d{1,2}[日号])?)/;
 const lineOf = (s: string) => s.match(/[A-Za-z0-9]+线/g)?.at(-1);
 const unique = (s: string, re: RegExp) => {
   const matches = [...s.matchAll(re)];
@@ -266,6 +270,12 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       const basis = /^合格率仅?(?:为|是|按)已完成(中确认合格)?/.exec(after);
       if (basis) before += basis[1] ? '已完成中确认合格占比' : '合格率';
     }
+    // “设备故障占A线停机60分钟”里的 60 是分项，不是总量。只有等于所指分项时放行；
+    // “占停机100分钟的60%”仍按总量核对。
+    const share = m[2] === '分钟' && !/^(?:的|中|里)/.test(text.slice(m.index + m[0].length)) &&
+      /^(.*)占(?:[A-Za-z0-9]+线)?(?:总)?停机(?:合计)?$/.exec(before);
+    if (share && facts.some(f => f.unit === '分钟' && !totals.includes(f.label) &&
+        share[1].endsWith(f.label) && roundedLike(f.value, m[1]) === +m[1])) continue;
     // A 线的合计不能拿来校验 B 线的数值。
     const line = lineOf(before.split(/[，。；]/).at(-1)!);
     for (const { label, unit, value, upper, line: origin } of facts) {
@@ -329,10 +339,18 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     // 标题与下载名会独立展示。完整生成日期不作为月报口径。
     const period = /(?<!\d)(?:(?:19|20)\d{2}(?:年|[-_.](?:1[0-2]|0?[1-9])(?!\d|[-_.]\d))|(?:1[0-2]|0?[1-9])月)/;
     const headings = [output.split('\n', 1)[0], compact(fileName.replace(/_(?=[年月])/g, ''))];
-    if (!html) headings.push(...(content.match(/^#\s+.+$/gm) ?? []).map(compact));
+    headings.push(...(html
+      ? [...content.matchAll(/<(title|h1)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(m => m[2].replace(/<[^>]*>/g, ''))
+      : content.match(/^#\s+.+$/gm) ?? []).map(compact));
     if (deliveryReport && !period.test(input) && headings.some(label =>
       label.includes('月报') && period.test(label.replace(/\d{4}年\d{1,2}月\d{1,2}日/g, '').replace(/(?:生成|导出)(?:于)?\d{4}[-_.]\d{1,2}/g, ''))))
       throw Error('文件事实核对未通过：未提供统计年月，请从月报标题和文件名中去掉统计期');
+    // 停机简报标题里的日期会被读成统计日期。生成日期、截止日期和建议日期除外；文件名里的日期按生成日处理。
+    if (missingPeriod && headings.filter((_, i) => i !== 1).some(label => label.split(/[，。；]/).some(part =>
+      !part.includes('建议') && calendarDate.test(part
+        .replace(new RegExp('(?:生成|导出|制表)(?:日期|时间|于)?' + calendarDate.source, 'g'), '')
+        .replace(new RegExp(calendarDate.source + '(?:之?前|生成|导出|制表)', 'g'), '')))))
+      throw Error('文件事实核对未通过：未提供停机统计日期，请从标题中去掉日期');
     const progressClaim = /进度(?:大体|基本|总体)?(?:正常|达标)(?!吗|与否)/;
     const unknownPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
     for (const clause of output.split(/[。；！\n]/)) {
@@ -348,10 +366,11 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
       const completion = input.includes('暂缓放行') && input.includes('未完成') &&
         clause.match(/试制(?:阶段)?(?:工作)?已完成(?:本)?阶段(?:任务|工作)/);
+      const ended = input.includes('暂缓放行') && input.includes('未完成') && !trialEnded.test(input) && clause.match(trialEnded);
       if (input.includes('复测未完成') && !/尚?未执行|未开始/.test(input) &&
           /复测(?:[^，。；]{1,8}但)?尚?未(?:执行|开始)/.test(clause))
         throw Error('文件事实核对未通过：复测未完成不能推断尚未开始');
-      const claim = stage || pace || progress || (completion && !input.includes(completion[0]) && completion);
+      const claim = stage || pace || progress || (completion && !input.includes(completion[0]) && completion) || ended;
       if (claim) throw Error('文件事实核对未通过：没有依据断言「' + claim[0] + '」，请只保留已知状态');
     }
   }
