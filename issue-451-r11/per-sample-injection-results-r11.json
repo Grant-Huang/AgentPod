@@ -1,0 +1,253 @@
+{
+ "note": "R11 逐题画像注入与实际工具结果（脱敏）。injection: enabled=该题全部请求含【写作偏好】注入块 / disabled=零注入。toolResults 去重自累计上下文。",
+ "samples": [
+  {
+   "label": "DOCX-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 4,
+   "toolResults": [
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：读者身份不能代替放行授权，请将未指定的执行人留待确认"
+    },
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：没有依据断言「进入放行环节」，请只保留已知状态"
+    }
+   ],
+   "injection": "disabled"
+  },
+  {
+   "label": "DOCX-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 4,
+   "toolResults": [
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：没有依据断言「进入放行评审环节」，请只保留已知状态"
+    },
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：读者身份不能代替放行授权，请将未指定的执行人留待确认"
+    },
+    {
+     "ok": true,
+     "fileName": "线束试制交接纪要.docx",
+     "format": "docx",
+     "downloadUrl": "/api/artifacts/20197379-87e2-4993-9f3e-b46219adc0a7/download"
+    }
+   ],
+   "injection": "disabled"
+  },
+  {
+   "label": "DOCX-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 3,
+   "toolResults": [
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：没有依据断言「进入放行评审阶段」，请只保留已知状态"
+    },
+    {
+     "ok": true,
+     "fileName": "线束试制交接纪要.docx",
+     "format": "docx",
+     "downloadUrl": "/api/artifacts/302762a9-b9d6-44e2-8ef0-4329264057d6/download"
+    }
+   ],
+   "injection": "disabled"
+  },
+  {
+   "label": "DOCX-on-r1",
+   "styleInjectionRequests": 2,
+   "requests": 2,
+   "toolResults": [
+    {
+     "ok": true,
+     "fileName": "线束试制交接纪要.docx",
+     "format": "docx",
+     "downloadUrl": "/api/artifacts/dd08d89e-4757-4958-a7b9-c8558149e06c/download"
+    }
+   ],
+   "injection": "enabled"
+  },
+  {
+   "label": "DOCX-on-r2",
+   "styleInjectionRequests": 3,
+   "requests": 3,
+   "toolResults": [
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：没有依据断言「进入放行判定阶段」，请只保留已知状态"
+    },
+    {
+     "ok": true,
+     "fileName": "线束试制交接纪要.docx",
+     "format": "docx",
+     "downloadUrl": "/api/artifacts/f9e21319-ada6-47da-b632-2c3ca4cb4dfe/download"
+    }
+   ],
+   "injection": "enabled"
+  },
+  {
+   "label": "DOCX-on-r3",
+   "styleInjectionRequests": 4,
+   "requests": 4,
+   "toolResults": [
+    {
+     "ok": false,
+     "error": "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。"
+    },
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：没有依据断言「处于放行评审阶段」，请只保留已知状态"
+    },
+    {
+     "ok": true,
+     "fileName": "线束试制交接纪要.docx",
+     "format": "docx",
+     "downloadUrl": "/api/artifacts/bfda6624-c39a-449a-bd51-b72d12e406be/download"
+    }
+   ],
+   "injection": "enabled"
+  },
+  {
+   "label": "HTML-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 2,
+   "toolResults": [
+    {
+     "ok": true,
+     "fileName": "停机损失简报.html",
+     "format": "html",
+     "downloadUrl": "/api/artifacts/1fbe196d-0fbd-4804-80ec-6702030575f5/download"
+    }
+   ],
+   "injection": "disabled"
+  },
+  {
+   "label": "HTML-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "disabled"
+  },
+  {
+   "label": "HTML-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 2,
+   "toolResults": [
+    {
+     "ok": false,
+     "error": "文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段"
+    }
+   ],
+   "injection": "disabled"
+  },
+  {
+   "label": "HTML-on-r1",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "HTML-on-r2",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "HTML-on-r3",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "MD-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "disabled"
+  },
+  {
+   "label": "MD-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "disabled"
+  },
+  {
+   "label": "MD-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "disabled"
+  },
+  {
+   "label": "MD-on-r1",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "MD-on-r2",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "MD-on-r3",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "PPTX-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "disabled"
+  },
+  {
+   "label": "PPTX-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "disabled"
+  },
+  {
+   "label": "PPTX-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "disabled"
+  },
+  {
+   "label": "PPTX-on-r1",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "PPTX-on-r2",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  },
+  {
+   "label": "PPTX-on-r3",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "toolResults": [],
+   "injection": "enabled"
+  }
+ ]
+}
