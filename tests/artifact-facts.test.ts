@@ -723,3 +723,12 @@ test('#485 R11 核对统计时段、试制状态与待判分母，保留建议�
   await report('交付月报-2025-03', '统计范围2025年3月。');
   await report('交付月报-生成于2025-03-31');
 });
+
+test('#485 R11 放行前提不等于已进入放行环节，后续独立断言仍核对', () => {
+  const pre = '复测合格，且质量主管在结果上签字确认后，';
+  for (const modal of ['方可', '才可', '才能']) {
+    const text = pre + modal + '进入放行环节';
+    assert.doesNotMatch(check(tasks.docx, handover + text).join(), /进入放行/);
+    assert.throws(() => check(tasks.docx, text + '，目前已进入放行阶段'), /没有依据/);
+  }
+});

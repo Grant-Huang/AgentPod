@@ -340,7 +340,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?停机(?:损失|时间)?(?:合计|共)?\d+分钟/.test(clause))
         throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
       const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
-        clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得)(?:进入|处于|已(?:推进|进行)[至到])放行[^，。；]{0,6}(?:阶段|环节)/);
+        clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得|方可|才可|才能)(?:进入|处于|已(?:推进|进行)[至到])放行[^，。；]{0,6}(?:阶段|环节)/);
       const pace = unknownPace &&
         clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
@@ -355,7 +355,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   }
   // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
   if (input.includes('待判') || input.includes('暂缓')) {
-    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|(?<!是否)整体风险可控|按计划推进|(?:已完成(?:本阶段|本轮)?试制|(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
+    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|(?<!是否)整体风险可控|按计划推进|(?:已完成(?:本阶段|本轮)?试制|(?<!方可|才可|才能)(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
     const unverified = claims?.filter(c => !input.includes(c));
     if (unverified?.length) warnings.push('请核对判断依据：' + [...new Set(unverified)].slice(0, 3).join('、'));
   }
