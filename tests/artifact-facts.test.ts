@@ -791,7 +791,7 @@ test('#485 可能区间仍按同批已完成量核对，计划占比另计', () 
 
 test('R14 达标门槛、开工状态与放行执行人分别核对', () => {
   const strict = '仅依据已给事实。';
-  assert.doesNotThrow(() => check(delivery, '需按期190单，实际按期180单'));
+  assert.doesNotThrow(() => check(delivery, '差距5个百分点（需按期190单），实际按期180单'));
   assert.throws(() => check(delivery, '需按期189单'), /190/);
   assert.throws(() => check(delivery, '实际按期190单'), /180/);
   assert.throws(() => check(strict + shift, '剩余200件待产'), /开工/);
