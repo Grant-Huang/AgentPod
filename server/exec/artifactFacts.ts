@@ -47,7 +47,7 @@ function checkDenominator(text: string, confirmed: number, actual: number, total
         ratios.every(r => r.index > claim[0].length && +r[2] === total && (+r[1] === confirmed || +r[1] === actual)))
       errors.add('合格率的分母应为已完成' + actual + unit + '，计划量只能计算计划占比');
     const ratio = ratios.length === 1 && ratios[0];
-    if (block.includes('待判不计入分母') && ratio && +ratio[1] === confirmed && +ratio[2] === actual)
+    if (/(?:待判不计入分母|(?:仅按|仅基于|分母为)已判定的?\d+\/)/.test(block) && ratio && +ratio[1] === confirmed && +ratio[2] === actual)
       errors.add(ratio[0] + '的分母' + actual + unit + '已含待判' + (actual - confirmed) + unit);
   }
 }
@@ -301,7 +301,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
 }
 
 // 在登记文件前检查渲染器实际使用的文本。低置信度问题随文件提示，绝不静默改稿。
-export function checkArtifactFacts(source: ArtifactSource, content: string, html: boolean): string[] {
+export function checkArtifactFacts(source: ArtifactSource, content: string, html: boolean, fileName = ''): string[] {
   const { prompt, docs } = source;
   const prose = html ? htmlToText(content.replace(/<svg\b[^>]*>([\s\S]*?)<\/svg>/gi,
     (_, svg: string) => '\n' + svg.replace(/<\/text>/gi, '\n') + '\n'))
@@ -326,20 +326,30 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   if (strict) {
     const missingPeriod = input.includes('停机') && !/月|日期|今日|今天|当日|本班|昨日|昨天|本周|本日|\d[-/]\d/.test(input);
     const deliveryReport = input.includes('按期率') && input.includes('月报');
+    // 文件名也会脱离正文传播。仅核对月报的明确年月，不把生成日期当作统计期。
+    const month = /(?:19|20)\d{2}[-年_.](?:1[0-2]|0?[1-9])(?!\d|[-_.]\d|月\d)/;
+    if (deliveryReport && !month.test(input) && !/\d月/.test(input) &&
+        month.test(fileName) && fileName.includes('月报') && !/生成|导出/.test(fileName))
+      throw Error('文件事实核对未通过：未提供统计年月，请从月报文件名中去掉月份');
     const progressClaim = /进度(?:大体|基本|总体)?(?:正常|达标)(?!吗|与否)/;
     const unknownPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
     for (const clause of output.split(/[。；！\n]/)) {
       if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|并非|不代表|不足以|不等于/.test(clause)) continue;
       if (deliveryReport && !input.includes('合同') && /合同(?:要求|约定|规定)/.test(clause))
         throw Error('文件事实核对未通过：客户要求未注明合同依据，请勿写成合同约定');
-      if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?停机(?:合计|共)?\d+分钟/.test(clause))
+      if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?停机(?:损失|时间)?(?:合计|共)?\d+分钟/.test(clause))
         throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
       const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
         clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得)(?:进入|处于|已(?:推进|进行)[至到])放行[^，。；]{0,6}(?:阶段|环节)/);
       const pace = unknownPace &&
         clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
-      const claim = stage || pace || progress;
+      const completion = input.includes('暂缓放行') && input.includes('未完成') &&
+        clause.match(/试制(?:阶段)?(?:工作)?已完成(?:本)?阶段(?:任务|工作)/);
+      if (input.includes('复测未完成') && !/尚?未执行|未开始/.test(input) &&
+          /复测(?:[^，。；]{1,8}但)?尚?未(?:执行|开始)/.test(clause))
+        throw Error('文件事实核对未通过：复测未完成不能推断尚未开始');
+      const claim = stage || pace || progress || (completion && !input.includes(completion[0]) && completion);
       if (claim) throw Error('文件事实核对未通过：没有依据断言「' + claim[0] + '」，请只保留已知状态');
     }
   }

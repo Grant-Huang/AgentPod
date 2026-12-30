@@ -42,8 +42,11 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
         ? rawLead.replace(/^(?:本|0?[1-9]|1[0-2])\s*月\s*(?=(?:交付按期|按期(?:交付)?)率|(?:计划)?交付\s*\d)/, '')
         : rawLead;
       // 计划是按期率分母，不证明所有订单都已交付。
-      if (compact && figure?.inputs[0].startsWith('计划交付') && /^交付\s*\d/.test(lead) &&
-          lead.replace(/\s/g, '').startsWith(figure.inputs[0].slice(2) + '中按期')) lead = '计划' + lead;
+      if (compact && figure?.inputs[0].startsWith('计划交付')) {
+        const quantity = figure.inputs[0].slice(2);
+        const line = lead.replace(/\s/g, '');
+        if (line.startsWith(quantity) && /^(?:中|[，,])按期/.test(line.slice(quantity.length))) lead = '计划' + lead;
+      }
       const action = field('action');
       if (!lead || !action) throw Error('brief 需要 lead 和 action，或改用完整正文');
       const limitation = undated ? field('limit').replace(/本月(?=交付数据|按期率)/g, '') : field('limit');

@@ -684,6 +684,8 @@ test('#485 月报不把客户要求推成合同，建议期限保留', async () 
   const { content } = operationsBrief({ prompt, docs: [] }, 'markdown')!.render({
     lead: '按期率90%，未达标', limit: '仅有本月交付数据', action: '建议本月复核',
   }, '月报');
+  const revised = operationsBrief({ prompt, docs: [] }, "markdown")!.render({ lead: "交付200单，按期180单", action: "复盘" }, "月报");
+  assert.match(revised.content!, /计划交付200单，按期180单/);
   assert.doesNotMatch(content!, /本月交付数据/);
   assert.match(content!, /建议本月复核/);
 });
@@ -701,4 +703,23 @@ test('#485 PPTX 续页不得把计划差额写成未开工', async () => {
       limit: '待判40件，暂不能确定最终合格率；剩余200件' + status + '，班次尚未结束。' }, '班前会') });
   await assert.rejects(make('未开工'), /是否已经开工/);
   await make('未完成');
+});
+
+test('#485 R11 核对统计时段、试制状态与待判分母，保留建议和有据状态', async () => {
+  assert.throws(() => check(tasks.html, 'A线当日停机损失合计100分钟'), /统计日期/);
+  assert.doesNotThrow(() => check(tasks.html, '建议当日排查停机损失'));
+  assert.throws(() => check(tasks.docx, '复测安排已确定但尚未执行'), /尚未开始/);
+  assert.doesNotThrow(() => check(tasks.docx + '复测未开始。', '复测尚未开始'));
+  const done = '试制阶段工作已完成阶段任务';
+  assert.throws(() => check(tasks.docx, done), /没有依据/);
+  assert.doesNotThrow(() => check(tasks.docx + done, done));
+  assert.throws(() => check(tasks.pptx, '合格率仅基于已判定的760/800件计算'), /已含待判/);
+  assert.doesNotThrow(() => check(tasks.pptx, '已完成中确认合格760/800件'));
+  const report = (fileName: string, extra = '') => createArtifactFile({
+    format: 'markdown', title: '交付月报', fileName, content: '按期率90%，未达标。延期20单。',
+    factSource: { prompt: delivery + '只依据已给事实。' + extra, docs: [] },
+  });
+  await assert.rejects(report('交付月报-2025-03'), /统计年月/);
+  await report('交付月报-2025-03', '统计范围2025年3月。');
+  await report('交付月报-生成于2025-03-31');
 });
