@@ -1,0 +1,58 @@
+{
+  "S01": {
+    "kind": "user_requirement",
+    "anchor": "用户比较个人工作台与协作群，要求协作不打断当前目标，随后明确提出注意力原则。动态频道和合并仍在讨论。"
+  },
+  "S02": {
+    "kind": "discussion_example",
+    "anchor": "交付保障推演中，设备恢复时间待确认，替代线需首检，换线可能影响另一订单。属于助手举例。"
+  },
+  "S03": {
+    "kind": "discussion_example",
+    "anchor": "用户提出临时频道与持久会话，助手用换轴承后仍报警的调查和后续追问解释留存边界。"
+  },
+  "S04": {
+    "kind": "discussion_example",
+    "anchor": "用户说明空间与频道用于隔离权限及上下文。助手以订单风险调查中引入供应商说明越权风险。"
+  },
+  "S05": {
+    "kind": "discussion_example",
+    "anchor": "大规模取证问题及助手给出的月度设备记录、知识文本、目录和局部补取示意，无实际费用记录。"
+  },
+  "S06": {
+    "kind": "discussion_example",
+    "anchor": "用户提出长周期积累与每日预热，助手给出换源、撤权和执行前回查的设计条件。"
+  },
+  "S07": {
+    "kind": "discussion_example",
+    "anchor": "班次达成示例中区分本线实绩、运行级设备和质量线索，以及缺少的损失归因。数值为示意。"
+  },
+  "S08": {
+    "kind": "discussion_example",
+    "anchor": "联合调查例中计划员发现停机与缺料重叠，后续维修反馈例确认冷却液循环泵故障。均为推演。"
+  },
+  "S09": {
+    "kind": "discussion_example",
+    "anchor": "助手用会话、桌面、专项检查提案、工单回执说明交付与执行的区别。示例未下发。"
+  },
+  "S10": {
+    "kind": "discussion_example",
+    "anchor": "讨论读写边界时引用 World Protocol 第二阶段提案、审批、执行及确认机制，未接通真实写入。"
+  },
+  "S11": {
+    "kind": "discussion_example",
+    "anchor": "助手说明同一台设备可分别参与故障调查、改造投资和工艺参数优化。用户提出按目标隔离讨论上下文。"
+  },
+  "S12": {
+    "kind": "discussion_example",
+    "anchor": "助手提出发现产量、温度和尺寸问题关联后，经同意再组织联合调查。仅为提议，未取得现场授权。"
+  },
+  "S13": {
+    "kind": "discussion_example",
+    "anchor": "用户询问按工作日预热和长周期个人数据包。助手以晨报、昨日遗留、班中异常和交接说明不同更新节奏。"
+  },
+  "S14": {
+    "kind": "discussion_example",
+    "anchor": "早班专项检查示例中的单班停机阈值、设备记录与交接班报警描述。仅为假设制度和示例数据。"
+  }
+}

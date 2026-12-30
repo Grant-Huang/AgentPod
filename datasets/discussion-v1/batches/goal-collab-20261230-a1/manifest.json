@@ -1,0 +1,60 @@
+{
+  "batch": "goal-collab-20261230-a1",
+  "formatVersion": 1,
+  "baseline": "8c3361b5a9d7eeb2d0cbc0f9dc9aabd1bb82a60a",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "total": 17,
+  "files": [
+    {
+      "category": "personal-synthesis",
+      "label": "个人思想整理",
+      "file": "personal-synthesis.jsonl",
+      "count": 1,
+      "sha256": "a7c83870e2d786e9bb88f60c623b21f2d9ce9af7a33705d0316bd6f511a9cc51"
+    },
+    {
+      "category": "routing",
+      "label": "意图与路由",
+      "file": "routing.jsonl",
+      "count": 3,
+      "sha256": "d90f81d27189394074d2ecf2fe15018c03e8244c49de216b00c4ff0c605dc914"
+    },
+    {
+      "category": "memory",
+      "label": "复用与记忆",
+      "file": "memory.jsonl",
+      "count": 4,
+      "sha256": "32c86feb93c0698cc4be11c774dfe46ac9a44c8270eb7b8feead1392cde88975"
+    },
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 2,
+      "sha256": "e25c005f30b211278dba2ed2e1816080a2b9a0a2b2baff1db99a550adc7ece92"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 3,
+      "sha256": "7e4548e78d25a5f4f69823fdbc10ae28f47de6daed1063ffde5d5ab9f9e98f93"
+    },
+    {
+      "category": "business",
+      "label": "业务判断",
+      "file": "business.jsonl",
+      "count": 3,
+      "sha256": "53ce400866887753ad15536666ac8e00083d8d2bc4944ccf6c6abe90a1d38f0b"
+    },
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 1,
+      "sha256": "aad6055c9dd9c63206102c71f178ceb4dbc5044367e0dd9b0852995ba3ff8074"
+    }
+  ]
+}
