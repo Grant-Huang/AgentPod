@@ -312,7 +312,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒，可能查外部系统的任务 420 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
 | `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
 | `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |
-| `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；设为 `0` 不限 | 环境变量 |
+| `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；只有心跳、没有内容时最多等到上限的 3 倍；设为 `0` 不限 | 环境变量 |
 | `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` | Pi 任务 Token / 超时预算 | 环境变量 |
 | `AGENTPOD_ROUTE_LOG_DAYS` | 路由记录保留天数，默认 30 天，范围 1 至 90 天，最多 5,000 条 | 环境变量 |
 | `AGENTPOD_DELIVERY_SHADOW` | 设为 `1` 时，每个转交后台的请求多调一次轻量模型读取交付需求，只与现有规则对照并写入路由记录，不影响执行；默认关闭 | 环境变量 |
