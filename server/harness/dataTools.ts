@@ -5,7 +5,7 @@ import type { A2UIComponent, A2UISurface } from '../../src/shared/types.ts';
 import { BOARD_IN_TEXT, findBrokenComponents } from '../boardCheck.ts';
 import { executeReadOnlySql } from '../excelToSql.ts';
 import { recordQuery, worldRecord } from '../exec/queryReuse.ts';
-import { runWorldTool, worldReadDetail, type WorldToolName } from '../world/index.ts';
+import { NO_SUCH_QUERY, runWorldTool, worldReadDetail, type WorldToolName } from '../world/index.ts';
 import { normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext } from './context.ts';
 import { inventsPlantFigures } from './finalAnswer.ts';
@@ -132,7 +132,8 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
   if (toolName === 'world_query') {
     const operation = String(call.args.operation ?? '');
     if (worldOk) run.unfinishedReads.delete(operation);
-    else if (worldRes.code === 'INVALID_ARGUMENT' && operation) run.unfinishedReads.add(operation);
+    // 模型写错了操作名（卡片里没有）不算漏读：没有可补读的对象
+    else if (worldRes.code === 'INVALID_ARGUMENT' && operation && !String(worldRes.error).includes(NO_SUCH_QUERY)) run.unfinishedReads.add(operation);
   }
   if (deviceList && worldOk) {
     if (toolName === 'world_list') run.deviceStage = 'describe';

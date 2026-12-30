@@ -237,6 +237,12 @@ describe('主循环：没读到数据就给出数值', () => {
     assert.match(r.text, /^> ⚠️ 本轮有查询没有读成（mes\.work_order\.find）/);
   });
 
+  it('写错操作名、随后读到了别的数据：不算漏读，不加提醒', async () => {
+    const wrong: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'get_statistics', arguments_json: '{}' } };
+    const r = await run(ASK, [wrong, summary, { text: '工单汇总共 3 件，占比 60%。' }]);
+    assert.equal(r.text, '工单汇总共 3 件，占比 60%。');
+  });
+
   it('历史里已有数据的追问保留回答，只加提醒；沿用历史里的数字则不提醒', async () => {
     const history = [{ role: 'user' as const, content: ASK }, { role: 'assistant' as const, content: '今天完成 170 件，计划 190 件。' }];
     const derived = await run('我们工厂今天的产量达成率呢？', [{ text: '约为 89.5%。' }], undefined, history);
