@@ -14,7 +14,11 @@ export type Overlap = { chapter: number; paragraph: number; owner: number; at: n
 
 /** 连续这么多字相同才算照搬；论文、书名本来就会原样出现，不算 */
 const RUN = 12;
-const plain = (s: string) => normalizeQuote(s.replace(/《[^》]*》/g, ' ').replace(/`[^`]*`/g, ' '));
+/** 两章合计相同不到这么多字，是一句话的呼应或必要的限定，不算重复 */
+const ECHO = 30;
+/** 一个英文词按一个字算，免得一个术语就凑够长度 */
+const word = (s: string) => String.fromCharCode(0xe000 + [...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 6000, 7));
+const plain = (s: string) => normalizeQuote(s.replace(/《[^》]*》/g, ' ').replace(/`[^`]*`/g, ' ').replace(/[A-Za-z][A-Za-z0-9]*/g, word));
 const pairsOf = (s: string) => { const k = normalizeQuote(s); return new Set(Array.from({ length: Math.max(0, k.length - 1) }, (_, i) => k.slice(i, i + 2))); };
 /** 较短的一方有多少落在另一方里，0 到 1 */
 function closeness(a: Set<string>, b: Set<string>): number {
@@ -63,19 +67,52 @@ export function copiedPassages(sections: Section[], owned: Owned[]): Overlap[] {
   const pair = (a: number, b: number) => Math.min(a, b) + '.' + Math.max(a, b);
   for (const h of hits) if (!owners.has(pair(h.chapter, h.other)))
     owners.set(pair(h.chapter, h.other), ownerOf(Math.min(h.chapter, h.other), Math.max(h.chapter, h.other), hits.filter((x) => pair(x.chapter, x.other) === pair(h.chapter, h.other)).map((x) => x.same).join(''), owned));
-  return hits.filter((h) => owners.get(pair(h.chapter, h.other)) !== h.chapter)
+  const total = (h: { chapter: number; other: number }) => hits.filter((x) => x.chapter === h.chapter && x.other === h.other).reduce((n, x) => n + x.same.length, 0);
+  return hits.filter((h) => owners.get(pair(h.chapter, h.other)) !== h.chapter && total(h) >= ECHO)
     .map((h) => ({ chapter: h.chapter, paragraph: h.paragraph, owner: h.other, at: h.at, sample: h.same.slice(0, 40), size: h.same.length }))
     .sort((a, b) => b.size - a.size);
 }
 
-/** 清单归别的章逐项讲，这一章又列了一遍：提到三项以上、并且过半 */
-export function relisted(sections: Section[], owned: Owned[]): { chapter: number; owner: number; items: string[]; paragraphs: number[] }[] {
+/** 一段里并列的各项：表格首列、列表项的名称，或一句话里用顿号隔开的几项。写法不同也能互相比 */
+function itemsOf(p: string): string[] {
+  const rows = p.split('\n').flatMap((l): string[] => {
+    const line = l.trim();
+    if (/^\|/.test(line)) return /^[|\s:-]+$/.test(line) ? [] : [line.split('|').slice(1).find((x) => x.trim() && !/^\s*\d+\s*$/.test(x)) ?? ''];
+    const item = /^(?:[-*+•]|\d+[.、)])\s+(.*)$/.exec(line);
+    if (item) return [item[1].split(/[：:。，,；;（(]|——/)[0]];
+    return line.split(/[。；;！？!?：:，,]/).flatMap((x) => { const list = x.split(/、|以及/); return list.length >= 4 ? list : []; });
+  });
+  return rows.map(normalizeQuote).filter((x) => x.length >= 2 && x.length <= 16);
+}
+/** 句子里的首项、末项会带上前后几个字（“可以练复述”），所以首尾对得上也算 */
+const sameItem = (a: string, b: string) => a === b || a.startsWith(b) || a.endsWith(b) || b.startsWith(a) || b.endsWith(a);
+
+export type Relisted = { chapter: number; owner: number; items: string[]; paragraphs: number[] };
+/**
+ * 归别的章讲的成组内容，这一章又列了一遍。两种找法：必讲清单分给了别的章，这里仍提到三项以上且过半；
+ * 或两章各有一组并列项，四项以上相同且过半（清单里没有这一组时靠它）
+ */
+export function relisted(sections: Section[], owned: Owned[]): Relisted[] {
   const keys = sections.map((s) => s.paragraphs.map(normalizeQuote));
-  return owned.flatMap((o, owner) => sections.flatMap((_, chapter) => {
+  const out: Relisted[] = owned.flatMap((o, owner) => sections.flatMap((_, chapter) => {
     const items = o.must.filter((x) => normalizeQuote(x).length >= 2 && !owned[chapter].must.includes(x));
     if (chapter === owner || items.length < 3) return [];
     const found = items.filter((x) => keys[chapter].some((p) => p.includes(normalizeQuote(x))));
     if (found.length < 3 || found.length * 2 < items.length) return [];
     return [{ chapter, owner, items: found, paragraphs: keys[chapter].flatMap((p, i) => (found.some((x) => p.includes(normalizeQuote(x))) ? [i + 1] : [])) }];
   }));
+  // 列表常被拆成一项一段，所以按整章收集并列项
+  const lists = sections.map((s) => s.paragraphs.flatMap((p, i) => itemsOf(p).map((text) => ({ text, at: i + 1 }))));
+  lists.forEach((a, i) => lists.slice(i + 1).forEach((b, x) => {
+    const j = i + 1 + x;
+    if (out.some((y) => (y.chapter === i && y.owner === j) || (y.chapter === j && y.owner === i))) return;
+    const common = [...new Set(a.filter((m) => b.some((y) => sameItem(m.text, y.text))).map((m) => m.text))];
+    // 只和真正列出这几项的那几段比，免得长章里别的清单冲淡比例
+    const group = (list: typeof a) => { const at = new Set(list.filter((m) => common.some((c) => sameItem(m.text, c))).map((m) => m.at)); return new Set(list.filter((m) => at.has(m.at)).map((m) => m.text)).size; };
+    if (common.length < 4 || common.length * 2 < Math.min(group(a), group(b))) return;
+    const owner = ownerOf(i, j, common.join(''), owned);
+    const chapter = owner === i ? j : i;
+    out.push({ chapter, owner, items: common, paragraphs: [...new Set((chapter === i ? a : b).filter((m) => common.some((c) => sameItem(m.text, c))).map((m) => m.at))] });
+  }));
+  return out;
 }

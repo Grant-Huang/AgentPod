@@ -34,7 +34,7 @@ export function checkHints(sections: Section[], chapters: number[], name: string
   // 重复放在最前面，写明归哪一章：这一篇看不到后面的篇，只能靠代码告诉它
   const repeats = [
     ...relisted(sections, owned).filter((x) => chapters.includes(x.chapter)).map((x) =>
-      '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraphs.join('、') + ' 段又列了一遍' + x.items.slice(0, 8).join('、') + '，这些归' + place(x.owner) + '逐项讲，本章最多一句话带过'),
+      '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraphs.join('、') + ' 段又列了一遍' + x.items.slice(0, 8).join('、') + '，这些归' + place(x.owner) + '逐项讲。本章不再逐项列，用一句话说明结论即可，前后要接得上'),
     ...copiedPassages(sections, owned).filter((x) => chapters.includes(x.chapter)).map((x) =>
       '第 ' + (x.chapter + 1) + ' 章第 ' + x.paragraph + ' 段有 ' + x.size + ' 字与' + place(x.owner) + '第 ' + x.at + ' 段相同（例如「' + x.sample + '」），内容归那一章，这里要改'),
   ].slice(0, 20);
@@ -61,8 +61,8 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     '以下是待核对的成稿，不是依据；段落前是编号，[0] 是章末结论。\n' + p.chapters.map((i) => '第 ' + (i + 1) + ' 章 ' + p.headings[i] + '\n' + lines(p.sections[i])).join('\n\n') +
     '\n\n定稿核对：只有这一次机会，下面几类一次查全，有问题的把所在段落重写。措辞喜好不报，标明“本文判断”的个人看法不算没有依据。\n' +
     '- fact：数字、时间、因果、归属与资料不符，或资料里没有依据；资料前后说法不同时以后来确定的为准。\n' +
-    '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。改法是换成资料里还没讲到的相关内容，长度相近。一两句的回扣不算。\n' +
-    (p.process ? '' : '- voice：谈稿子、资料或讲座本身的话，例如“这场讲座的讲者”“对听众来说”“资料提到”，改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
+    '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。改法是换成资料里还没讲到的相关内容，长度相近。一两句的回扣、术语、论文名和必要的限定说明不算。\n' +
+    (p.process ? '' : '- voice：谈稿子、资料或讲座本身的话，例如“这场讲座的讲者”“对听众来说”“资料提到”，也包括拿这份稿子自己的安排或讲法当论据；改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
     '- unclear：“这个框架”“第四条主线”“其中第二层”在前文找不到所指；人物、产品没交代是谁、是什么；没说是谁的个人经历。\n' +
     '- count：说了几个、几项，实际列出的对不上；按资料补齐，资料里没有的改掉数目。\n' +
     '- language：语病、错别字、只有半句、前后句接不上，小标题里的错字也算。\n' +
@@ -122,13 +122,19 @@ function parseFix(block: string, sections: Section[], chapters: number[]): Fix |
   };
 }
 /** 位置不存在的不要，数出来记进明细；一项核对都没有，说明没按要求做 */
-export function parseFinalCheck(raw: string, sections: Section[], chapters: number[]): { fixes: Fix[]; lost: number } {
+export function parseFinalCheck(raw: string, sections: Section[], chapters: number[]): { fixes: Fix[]; lost: string[] } {
   const blocks = blocksOf(raw);
   const items = blocks.filter((x) => x.startsWith('【改写】'));
   if (!items.length && !blocks.some((x) => x.startsWith('【核对】'))) throw Error('没有“【核对】”或“【改写】”');
-  const fixes = items.slice(0, 24).flatMap((b) => parseFix(b, sections, chapters) ?? []);
+  const lost: string[] = [];
+  const fixes = items.slice(0, 24).flatMap((b) => {
+    const fix = parseFix(b, sections, chapters);
+    if (!fix) lost.push((/^\**问题\**\s*[：:]\s*(.+)$/m.exec(b)?.[1] ?? '没写明是什么问题').slice(0, 100));
+    return fix ?? [];
+  });
+  if (items.length > 24) lost.push('另有 ' + (items.length - 24) + ' 处超出上限');
   if (items.length && !fixes.length) throw Error('“【改写】”没有写对第几章第几段');
-  return { fixes, lost: items.length - fixes.length };
+  return { fixes, lost };
 }
 
 const oldText = (x: Fix, s: Section) => (x.from ? s.paragraphs.slice(x.from - 1, x.to).join('\n') : s.takeaway);

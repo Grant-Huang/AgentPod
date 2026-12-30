@@ -34,7 +34,7 @@ import {
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, reviewTalk, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
-import { copiedPassages, type Owned } from './overlap.ts';
+import { copiedPassages, relisted, type Owned } from './overlap.ts';
 import { applyFinalCheck, BLOCK, checkHints, finalCheckRequest, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
@@ -1499,6 +1499,7 @@ export async function writeChapters(p: {
       if (keep.length >= pieces.chapters) ready[i] = { ...ready[i], chapters: keep };
       else { redo.push(i); reasons.push(pieces.name + (i + 1) + '不要再列这些章：' + names); }
     }
+    if (checked?.same.kept.length) alertUser('大纲', '有重复的要点没能归并：' + checked.same.kept.join('；'));
     // 讲同一内容的要点只留一处展开。先记下编号再去掉跑题的章，所以按原大纲算好，再套到留下的章上
     if (checked?.same.merged.length) {
       state.reviewed.push('大纲里重复的内容只留一处展开：' + checked.same.merged.join('；'));
@@ -1994,7 +1995,7 @@ export async function writeChapters(p: {
     audited(found !== null);
     if (!found) return unread();
     const { fixes, lost: misplaced } = found;
-    if (misplaced) alertUser(label, '核对时有 ' + misplaced + ' 处问题没说清在哪一段，没有处理');
+    if (misplaced.length) alertUser(label, '核对时有 ' + misplaced.length + ' 处问题没说清在哪一段，没有处理：' + misplaced.join('；'));
     /** 换完之后不能掉到字数下限以下，也不能少了必讲内容 */
     const allowed = (chapter: number, next: { paragraphs: string[]; takeaway: string }) => {
       const now = group.map((i) => current.sections[i]);
@@ -2068,11 +2069,13 @@ export async function writeChapters(p: {
       state.checked.push(k);
       if (k === groups.length - 1) {
         // 全部改完再比一遍：仍有整段重复的如实列出，不悄悄放过
-        const left = copiedPassages(current.sections, owned()).filter((x) => x.size >= 30);
+        const left = copiedPassages(current.sections, owned());
         for (const [i, o] of new Map(left.map((x) => [x.chapter + '.' + x.owner, [x.chapter, x.owner] as const])).values()) {
           const own = left.filter((x) => x.chapter === i && x.owner === o);
           state.unmet.push({ chapter: i, text: '第 ' + own.map((x) => x.paragraph).sort((a, b) => a - b).join('、') + ' 段与第 ' + (o + 1) + ' 章有 ' + own.reduce((n, x) => n + x.size, 0) + ' 字相同，没能改掉' });
         }
+        for (const x of relisted(current.sections, owned()))
+          state.unmet.push({ chapter: x.chapter, text: '第 ' + x.paragraphs.join('、') + ' 段又列了一遍归第 ' + (x.owner + 1) + ' 章讲的' + x.items.slice(0, 5).join('、') + '，没能改掉' });
       }
       save();
     }

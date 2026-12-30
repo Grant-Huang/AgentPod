@@ -208,6 +208,14 @@ it('要点一直列不全就停；重试时只列剩下的那篇，分工、存�
   assert.match(again.calls.find((c) => c.text.includes('列出要点：'))!.text, /为讲座2各列/);
 });
 
+it('正文已核对过的断点，清空核对记录后只重做核对，不重写', async (t) => {
+  const first = await run(t, () => undefined);
+  const again = await run(t, () => undefined, 'chapters-v1\n' + JSON.stringify({ ...first.saved, checked: [] }));
+  assert.equal(again.error, undefined);
+  assert.equal(count(again.calls, '现在一次写完'), 0);
+  assert.equal(count(again.calls, '以下是待核对的成稿'), 2);
+});
+
 it('输出被截断时收下前面完整的篇，最后一篇不当成写完', async (t) => {
   let lists = 0;
   const { calls, error } = await run(t, (x) => (x.includes('列出要点：') && ++lists === 1 ? pointsText([1, [chapter('方案'), chapter('延迟')]], [2, [chapter('检验'), chapter('数据')]]) + '（截断）' : undefined));
@@ -290,10 +298,10 @@ it('改写稿由代码把关：数字、依据、长度、照抄、重叠；一�
   assert.match(why({ text: '' }), /没有给出/);
   assert.equal(why({}, () => '字数不足'), '字数不足');
   assert.equal(go([fix({}), fix({ from: 2, to: 3 })]).rejected[0].reason, '与另一处改写重叠');
-  assert.deepEqual(parseFinalCheck(fixesText([fix({}), fix({ from: 9, to: 9 }), fix({ chapter: 2 })]), make(), [0]).lost, 2, '越界和别篇的不收，但要数出来');
+  assert.deepEqual(parseFinalCheck(fixesText([fix({}), fix({ from: 9, to: 9, why: '越界' }), fix({ chapter: 2, why: '别的篇' })]), make(), [0]).lost, ['越界', '别的篇'], '越界和别篇的不收，但说明是什么问题');
   assert.throws(() => parseFinalCheck(fixesText([fix({ from: 9, to: 9 })]), make(), [0]), /没有写对/);
   assert.throws(() => parseFinalCheck('没有问题。', make(), [0]), /没有“【核对】”/);
-  assert.deepEqual(parseFinalCheck(fixesText([]), make(), [0]), { fixes: [], lost: 0 });
+  assert.deepEqual(parseFinalCheck(fixesText([]), make(), [0]), { fixes: [], lost: [] });
   // 位置没写或写错时，用抄下的原文找；编号和原文都对不上任何一段的才算没说清
   const at = (head: string, quote: string) => { const [x] = parseFinalCheck('【改写】' + head + '\n原文：' + quote + '\n问题：错\n新稿：\n新的', make(), [0]).fixes; return [x.chapter, x.from, x.to]; };
   assert.deepEqual(at('repeat', '第二段讲乙方案边听边想'), [0, 2, 2]);
@@ -303,7 +311,7 @@ it('改写稿由代码把关：数字、依据、长度、照抄、重叠；一�
   assert.deepEqual([quoted.from, quoted.to, quoted.text], [1, 2, '### 起点\n他说"先听"，见 {图}。\n\n第二段。'], '正文里的英文引号和括号不影响解析');
   const moved = both.s[0];
   assert.deepEqual([relocate(parseFinalCheck(fixesText([fix({ from: 3, to: 3 })]), make(), [0]).fixes[0], '第三段讲两种方案都要检验效果。', moved)?.from], [4]);
-  assert.match(checkHints([section('同一句完整的话在两章里都出现过。'), section('同一句完整的话在两章里都出现过。')], [1], '讲座', [], false, [own('甲'), own('乙')])[0], /第 2 章第 1 段有 \d+ 字与第 1 章「甲」第 1 段相同/);
+  assert.match(checkHints([section('同一段完整的话在两章里都出现过，先讲为什么会慢下来，再讲怎样才能变快一些。'), section('同一段完整的话在两章里都出现过，先讲为什么会慢下来，再讲怎样才能变快一些。')], [1], '讲座', [], false, [own('甲'), own('乙')])[0], /第 2 章第 1 段有 \d+ 字与第 1 章「甲」第 1 段相同/);
   assert.match(checkHints([section('### 五项研究\n其中有五项值得说明。')], [0], '讲座', [], false, [own('甲')])[0], /小标题后开头就说「其中/);
 });
 
@@ -340,10 +348,15 @@ it('大纲里讲同一内容的要点只留一处展开，别处改成一句带�
   assert.deepEqual(got.plans[0], plans[0]);
   assert.equal(got.merged.length, 2);
   assert.deepEqual(mergeSame({}, plans).merged, [], '模型没给时不改');
+  // 该去掉的那条所在的章只剩两条：改去另一处；两边都少时写明没归并，不悄悄放过
+  const swap = mergeSame({ same: [{ keep: '1.1.2', repeat: ['2.2.1'], what: '原因' }] }, plans);
+  assert.deepEqual([swap.plans[0].chapters[0].points, swap.plans[1].chapters[1].points, swap.kept], [['写字慢下来', '边写边想'], ['五条缘由', '其他'], []]);
+  const thin: PiecePlan[] = plans.map((x) => ({ ...x, chapters: [chapter(x.title, ['甲事', '乙事'])] }));
+  assert.match(mergeSame({ same: [{ keep: '1.1.1', repeat: ['2.1.1'] }] }, thin).kept[0], /两章要点都太少/);
 });
 
 it('跨章重复由代码找：改不归它的那一章，哪怕它先写；清单重列、相近要点也找得出', () => {
-  const same = '写作可以摆脱实时限制，所以口头一般的人书面完全可能很强';
+  const same = '写作可以摆脱实时限制，所以口头一般的人书面完全可能很强，这两种能力要分开来看';
   const sections = [section('开头。', '先说结论：' + same + '。', '复述、限时陈述、追问三项都要练。'), section('训练分几步。', same + '，这一点常被忽略。')];
   const owned = [own('为什么说得慢', ['口头表达的实时限制']), own('怎么训练', ['写作摆脱实时限制，口头一般的人书面可以很强'], ['复述', '限时陈述', '追问'])];
   const [hit, ...more] = copiedPassages(sections, owned);
@@ -352,6 +365,21 @@ it('跨章重复由代码找：改不归它的那一章，哪怕它先写；清�
   assert.deepEqual(copiedPassages([section('见《一篇名字特别特别长的论文标题》。'), section('读《一篇名字特别特别长的论文标题》。')], [own('甲'), own('乙')]), [], '同引一篇论文不算');
   assert.deepEqual(relisted(sections, owned), [{ chapter: 0, owner: 1, items: ['复述', '限时陈述', '追问'], paragraphs: [3] }]);
   assert.deepEqual(similarPoints([{ id: '1.3.1', chapter: 'a', text: '区分受缺陷启发和因自身缺陷而研究' }, { id: '2.3.2', chapter: 'b', text: '受缺陷启发与因自身缺陷而研究不是一回事' }, { id: '2.3.3', chapter: 'b', text: '睡眠对记忆巩固的作用' }]), ['[1.3.1] 与 [2.3.2]']);
+});
+
+it('成组内容写法不同也能互比；一句话呼应、术语和论文名放过', () => {
+  const none = [own('甲'), own('乙')];
+  const names = ['复述', '限时陈述', '追问练习', '写后再说'];
+  const sentence = section('可以练' + names.join('、') + '，每天一次。');
+  const table = section('| 训练 | 做法 |\n|---|---|\n' + names.map((x) => '| ' + x + ' | 说明 |').join('\n'));
+  const listed = section(...names.map((x) => '- **' + x + '**：说明。'));
+  for (const [a, b] of [[sentence, table], [listed, sentence], [table, listed]]) assert.deepEqual(relisted([a, b], none).map((x) => [x.chapter, x.owner, x.items.length]), [[1, 0, 4]]);
+  assert.equal(relisted([sentence, table], [own('甲'), own('怎么练', ['复述、限时陈述、追问练习、写后再说各怎么练'])])[0].chapter, 0, '归大纲写明的那一章');
+  assert.deepEqual(relisted([sentence, section('前面说过复述和追问练习，这里不再展开。')], none), []);
+  assert.deepEqual(relisted([sentence, section('可以准备纸笔、录音、计时器、复述，提前放好。')], none), [], '只有一项相同');
+  const echo = '说得慢不等于想得慢，这一点要分清楚';
+  assert.deepEqual(copiedPassages([section('先讲原因。' + echo + '。'), section(echo + '。再讲做法。')], none), [], '一句话的呼应');
+  assert.deepEqual(copiedPassages([section('它用 retrieval augmented generation with long context 实现。'), section('另一种 retrieval augmented generation with long context 更快。')], none), [], '术语');
 });
 
 it('归别的讲的内容在写稿请求里单独列成不要写；仍然重复的由核对改，改不掉就标明', async (t) => {

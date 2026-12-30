@@ -178,7 +178,7 @@ export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapt
  * 讲同一内容的要点只留一处展开；其余各处从要点里去掉，改成“只能一句带过”。
  * 至少给每章留两条要点，免得一章没东西可写。返回去掉了哪些
  */
-export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; merged: string[] } {
+export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; merged: string[]; /** 审核报了、但没能归并的，写明原因 */ kept: string[] } {
   const at = (v: unknown) => {
     const [part, chapter, point] = String(v ?? '').replace(/[[\]\s]/g, '').split('.').map((x) => Number(x) - 1);
     const text = plans[part]?.chapters[chapter]?.points[point];
@@ -188,14 +188,17 @@ export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; 
   const gone = new Set<string>();
   const brief = new Map<string, string[]>();
   const merged: string[] = [];
+  const unmerged: string[] = [];
   for (const group of (Array.isArray(data?.same) ? data.same : []).slice(0, 20)) {
-    const keep = at(group?.keep);
-    if (!keep || gone.has(keep.key)) continue;
-    for (const x of (Array.isArray(group?.repeat) ? group.repeat : []).map(at)) {
-      if (!x || x.key === keep.key || kept.has(x.key) || gone.has(x.key)) continue;
+    const first = at(group?.keep);
+    for (const second of (Array.isArray(group?.repeat) ? group.repeat : []).map(at)) {
+      if (!first || !second) { unmerged.push('编号不存在：' + str(String(group?.keep), 12)); continue; }
+      if (second.key === first.key || gone.has(first.key) || gone.has(second.key)) continue;
+      const spare = (y: typeof first) => !kept.has(y.key) && plans[y.part].chapters[y.chapter].points.filter((_, n) => !gone.has(y.part + '.' + y.chapter + '.' + n)).length > 2;
+      // 该去掉的那条所在的章只剩两条要点时，换成去掉另一处，不能两处都留
+      const [keep, x] = spare(second) ? [first, second] : [second, first];
+      if (!spare(x)) { unmerged.push('「' + first.text.slice(0, 40) + '」与「' + second.text.slice(0, 40) + '」：两章要点都太少'); continue; }
       const own = [x.part, x.chapter].join('.');
-      const left = plans[x.part].chapters[x.chapter].points.filter((_, n) => !gone.has(own + '.' + n)).length;
-      if (left <= 2) continue;
       kept.add(keep.key);
       gone.add(x.key);
       // 同一章里的重复直接去掉，不必再提
@@ -205,6 +208,7 @@ export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; 
   }
   return {
     merged,
+    kept: unmerged,
     plans: plans.map((p, i) => ({ ...p, chapters: p.chapters.map((c, k) => {
       const own = i + '.' + k;
       const passing = [...(c.brief ?? []), ...(brief.get(own) ?? [])];
