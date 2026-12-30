@@ -173,7 +173,8 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
       artifactPath: call.argsError ? 'unknown' : call.args.brief != null ? 'brief' : 'full' };
     const svgs = await traceStage('artifact.arguments', () => {
       if (call.argsError) throw new Error(call.argsError);
-      if (output === 'html' && format !== 'html' && outputs.length < 2) throw new Error('请按要求使用 html 格式生成文件');
+      if (outputs.length < 2 && (output === 'html' || output === 'presentation') && format !== FILE_FORMAT[output])
+        throw new Error('请按要求使用 ' + FILE_FORMAT[output] + ' 格式生成文件');
       const figures = parseInlineSvgsArg(call.args.svgs);
       if (call.args.brief != null && (!plan || ctx.factSource.external || !output || FILE_FORMAT[output] !== format ||
         call.args.content || call.args.sectionsJson || pptxToolInput(call.args) || figures?.length)) {

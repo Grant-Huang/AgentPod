@@ -819,3 +819,19 @@ test('R15 部分待判可先处理，停机小时按时长核对', () => {
   assert.throws(() => check(loss, '设备故障0.6小时'), /1小时/);
   assert.doesNotThrow(() => check(loss, '设备故障1小时，A线停机合计1.67小时'));
 });
+
+test('R16 单独要求 PPTX 时不能登记 Markdown 替代件，多格式请求保留正文', async () => {
+  const conversation: GatewayTurnMessage[] = [], events: StreamEvent[] = [];
+  const run = (multi: boolean) => runCreateArtifactCall({
+    stepCount: 4, conversation, emit: e => events.push(e), params: {}, output: 'presentation',
+    outputs: multi ? ['presentation', 'markdown'] : ['presentation'],
+    call: { id: 'fallback', name: 'create_artifact', args: {
+      format: 'markdown', fileName: '班前会.pptx', title: '班前会', content: '班次尚未结束。'
+    } }, factSource: { prompt: shift, docs: [] }, pptxRequest: undefined,
+  });
+  assert.equal((await run(false)).emittedArtifact, false);
+  assert.equal(events.some(e => e.type === 'artifact'), false);
+  assert.match(JSON.stringify(conversation[0].toolResult), /pptx 格式/);
+  assert.equal((await run(true)).emittedArtifact, true);
+  assert.match(events.find(e => e.type === 'artifact')!.artifact.fileName, /\.md$/);
+});
