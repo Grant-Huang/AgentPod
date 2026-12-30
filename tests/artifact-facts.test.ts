@@ -732,3 +732,20 @@ test('#485 R11 放行前提不等于已进入放行环节，后续独立断言�
     assert.throws(() => check(tasks.docx, text + '，目前已进入放行阶段'), /没有依据/);
   }
 });
+
+test('#485 R12 月报标题与文件名共用统计期核验，建议和生成日期独立', async () => {
+  const report = (title: string, fileName: string, extra = '') => createArtifactFile({
+    format: 'markdown', title, fileName, content: '按期率90%，延期20单。建议3月复盘。',
+    factSource: { prompt: delivery + '只依据已给事实。' + extra, docs: [] },
+  });
+  for (const period of ['2025 年', '2025-03', '3月']) {
+    await assert.rejects(report('交付月报（' + period + '）', '交付'), /统计年月/);
+    await assert.rejects(report('交付月报', '交付月报-' + period), /统计年月/);
+  }
+  assert.throws(() => check(delivery + '只依据已给事实。', '交付月报\n# 交付月报：2025 年交付情况'), /统计年月/);
+  await report('3月交付月报', '交付月报-3月', '统计3月。');
+  await report('交付月报', '交付月报-2025-03-31');
+  assert.throws(() => check(tasks.html, '设备故障是当日最大损失项'), /统计日期/);
+  assert.doesNotThrow(() => check(tasks.html, '建议当日排查最大损失项'));
+  assert.doesNotThrow(() => check(tasks.html + '当日数据。', '设备故障是当日最大损失项'));
+});

@@ -326,18 +326,20 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   if (strict) {
     const missingPeriod = input.includes('停机') && !/月|日期|今日|今天|当日|本班|昨日|昨天|本周|本日|\d[-/]\d/.test(input);
     const deliveryReport = input.includes('按期率') && input.includes('月报');
-    // 文件名也会脱离正文传播。仅核对月报的明确年月，不把生成日期当作统计期。
-    const month = /(?:19|20)\d{2}[-年_.](?:1[0-2]|0?[1-9])(?!\d|[-_.]\d|月\d)/;
-    if (deliveryReport && !month.test(input) && !/\d月/.test(input) &&
-        month.test(fileName) && fileName.includes('月报') && !/生成|导出/.test(fileName))
-      throw Error('文件事实核对未通过：未提供统计年月，请从月报文件名中去掉月份');
+    // 标题与下载名会独立展示。完整生成日期不作为月报口径。
+    const period = /(?<!\d)(?:(?:19|20)\d{2}(?:年|[-_.](?:1[0-2]|0?[1-9])(?!\d|[-_.]\d))|(?:1[0-2]|0?[1-9])月)/;
+    const headings = [output.split('\n', 1)[0], compact(fileName.replace(/_(?=[年月])/g, ''))];
+    if (!html) headings.push(...(content.match(/^#\s+.+$/gm) ?? []).map(compact));
+    if (deliveryReport && !period.test(input) && headings.some(label =>
+      label.includes('月报') && period.test(label.replace(/\d{4}年\d{1,2}月\d{1,2}日/g, '').replace(/(?:生成|导出)(?:于)?\d{4}[-_.]\d{1,2}/g, ''))))
+      throw Error('文件事实核对未通过：未提供统计年月，请从月报标题和文件名中去掉统计期');
     const progressClaim = /进度(?:大体|基本|总体)?(?:正常|达标)(?!吗|与否)/;
     const unknownPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
     for (const clause of output.split(/[。；！\n]/)) {
       if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|并非|不代表|不足以|不等于/.test(clause)) continue;
       if (deliveryReport && !input.includes('合同') && /合同(?:要求|约定|规定)/.test(clause))
         throw Error('文件事实核对未通过：客户要求未注明合同依据，请勿写成合同约定');
-      if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?停机(?:损失|时间)?(?:合计|共)?\d+分钟/.test(clause))
+      if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?(?:停机(?:损失|时间)?(?:合计|共)?\d+分钟|最大(?:停机)?损失)/.test(clause))
         throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
       const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
         clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得|方可|才可|才能)(?:进入|处于|已(?:推进|进行)[至到])放行[^，。；]{0,6}(?:阶段|环节)/);
