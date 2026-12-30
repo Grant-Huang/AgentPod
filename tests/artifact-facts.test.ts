@@ -788,3 +788,17 @@ test('#485 可能区间仍按同批已完成量核对，计划占比另计', () 
   assert.doesNotThrow(() => check(shift, '合格占计划可能在76%至80%之间'));
   assert.doesNotThrow(() => check(shift, '班末合格率可能在76%至80%之间'));
 });
+
+test('R14 达标门槛、开工状态与放行执行人分别核对', () => {
+  const strict = '仅依据已给事实。';
+  assert.doesNotThrow(() => check(delivery, '需按期190单，实际按期180单'));
+  assert.throws(() => check(delivery, '需按期189单'), /190/);
+  assert.throws(() => check(delivery, '实际按期190单'), /180/);
+  assert.throws(() => check(strict + shift, '剩余200件待产'), /开工/);
+  assert.doesNotThrow(() => check(strict + shift, '剩余200件未完成'));
+  assert.match(check(shift, '确认后对比95%合格率基准决定是否加检').join(), /基准/);
+  const row = '|放行执行与跟踪|现场负责人|签字完成后|';
+  const source = strict + '面向现场负责人。' + handover;
+  assert.throws(() => check(source, row), /授权/);
+  assert.doesNotThrow(() => check(source + '现场负责人执行放行。', row));
+});

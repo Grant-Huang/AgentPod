@@ -140,8 +140,8 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           errors.add('按期率低于目标，尚未达标');
       }
     }
-    if (done[1] === '完成' && actual < total && !/未开始|未开工/.test(source)) {
-      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:未开始|未开工)$');
+    if (done[1] === '完成' && actual < total && !/未开始|未开工|待产|未生产/.test(source)) {
+      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:未开始|未开工|待产|未生产)$');
       if (text.split(/[，。；！\n]/).some(part => unstarted.test(part))) {
         const reason = '剩余计划量只表示未完成，无法判断是否已经开工';
         if (strict) errors.add(reason);
@@ -198,6 +198,8 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           warnings?.push('请核对互斥范围：已完成量包含合格和待判');
         if (actual < total && /未结束/.test(source) && /班末合格率(?:在|为|区间)?[0-9]/.test(text))
           warnings?.push('班次未结束，当前批次的合格率区间不能预测班末结果');
+        if (+pending[1] && !/基准|标准|目标/.test(source) && /对比[0-9.]+%合格率基准/.test(text))
+          warnings?.push('请核对合格率基准：当前确认占比不能证明检验标准');
         put('合格率下限', '%', low);
         put('合格率上限', '%', high);
         if (+pending[1]) checkDenominator(text, confirmed, actual, total, unit, scope, errors);
@@ -251,6 +253,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       .replace(/(?:为|是|约|在)$/, '')
       .replace(/达标线(?:换算)?按期率$/, '达标线按期率')
       .replace(/(?:达成\d+(?:\.\d+)?%(?:按期率)?需|达标线(?:换算)?按期率\d+(?:\.\d+)?%对应)按期$/, '达标需按期')
+      .replace(/(?<=^|[，。；、]|至少|目标|要求|%)需按期$/, '达标需按期')
       .replace(/合格率(?:区间|最低|最高|可能在?)$/, '合格率')
       // 同一分句内区间的另一端也必须使用相同的分母。不要跨过“占计划”等新指标。
       .replace(/合格率(?:区间)?[为在]?(?:\d+[÷/]\d+[（(])?\d+(?:\.\d+)?%[）)]?(?:[~～—–至-]|到)(?:(?!计划|目标|已判|率)[^，。；、\d]){0,16}$/, '合格率')
@@ -418,7 +421,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     if (input.includes('暂缓' + action) && prose.split('\n').some(row => {
       if (!row.trim().startsWith('|')) return false;
       const [task, owner] = row.slice(row.indexOf('|') + 1).split('|').map(s => s.trim());
-      if (!task?.replace(/执行$/, '').endsWith(action) || !owner || /^(?:待定|未定|待确认|[—-]+)$/.test(owner)) return false;
+      if (!task?.replace(/执行(?:与跟踪)?$/, '').endsWith(action) || !owner || /^(?:待定|未定|待确认|[—-]+)$/.test(owner)) return false;
       if (/^待[^，。]{1,16}后执行$/.test(owner)) {
         conditionAsOwner = true;
         return false;
