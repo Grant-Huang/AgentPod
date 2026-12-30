@@ -1988,6 +1988,8 @@ export async function writeChapters(p: {
     const request = finalCheckRequest({
       source: plainSource() + '\n' + doubtCautions(state.sourceDoubts ?? []), headings, sections: current.sections, chapters: group,
       earlier: written(groups.slice(0, k).flat()), hints, process: wantsProcess(prompt),
+      points: group.map((i) => '- 第 ' + (i + 1) + ' 章：' + (current.outline[i].points ?? []).join('；')).join('\n'),
+      room: '本篇现有约 ' + wordsIn(group.map((i) => current.sections[i])) + ' 字，改完不能少于 ' + pieceFloor(plan) + ' 字。',
     });
     const attempt = (name: string) => optional(ask({ ...reviewer, blocks: BLOCK }, name, request, 8192, (o) => parseFinalCheck(o, current.sections, group), () => null as ReturnType<typeof parseFinalCheck> | null), null);
     // 定稿前只有这一轮，模型偶尔答非所问，值得再试一次

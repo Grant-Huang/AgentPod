@@ -294,6 +294,8 @@ it('改写稿由代码把关：数字、依据、长度、照抄、重叠；一�
   assert.match(why({ type: 'fact', evidence: '资料里根本没有写过这样一句话' }), /找不到/);
   assert.equal(why({ type: 'fact', evidence: '乙方案边听边想，把思考藏在后台进行' }), '');
   assert.match(why({ text: '太短。' }), /长度/);
+  assert.equal(why({ type: 'repeat', text: '见前文。' }), '', '去重时可以只留一句');
+  assert.equal(why({ type: 'repeat', text: '见前文。' }, () => '字数不足'), '字数不足', '全篇字数仍要守住');
   assert.match(why({ text: '别的章里写过的一句完整的话在这里。' }), /已经写过/);
   assert.match(why({ text: '' }), /没有给出/);
   assert.equal(why({}, () => '字数不足'), '字数不足');
@@ -377,6 +379,11 @@ it('成组内容写法不同也能互比；一句话呼应、术语和论文名�
   assert.equal(relisted([sentence, table], [own('甲'), own('怎么练', ['复述、限时陈述、追问练习、写后再说各怎么练'])])[0].chapter, 0, '归大纲写明的那一章');
   assert.deepEqual(relisted([sentence, section('前面说过复述和追问练习，这里不再展开。')], none), []);
   assert.deepEqual(relisted([sentence, section('可以准备纸笔、录音、计时器、复述，提前放好。')], none), [], '只有一项相同');
+  const phrase = '里最值得注意的是最后一行';
+  const long = '真正重复的内容会连着写一大段，讲同一个研究、同一个例子，也得出同一个结论来';
+  assert.deepEqual(copiedPassages([section('表' + phrase + '甲。', long), section(long + '。', '图' + phrase + '乙。')], none).map((x) => x.paragraph), [1], '真重复旁边的通用句式不报');
+  assert.deepEqual(checkHints([section('演讲时听众会走神，讲者要放慢。')], [0], '讲座', [], false, none), [], '单说听众不算谈讲座本身');
+  assert.equal(checkHints([section('这场讲座的听众会走神。')], [0], '讲座', [], false, none).length, 1);
   const echo = '说得慢不等于想得慢，这一点要分清楚';
   assert.deepEqual(copiedPassages([section('先讲原因。' + echo + '。'), section(echo + '。再讲做法。')], none), [], '一句话的呼应');
   assert.deepEqual(copiedPassages([section('它用 retrieval augmented generation with long context 实现。'), section('另一种 retrieval augmented generation with long context 更快。')], none), [], '术语');
@@ -396,6 +403,7 @@ it('归别的讲的内容在写稿请求里单独列成不要写；仍然重复�
   const checks = calls.filter((c) => c.text.includes('以下是待核对的成稿')).map((c) => c.text);
   assert.ok(!/字与第/.test(checks[0]) && /第 3 章第 \d+ 段有 \d+ 字与第 1 章「讲座一：方案」第 \d+ 段相同/.test(checks[1]));
   assert.ok(saved.unmet.some((x: { chapter: number; text: string }) => x.chapter === 2 && /字相同，没能改掉/.test(x.text)));
+  assert.match(checks[1], /本篇现有约 \d+ 字，改完不能少于 2000 字[^]*本篇要点\n- 第 3 章：要点/);
   assert.match(text, /^\*\*未达标\*\*/);
 });
 

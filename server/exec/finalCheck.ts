@@ -25,7 +25,7 @@ const HEADING = /^\s*#{3,6}\s+\S/;
 const lines = (s: Section) => s.paragraphs.map((p, k) => '[' + (k + 1) + '] ' + p).join('\n') + '\n[0] 结论：' + s.takeaway;
 
 /** 谈讲座本身的话：只作为线索交给审核，资料本来就在讲怎么办讲座时由它判断 */
-const stageTalk = (name: string) => new RegExp('(?:这|本|前面?几?|上|下)一?(?:场|个|次|篇|讲)?' + name + '|' + name + '(?:的)?(?:听众|观众|讲者|现场|开头|结尾|里|中)|(?:听众|讲者)(?:朋友)?|前面?几(?:场|讲)|(?:这|本|上|下)(?:一|个)*章节?|(?:本次|这次)讨论|讨论中');
+const stageTalk = (name: string) => new RegExp('(?:这|本|前面?几?|上|下)一?(?:场|个|次|篇|讲)?' + name + '|' + name + '(?:的)?(?:听众|观众|讲者|现场|开头|结尾|里|中)|前面?几(?:场|讲)|(?:这|本|上|下)(?:一|个)*章节?|(?:本次|这次)讨论|讨论中');
 
 /** 代码能指出的可疑处；是不是问题由审核判断 */
 export function checkHints(sections: Section[], chapters: number[], name: string, sources: string[], process: boolean, owned: Owned[]): string[] {
@@ -53,19 +53,20 @@ export function checkHints(sections: Section[], chapters: number[], name: string
   })).slice(0, 30)];
 }
 
-const RULES = '改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
+const RULES = '改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近（repeat 可以变短）；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
   'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场。段首有“### 小标题”的保留。';
 
-export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean }) {
+export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean; /** 本篇各章要点，去重后用来写充实 */ points: string; /** 字数还能减多少 */ room: string }) {
   return '以下是资料全文。\n' + p.source + '\n\n' + (p.earlier ? '以下是前面已经定稿的内容，只用来查重复。\n' + p.earlier + '\n\n' : '') +
     '以下是待核对的成稿，不是依据；段落前是编号，[0] 是章末结论。\n' + p.chapters.map((i) => '第 ' + (i + 1) + ' 章 ' + p.headings[i] + '\n' + lines(p.sections[i])).join('\n\n') +
     '\n\n定稿核对：只有这一次机会，下面几类一次查全，有问题的把所在段落重写。措辞喜好不报，标明“本文判断”的个人看法不算没有依据。\n' +
     '- fact：数字、时间、因果、归属与资料不符，或资料里没有依据；资料前后说法不同时以后来确定的为准。\n' +
-    '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。改法是换成资料里还没讲到的相关内容，长度相近。一两句的回扣、术语、论文名和必要的限定说明不算。\n' +
+    '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。先把重复的压成一句带过，再用下面“本篇要点”里资料有依据、还没讲透的内容把这一段写充实；没有可写的就只留那一句，不要凑字。' + p.room + '一两句的回扣、术语、论文名和必要的限定说明不算。\n' +
     (p.process ? '' : '- voice：谈稿子、资料或讲座本身的话，例如“这场讲座的讲者”“对听众来说”“资料提到”，也包括拿这份稿子自己的安排或讲法当论据；改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
     '- unclear：“这个框架”“第四条主线”“其中第二层”在前文找不到所指；人物、产品没交代是谁、是什么；没说是谁的个人经历。\n' +
     '- count：说了几个、几项，实际列出的对不上；按资料补齐，资料里没有的改掉数目。\n' +
     '- language：语病、错别字、只有半句、前后句接不上，小标题里的错字也算。\n' +
+    '本篇要点\n' + p.points + '\n' +
     (p.hints.length ? '代码查到的线索，逐条判断，确有问题才改：\n' + p.hints.map((x) => '  ' + x).join('\n') + '\n' : '') + RULES +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
     '\n只返回纯文本，不要 JSON、代码围栏和开场白。先给每一章写 3 到 5 行“【核对】”，列出关键论断和资料里对应的原句，再写要改的地方，最后一行写“【完】”。格式如下：\n' +
@@ -152,7 +153,8 @@ function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], 
   if (numbers.length) return '带进了资料里没有的数字 ' + numbers.slice(0, 3).join('、');
   if (reviewTalk({ text: old, next: x.text })) return '把核对的话写进了正文';
   const [was, now] = [normalizeQuote(old).length, normalizeQuote(x.text).length];
-  if (now < was * 0.5 || now > was * 1.7 + 80) return '长度与原来差得太多（原来 ' + was + ' 字，改写稿 ' + now + ' 字）';
+  // 去掉重复时可以只留一句；全篇字数由 allowed 把关
+  if (now < was * (x.type === 'repeat' ? 0.1 : 0.5) || now > was * 1.7 + 80) return '长度与原来差得太多（原来 ' + was + ' 字，改写稿 ' + now + ' 字）';
   // 改写稿里新写的句子，不能是别处已有的原句
   const mine = new Set(sentenceUnits({ paragraphs: old.split('\n'), takeaway: '' }).map((u) => normalizeQuote(u.text)));
   const rest = sections.map((s, i) => (i !== x.chapter ? bodyText(s) : x.from ? [...s.paragraphs.filter((_, k) => k < x.from - 1 || k >= x.to), s.takeaway].join('\n') : s.paragraphs.join('\n'))).map(normalizeQuote);

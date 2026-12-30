@@ -16,6 +16,8 @@ export type Overlap = { chapter: number; paragraph: number; owner: number; at: n
 const RUN = 12;
 /** 两章合计相同不到这么多字，是一句话的呼应或必要的限定，不算重复 */
 const ECHO = 30;
+/** 一段里相同不到这么多字的多是通用句式（真实草稿里误报都不超过 17 字，真重复最短 26 字） */
+const PASSING = 20;
 /** 一个英文词按一个字算，免得一个术语就凑够长度 */
 const word = (s: string) => String.fromCharCode(0xe000 + [...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 6000, 7));
 const plain = (s: string) => normalizeQuote(s.replace(/《[^》]*》/g, ' ').replace(/`[^`]*`/g, ' ').replace(/[A-Za-z][A-Za-z0-9]*/g, word));
@@ -60,7 +62,7 @@ export function copiedPassages(sections: Section[], owned: Owned[]): Overlap[] {
     return [...by].map(([other, { marks, at }]) => {
       const same = [...marks].sort((a, b) => a - b).map((k) => r.key[k]).join('');
       return { chapter: r.chapter, paragraph: r.paragraph, other, at, same };
-    });
+    }).filter((h) => h.same.length >= PASSING);
   });
   // 归属按两章全部相同的内容一起判断，免得同一处重复两章各改一半
   const owners = new Map<string, number>();
