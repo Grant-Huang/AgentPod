@@ -527,6 +527,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── TASTE_451_R7_REVIEW.md          # 第六轮补证与第七轮原件逐份裁决
     ├── TASTE_451_R8_REVIEW.md          # 第八轮原件逐份复核与补证缺口
     ├── TASTE_451_R9_REVIEW.md          # 第九轮授权、合格下限与现场阅读复核
+    ├── TASTE_451_R10_REVIEW.md         # 第十轮原件、退回修订与事实核对
     ├── TASTE_SYSTEM_DESIGN.md          # Taste 系统设计
     ├── TASTE_WRITING_CONTRACT.md       # 写作画像对接与验收
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
