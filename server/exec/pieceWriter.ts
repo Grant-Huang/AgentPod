@@ -57,24 +57,83 @@ export const pointsRequest = (source: string, parts: PiecePart[], pieces: Pieces
   partLines(parts, pieces) + '\n' +
   (done.some(Boolean) ? '已经列好的，不要重复其中的内容\n' + done.flatMap((x, i) => (x && !only.includes(i) ? [pieces.name + (i + 1) + '：' + x.chapters.map((c) => c.heading + '（' + c.points.join('、').slice(0, 200) + '）').join('；')] : [])).join('\n') + '\n' : '') +
   (notes.length ? '上次的问题，这次必须改掉：' + notes.join('；') + '\n' : '') +
-  '返回单个 JSON 对象，part 是第几个' + pieces.name + '：{"parts":[{"part":1,"chapters":[{"heading":"不带序号的章名，不超过 30 字","ask":"本章回答的问题","points":["要点"]}]}]}';
+  '只返回纯文本，不要 JSON、表格、代码围栏和开场白。每个' + pieces.name + '一行“# ”，每章一行“## ”，竖线前是不带序号的章名（不超过 30 字）、竖线后是本章回答的问题；每条要点单独一行，以“- ”开头，不分层级。格式如下：\n' +
+  only.map((i) => '# ' + pieces.name + (i + 1) + '\n## 章名 | 本章回答的问题\n- 要点\n- 要点').join('\n');
 
-/** 逐篇判断：合格的收下，不合格的写明原因，只重列那几篇 */
-export function parsePoints(data: any, only: number[], pieces: Pieces): { plans: Map<number, PieceChapter[]>; wrong: string[] } {
+const DIGITS = '一二三四五六七八九十';
+const numberOf = (x: string) => (/^\d+$/.test(x) ? Number(x) : DIGITS.indexOf(x) + 1);
+/** 大纲的行结构，不含文字：供检查明细说明错在哪里 */
+const shapeOf = (rows: string[]) => rows.map((l) => /^#+/.exec(l)?.[0] ?? (/^\s*[-*+•·]/.test(l) ? '-' : /^\s*\d+[.、)]/.test(l) ? '1.' : '文'))
+  .reduce<[string, number][]>((out, x) => { const last = out.at(-1); if (last?.[0] === x) last[1]++; else out.push([x, 1]); return out; }, [])
+  .map(([x, n]) => (n > 1 ? x + '×' + n : x)).join(' ').slice(0, 160);
+
+/**
+ * 从纯文本里认出各篇、各章和要点。容忍编号、空行、加粗、代码围栏、开场白和标题多写一级；
+ * 不用 JSON：一次列四篇约一万字，任何一处括号写错都会让四篇全部作废。
+ */
+function readOutline(raw: string, only: number[], pieces: Pieces): { part: number; chapters: PieceChapter[]; rows: string[] }[] {
+  const n = '(\\d+|[' + DIGITS + '])';
+  const unit = pieces.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const partOf = new RegExp('^(?:第\\s*' + n + '\\s*(?:个|场|篇|部分)?\\s*(?:' + unit + '|讲|场|篇|部分)|' + unit + '\\s*' + n + ')\\s*(?=$|[\\s《：:.、|｜—-])[：:.、|｜—\\s-]*(.*)$');
+  const found: { part: number; chapters: PieceChapter[]; rows: string[] }[] = [];
+  const rows = raw.split('\n').filter((l) => l.trim() && !/^\s*(?:`{3,}|~{3,}|-{3,}\s*$)/.test(l));
+  for (const row of rows) {
+    const line = row.replace(/\*\*|__/g, '').trimEnd();
+    const level = /^\s*(#{1,6})\s*/.exec(line)?.[1].length ?? 0;
+    const text = line.replace(/^\s*#{1,6}\s*/, '').trim();
+    let own = found.at(-1);
+    const named = partOf.exec(text);
+    const part = named ? numberOf(named[1] ?? named[2]) - 1 : -1;
+    // 没有井号的，只有整行就是篇名才算，免得把开场白认成一篇；同一篇里再出现篇名的二级标题是带前缀的章名
+    if (named && !(own?.part === part && level > 1) && (level || !named[3] || /《/.test(text))) {
+      found.push({ part, chapters: [], rows: [row] });
+      continue;
+    }
+    const numbered = /^\s*\d+(?:\.\d+)*[.、)]?\s*\S/.test(line) && /[|｜]/.test(line);
+    const isChapter = level > 0 || numbered;
+    // 只要一篇时可以不写篇名
+    if (!own && only.length === 1 && isChapter && (level > 1 || /[|｜]/.test(text))) { own = { part: only[0], chapters: [], rows: [] }; found.push(own); }
+    if (!own) continue;
+    own.rows.push(row);
+    if (isChapter) {
+      const bare = (named && part === own.part ? named[3] : text).replace(new RegExp('^(?:第\\s*[\\d' + DIGITS + ']+\\s*章[：:、.\\s]*|' + (own.part + 1) + '\\.\\d+[.、:：)]?\\s*|\\d+[.、)](?!\\d)\\s*)'), '');
+      const at = bare.search(/[|｜]/);
+      own.chapters.push({ heading: str(at < 0 ? bare : bare.slice(0, at), 40), ask: str(at < 0 ? '' : bare.slice(at + 1), 120), points: [] });
+      continue;
+    }
+    const chapter = own.chapters.at(-1);
+    if (!chapter) continue;
+    const ask = /^\s*(?:[-*+•·]\s*)?(?:本章)?(?:要?回答的?)?问题\s*[：:]\s*(.+)$/.exec(line);
+    if (ask && !chapter.ask && !chapter.points.length) { chapter.ask = str(ask[1], 120); continue; }
+    const point = /^(\s*)(?:[-•·]\s*|[*+]\s+|\d+(?:[.、)](?!\d))\s*)(\S.*)$/.exec(line);
+    // 缩进的下级条目和折行接在上一条后面，不丢内容
+    if (chapter.points.length && /^(?: {2,}|\t)/.test(line)) chapter.points[chapter.points.length - 1] = (chapter.points.at(-1)! + '；' + (point?.[2] ?? line.trim())).slice(0, 400);
+    else if (point && chapter.points.length < 16) chapter.points.push(point[2].trim().slice(0, 400));
+  }
+  return found;
+}
+
+/** 逐篇判断：合格的收下，不合格的写明原因，只重列那几篇。shapes 与 wrong 一一对应，只有结构、没有文字 */
+export function parsePoints(raw: string, only: number[], pieces: Pieces): { plans: Map<number, PieceChapter[]>; wrong: string[]; shapes: string[] } {
   const plans = new Map<number, PieceChapter[]>();
   const wrong: string[] = [];
-  const items: any[] = Array.isArray(data?.parts) ? data.parts : [];
+  const shapes: string[] = [];
+  const all = readOutline(raw, only, pieces);
+  const problem = (chapters: PieceChapter[]) => {
+    const empty = chapters.findIndex((c) => !c.heading || !c.points.length);
+    return chapters.length < pieces.chapters || chapters.length > chapterLimit(pieces) ? '要 ' + pieces.chapters + ' 到 ' + chapterLimit(pieces) + ' 章，实际 ' + chapters.length + ' 章'
+      : empty >= 0 ? '第 ' + (empty + 1) + ' 章没有' + (chapters[empty].heading ? '要点' : '章名')
+      : new Set(chapters.map((c) => normalizeQuote(c.heading))).size < chapters.length ? '章名重复' : '';
+  };
   for (const i of only) {
     const label = pieces.name + (i + 1);
-    const found = items.find((x) => Number(x?.part) === i + 1);
-    const chapters = (Array.isArray(found?.chapters) ? found.chapters : []).map((c: any): PieceChapter => ({ heading: str(c?.heading, 40), ask: str(c?.ask, 120), points: strs(c?.points, 240, 16) }));
-    if (!found) wrong.push('缺少' + label);
-    else if (chapters.length < pieces.chapters || chapters.length > chapterLimit(pieces)) wrong.push(label + '要 ' + pieces.chapters + ' 到 ' + chapterLimit(pieces) + ' 章，实际 ' + chapters.length + ' 章');
-    else if (chapters.some((c: PieceChapter) => !c.heading || !c.points.length)) wrong.push(label + '有的章缺少 heading 或 points');
-    else if (new Set(chapters.map((c: PieceChapter) => normalizeQuote(c.heading))).size < chapters.length) wrong.push(label + '章名重复');
-    else plans.set(i, chapters);
+    const own = all.filter((x) => x.part === i);
+    const good = own.find((x) => !problem(x.chapters));
+    if (good) { plans.set(i, good.chapters); continue; }
+    wrong.push(own.length ? label + problem(own[0].chapters) : '缺少' + label);
+    shapes.push(shapeOf(own[0]?.rows ?? raw.split('\n').filter((l) => l.trim())));
   }
-  return { plans, wrong };
+  return { plans, wrong, shapes };
 }
 
 const planLines = (plans: PiecePlan[], pieces: Pieces, only?: number) => plans.flatMap((x, i) => (only !== undefined && only !== i ? [] : [
@@ -90,7 +149,7 @@ const auditLines = (plans: PiecePlan[], pieces: Pieces) => plans.map((x, i) => p
 export const auditRequest = (plans: PiecePlan[], pieces: Pieces, process: boolean) =>
   '审核下面的大纲，只看用户要求。先逐条对照各' + pieces.name + '、各章的要点，把讲同一内容的归成一组写进 same，换了说法、详略不同的也算（同一个研究、概念、例子，同一组原因或步骤）；keep 是最该展开讲它的那一条，repeat 是其余各条。只是用到同一个概念、讲的是新内容的不算。再找出两类章节写进 drop：一是与用户要的内容无关、听众用不上的' +
   (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 写要点编号的最后一位。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) +
-  '\n返回单个 JSON 对象，编号照抄方括号里的，没有就返回空数组：{"same":[{"keep":"1.2.3","repeat":["3.1.2"],"what":"重复的内容，10 字以内"}],"drop":[{"part":1,"chapter":2,"points":[],"why":"原因"}]}';
+  '\n返回单个 JSON 对象，编号照抄方括号里的，没有就返回空数组；引用文字用「」，不要用英文双引号：{"same":[{"keep":"1.2.3","repeat":["3.1.2"],"what":"重复的内容，10 字以内"}],"drop":[{"part":1,"chapter":2,"points":[],"why":"原因"}]}';
 
 export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapter: number; points: number[]; why: string }[] => {
   if (!Array.isArray(data?.drop)) throw Error('缺少 drop');

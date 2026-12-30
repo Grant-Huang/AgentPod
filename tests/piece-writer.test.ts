@@ -17,6 +17,11 @@ import { groundingReply } from './grounding-fake.ts';
 
 const pieces = { count: 2, name: '讲座', words: 2000, chapters: 2 };
 const chapter = (heading: string, points = ['要点']) => ({ heading, ask: heading + '怎么看', points });
+/** 要点的纯文本格式；parts 是 [第几篇, 各章] */
+const pointsText = (...parts: [number, ReturnType<typeof chapter>[]][]) => parts.map(([n, list]) => ['# 讲座' + n, ...list.flatMap((c) => ['## ' + c.heading + ' | ' + c.ask, ...c.points.map((x) => '- ' + x)])].join('\n')).join('\n\n');
+type FixText = { chapter: number; from: number; to: number; type: string; why: string; evidence: string; text: string };
+/** 定稿核对的分块格式 */
+const fixesText = (list: FixText[]) => ['【核对】第 1 章｜论断｜原句', ...list.map((x) => '【改写】第 ' + x.chapter + ' 章｜' + (x.from ? '第 ' + x.from + (x.to > x.from ? '-' + x.to : '') + ' 段' : '结论') + '｜' + x.type + '\n问题：' + x.why + '\n依据：' + (x.evidence || '无') + '\n新稿：\n' + x.text), '【完】'].join('\n');
 const section = (...paragraphs: string[]) => ({ paragraphs, takeaway: '' });
 
 it('分工的篇数由代码核对，说明实际返回了几项', () => {
@@ -29,9 +34,23 @@ it('分工的篇数由代码核对，说明实际返回了几项', () => {
 });
 
 it('要点逐篇判断：合格的收下，只重列不合格的', () => {
-  const got = parsePoints({ parts: [{ part: 1, chapters: [chapter('甲'), chapter('乙')] }, { part: 2, chapters: [chapter('丙')] }] }, [0, 1], pieces);
+  const got = parsePoints(pointsText([1, [chapter('甲'), chapter('乙')]], [2, [chapter('丙')]]), [0, 1], pieces);
   assert.deepEqual([...got.plans.keys()], [0]);
   assert.deepEqual(got.wrong, ['讲座2要 2 到 3 章，实际 1 章']);
+  assert.deepEqual(got.shapes, ['# ## -'], '只记结构，不记文字');
+});
+
+it('要点纯文本容忍编号、加粗、围栏、开场白、前缀和分级；内容要求不放松', () => {
+  const parse = (raw: string, only = [0, 1]) => parsePoints(raw, only, pieces);
+  const loose = parse('好的，讲座1和讲座2的要点如下：\n```\n**讲座 1《选方案》**\n\n### 1. 方案 ｜ 怎么选？\n* 甲方案说"先听完"，见 {图}\n  - 延迟较高\n1. 提升 1.5 倍\n### 讲座1：延迟 | 为什么慢\n- 3 种原因\n# 第二讲：做检验\n## 2.1 检验\n本章回答的问题：怎么验\n- 甲\n## 第二章：数据\n- 乙\n```');
+  assert.deepEqual(loose.wrong, []);
+  assert.deepEqual(loose.plans.get(0), [{ heading: '方案', ask: '怎么选？', points: ['甲方案说"先听完"，见 {图}；延迟较高', '提升 1.5 倍'] }, { heading: '延迟', ask: '为什么慢', points: ['3 种原因'] }]);
+  assert.deepEqual(loose.plans.get(1), [{ heading: '检验', ask: '怎么验', points: ['甲'] }, { heading: '数据', ask: '', points: ['乙'] }]);
+  assert.equal(parse('## 甲 | 问\n- 一\n## 乙 | 问\n- 二', [1]).plans.get(1)?.length, 2, '只要一篇时可以不写篇名');
+  assert.deepEqual(parse(pointsText([1, [chapter('甲'), chapter('甲')]], [2, [chapter('乙'), chapter('丙', [])]])).wrong, ['讲座1章名重复', '讲座2第 2 章没有要点']);
+  // 上次试跑三次作废的都是嵌套 JSON：现在不认，也不会把它当成要点
+  const json = JSON.stringify({ parts: [{ part: 1, chapters: [chapter('甲'), chapter('乙')] }] });
+  for (const bad of [json.replace('要点', '说"要点"'), json + ']}', json.slice(0, -2), '']) assert.deepEqual(parse(bad).wrong, ['缺少讲座1', '缺少讲座2']);
 });
 
 it('审核意见里不存在的章不采用', () => {
@@ -83,13 +102,13 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
     const names = [['方案', '延迟'], ['检验', '数据']];
     const reply = byModel(model, text) ?? own(text) ?? groundingReply(text) ?? (text.includes('检查资料本身') ? '{"doubts":[]}'
       : text.includes('确定分工：') ? JSON.stringify({ title: '两讲', parts: [{ title: '选方案', question: '怎么选', covers: ['两种方案'], leaves: '检验' }, { title: '做检验', question: '怎么验', covers: ['独立数据'], leaves: '' }] })
-      : text.includes('列出要点：') ? JSON.stringify({ parts: names.map((x, i) => ({ part: i + 1, chapters: x.map((h) => chapter(h)) })) })
+      : text.includes('列出要点：') ? pointsText(...names.map((x, i): [number, ReturnType<typeof chapter>[]] => [i + 1, x.map((h) => chapter(h))]))
       : text.includes('审核下面的大纲') ? '{"drop":[]}'
-      : text.includes('定稿核对') ? '{"checks":[],"fixes":[]}'
+      : text.includes('定稿核对') ? fixesText([])
       : text.includes('现在一次写完') ? names[Number(/现在一次写完整个讲座(\d)/.exec(text)![1]) - 1].map((h) => '## ' + h + '\n' + filler(h, 60) + '\n\n> 结论：' + h + '很重要。').join('\n\n')
       : '{}');
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: reply.endsWith('（截断）') ? 'length' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -161,8 +180,8 @@ it('大纲格式不对只重列那一篇；审核出的跑题章去掉后重列'
     if (x.includes('审核下面的大纲')) return '{"drop":[{"part":2,"chapter":2,"why":"介绍怎么分场"}]}';
     if (!x.includes('列出要点：')) return;
     lists++;
-    if (lists === 1) return JSON.stringify({ parts: [{ part: 1, chapters: [chapter('方案'), chapter('延迟')] }, { part: 2, chapters: [chapter('检验')] }] });
-    return JSON.stringify({ parts: [{ part: 2, chapters: [chapter('检验'), chapter(lists === 2 ? '分场' : '数据')] }] });
+    if (lists === 1) return pointsText([1, [chapter('方案'), chapter('延迟')]], [2, [chapter('检验')]]);
+    return pointsText([2, [chapter('检验'), chapter(lists === 2 ? '分场' : '数据')]]);
   });
   assert.equal(error, undefined);
   const asks = calls.filter((c) => c.text.includes('列出要点：')).map((c) => c.text);
@@ -170,6 +189,30 @@ it('大纲格式不对只重列那一篇；审核出的跑题章去掉后重列'
   assert.match(asks[1], /为讲座2各列[^]*讲座2要 2 到 3 章，实际 1 章/);
   assert.match(asks[2], /不要再列这些章：「分场」（介绍怎么分场）/);
   assert.deepEqual(saved.outline.map((c: { heading: string }) => c.heading), ['讲座一：方案', '讲座一：延迟', '讲座二：检验', '讲座二：数据']);
+});
+
+it('要点一直列不全就停；重试时只列剩下的那篇，分工、存疑检查和清单都不重做', async (t) => {
+  const half = pointsText([1, [chapter('方案'), chapter('延迟')]]);
+  const first = await run(t, (x) => (x.includes('列出要点：') ? half : undefined));
+  assert.match(String(first.error), /第 2 篇的要点连续三次不可用/);
+  const asks = first.calls.filter((c) => c.text.includes('列出要点：')).map((c) => c.text);
+  assert.equal(asks.length, 3);
+  assert.ok(asks.slice(1).every((x) => x.includes('为讲座2各列') && x.includes('讲座1：方案（要点）')), '收下的不再重列');
+  assert.ok(first.saved.reviewed.some((x: string) => /要点第 1 次不合格：缺少讲座2（结构：# ## - ## -）/.test(x)));
+  const again = await run(t, () => undefined, first.saves.at(-1));
+  assert.equal(again.error, undefined);
+  for (const done of ['确定分工：', '检查资料本身', '必讲清单：从头到尾找出']) assert.equal(count(again.calls, done), 0, done);
+  assert.equal(count(again.calls, '列出要点：'), 1);
+  assert.match(again.calls.find((c) => c.text.includes('列出要点：'))!.text, /为讲座2各列/);
+});
+
+it('输出被截断时收下前面完整的篇，最后一篇不当成写完', async (t) => {
+  let lists = 0;
+  const { calls, error } = await run(t, (x) => (x.includes('列出要点：') && ++lists === 1 ? pointsText([1, [chapter('方案'), chapter('延迟')]], [2, [chapter('检验'), chapter('数据')]]) + '（截断）' : undefined));
+  assert.equal(error, undefined);
+  const asks = calls.filter((c) => c.text.includes('列出要点：')).map((c) => c.text);
+  assert.equal(asks.length, 2);
+  assert.match(asks[1], /为讲座2各列/);
 });
 
 it('分工连续三次不合格就停，不凭空往下写', async (t) => {
@@ -207,11 +250,11 @@ it('定稿只核对一轮：整段换掉；不能用的带原因重写一次，�
   const other = '第二段说明甲方案的延迟为什么会比较高，读者需要先看清楚这一点。';
   const own = (retry: string) => (x: string) =>
     x.includes('现在一次写完整个讲座1') ? '## 方案\n' + opening + '\n\n' + other + '\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
-    : x.includes('上次的改写稿不能用') ? JSON.stringify({ texts: [{ n: 1, text: retry }] })
-    : x.includes('定稿核对') && x.includes('待核对的成稿') && x.slice(x.indexOf('待核对的成稿')).includes(other) ? JSON.stringify({ checks: [], fixes: [1, 2].flatMap((n) => {
+    : x.includes('上次的改写稿不能用') ? '【第 1 处】\n' + retry + '\n【完】'
+    : x.includes('定稿核对') && x.includes('待核对的成稿') && x.slice(x.indexOf('待核对的成稿')).includes(other) ? fixesText([1, 2].flatMap((n) => {
       const at = Number(new RegExp('\\[(\\d+)\\] ' + (n === 1 ? opening : other)).exec(x)![1]);
       return [{ chapter: 1, from: at, to: at, type: n === 1 ? 'voice' : 'fact', why: n === 1 ? '提到讲座' : '说得不准', evidence: '', text: n === 1 ? '甲方案先听完再回答，因此开口之前总要多等一会儿。' : '第二段说明甲方案的延迟高出 85%，读者需要先看清楚这一点。' }];
-    }) }) : undefined;
+    })) : undefined;
   const good = '甲方案要等整句话听完才开始组织回答，所以延迟较高，读者先看清这一点。';
   const { calls, saved, error, text } = await run(t, own(good));
   assert.equal(error, undefined);
@@ -233,7 +276,7 @@ it('定稿只核对一轮：整段换掉；不能用的带原因重写一次，�
 it('改写稿由代码把关：数字、依据、长度、照抄、重叠；一章几处从后往前换，编号不错位', () => {
   const make = () => [section('### 起点\n第一段讲甲方案先听完再回答，所以要等。', '第二段讲乙方案边听边想，不必等。', '第三段讲两种方案都要检验效果。'), section('别的章里写过的一句完整的话在这里。')];
   const fix = (x: object) => ({ chapter: 1, from: 2, to: 2, type: 'language', why: '', evidence: '', text: '第二段改成乙方案一边听一边想，不用等。', ...x });
-  const go = (list: object[], allowed = () => '') => { const s = make(); return { s, ...applyFinalCheck(parseFinalCheck({ fixes: list }, s, [0]), s, [source], prompt, allowed) }; };
+  const go = (list: FixText[], allowed = () => '') => { const s = make(); return { s, ...applyFinalCheck(parseFinalCheck(fixesText(list), s, [0]).fixes, s, [source], prompt, allowed) }; };
   const both = go([fix({ from: 1, to: 1, text: '第一段改成甲方案要先听完，所以得等。\n\n再补一小段说明。' }), fix({})]);
   assert.deepEqual(both.s[0].paragraphs, ['### 起点\n第一段改成甲方案要先听完，所以得等。', '再补一小段说明。', '第二段改成乙方案一边听一边想，不用等。', '第三段讲两种方案都要检验效果。']);
   const why = (x: object, allowed?: () => string) => go([fix(x)], allowed).rejected[0]?.reason ?? '';
@@ -245,9 +288,14 @@ it('改写稿由代码把关：数字、依据、长度、照抄、重叠；一�
   assert.match(why({ text: '' }), /没有给出/);
   assert.equal(why({}, () => '字数不足'), '字数不足');
   assert.equal(go([fix({}), fix({ from: 2, to: 3 })]).rejected[0].reason, '与另一处改写重叠');
-  assert.equal(parseFinalCheck({ fixes: [fix({ from: 9, to: 9 }), fix({ chapter: 2 })] }, make(), [0]).length, 0, '越界和别篇的不收');
+  assert.deepEqual(parseFinalCheck(fixesText([fix({}), fix({ from: 9, to: 9 }), fix({ chapter: 2 })]), make(), [0]).lost, 2, '越界和别篇的不收，但要数出来');
+  assert.throws(() => parseFinalCheck(fixesText([fix({ from: 9, to: 9 })]), make(), [0]), /没有写对/);
+  assert.throws(() => parseFinalCheck('没有问题。', make(), [0]), /没有“【核对】”/);
+  assert.deepEqual(parseFinalCheck(fixesText([]), make(), [0]), { fixes: [], lost: 0 });
+  const [quoted] = parseFinalCheck(fixesText([fix({ from: 1, to: 2, text: '### 起点\n他说"先听"，见 {图}。\n\n第二段。' }), fix({ from: 0, to: 0 })]), make(), [0]).fixes;
+  assert.deepEqual([quoted.from, quoted.to, quoted.text], [1, 2, '### 起点\n他说"先听"，见 {图}。\n\n第二段。'], '正文里的英文引号和括号不影响解析');
   const moved = both.s[0];
-  assert.deepEqual([relocate(parseFinalCheck({ fixes: [fix({ from: 3, to: 3 })] }, make(), [0])[0], '第三段讲两种方案都要检验效果。', moved)?.from], [4]);
+  assert.deepEqual([relocate(parseFinalCheck(fixesText([fix({ from: 3, to: 3 })]), make(), [0]).fixes[0], '第三段讲两种方案都要检验效果。', moved)?.from], [4]);
   assert.match(checkHints([section('同一句完整的话在两章里都出现过。'), section('同一句完整的话在两章里都出现过。')], [1], '讲座', [], false)[0], /第 1 章已逐字出现过/);
 });
 

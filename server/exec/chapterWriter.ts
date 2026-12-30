@@ -3,7 +3,7 @@ import { chapterEvidence } from './chapterEvidence.ts';
 import { reviewVersion, verifySections } from './factReview.ts';
 import {
   askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, pieceLacks, pieceRequest, pointsRequest, splitPiece, splitRequest, wordsIn, writtenText,
-  type PieceChapter, type PiecePlan,
+  type PieceChapter, type PiecePart, type PiecePlan,
 } from './pieceWriter.ts';
 import { chapterReading, readingLayout, canResumeReading, readingAllowance } from './chapterReading.ts';
 import { writingForCall } from '../cognition.ts';
@@ -34,7 +34,7 @@ import {
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, reviewTalk, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
-import { applyFinalCheck, checkHints, finalCheckRequest, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
+import { applyFinalCheck, BLOCK, checkHints, finalCheckRequest, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
@@ -414,6 +414,15 @@ function reviewProblems(data: any) {
   return strings(items, 400).slice(0, 8);
 }
 /** 审核意见常引用原文，字符串里夹着没转义的双引号会让 JSON 失效；首尾完整时按条目边界取出 */
+/** 大纲里一篇的起始行 */
+const PART_START = /^[ \t]*#[ \t]*(?!#)/gm;
+/** 正常结束的原样返回；被截断的去掉最后不完整的一块，前面的照用 */
+function wholeBlocks(raw: string, start: RegExp, finish?: string): string {
+  if (finish !== 'length') return raw;
+  const last = [...raw.matchAll(start)].at(-1)?.index;
+  if (!last) throw Error('输出被截断，没有一块是完整的');
+  return raw.slice(0, last);
+}
 function reviewObject(raw: string) {
   try {
     return modelObject(raw);
@@ -710,7 +719,7 @@ export async function writeChapters(p: {
     p.context;
   const ask = async <T>(
     /** raw：整篇稿子，不按单章解析 */
-    stage: Stage & { prose?: boolean; raw?: boolean },
+    stage: Stage & { prose?: boolean; raw?: boolean; /** 返回分块的纯文本而不是 JSON；值是每块的起始行，截断时去掉最后一块 */ blocks?: RegExp },
     label: string,
     request: string,
     cap: number,
@@ -744,7 +753,7 @@ export async function writeChapters(p: {
       recover ? '用户对整篇成稿的要求（仅供了解，成稿由其他步骤完成）：' + prompt : prompt,
       request,
       p.feedback?.(label),
-      recover && '本步只返回上面要求的单个 JSON 对象，不要写讲稿正文或 HTML。',
+      recover && (stage.blocks ? '本步只返回上面要求的内容，格式照上面写，不要写整篇讲稿或 HTML。' : '本步只返回上面要求的单个 JSON 对象，不要写讲稿正文或 HTML。'),
     ].filter(Boolean).join('\n');
     const headroom = !thought || thought === 'off' ? 0 : thought === 'high' || thought === 'max' ? 12_000 : 8_000;
     const wanted = stage === stages.cards || stage === stages.gist
@@ -763,7 +772,7 @@ export async function writeChapters(p: {
         timeouts: settings.timeouts,
         ...RATE_LIMIT,
         allowTools: false,
-        jsonMode: Boolean(recover),
+        jsonMode: Boolean(recover) && !stage.blocks,
         maxOutputTokens,
         writing,
         systemInstruction: system,
@@ -787,7 +796,7 @@ export async function writeChapters(p: {
       let detail = label;
       try {
         if (!recover && r.finishReason === 'length') throw Error('章节正文被截断');
-        value = validate(recover ? (label.startsWith('审核') ? reviewObject : label.startsWith('绘制') ? (x: string) => figureObject(x, r.finishReason) : /^核对第/.test(label) ? (x: string) => sentencesObject(x, modelObject) : modelObject)(r.text) : stage.raw ? r.text : markdownChapter(r.text, plan.visual && !/svg/i.test(label)));
+        value = validate(stage.blocks ? wholeBlocks(r.text, stage.blocks, r.finishReason) : recover ? (label.startsWith('审核') ? reviewObject : /^(?:绘制|检查大纲)/.test(label) ? (x: string) => figureObject(x, r.finishReason) : /^核对第/.test(label) ? (x: string) => sentencesObject(x, modelObject) : modelObject)(r.text) : stage.raw ? r.text : markdownChapter(r.text, plan.visual && !/svg/i.test(label)));
         if (r.finishReason === 'length') detail += ' · 达到输出上限，已校验完整结构';
       } catch (error) {
         if (!recover || !['length', 'stop', 'end_turn', undefined].includes(r.finishReason)) {
@@ -928,6 +937,9 @@ export async function writeChapters(p: {
     unmet: (saved.unmet ?? []) as { chapter: number; text: string }[],
     /** 资料自身的存疑处：只提示用户，不改正；undefined 表示还没查 */
     sourceDoubts: saved.sourceDoubts as SourceDoubt[] | undefined,
+    /** 整篇写作的分工，和已经列好的各篇要点（没列好的是空）：中断或失败后接着列，不重来 */
+    split: saved.split as { title: string; parts: PiecePart[] } | undefined,
+    points: saved.points as (PieceChapter[] | null)[] | undefined,
     /** 删掉的句子，等着检查上下文有没有断开；检查完清空 */
     dropped: (saved.dropped ?? []) as Dropped[],
     /** 全文核对改过的句子（改后的样子），等着检查与前后句有没有矛盾、重复；检查完清空 */
@@ -1438,27 +1450,33 @@ export async function writeChapters(p: {
       save();
       throw Error(label + '连续三次不可用（' + why + '），已停止写作。请重试或更换强推理模型');
     };
-    const split = await attempt('确定各篇分工', (why) => splitRequest(source, pieces, process) + (why ? '\n上次输出不可用：' + why : ''), 2500, (o) => parseSplit(o, pieces));
-    const plans: (PiecePlan | undefined)[] = split.parts.map(() => undefined);
+    const split = state.split?.parts.length === pieces.count ? state.split : await attempt('确定各篇分工', (why) => splitRequest(source, pieces, process) + (why ? '\n上次输出不可用：' + why : ''), 2500, (o) => parseSplit(o, pieces));
+    state.split = split;
+    const plans: (PiecePlan | undefined)[] = split.parts.map((x, i) => (state.points?.[i] ? { ...x, chapters: state.points[i] } : undefined));
+    save();
     /** 只列 only 里的篇；合格的收下，其余带着原因重列 */
     const listPoints = async (only: number[], notes: string[], tries: number): Promise<number[]> => {
       let left = only;
       let why = notes;
       for (let k = 0; k < tries && left.length; k++) {
-        const got = await ask(strong, '列出各篇要点' + (k || notes.length ? '（重列第 ' + left.map((i) => i + 1).join('、') + ' 篇）' : ''),
-          pointsRequest(source, split.parts, pieces, left, plans, process, why), 2000 + left.length * 2500, (o) => parsePoints(o, left, pieces), (x) => ({ plans: new Map<number, PieceChapter[]>(), wrong: [x] }));
+        const got = await ask({ ...strong, blocks: PART_START }, '列出各篇要点' + (k || notes.length ? '（重列第 ' + left.map((i) => i + 1).join('、') + ' 篇）' : ''),
+          pointsRequest(source, split.parts, pieces, left, plans, process, why), 2000 + left.length * 2500, (o) => parsePoints(o, left, pieces), (x) => ({ plans: new Map<number, PieceChapter[]>(), wrong: [x], shapes: [] as string[] }));
         for (const [i, chapters] of got.plans) plans[i] = { ...split.parts[i], chapters };
         left = left.filter((i) => !got.plans.has(i));
         why = [...notes, ...got.wrong];
-        if (got.wrong.length) state.reviewed.push('要点第 ' + (k + 1) + ' 次不合格：' + got.wrong.map((x) => x.slice(0, 160)).join('；'));
+        if (got.wrong.length) state.reviewed.push('要点第 ' + (k + 1) + ' 次不合格：' + got.wrong.map((x, i) => x.slice(0, 160) + (got.shapes[i] ? '（结构：' + got.shapes[i] + '）' : '')).join('；'));
+        // 合格的篇立刻存下，失败后重试只列剩下的。审核去掉跑题章后的重列不存，中断时从审核重新开始
+        if (!notes.length) { state.points = plans.map((x) => x?.chapters ?? null); save(); }
       }
       return left;
     };
-    const failed = await listPoints(plans.map((_, i) => i), [], 3);
+    const failed = await listPoints(plans.flatMap((x, i) => (x ? [] : [i])), [], 3);
     if (failed.length) throw Error('第 ' + failed.map((i) => i + 1).join('、') + ' 篇的要点连续三次不可用，已停止写作。请重试或更换强推理模型');
     let ready = plans as PiecePlan[];
     // 审核只看用户要求：大纲自己写的“本章回答什么”不能当成标准
-    const checked = await optional(ask(strong, '检查大纲跑题和重复', auditRequest(ready, pieces, process), 2500, (o) => ({ drop: parseAudit(o, ready), same: mergeSame(o, ready) }), () => null as { drop: ReturnType<typeof parseAudit>; same: ReturnType<typeof mergeSame> } | null), null);
+    const audit = (name: string) => optional(ask(strong, name, auditRequest(ready, pieces, process), 4000, (o) => ({ drop: parseAudit(o, ready), same: mergeSame(o, ready) }), () => null as { drop: ReturnType<typeof parseAudit>; same: ReturnType<typeof mergeSame> } | null), null);
+    // 只带大纲、不带资料全文，再试一次花不了多少
+    const checked = await audit('检查大纲跑题和重复') ?? await audit('检查大纲跑题和重复（重试）');
     const found = checked?.drop;
     if (!found) alertUser('审核', '大纲没有检查是否跑题或重复');
     const redo: number[] = [];
@@ -1505,6 +1523,7 @@ export async function writeChapters(p: {
       heading: c.heading, focus: c.ask || c.points[0], ask: c.ask, points: c.points, ...(c.brief ? { brief: c.brief } : {}), claim: c.points.join('；'), piece: i + 1, doc: 1, line: 1, cards: [],
     })));
     state.whole = true;
+    state.points = undefined;
     // 要点借 claim 参与清单归属的判断，用完去掉：本章结论由正文决定
     const assigned = assignLists(chapters, state.inventory, []).map((c) => ({ ...c, claim: undefined }));
     return { title: split.title, outline: labelPieces(assigned, pieces), sections: [], cards: [], ...(plan.topics ? { topics: plan.topics } : {}) };
@@ -1966,11 +1985,13 @@ export async function writeChapters(p: {
       source: plainSource() + '\n' + doubtCautions(state.sourceDoubts ?? []), headings, sections: current.sections, chapters: group,
       earlier: written(groups.slice(0, k).flat()), hints, process: wantsProcess(prompt),
     });
-    const attempt = (name: string) => optional(ask(reviewer, name, request, 8192, (o) => parseFinalCheck(o, current.sections, group), () => null as Fix[] | null), null);
+    const attempt = (name: string) => optional(ask({ ...reviewer, blocks: BLOCK }, name, request, 8192, (o) => parseFinalCheck(o, current.sections, group), () => null as ReturnType<typeof parseFinalCheck> | null), null);
     // 定稿前只有这一轮，模型偶尔答非所问，值得再试一次
-    const fixes = await attempt('定稿核对：' + label) ?? await attempt('定稿核对：' + label + '（重试）');
-    audited(fixes !== null);
-    if (!fixes) return unread();
+    const found = await attempt('定稿核对：' + label) ?? await attempt('定稿核对：' + label + '（重试）');
+    audited(found !== null);
+    if (!found) return unread();
+    const { fixes, lost: misplaced } = found;
+    if (misplaced) alertUser(label, '核对时有 ' + misplaced + ' 处问题没说清在哪一段，没有处理');
     /** 换完之后不能掉到字数下限以下，也不能少了必讲内容 */
     const allowed = (chapter: number, next: { paragraphs: string[]; takeaway: string }) => {
       const now = group.map((i) => current.sections[i]);
@@ -1990,7 +2011,7 @@ export async function writeChapters(p: {
     if (again.length && !auditStopped) {
       const items = again.map((fix) => ({ fix, old: textAt(fix, current.sections[fix.chapter]),
         around: [fix.from - 2, fix.to].map((x) => current.sections[fix.chapter].paragraphs[x]?.slice(-200)).filter(Boolean).join(' …… ') }));
-      const texts = await optional(ask(reviewer, '重写没采用的改法：' + label, reviseRequest(items, nearestLines(docs, items.map((x) => x.old + x.fix.why), 5000)), Math.min(8192, 800 + items.reduce((sum, x) => sum + x.old.length * 2, 0)),
+      const texts = await optional(ask({ ...reviewer, blocks: BLOCK }, '重写没采用的改法：' + label, reviseRequest(items, nearestLines(docs, items.map((x) => x.old + x.fix.why), 5000)), Math.min(8192, 800 + items.reduce((sum, x) => sum + x.old.length * 2, 0)),
         (o) => parseRevise(o, items.length), () => new Map<number, string>()), new Map<number, string>());
       const second = applyFinalCheck(again.map((x, i) => ({ ...x, evidence: '', text: texts.get(i) ?? '' })), current.sections, docs, prompt, allowed);
       done += second.done.length;

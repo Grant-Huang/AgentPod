@@ -44,7 +44,7 @@ export function checkHints(sections: Section[], chapters: number[], name: string
 }
 
 const RULES = '改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
-  'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场。段首有“### 小标题”的保留。引用文字用「」，不要用英文双引号。';
+  'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场。段首有“### 小标题”的保留。';
 
 export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean }) {
   return '以下是资料全文。\n' + p.source + '\n\n' + (p.earlier ? '以下是前面已经定稿的内容，只用来查重复。\n' + p.earlier + '\n\n' : '') +
@@ -58,19 +58,47 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     '- language：语病、错别字、只有半句、前后句接不上，小标题里的错字也算。\n' +
     (p.hints.length ? '代码查到的线索，逐条判断，确有问题才改：\n' + p.hints.map((x) => '  ' + x).join('\n') + '\n' : '') + RULES +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
-    '\n返回单个 JSON 对象。先在 checks 里给每一章列出 3 到 5 个关键论断和资料里对应的原句，再写 fixes：{"checks":[{"chapter":1,"claim":"论断","source":"资料原句，没有则空","ok":true}],' +
-    '"fixes":[{"chapter":1,"from":3,"to":3,"type":"' + Object.keys(TYPES).filter((x) => !p.process || x !== 'voice').join('|') + '","why":"一句话说明问题","evidence":"fact 逐字抄资料里能证明的一句，资料里没有就留空","text":"整段新稿"}]}。同一段有几个问题合成一项；一项最多连着 3 段；没有问题时 fixes 为空数组，最多 20 项。';
+    '\n只返回纯文本，不要 JSON、代码围栏和开场白。先给每一章写 3 到 5 行“【核对】”，列出关键论断和资料里对应的原句，再写要改的地方，最后一行写“【完】”。格式如下：\n' +
+    '【核对】第 1 章｜论断｜资料原句，没有就写“无”\n' +
+    '【改写】第 1 章｜第 3 段｜' + Object.keys(TYPES).filter((x) => !p.process || x !== 'voice').join(' 或 ') + '\n问题：一句话说明\n依据：fact 逐字抄资料里能证明的一句，资料里没有就写“无”\n新稿：\n整段新稿，可以有几段\n【完】\n' +
+    '连着几段一起改写成“第 3-5 段”，最多 3 段；改章末结论写成“结论”。同一段有几个问题合成一项；没有问题就不写“【改写】”，最多 20 项。';
 }
 
-const parseFix = (x: any): Fix => ({
-  chapter: Number(x?.chapter) - 1, from: Number(x?.from), to: Number(x?.to ?? x?.from), type: Object.hasOwn(TYPES, x?.type) ? x.type : 'unclear',
-  why: str(x?.why, 200), evidence: str(x?.evidence, 400), text: str(x?.text, 3000).replace(/^\[\d+\]\s*/gm, '').replace(/^结论：/, ''),
-});
-/** 位置不存在的不要 */
-export function parseFinalCheck(data: any, sections: Section[], chapters: number[]): Fix[] {
-  if (!Array.isArray(data?.fixes)) throw Error('缺少 fixes');
-  return data.fixes.slice(0, 24).map(parseFix).filter((x: Fix) => chapters.includes(x.chapter) && (x.from === 0 ? x.to === 0
-    : Number.isInteger(x.from) && Number.isInteger(x.to) && x.from >= 1 && x.to >= x.from && x.to - x.from < 3 && x.to <= sections[x.chapter].paragraphs.length));
+/** 每一项从这样的一行开始；输出被截断时，最后一项不完整，不能用 */
+export const BLOCK = /^[ \t]*\**【(?:核对|改写|完|第\s*\d+\s*处)】/gm;
+const blocksOf = (raw: string) => {
+  const text = raw.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1');
+  const at = [...text.matchAll(BLOCK)].map((m) => m.index);
+  return at.map((x, k) => text.slice(x, at[k + 1] ?? text.length).trim().replace(/^\**(【[^】]*】)\**/, '$1'));
+};
+const none = (s: string) => (/^[“"]?(?:无|没有)[”"]?[。.]?$/.test(s) ? '' : s);
+const newText = (s: string) => s.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1').replace(/^\[\d+\]\s*/gm, '').replace(/^结论：/, '').trim().slice(0, 3000);
+
+/** 一项改写；看不出是哪一章哪一段的返回空 */
+function parseFix(block: string): Fix | undefined {
+  const [head, ...rest] = block.split('\n');
+  const chapter = /第\s*(\d+)\s*章/.exec(head);
+  const place = /第\s*(\d+)(?:\s*段)?(?:\s*(?:[-–—~～、]|到|至)\s*(?:第\s*)?(\d+))?\s*段/.exec(head.replace(/第\s*\d+\s*章/, ''));
+  if (!chapter || (!place && !/结论/.test(head))) return undefined;
+  const from = place ? Number(place[1]) : 0;
+  const detail = rest.join('\n');
+  const start = /^\**新稿\**\s*[：:]\**[ \t]*/m.exec(detail);
+  const before = start ? detail.slice(0, start.index) : detail;
+  const field = (name: string) => str(new RegExp('^\\**' + name + '\\**\\s*[：:]\\**\\s*(.*)$', 'm').exec(before)?.[1], 400);
+  return {
+    chapter: Number(chapter[1]) - 1, from, to: place ? Number(place[2] ?? place[1]) : 0, type: (Object.keys(TYPES) as Kind[]).find((x) => head.includes(x)) ?? 'unclear',
+    why: field('问题').slice(0, 200), evidence: none(field('依据')), text: start ? newText(detail.slice(start.index + start[0].length)) : '',
+  };
+}
+/** 位置不存在的不要，数出来记进明细；一项核对都没有，说明没按要求做 */
+export function parseFinalCheck(raw: string, sections: Section[], chapters: number[]): { fixes: Fix[]; lost: number } {
+  const blocks = blocksOf(raw);
+  const items = blocks.filter((x) => x.startsWith('【改写】'));
+  if (!items.length && !blocks.some((x) => x.startsWith('【核对】'))) throw Error('没有“【核对】”或“【改写】”');
+  const fixes = items.slice(0, 24).flatMap((b) => parseFix(b) ?? []).filter((x) => chapters.includes(x.chapter) && (x.from === 0 ? x.to === 0
+    : x.to >= x.from && x.to - x.from < 3 && x.to <= sections[x.chapter].paragraphs.length));
+  if (items.length && !fixes.length) throw Error('“【改写】”没有写对第几章第几段');
+  return { fixes, lost: items.length - fixes.length };
 }
 
 const oldText = (x: Fix, s: Section) => (x.from ? s.paragraphs.slice(x.from - 1, x.to).join('\n') : s.takeaway);
@@ -129,12 +157,18 @@ export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: Uploade
 
 /** 没采用的改写稿只重写一次；位置按现在的稿子重新编号，改过的段落不在内 */
 export const reviseRequest = (items: { old: string; around: string; fix: Rejected }[], evidence: string) =>
-  '下面几处查出了问题，但上次的改写稿不能用。按原因重写。' + RULES + '\n返回单个 JSON 对象，n 是第几处：{"texts":[{"n":1,"text":"整段新稿"}]}。\n' +
+  '下面几处查出了问题，但上次的改写稿不能用。按原因重写。' + RULES + '\n只返回纯文本，不要 JSON 和开场白。每处先单独一行“【第 1 处】”，下面写整段新稿，全部写完后最后一行写“【完】”。\n' +
   items.map((x, k) => '第 ' + (k + 1) + ' 处\n问题：' + TYPES[x.fix.type] + '，' + x.fix.why + '\n上次不能用的原因：' + x.fix.reason + '\n前后文：' + x.around + '\n原稿：' + x.old).join('\n\n') +
   (evidence ? '\n\n以下是资料里相关的段落\n' + evidence : '');
-export function parseRevise(data: any, count: number): Map<number, string> {
-  if (!Array.isArray(data?.texts)) throw Error('缺少 texts');
-  return new Map(data.texts.flatMap((x: any) => (Number(x?.n) >= 1 && Number(x?.n) <= count && str(x?.text, 3000) ? [[Number(x.n) - 1, str(x.text, 3000)] as const] : [])));
+export function parseRevise(raw: string, count: number): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const block of blocksOf(raw)) {
+    const n = Number(/^【第\s*(\d+)\s*处】/.exec(block)?.[1]);
+    const text = newText(block.replace(/^【[^】]*】/, ''));
+    if (n >= 1 && n <= count && text) out.set(n - 1, text);
+  }
+  if (!out.size) throw Error('没有“【第 1 处】”');
+  return out;
 }
 
 /** 在现在的稿子里重新找到这几段；前面的改动会让编号错位 */
