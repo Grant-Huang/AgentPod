@@ -984,7 +984,8 @@ export async function writeChapters(p: {
   });
   /** 必讲清单：表格和编号列表由代码列出，模型判断要不要讲，再补上散在正文里的。两次都不成时，表格照讲 */
   const takeInventory = async (stage: Stage, source: string): Promise<SourceList[] | null> => {
-    const candidates = sourceLists(docs);
+    // 讲稿怎么安排的表格先去掉，不交给模型判断；用户要的就是策划方案时保留
+    const candidates = sourceLists(docs).filter((x) => wantsProcess(prompt) || !isArrangement({ id: 0, title: x.title, items: x.items }, undefined, []));
     const attempt = (name: string) => optional(ask(stage, name, inventoryRequest(source, prompt, candidates), 2500 + candidates.length * 80, (o) => parseInventory(o, docs, candidates), () => null as ReturnType<typeof parseInventory> | null), null);
     const found = await attempt('提取必讲清单') ?? (candidates.length ? await attempt('提取必讲清单（重试）') : null);
     if (found?.skipped.length) state.reviewed.push('资料里这几组判断为不必逐项讲：' + found.skipped.join('；'));
