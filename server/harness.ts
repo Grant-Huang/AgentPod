@@ -25,7 +25,7 @@ import {
   type SmallModelRoutingResult,
 } from './harness/route.ts';
 import { HarnessRun } from './harness/runState.ts';
-import { describeModelAction, needsBoardStep, planStep } from './harness/step.ts';
+import { describeModelAction, needsBoardStep, planStep, type StepPlan } from './harness/step.ts';
 import { runWebSearchCall } from './harness/contentTools.ts';
 import { runToolCall } from './harness/toolDispatch.ts';
 import { selectToolsForWorkflow } from './harness/toolSelection.ts';
@@ -81,6 +81,26 @@ async function searchNews(ctx: HarnessContext, run: HarnessRun, query: string): 
 }
 
 /**
+ * 由代码先列出外部系统；只有一个可用时再看它的能力说明。这两步没有可选项，却各占一次模型往返和约 7,000 词元，
+ * 混问时常因此没有额度去读上一班。结果按模型自己调用工具的样子写进对话。
+ */
+async function discoverWorlds(ctx: HarnessContext, run: HarnessRun): Promise<void> {
+  const called = run.worldToolCalled;
+  const step: StepPlan = { phase: 'prepare', stepTools: ctx.enabledTools, systemInstruction: '' };
+  const discover = async (name: 'world_list' | 'world_describe', args: Record<string, unknown>) => {
+    const call = { id: `call_${name}_${Date.now()}`, name, args };
+    run.conversation.push({ role: 'assistant', text: '', assistantToolCalls: [call] });
+    await runToolCall(ctx, run, step, call);
+    return run.conversation.at(-1)?.toolResult as { ok?: boolean; worlds?: Array<{ world_id: string; unavailable?: boolean }> } | undefined;
+  };
+  const listed = await discover('world_list', {});
+  const usable = (listed?.ok && listed.worlds || []).filter((w) => !w.unavailable);
+  if (usable.length === 1 && ctx.enabledTools.includes('world_describe')) await discover('world_describe', { world_id: usable[0].world_id });
+  // 这不算模型查过：之后只答新闻、不读工厂数据，仍要提醒
+  run.worldToolCalled = called;
+}
+
+/**
  * 模型没有任何来源就写新闻时的处理。返回 'retry' 再走一步，'stop' 已给出如实答复，undefined 不需要处理。
  * 有对话历史时原话常常不完整（“那国外的呢”），先提醒模型自己写检索词；其余直接由代码检索，不多花一次模型调用。
  */
@@ -117,6 +137,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
   if (!ctx.deviceList && ctx.enabledTools.includes('web_search') && ctx.enabledTools.includes('world_query') &&
       !run.collectedSources.length && !ctx.news.private && asksNewsAndPlant(prompt)) {
     await searchNews(ctx, run, newsPart(prompt));
+    if (ctx.enabledTools.includes('world_list')) await discoverWorlds(ctx, run);
   }
   while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
     throwIfAborted(signal);

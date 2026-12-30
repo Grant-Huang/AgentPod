@@ -95,6 +95,8 @@ export class HarnessRun {
   newsNudged = false;
   /** 因参数有误没读成、之后也没补读成功的查询（操作 ID） */
   readonly unfinishedReads = new Set<string>();
+  /** 各步发给模型的进度，按当时的最后一条消息记录；记下后不再改，保持请求前缀不变 */
+  readonly statusNotes = new WeakMap<object, string>();
   planNudged = false;
   deviceStage: 'list' | 'describe' | 'read' | 'present' = 'list';
 

@@ -207,7 +207,11 @@ async function sessionTimeFields(
     serverNow: analysisNow(ctx).toISOString(),
   }));
   if (lookup.reason) {
-    const unavailable = { kind: 'unavailable', reason: lookup.reason };
+    // 来源自己有带状态的班次清单时，指明去哪里查：每份回包都写“不可用”，实测模型会据此放弃读上一班
+    const shiftList = caps.card?.operations.find((o) => o.kind === 'query' && o.status === 'enabled' && /^shift_plans@/.test(o.produces ?? ''));
+    const unavailable = { kind: 'unavailable', reason: shiftList
+      ? `这里没有配置站点班历，不推算班次。当班和上一班以 ${shiftList.id} 返回的 registered_shifts 为准，可据此读取，不要说成查不到`
+      : lookup.reason };
     relative.current_shift = unavailable;
     relative.previous_shift = unavailable;
   }
@@ -695,6 +699,11 @@ export async function runWorldTool(
         timeContext: r.timeContext,
       }, ctx);
       const shifts = /^shift_plans@/.test(op?.produces ?? '') ? shiftMarks(r.data, parsed.value, Boolean(r.truncated)) : undefined;
+      // 来源自己登记了班次状态时，去掉 relative_window 里“缺班历文件，当班和上一班不可用”的说法：
+      // 同一份回包一处说不可用、一处给出班次，实测模型会照抄前者，或改选还没开始的班
+      const relative = (sessionTime as { relative_window?: Record<string, unknown> }).relative_window;
+      if (shifts && relative) for (const k of ['current_shift', 'previous_shift'])
+        if ((relative[k] as { kind?: string } | undefined)?.kind === 'unavailable') delete relative[k];
       return {
         ...head,
         ...sessionTime,
