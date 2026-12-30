@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
-import { applyFinalCheck, type Fix } from '../server/exec/finalCheck.ts';
+import { voiced } from '../server/exec/polish.ts';
+import { applyFinalCheck, freshSentences, parseReview, type Fix } from '../server/exec/finalCheck.ts';
 import { assignLists, parsePlaces, rowLine, rowsFor, sourceLists, thinRows, unplaced } from '../server/exec/inventory.ts';
 import { applyProof, parseProof } from '../server/exec/proofread.ts';
 import { reworkChapters, reworkLines, withRework } from '../server/exec/rework.ts';
@@ -105,4 +106,14 @@ it('重试时带意见：断点里存下意见；意见不合格时任务和断�
   manager.retry(task.taskId, [{ chapter: 1, issue: '漏了一行' }]);
   await settle();
   assert.equal(read(seen[1]!).rework.notes[0].issue, '漏了一行');
+});
+
+it('返修后逐条作答：没依据、没回答、依据对不上的分开；谈资料的话认得出，正常报数不误伤', () => {
+  const sources = ['受众不同，信息的选择和结构也应不同。'];
+  const got = parseReview('【意见】第 1 条｜已落实\n【意见】第 2 条｜没落实｜还缺两行\n【依据】第 1 句｜信息的选择和结构也应不同\n【依据】第 2 句｜无\n【依据】第 3 句｜资料里根本没有这样一句话\n【依据】第 4 句｜过渡\n【意见】第 9 条｜已落实', 3, 5, sources);
+  assert.deepEqual([...got.notes], [[0, ''], [1, '还缺两行']]);
+  assert.deepEqual([got.baseless, got.silent], [[1], [2, 4]]);
+  assert.deepEqual(freshSentences('旧句子在这里已经写过一遍了。', section('旧句子在这里已经写过一遍了。工程师关心的是接口和性能指标。本文判断：可以先讲结论再讲过程。', '| 受众不同 | 信息的选择和结构也应不同 |'), sources), ['工程师关心的是接口和性能指标。']);
+  for (const x of ['资料中共列出八项对应关系。', '这里可见的只有两项。']) assert.equal(voiced(x).length, 1, x);
+  for (const x of ['故障共有八项，逐一说明。', '这里只有两种办法。']) assert.equal(voiced(x).length, 0, x);
 });

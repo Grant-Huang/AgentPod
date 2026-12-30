@@ -48,7 +48,8 @@ export function thinRows(items: string[], rows: Record<string, Cell[]> | undefin
   return items.flatMap((item) => {
     const gone = (rows[normalizeQuote(item)] ?? []).filter(({ text }) => {
       const key = normalizeQuote(text);
-      return key.length >= 4 && !whole.includes(key) && !paragraphs.some((p) => sharedIn(text, p) >= 0.6);
+      // 整格是英文名的不必讲
+      return key.length >= 4 && /\p{Script=Han}/u.test(key) && !whole.includes(key) && !paragraphs.some((p) => sharedIn(text, p) >= 0.6);
     });
     return gone.length ? [rowLine(item, { [normalizeQuote(item)]: gone })] : [];
   });

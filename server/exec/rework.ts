@@ -13,6 +13,13 @@ export type ReworkNote = { chapter: number; paragraph?: number; type?: string; i
 export type Rework = { notes: ReworkNote[]; /** 做完的步骤：第几轮.第几篇 */ done: string[]; /** 返修前各章的正文，用来判断改没改、要不要重画图 */ before: Record<string, string> };
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+/** 意见说的是缺了内容：改写稿可以比原稿长得多，改完要查缺的补上没有 */
+export const asksMore = (x: ReworkNote) => /缺(?!陷|点)|漏|补[全上充齐]|没有?(?:讲|写|列)[到全出]?|只(?:讲|写|列|剩)|不全/.test((x.type ?? '') + '｜' + x.issue);
+/** 意见点到了这一组：写了组名，或写了至少一半（最少两个）名称 */
+export const mentions = (x: ReworkNote, list: { title: string; items: string[] }, more = '') => {
+  const said = normalizeQuote([x.issue, x.evidence ?? '', more].join('\n'));
+  return said.includes(normalizeQuote(list.title)) || list.items.filter((v) => said.includes(normalizeQuote(v))).length >= Math.max(2, list.items.length / 2);
+};
 export const contentOf = (s: { paragraphs: string[]; takeaway: string }) => [...s.paragraphs, s.takeaway].join('\n');
 
 /** 要改的章，从 0 数，按先后 */
@@ -50,14 +57,19 @@ export function withRework(draft: string | undefined, raw: unknown): string {
   // 换章讲的内容，必讲项跟着走：否则原来那章删不掉，新的那章漏了也查不出
   const outline = saved.outline.map((c: { must?: string[] }) => ({ ...c, must: [...(c.must ?? [])] }));
   for (const x of notes) {
-    if (!x.moveTo) continue;
-    const [from, to] = [outline[x.chapter - 1], outline[x.moveTo - 1]];
-    const said = normalizeQuote([x.issue, x.evidence ?? '', x.paragraph ? saved.sections[x.chapter - 1].paragraphs[x.paragraph - 1] : ''].join('\n'));
+    // 意见说某章缺哪一组，那一组就归这一章讲：派给别章的话，补全之后又会被当成重复
+    if (!x.moveTo && !asksMore(x)) continue;
+    const to = (x.moveTo ?? x.chapter) - 1;
+    const more = x.moveTo && x.paragraph ? saved.sections[x.chapter - 1].paragraphs[x.paragraph - 1] : '';
     for (const list of (saved.inventory ?? []) as { title: string; items: string[] }[]) {
-      const own = list.items.filter((v) => from.must.includes(v));
-      if (!own.length || !(said.includes(normalizeQuote(list.title)) || own.filter((v) => said.includes(normalizeQuote(v))).length >= Math.max(1, own.length / 2))) continue;
-      from.must = from.must.filter((v: string) => !own.includes(v));
-      to.must = [...new Set([...to.must, ...own])];
+      if (!mentions(x, list, more)) continue;
+      outline.forEach((c: { must: string[] }, i: number) => {
+        if (i === to || (x.moveTo && i !== x.chapter - 1)) return;
+        const own = list.items.filter((v) => c.must.includes(v));
+        if (!own.length) return;
+        c.must = c.must.filter((v) => !own.includes(v));
+        outline[to].must = [...new Set([...outline[to].must, ...own])];
+      });
     }
   }
   // 这几章的结论以返修后重新核对的为准

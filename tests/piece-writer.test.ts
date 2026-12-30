@@ -16,6 +16,7 @@ import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
 import { groundingReply } from './grounding-fake.ts';
+import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import { withRework } from '../server/exec/rework.ts';
 
 const pieces = { count: 2, name: '讲座', words: 2000, chapters: 2 };
@@ -108,7 +109,7 @@ const prompt = '根据附件整理2个讲座，每个讲座不少于2000字，ht
 const mark = (i: number) => String.fromCharCode(0x4e00 + i * 7) + String.fromCharCode(0x5200 + i * 11);
 const filler = (tag: string, n: number) => Array.from({ length: n }, (_, i) => tag + mark(i) + '说明：甲方案先听，' + mark(i + 400) + tag + '再回答，' + mark(i + 600) + '较慢，叫作' + mark(i + 200) + '。').join('');
 
-async function run(t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined, draft?: string, ask = prompt, byModel: (model: string, text: string) => string | undefined = () => undefined) {
+async function run(t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined, draft?: string, ask = prompt, byModel: (model: string, text: string) => string | undefined = () => undefined, material = source) {
   const calls: { model: string; text: string }[] = [];
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
@@ -133,12 +134,12 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
   t.after(() => { server.closeAllConnections(); server.close(); });
   const endpoint = (modelId: string): ModelEndpointConfig => ({ provider: 'local', modelId, baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' });
   const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong') };
-  const match = matchSourceWriting({ prompt: ask, docs: [source], tables: 0 })!;
+  const match = matchSourceWriting({ prompt: ask, docs: [material], tables: 0 })!;
   const events: StreamEvent[] = [];
   const saves: string[] = [];
   let error: unknown;
   await writeChapters({
-    plan: match.plan, prompt: ask, docs: [source], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')), draft,
+    plan: match.plan, prompt: ask, docs: [material], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')), draft,
     context: '', emit: (e) => events.push(e), save: (s) => saves.push(s), record: () => {}, remaining: () => 1_000_000,
   }).catch((e) => { error = e; });
   const file = events.flatMap((e) => (e.type === 'artifact' ? [e.artifact] : []))[0];
@@ -587,4 +588,39 @@ it('大纲没提到的清单请模型指定归哪章，不让第一篇因此整�
   assert.equal(count(calls, '没有写明归哪一章'), 1);
   assert.equal(count(calls, '现在重写整个讲座1'), 0);
   assert.ok(!saved.outline[0].must?.length && saved.outline[2].must.includes('独立数据'));
+});
+
+const faults = [['漏油', '更换轴端密封圈并补足油量'], ['异响', '停机检查轴承间隙大小'], ['过热', '清理散热片上积存的灰尘'], ['抖动', '重新校准主轴的动平衡'], ['卡滞', '拆开导轨清洗并重新润滑'], ['失压', '逐段排查管路接头是否松脱'], ['跳闸', '测量绕组绝缘后再送电'], ['偏移', '按基准块重新标定原点']];
+const manual = getDocumentContexts([createManualDocumentContext('设备手册', source.fullText + '\n\n## 设备故障对策\n\n| 故障 | 对策 |\n|---|---|\n' + faults.map((x) => '| ' + x.join(' | ') + ' |').join('\n') + '\n').docId])[0];
+const answer = (more = '') => fixesText([]) + '\n【意见】第 1 条｜' + (more ? '没落实｜' + more : '已落实');
+const short = '常见故障有八种。漏油要更换轴端密封圈并补足油量，异响要停机检查轴承间隙大小，过热要清理散热片上积存的灰尘。';
+/** 第 3 章插一段只讲了三行的稿子，再按意见返修 */
+const reworkFaults = async (t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined) => {
+  const first = await run(t, (x) => (x.includes('没有写明归哪一章') ? '{"places":[{"id":1,"chapter":1}]}' : undefined), undefined, prompt, undefined, manual);
+  assert.equal(first.error, undefined);
+  const base = first.saved;
+  base.sections[2].paragraphs.splice(1, 0, short);
+  const draft = withRework('chapters-v1\n' + JSON.stringify(base), [{ chapter: 3, paragraph: 2, type: '缺内容', issue: '设备故障对策有八行，只讲了三行，补全其余五行' }]);
+  return run(t, own, draft, prompt, undefined, manual);
+};
+const fullTable = '常见故障有八种，各有对策：\n| 故障 | 对策 |\n|---|---|\n' + faults.map((x) => '| ' + x.join(' | ') + ' |').join('\n') + '\n先看现象，再按表里的办法处理，处理完要试运行一段时间，确认现象消失后才能重新投入使用。处理前要停机断电并挂好警示牌，处理中不要同时改动几个地方，免得分不清是哪一步起了作用；同一种现象反复出现时，应当把每次的时间和做法记下来，再找共同的原因。';
+
+it('返修补全表格：模型标成 count、比原稿长得多也采用，行都补上后没有未达标', async (t) => {
+  const { saved, text, html, error } = await reworkFaults(t, (x) => (x.includes('按意见返修') ? fixesText([{ chapter: 3, from: 2, to: 2, type: 'count', why: '说八种只列三种', evidence: '', text: fullTable }]) : x.includes('读者提过的意见') ? answer() : undefined));
+  assert.equal(error, undefined);
+  const size = (x: string) => normalizeQuote(x).length;
+  assert.ok(size(fullTable) > size(short) * 1.7 + 80, '超出普通改写的长度上限');
+  assert.equal(saved.sections[2].paragraphs[1], fullTable, '表格留在段落里，没有拆坏');
+  assert.match(html!, /<td>偏移<\/td>/);
+  assert.doesNotMatch(text, /未达标/);
+  assert.ok(saved.outline[2].must.includes('偏移'), '清单改归这一章');
+});
+
+it('返修补不全：缺的行写进未达标，不因为这一章改动过就算改好；讲到的行变少的不采用', async (t) => {
+  const fewer = '常见故障有八种。漏油要更换轴端密封圈并补足油量，异响要停机检查轴承间隙大小，其余几种也要及时处理，不能拖延。';
+  const { saved, text } = await reworkFaults(t, (x) => (x.includes('按意见返修') ? fixesText([{ chapter: 3, from: 2, to: 2, type: 'count', why: '缺', evidence: '', text: fewer }])
+    : x.includes('上次的改写稿不能用') ? '【第 1 处】\n' + short + '抖动要重新校准主轴的动平衡。\n【完】' : x.includes('读者提过的意见') ? answer('还缺四行') : undefined));
+  assert.match(saved.sections[2].paragraphs[1], /^常见.*过热.*动平衡。$/, '退回后重写的那一稿行数变多，采用');
+  assert.match(text, /未达标[^]*返修意见没有落实/);
+  assert.match(text, /返修后「设备故障对策」仍缺：[^\n]*卡滞[^\n]*偏移/);
 });
