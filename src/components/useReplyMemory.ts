@@ -82,7 +82,7 @@ export function useReplyMemory({
         postJson<{ candidates: MemoryCandidate[] }>('/api/cognition/memories/detect', {
           userPrompt,
           assistantReply: m.content,
-          workbookName: session.workbook?.fileName,
+          workbookId: session.workbook?.workbookId,
           settings,
         })
           .then(({ candidates }) => {
@@ -92,7 +92,7 @@ export function useReplyMemory({
               if (current.id !== session.id) return current;
               const pending = current.messages.flatMap(msg => msg.memoryCandidates ?? []);
               const fresh = candidates.filter(c => !pending.some(p => p.category === c.category &&
-                p.scopeRef === c.scopeRef && p.content === c.content));
+                p.workbookId === c.workbookId && p.content === c.content));
               if (!fresh.length) return current;
               return { ...current, messages: current.messages.map(msg =>
                 msg.id === m.id ? { ...msg, memoryCandidates: fresh } : msg) };

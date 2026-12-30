@@ -477,7 +477,7 @@ export function CognitionSettingsPanel({
                         <span className="text-slate-300">·</span>
                         <span className="text-slate-500">
                           {mem.scope === 'workbook'
-                            ? `工作簿: ${mem.scopeRef || '当前'}`
+                            ? `工作簿: ${mem.scopeRef || '当前'}${mem.workbookId ? '' : '（未绑定，不自动使用）'}`
                             : '全局生效'}
                         </span>
                         <span className="text-slate-300">·</span>

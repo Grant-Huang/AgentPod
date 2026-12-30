@@ -46,7 +46,7 @@ for (const file of fs.existsSync(sessions) ? fs.readdirSync(sessions, { withFile
     const group = buckets.find(([, re]) => re.test(userPrompt))?.[0] ?? 'ordinary';
     // 已保存轮次只作补样来源，绝不读取候选/记忆正文作为证据或答案。
     const target = m.savedMemories?.length ? priorTurns : pool;
-    target.push({ file: file.name, index, group, userPrompt, assistantReply: m.content, workbookName: s.workbook?.fileName });
+    target.push({ file: file.name, index, group, userPrompt, assistantReply: m.content, workbookId: s.workbook?.workbookId, workbookName: s.workbook?.fileName });
   }
 }
 console.log('可用历史轮数', pool.length, '损坏文件', invalid);
@@ -191,7 +191,7 @@ for (let run = 1; run <= repeats; run++) {
     batch.push({ run, expected, userPrompt, assistantReply: '收到。', id,
       expectedCategories: subtypes === 'none' ? [] : subtypes.split('+'), expectedScope: scope,
       group: kind ?? (expected === 'none' ? 'negative' : 'positive'),
-      workbookName: scope === 'workbook' ? 'control.xlsx' : undefined });
+      workbookId: scope === 'workbook' ? 'control' : undefined, workbookName: scope === 'workbook' ? 'control.xlsx' : undefined });
   }
   // 每轮重新排序，独立请求，不传上次结果或评分。
   for (let i = batch.length - 1; i > 0; i--) {
@@ -220,9 +220,9 @@ for (const [index, sample] of cases.entries()) {
   const result = { outcome: 'request_failed', items: [] };
   row.models.lightweight = result;
   try {
-    const { userPrompt, assistantReply, workbookName } = sample;
+    const { userPrompt, assistantReply, workbookId, workbookName } = sample;
     const { outcome, candidates, diagnostics } = await detectMemoryCandidatesWithLLM({
-      userPrompt, assistantReply, workbookName, endpoint,
+      userPrompt, assistantReply, workbookId, workbookName, endpoint,
     });
     result.diagnostics = diagnostics;
     if (sample.expected && outcome !== 'parse_failed') {
