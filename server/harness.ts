@@ -41,6 +41,9 @@ import {
   PLAN_ANSWER_NUDGE,
   asksAboutWorld,
   looksLikeSkippedWorldTools,
+  asksForParameters,
+  asksSiteFact,
+  findParametersNudge,
   NO_LOOKUP,
   partialReadNudge,
   UNREAD_FIGURES_NUDGE,
@@ -105,6 +108,15 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         run.planNudged = true;
         run.conversation.push({ role: 'assistant', text: answer, assistantReasoning: modelResp.reasoning });
         run.conversation.push({ role: 'user', text: run.worldReadOk ? partialReadNudge([...run.unfinishedReads]) : UNREAD_FIGURES_NUDGE });
+        continue;
+      }
+      // 需要的产线、班次、日期能自己查到，却停下来向用户要：提醒一次去查
+      const couldRead = !run.worldReadAttempted && !hasFiles && !!run.parameterSource && step.stepTools.includes('world_query') &&
+        asksForParameters(answer) && asksSiteFact(prompt);
+      if (couldRead && !noLookup && !run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
+        run.planNudged = true;
+        run.conversation.push({ role: 'assistant', text: answer, assistantReasoning: modelResp.reasoning });
+        run.conversation.push({ role: 'user', text: findParametersNudge(run.parameterSource) });
         continue;
       }
       if ((missingRead || skipped) && !noLookup && asksAboutWorld(prompt, hasFiles)) {

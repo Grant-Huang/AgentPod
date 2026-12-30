@@ -129,6 +129,7 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
   if (reusable) recordQuery(params.queryLog, reusable);
   const worldOk = worldRes.ok === true;
   if (worldOk && ['world_query', 'world_observe', 'world_poll'].includes(toolName)) run.worldReadOk = true;
+  run.parameterSource ||= JSON.stringify(worldRes).match(/"required_values_from":"([^"]+)"/)?.[1] ?? '';
   if (toolName === 'world_query') {
     const operation = String(call.args.operation ?? '');
     if (worldOk) run.unfinishedReads.delete(operation);

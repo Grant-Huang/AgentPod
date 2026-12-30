@@ -142,3 +142,11 @@ export const partialReadNudge = (operations: string[]) =>
   '读不到的部分直说读不到，不要自己换算或估计。';
 export const partialReadNotice = (operations: string[]) =>
   `> ⚠️ 本轮有查询没有读成（${operations.join('、')}）。下面有些数值不在已读到的数据里，可能是模型换算或估计的，请勿直接采用。`;
+
+/** 必填参数能从某个查询的明细里取到时，不要向用户索要 */
+export const findParametersNudge = (operation: string) =>
+  `不需要用户提供产线、班次、日期等参数：现在就用 world_query 查询 ${operation}，从返回的明细里取。` +
+  '“上一班”取最近一个已结束的班次；有多条产线符合时逐条读取并分开说明。取到后继续读取所问的数据，再回答。';
+/** 回答在向用户要产线、班次或日期 */
+export const asksForParameters = (answer: string) =>
+  /(?:提供|指定|告知|告诉我|补充|确认|需要|明确|哪[条个一]).{0,30}(?:产线|班次|日期|\bline|\bshift|local_date)/i.test(answer);

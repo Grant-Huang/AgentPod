@@ -57,7 +57,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plananswer-'));
 process.chdir(dir);
 fs.writeFileSync(
   path.join(dir, '.agentpod_worlds.json'),
-  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a' } }] })
+  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a', ATTAINMENT: 'on', SHIFTS: 'on' } }] })
 );
 const { runHarnessSession } = await import('../server/harness.ts');
 const { getWorldRegistry } = await import('../server/world/index.ts');
@@ -235,6 +235,21 @@ describe('主循环：没读到数据就给出数值', () => {
     const r = await run(ASK, [summary, broken, { text: '今天共完成 12,400 件。' }]);
     assert.match(JSON.stringify(r.bodies[3]), /mes\.work_order\.find 因参数有误没有读成/);
     assert.match(r.text, /^> ⚠️ 本轮有查询没有读成（mes\.work_order\.find）/);
+  });
+
+  it('产线、班次能自己查到却反问用户：提醒一次，并点名去哪里查', async () => {
+    const describe: Reply = { tool: 'world_describe', args: { world_id: 'mes', operation_id: 'mes.production.attainment' } };
+    const why = '为什么上一班的产量达成率是这个水平？';
+    const r = await run(why, [describe, { text: '请提供产线、班次和日期。' }, { text: '仍需您提供产线。' }]);
+    assert.match(JSON.stringify(r.bodies[2]), /现在就用 world_query 查询 mes\.production\.shifts/);
+    assert.equal(r.bodies.length, 3, '只提醒一次');
+    // 必填参数一次列全，并给出来源
+    const bare: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'mes.production.attainment', arguments_json: '{}' } };
+    const missing = await run(why, [bare, { text: '读不到。' }]);
+    assert.match(JSON.stringify(missing.bodies[1]), /「line」、「shift」、「local_date」。先查询 mes\.production\.shifts/);
+    const typo: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'get_statistics', arguments_json: '{}' } };
+    const listed = await run(why, [typo, { text: '读不到。' }]);
+    assert.match(JSON.stringify(listed.bodies[1]), /可用的查询：.*mes\.production\.attainment（读班次达成，必填 line、shift、local_date）/);
   });
 
   it('写错操作名、随后读到了别的数据：不算漏读，不加提醒', async () => {

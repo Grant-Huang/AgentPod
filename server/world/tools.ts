@@ -1,3 +1,4 @@
+import { NO_SUCH_QUERY } from './registry.ts';
 import type { QueryResolution, QueryAudit } from './queryResolution.ts';
 import { APPROVED_ROUTE, SIM_ROUTE, matchesRoute, processRoute } from './approvedRoute.ts';
 import { createHash } from 'node:crypto';
@@ -529,6 +530,11 @@ export async function runWorldTool(
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
       // 只对看得见、已启用的操作给提示；停用或不存在的由下面的正常检查报错
       const usable = (visible?.operations ?? cardBefore?.operations ?? []).filter((o) => o.kind === 'query' && o.status === 'enabled');
+      if (usable.length && !cardBefore?.operations.some((o) => o.id === operation)) {
+        // 写错操作名：直接给出能用的，省掉再查一次卡片的一步
+        const list = usable.slice(0, 40).map((o) => `${o.id}（${o.label}${freeRequired(o).length ? '，必填 ' + freeRequired(o).join('、') : ''}）`);
+        return { ok: false, code: 'INVALID_ARGUMENT', error: `${NO_SUCH_QUERY}。可用的查询：${list.join('；')}` };
+      }
       const absent = (usable.find((o) => o.id === operation)?.parameters ?? [])
         .filter((p) => p.required && parsed.value[p.name] === undefined).map((p) => p.name);
       const source = absent.length ? parameterSource(absent, usable) : undefined;

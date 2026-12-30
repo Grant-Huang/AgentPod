@@ -119,6 +119,12 @@ const queryOps = (domain) => [
           fields: [{ name: 'plan_quantity', type: 'number', meaning: '计划量' }],
           status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
         },
+        // SHIFTS=on：列出班次，明细里含读达成所需的产线、班次、日期
+        ...(process.env.SHIFTS === 'on' ? [{
+          id: `${domain}.production.shifts`, label: '列出班次', capability: 'production', kind: 'query', tool: 'list_shifts', parameters: [],
+          fields: ['line', 'shift', 'local_date'].map((name) => ({ name: `items[].${name}`, type: 'string', meaning: name })),
+          status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+        }] : []),
         ...(process.env.LOSSES === 'off' ? [] : [{
           id: `${domain}.equipment.losses`, label: '读设备损失', capability: 'equipment', kind: 'query',
           tool: 'read_equipment_losses', produces: 'equipment_losses@2',
