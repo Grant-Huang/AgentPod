@@ -17,6 +17,7 @@ import { exportFinalDraft, runChapterDelivery } from './harness/chapters.ts';
 import type { HarnessContext, HarnessParams } from './harness/context.ts';
 import { finishRun, inventsPlantFigures } from './harness/finalAnswer.ts';
 import { callStepModel } from './harness/modelCall.ts';
+import { missingNewsQuery } from './harness/newsGrounding.ts';
 import {
   routeWithSmallModel,
   shouldBypassSmallModelRouter,
@@ -64,6 +65,18 @@ function compressHistoryTurn(text: string, idx: number, total: number): string {
   return `${stripped.slice(0, limit)}…（历史内容已精简）`;
 }
 
+/** 由代码发起一次新闻检索，结果按工具调用写进对话 */
+async function searchNews(ctx: HarnessContext, run: HarnessRun, query: string): Promise<void> {
+  const call = { id: `call_news_${Date.now()}`, name: 'web_search', args: { query } };
+  run.conversation.push({ role: 'assistant', text: '', assistantToolCalls: [call] });
+  await runWebSearchCall({
+    call, stepCount: run.stepCount, emit: ctx.emit, conversation: run.conversation, prompt: query,
+    // 按新闻流程取原始片段，省掉一次摘要模型调用
+    routeDecision: { workflow: 'news_search' },
+    collectedSources: run.collectedSources, settings: ctx.settings, params: ctx.params, recordUsage: run.recordUsage,
+  });
+}
+
 /** 多轮工具循环；模型调用失败且无法继续时返回 false（错误事件已发出） */
 async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolean> {
   const { prompt, emit, signal, routeDecision, output, outputs, pptxRequest, fixedBrand, longDelivery, maxSteps } = ctx;
@@ -72,14 +85,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
   // 同时问新闻和工厂：新闻由代码先检索一次。交给模型时，步数常被其中一半用完，另一半没查就作答
   if (!ctx.deviceList && ctx.enabledTools.includes('web_search') && ctx.enabledTools.includes('world_query') &&
       !run.collectedSources.length && asksNewsAndPlant(prompt)) {
-    const call = { id: `call_news_${Date.now()}`, name: 'web_search', args: { query: newsPart(prompt) } };
-    run.conversation.push({ role: 'assistant', text: '', assistantToolCalls: [call] });
-    await runWebSearchCall({
-      call, stepCount: run.stepCount, emit, conversation: run.conversation, prompt: newsPart(prompt),
-      // 按新闻流程取原始片段，省掉一次摘要模型调用
-      routeDecision: { workflow: 'news_search' },
-      collectedSources: run.collectedSources, settings: ctx.settings, params: ctx.params, recordUsage: run.recordUsage,
-    });
+    await searchNews(ctx, run, newsPart(prompt));
     run.newsSearched = run.collectedSources.length > 0;
   }
   while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
@@ -110,6 +116,15 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
         run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact。' });
         continue;
+      }
+      // 没检索就答新闻：丢掉这份草稿，由代码检索一次后重写。只提醒模型不够，弱模型会照样编
+      const newsQuery = missingNewsQuery(ctx, run);
+      if (newsQuery) {
+        run.newsRetried = true;
+        await searchNews(ctx, run, newsQuery);
+        // 还有步数就接着走；没有来源或步数用完时，留给收尾处理
+        if (run.collectedSources.length && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) continue;
+        if (run.collectedSources.length) break;
       }
       // 能力发现不等于业务读取。未查即答空和只写计划共用一次纠正机会。
       const hasFiles = ctx.tables.length + ctx.docs.length > 0;

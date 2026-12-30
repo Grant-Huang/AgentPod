@@ -89,6 +89,8 @@ export class HarnessRun {
   parameterSource = '';
   /** 同时问新闻和工厂时，新闻那一半已由代码检索成功 */
   newsSearched = false;
+  /** 模型没检索就答新闻，已由代码补检索过（最多一次） */
+  newsRetried = false;
   /** 因参数有误没读成、之后也没补读成功的查询（操作 ID） */
   readonly unfinishedReads = new Set<string>();
   planNudged = false;

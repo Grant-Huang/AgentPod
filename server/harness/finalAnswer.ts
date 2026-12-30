@@ -16,6 +16,7 @@ import { invokeGatewayModel, writingInstruction } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
+import { groundNews } from './newsGrounding.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
 import { asksSiteFact, countFigures, NO_LOOKUP, partialReadNotice, UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures } from '../world/planAnswer.ts';
@@ -248,6 +249,8 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
       (ctx.params.history ?? []).some((h) => countFigures(h.content) > 0);
     run.finalAnswerText = maybeGrounded ? `${run.worldReadOk ? partialReadNotice([...run.unfinishedReads]) : UNREAD_FIGURES_NOTICE}\n\n${run.finalAnswerText}` : UNREAD_FIGURES_REPLY;
   }
+
+  run.finalAnswerText = groundNews(ctx, run, run.finalAnswerText);
 
   // 新闻检索过却一条都没引用：把来源原样列出，不让这一半悄悄漏掉
   if (run.newsSearched && !run.emittedArtifact && !/\[\d+\]/.test(run.finalAnswerText)) {
