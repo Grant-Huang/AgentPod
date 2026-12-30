@@ -781,3 +781,10 @@ test('#485 R13 分项占停机的分钟数按分项核对，不误当总量', ()
   for (const text of ['换型占A线停机60分钟', 'A线停机60分钟', '设备故障占A线停机80分钟的75%'])
     assert.throws(() => check(loss, text), /停机应为100分钟/, text);
 });
+
+test('#485 可能区间仍按同批已完成量核对，计划占比另计', () => {
+  assert.throws(() => check(shift, '实际合格率可能在76%（待判全不合格）至80%之间'), /95%/);
+  assert.doesNotThrow(() => check(shift, '实际合格率可能在95%至100%之间'));
+  assert.doesNotThrow(() => check(shift, '合格占计划可能在76%至80%之间'));
+  assert.doesNotThrow(() => check(shift, '班末合格率可能在76%至80%之间'));
+});
