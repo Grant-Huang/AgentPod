@@ -121,7 +121,7 @@ const queryOps = (domain) => [
         },
         // SHIFTS=on：列出班次，明细里含读达成所需的产线、班次、日期
         ...(process.env.SHIFTS === 'on' ? [{
-          id: `${domain}.production.shifts`, label: '列出班次', capability: 'production', kind: 'query', tool: 'list_shifts', parameters: [],
+          id: `${domain}.production.shifts`, label: '列出班次', capability: 'production', kind: 'query', tool: 'list_shifts', produces: 'shift_plans@1', parameters: [],
           fields: ['line', 'shift', 'local_date'].map((name) => ({ name: `items[].${name}`, type: 'string', meaning: name })),
           status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
         }] : []),
@@ -386,6 +386,10 @@ function query(a) {
   if (op.id.endsWith('.shift_capacity.snapshot')) return reply(JSON.parse(process.env.SNAPSHOT_JSON ?? '{}'));
   if (op.id.endsWith('.find')) {
     return ORDERS.some((o) => o.id === args.order_number) ? reply({ reference: `ref-${args.order_number}` }) : err('NOT_VISIBLE');
+  }
+  if (op.id.endsWith('.production.shifts')) {
+    const row = (shift, local_date, from, to, status) => ({ line: 'LINE-A', shift, local_date, start_at: `${local_date}T${from}:00-08:00`, end_at: `${local_date}T${to}:00-08:00`, status });
+    return reply({ items: [row('A', '2026-12-27', '06:00', '14:00', 'in_progress'), row('B', '2026-12-26', '14:00', '22:00', 'ended')], total: 2, next_offset: null });
   }
   if (op.id.endsWith('.read_delay')) {
     return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ ...(TIME_BASE === 'on' ? { time_base: 'rfc3339' } : {}), evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
