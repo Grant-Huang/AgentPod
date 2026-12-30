@@ -104,6 +104,16 @@ export function freshSentences(before: string, s: Section, sources: string[]): s
     !(/^\s*\|/.test(u.text) ? u.text.split('|').every(known) : known(u.text))).map((u) => u.text).slice(0, 40);
 }
 
+/** 从头写时，核对改写出来的新句子也要逐句找依据：一次带上各篇的，资料全文只发一遍 */
+export const freshRequest = (source: string, fresh: string[]) =>
+  '以下是资料全文。\n' + source + '\n\n新句子查依据：下面是改稿时刚写进去的句子，逐句在资料里找依据，每句一行，一句也不能漏。能找到的写“【依据】第 1 句｜逐字抄资料里能直接得出它的一句”；资料只说了大概、句子却写出具体内容的也算没有，写“【依据】第 1 句｜无”；只是过渡、概括前文或标明“本文判断”的写“【依据】第 1 句｜过渡”。\n' +
+  fresh.map((x, i) => '第 ' + (i + 1) + ' 句 ' + x).join('\n') + '\n只返回纯文本，不要 JSON、代码围栏和开场白，最后一行写“【完】”。';
+export function parseFresh(raw: string, fresh: number, sources: string[]): Review {
+  const found = parseReview(raw, 0, fresh, sources);
+  if (found.silent.length === fresh) throw Error('没有写对“【依据】第 1 句｜……”');
+  return found;
+}
+
 export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean; /** 本篇各章要点，去重后用来写充实 */ points: string; /** 字数还能减多少 */ room: string; /** 返修意见：只处理这些，其余段落不动 */ notes?: string[]; /** 返修后复查：上一轮的意见和新写的句子，逐条回答 */ review?: { complaints: string[]; fresh: string[] } }) {
   return '以下是资料全文。\n' + p.source + '\n\n' + (p.earlier ? '以下是前面已经定稿的内容，只用来查重复。\n' + p.earlier + '\n\n' : '') +
     '以下是待核对的成稿，不是依据；段落前是编号，[0] 是章末结论。\n' + p.chapters.map((i) => '第 ' + (i + 1) + ' 章 ' + p.headings[i] + '\n' + lines(p.sections[i])).join('\n\n') +

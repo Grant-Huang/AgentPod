@@ -6,7 +6,8 @@
  */
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
-import { BODY, diagramCrossings, FONT, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
+import { voiced } from './polish.ts';
+import { BODY, diagramCrossings, FONT, visualLength, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
 import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 
@@ -45,8 +46,8 @@ export function figureRequest(n: number, heading: string, paragraphs: string[], 
       ? '前面各章已经画过：' + drawn.map((d) => '第 ' + d.chapter + ' 章 ' + figureType(d.spec) + '「' + d.spec.title + '」').join('；') +
         '。不要重复同样的内容；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型。\n'
       : '') +
-    '' + (again.note ? '用户对这一章的图提了意见，必须照做：' + again.note + '\n' : '') +
-    '只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
+    '' + (again.note ? '用户对这一章的图提了意见，必须照做，但意见里的措辞不要写进图里：' + again.note + '\n' : '') +
+    '图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
     '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
@@ -106,7 +107,7 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
     const label = '第 ' + (i + 1) + ' 张图：';
     try {
       const spec = parseChapterFigure(diagramOf(item), chapter);
-      const poor = tangled(spec) || sameTable(spec, paragraphs) || invented(spec, chapter);
+      const poor = tangled(spec) || sameTable(spec, paragraphs) || invented(spec, chapter) || figureTalk(spec, chapter);
       if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
       const digits = typeof item.after === 'string' ? /^\s*\[?\s*(\d+)\s*\]?\s*$/.exec(item.after)?.[1] : undefined;
@@ -119,13 +120,28 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       if (crowded) errors.push(label + '和另一张图挨在一起，请放到不同的内容后面，或只留一张');
       else placed.push({ after, spec });
     } catch (e) {
-      errors.push(label + (e instanceof Error ? e.message : String(e)));
+      const why = e instanceof Error ? e.message : String(e);
+      // 名称太长时给出正文里现成的短说法，免得三次都卡在同一条
+      const short = /超过 \d+ 个字/.test(why) ? shortNames(paragraphs) : [];
+      errors.push(label + why + (short.length ? '。可以换成正文小标题里的说法，全名放进单元格或说明：' + short.join('、') : ''));
     }
   });
   if (errors.length && !(final && placed.length)) throw Error(errors.join('\n'));
   return placed.sort((a, b) => a.after - b.after);
 }
 
+/** 小标题去掉序号、括号里的全名后剩下的短说法 */
+const shortNames = (paragraphs: string[]): string[] => [...new Set(paragraphs.flatMap((x) => x.split('\n')).flatMap((l) => {
+  const head = /^\s*#{3,6}\s+(.+)$/.exec(l)?.[1] ?? '';
+  return [head.replace(/\*\*/g, '').replace(/^(?:第?[一二三四五六七八九十\d]+[、.．)）]\s*)/, '').split(/[：:（(]|——/)[0].trim()].filter((x) => x && visualLength(x) <= 12);
+}))].slice(0, 10);
+/** 图里谈稿子、资料的话；“正文字号”“资料中心”这类真内容不算，本章正文里原有的说法也不算 */
+const META = /正文(?:里|中)?(?:所|已|没有?|未)?(?:举|提到?|给出?|说|写|讲|列)|正文(?:里|中)?的(?:例子|说法|内容)|本章(?!程)|本讲(?!义)|这一章|上文|前文|(?:资料|附件|原文)(?:里|中(?!心))/;
+function figureTalk(spec: FigureSpec, chapter: string): string {
+  const own = new Set([...chapter.matchAll(new RegExp(META, 'g'))].map((m) => m[0]));
+  const talk = figureTexts(spec).flatMap((x) => { const hit = META.exec(x)?.[0]; return (hit && !own.has(hit)) || voiced(x).some((y) => !chapter.includes(y)) ? [x] : []; });
+  return talk.length ? '图里在谈稿子或资料本身：「' + talk.slice(0, 4).join('」「') + '」。改成直接写内容' : '';
+}
 /** 连线太乱的关系图：分到五项以上再汇到一处的必然绕行；其余按最好的摆法数交叉 */
 export function tangled(spec: FigureSpec): string {
   if (!('edges' in spec)) return '';

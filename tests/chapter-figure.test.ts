@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.ts';
 import { figureRequest, figureSvg, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
+import { visualLength } from '../src/shared/diagramLayout.ts';
 import { parseFigureSpec } from '../src/shared/figureLayout.ts';
 
 const table = (columns: string[], rows: [string, string[]][]) => ({ type: 'compare', title: '图名', columns, rows: rows.map(([title, cells]) => ({ title, cells })) });
@@ -42,7 +43,7 @@ it('正文只说应当不同，图里逐格编出来的退回；个别找不到�
   const ask = figureCheckRequest([spec], text, '', { note: '不写各类听众关注什么', strange: unfamiliar(spec, text[0]) });
   assert.match(ask, /接口性能指标/);
   assert.match(ask, /不写各类听众关注什么/);
-  assert.match(figureRequest(7, '听众', text, '', [], [], '', { note: '不写各类听众关注什么', most: 1 }), /必须照做：不写各类听众关注什么[^]*/);
+  assert.match(figureRequest(7, '听众', text, '', [], [], '', { note: '不写各类听众关注什么', most: 1 }), /必须照做[^\n]*：不写各类听众关注什么/);
 });
 
 it('核对说正文没有写、或把“理论上”画成确定的，标成 minor 也按不合格算；措辞出入仍可用', () => {
@@ -59,4 +60,35 @@ it('步骤图的说明文字再长也能净化通过，框里的字不截', () =
   const html = stepsHtml(items, '1', true);
   assert.ok(/aria-label="([^"]*)"/.exec(html)![1].length <= 201);
   assert.ok(html.includes('第九项'));
+});
+
+const papers = ['Think Before You Speak', 'Mind-Paced Speaking', 'Can Models Think While Speaking', 'Thinking While Listening', 'Latent Speech Reasoning'];
+it('五篇英文论文名做行名放得下：字数按显示宽度算，文字不出画布、首列不压到单元格', () => {
+  assert.equal(visualLength('Think Before You Speak'), 11);
+  assert.equal(visualLength('先想后说'), 4);
+  const cells = ['先生成完整思考再开口', '边说边想，按节奏穿插'];
+  const svg = figureSvg(parseFigureSpec(table(['做法', '代价'], papers.map((x) => [x, cells]))), 'p-');
+  const width = Number(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+)/.exec(svg)![1]);
+  assert.ok(width <= 864, '图宽 ' + width);
+  // 每行文字按估算宽度不越过下一列的起点
+  const texts = [...svg.matchAll(/<text\b([^>]*)>(.*?)<\/text>/g)].filter((m) => !m[1].includes('middle')).flatMap((m) => [...m[2].matchAll(/<tspan\b([^>]*)>([^<]*)/g)].map((t) => ({ x: Number(/\bx="([-\d.]+)"/.exec(t[1] + m[1])![1]), text: t[2] })).concat(/<tspan/.test(m[2]) ? [] : [{ x: Number(/\bx="([-\d.]+)"/.exec(m[1])![1]), text: m[2] }]));
+  const starts = [...new Set(texts.map((t) => t.x))].sort((a, b) => a - b);
+  for (const t of texts) {
+    const next = starts.find((x) => x > t.x + 40) ?? width;
+    assert.ok(t.x + visualLength(t.text) * 16 * 1.06 <= next + 8, t.text + ' 越界');
+  }
+  // 五个对象写成列也行，自动对调
+  assert.equal((parseFigureSpec(table(papers, [['做法', papers.map(() => cells[0])], ['代价', papers.map(() => cells[1])]])) as any).rows.length, 5);
+});
+
+it('名称仍然太长时，把正文小标题里的短说法告诉模型', () => {
+  const text = ['### 一、先想后说（Think Before You Speak）\n先生成思考。', '### 二、边想边说：按节奏穿插\n边说边想。'];
+  assert.throws(() => place(table(['做法', '代价'], [['一篇名字特别长长到无论怎么折行都放不进首列的论文全名', ['先生成思考', '慢']], ['乙', ['边说边想', '快']]]), text), /请缩短。可以换成[^]*先想后说、边想边说/);
+});
+
+it('图里谈稿子或资料的话退回；同样字眼的真内容不误伤', () => {
+  const text = ['先看油位，再看温度。资料中心负责归档，正文字号用十八，保养要按本章程办理。'];
+  const say = (column: string) => place(table([column, '做法'], [['先', ['先看油位', '先看油位']], ['后', ['再看温度', '再看温度']]]), text);
+  for (const bad of ['正文举的例子', '正文里的例子', '本章内容', '资料中的说法']) assert.throws(() => say(bad), /谈稿子或资料/, bad);
+  for (const good of ['正文字号', '资料中心', '本章程']) assert.equal(say(good).length, 1, good);
 });

@@ -14,7 +14,7 @@
  * 新图型以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。
  * 前后端共用，不能引用 Node 内置模块。输出仍要经过 svgSanitize.ts。
  */
-import { CANVAS_W, clip, FONT, HEADING_W, layoutDiagram, obj, PAD, parseDiagramSpec, SIZE, str, textWidth, widest, wrap, type DiagramSpec } from './diagramLayout.ts';
+import { CANVAS_W, clip, FONT, HEADING_W, layoutDiagram, obj, PAD, parseDiagramSpec, SIZE, str, textWidth, widest, wrap, type DiagramSpec, visualLength } from './diagramLayout.ts';
 import { SvgRejectedError } from './svgSanitize.ts';
 
 interface Heading { title: string; subtitle: string }
@@ -75,7 +75,7 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
   const take = (v: unknown, max: number, where: string, required = false): string => {
     const text = trim ? clip(str(v), max) : str(v);
     if (required && !text) errors.push(`${where}不能为空`);
-    if (Array.from(text).length > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
+    if (visualLength(text) > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
     return text;
   };
   /** 取一个数组并检查个数；超出的部分不再逐项检查 */
@@ -119,7 +119,7 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
         // 把行名又写进了第一格：多出来的那一格与行名相同，去掉
         const cells = (given.length === columns.length + 1 && str(given[0]) === str(o.title) ? given.slice(1) : given).map((c) => take(c, PROSE, `第 ${i + 1} 行的单元格`));
         if (cells.length !== columns.length) errors.push(`第 ${i + 1} 行有 ${cells.length} 个单元格，应与 columns 一样是 ${columns.length} 个`);
-        return { title: take(o.title, 12, `第 ${i + 1} 行的 title`, true), cells };
+        return { title: take(o.title, 24, `第 ${i + 1} 行的 title`, true), cells };
       }),
     };
   } else if (type === 'checks') {
@@ -157,7 +157,7 @@ function turnTable(root: Record<string, unknown>): void {
   const columns = Array.isArray(root.columns) ? root.columns.map(str) : [];
   const rows = Array.isArray(root.rows) ? root.rows.map(obj) : [];
   const even = rows.every((r) => Array.isArray(r.cells) && r.cells.length === columns.length);
-  if (columns.length < 5 || columns.length > 7 || rows.length < 2 || rows.length > 4 || !even || columns.some((c) => Array.from(c).length > 12)) return;
+  if (columns.length < 5 || columns.length > 7 || rows.length < 2 || rows.length > 4 || !even || columns.some((c) => visualLength(c) > 24)) return;
   root.columns = rows.map((r) => str(r.title));
   root.rows = columns.map((title, i) => ({ title, cells: rows.map((r) => (r.cells as unknown[])[i]) }));
   root.highlight = '';
@@ -299,7 +299,8 @@ function layoutTimeline(spec: TimelineSpec): string {
 /** 对照表：行是维度、列是对象，重点列用蓝色 */
 function layoutCompare(spec: CompareSpec): string {
   // 先按上限折行，再收缩：首列贴合最长的维度名，其余各列等宽
-  const firstMax = 128;
+  // 行名是英文论文名之类的长名称时，首列放宽，免得折成很多行
+  const firstMax = spec.rows.some((r) => visualLength(r.title) > 12) ? 200 : 128;
   const colMax = Math.min(320, (MAX_WIDTH - firstMax) / spec.columns.length);
   const heads = spec.columns.map((c) => wrap(c, SIZE.main, colMax - 28));
   const rows = spec.rows.map((r) => {

@@ -688,3 +688,54 @@ it('断点里有一张排不出来的图，装配时只去掉这一张，不调�
   assert.equal((again.html!.match(/<figure class="diagram">/g) ?? []).length, 3);
   assert.match(again.text, /第 2 章有一张图排版出错，已去掉/);
 });
+
+const invented = '工程师听的时候最看重接口延迟的毫秒级指标。';
+/** 第 1 章的核对改写里混进一句资料没有的话；own 决定后面怎么回答 */
+const withInvented = (own: (x: string) => string | undefined) => (x: string) => own(x) ?? (x.includes('定稿核对') && /待核对的成稿[^]*第 1 章/.test(x)
+  ? fixesText([{ chapter: 1, from: 1, to: 1, type: 'language', why: '不通', evidence: '', text: /\[1\] ([^\n]+)/.exec(x.slice(x.indexOf('待核对的成稿')))![1] + invented }]) : undefined);
+const verdicts = (x: string, bad: string) => [...x.matchAll(/^第 (\d+) 句 (.*)$/gm)].map((m) => '【依据】第 ' + m[1] + ' 句｜' + (m[2].includes(bad) ? '无' : '过渡')).join('\n') + '\n【完】';
+
+it('从头写也核对改稿时新写的句子：没有依据的改掉；改不掉的写进未达标', async (t) => {
+  const kept = await run(t, withInvented((x) => (x.includes('新句子查依据') ? verdicts(x, invented) : undefined)));
+  assert.equal(kept.error, undefined);
+  assert.equal(count(kept.calls, '新句子查依据'), 1, '各篇合成一次，资料只发一遍');
+  assert.match(kept.text, /未达标[^]*第 1 章改稿时新写的「工程师听的时候[^]*没有找到资料依据/);
+  const fixed = await run(t, withInvented((x) => (x.includes('新句子查依据') ? verdicts(x, invented)
+    : x.includes('上次的改写稿不能用') ? '【第 1 处】\n' + /原稿：([^\n]+)/.exec(x)![1].replace(invented, '') + '\n【完】' : undefined)));
+  assert.ok(!fixed.saved.sections[0].paragraphs.join('').includes(invented));
+  assert.doesNotMatch(fixed.text, /未达标/);
+  assert.equal(fixed.saved.origin, undefined);
+});
+
+it('收尾时中断：重试接着收尾，不重做各篇核对', async (t) => {
+  const first = await run(t, withInvented((x) => (x.includes('新句子查依据') ? verdicts(x, invented) : undefined)));
+  const middle = first.saves.find((x) => JSON.parse(x.slice(12)).finishing)!;
+  const rest = await run(t, (x) => (x.includes('新句子查依据') ? verdicts(x, invented) : undefined), middle);
+  assert.equal(rest.error, undefined);
+  assert.equal(count(rest.calls, '以下是待核对的成稿'), 0);
+  assert.equal(count(rest.calls, '新句子查依据'), 1);
+  assert.equal(count(rest.calls, '校对下面的成稿'), 2);
+});
+
+it('从头写时表格没讲全：核对后仍缺就再补一次，补完再查；仍缺的写进未达标', async (t) => {
+  const thin = '常见故障有八种：' + faults.map((x) => x[0]).join('、') + '。';
+  const own = (reply: string) => (x: string) => x.includes('没有写明归哪一章') ? '{"places":[{"id":1,"chapter":1}]}'
+    : x.includes('现在一次写完整个讲座1') || x.includes('现在重写整个讲座1') ? '## 方案\n' + thin + '\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : x.includes('上次的改写稿不能用') && x.includes('没有讲到对应的内容') ? '【第 1 处】\n' + reply + '\n【完】' : undefined;
+  const full = await run(t, own(fullTable), undefined, prompt, undefined, manual);
+  assert.equal(full.error, undefined);
+  assert.match(full.html!, /按基准块重新标定原点/);
+  assert.doesNotMatch(full.text, /可能仍缺/);
+  const part = await run(t, own(thin.slice(0, -1) + '。漏油要更换轴端密封圈并补足油量。'), undefined, prompt, undefined, manual);
+  assert.match(part.text, /未达标[^]*第 1 章「设备故障对策」可能仍缺：(?!漏油)[^\n]*偏移/);
+  const same = await run(t, own(thin), undefined, prompt, undefined, manual);
+  assert.doesNotMatch(same.text, /未达标/);
+  assert.match(same.text, /核对时认为这几行已换了说法讲到[^\n]*可能仍缺/);
+});
+
+it('重画不成的章只在未达标里说一次', async (t) => {
+  const first = await run(t, (x) => (drawing(x) ? compare('两种方案') : undefined), undefined, drawPrompt);
+  const again = await run(t, (x) => (drawing(x) ? '不是 JSON' : undefined), withRedraw(first.saves.at(-1), [{ chapter: 2 }]), drawPrompt);
+  assert.equal(again.error, undefined);
+  assert.equal((again.text.match(/^- 第 2 章/gm) ?? []).length, 1, again.text);
+});

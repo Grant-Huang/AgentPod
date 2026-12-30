@@ -91,10 +91,15 @@ export function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
+/** 按显示宽度算的字数：英文字母、数字和半角符号两个算一个字。论文名、产品名按字母逐个算会平白超限 */
+export const visualLength = (text: string): number => Math.ceil(Array.from(text).reduce((n, c) => n + (c.charCodeAt(0) < 0x250 ? 0.5 : 1), 0));
+
 /** 超出字数时截断并加省略号，总长不超过 max */
 export function clip(text: string, max: number): string {
+  if (visualLength(text) <= max) return text;
   const chars = Array.from(text);
-  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
+  while (chars.length && visualLength(chars.join('')) > max - 1) chars.pop();
+  return `${chars.join('')}…`;
 }
 
 /** 视图是可选的阅读辅助。坏引用整步丢弃，绝不把焦点转移到另一条边。 */
@@ -132,7 +137,7 @@ export function parseDiagramSpec(raw: unknown, label = '', trim = false): Diagra
   const root = obj(data);
   const limit = (text: string, max: number, where: string): string => {
     if (trim) return clip(text, max);
-    if (Array.from(text).length > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
+    if (visualLength(text) > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
     return text;
   };
   const ids = new Set<string>();
