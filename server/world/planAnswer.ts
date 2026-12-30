@@ -155,7 +155,7 @@ export const findParametersNudge = (operation: string) =>
 export const asksForParameters = (answer: string) =>
   /(?:提供|指定|告知|告诉我|补充|确认|需要|明确|哪[条个一])[\s\S]{0,120}(?:产线|班次|日期|\bline|\bshift|local_date)/i.test(answer);
 
-const NEWS = /新闻(?!稿)|资讯|头条/;
+export const NEWS = /新闻(?!稿)|资讯|头条/;
 /** 按句读和并列词拆成小段 */
 const clauses = (text: string) => text.split(/[。？！?!；;\n，,]|以及|还有|另外|同时|和/).map((c) => c.trim()).filter(Boolean);
 /** 一句话里既要外面的新闻，又要自己工厂的数据。工厂部分须在新闻之外单独问到：“半导体设备行业有什么新闻”只是新闻 */
@@ -166,6 +166,9 @@ export const newsPart = (text: string) =>
   text.split(/[。？！?!；;\n]/).filter((part) => NEWS.test(part))
     .map((part) => (clauses(part).some((c) => !NEWS.test(c) && asksSiteFact(c))
       ? clauses(part).filter((c) => NEWS.test(c) || !asksAboutWorld(c)).join('，') : part.trim())).join('；');
+
+/** 没写“新闻”二字的外部动态：同样去掉问本厂的小段 */
+export const outsidePart = (text: string) => clauses(text).filter((c) => !asksSiteFact(c) && !PLANT_SPOKEN.test(c)).join('，');
 
 /** 问的是产量或计划达成 */
 export const asksOutput = (text: string) => /产量|产出|达成|多少件|几件/.test(text) && !/不良|报废|返工|质量/.test(text);
