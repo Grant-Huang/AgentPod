@@ -1,0 +1,149 @@
+{
+ "note": "R11 逐格下载映射（已剔除原始会话标识字段）",
+ "samples": [
+  {
+   "label": "DOCX-off-r1",
+   "genMs": 26017,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-off-r2",
+   "genMs": 22015,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-off-r3",
+   "genMs": 18039,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-on-r1",
+   "genMs": 14036,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-on-r2",
+   "genMs": 14019,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "DOCX-on-r3",
+   "genMs": 20044,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-off-r1",
+   "genMs": 12019,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-off-r2",
+   "genMs": 10032,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-off-r3",
+   "genMs": 10031,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-on-r1",
+   "genMs": 8037,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-on-r2",
+   "genMs": 8038,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "HTML-on-r3",
+   "genMs": 8030,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-off-r1",
+   "genMs": 8019,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-off-r2",
+   "genMs": 8021,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-off-r3",
+   "genMs": 8038,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-on-r1",
+   "genMs": 8032,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-on-r2",
+   "genMs": 8023,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "MD-on-r3",
+   "genMs": 8027,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-off-r1",
+   "genMs": 10037,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-off-r2",
+   "genMs": 8025,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-off-r3",
+   "genMs": 8045,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-on-r1",
+   "genMs": 10023,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-on-r2",
+   "genMs": 8035,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  },
+  {
+   "label": "PPTX-on-r3",
+   "genMs": 8042,
+   "poll": "DONE",
+   "pageTitle": "新会话"
+  }
+ ]
+}
