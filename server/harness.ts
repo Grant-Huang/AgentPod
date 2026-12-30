@@ -25,6 +25,7 @@ import {
 } from './harness/route.ts';
 import { HarnessRun } from './harness/runState.ts';
 import { describeModelAction, needsBoardStep, planStep } from './harness/step.ts';
+import { runWebSearchCall } from './harness/contentTools.ts';
 import { runToolCall } from './harness/toolDispatch.ts';
 import { selectToolsForWorkflow } from './harness/toolSelection.ts';
 import { fixedBrandBodyCount, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
@@ -42,6 +43,8 @@ import {
   asksAboutWorld,
   looksLikeSkippedWorldTools,
   asksForParameters,
+  asksNewsAndPlant,
+  newsPart,
   asksSiteFact,
   findParametersNudge,
   NO_LOOKUP,
@@ -66,6 +69,19 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
   const { prompt, emit, signal, routeDecision, output, outputs, pptxRequest, fixedBrand, longDelivery, maxSteps } = ctx;
   // 最多两次成功的能力发现延后升级，仍沿用原来的总步数上界。
   const discovery = new Set<string>();
+  // 同时问新闻和工厂：新闻由代码先检索一次。交给模型时，步数常被其中一半用完，另一半没查就作答
+  if (!ctx.deviceList && ctx.enabledTools.includes('web_search') && ctx.enabledTools.includes('world_query') &&
+      !run.collectedSources.length && asksNewsAndPlant(prompt)) {
+    const call = { id: `call_news_${Date.now()}`, name: 'web_search', args: { query: newsPart(prompt) } };
+    run.conversation.push({ role: 'assistant', text: '', assistantToolCalls: [call] });
+    await runWebSearchCall({
+      call, stepCount: run.stepCount, emit, conversation: run.conversation, prompt: newsPart(prompt),
+      // 按新闻流程取原始片段，省掉一次摘要模型调用
+      routeDecision: { workflow: 'news_search' },
+      collectedSources: run.collectedSources, settings: ctx.settings, params: ctx.params, recordUsage: run.recordUsage,
+    });
+    run.newsSearched = run.collectedSources.length > 0;
+  }
   while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
     throwIfAborted(signal);
     run.stepCount++;
@@ -101,7 +117,9 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       const missingRead = !run.worldReadAttempted && !hasFiles && routeDecision.workflow === 'general_qa' &&
         step.stepTools.some(t => t === 'world_query' || t === 'world_observe') &&
         claimsNoPlantData(answer);
-      const skipped = step.stepTools.includes('world_list') && !run.worldToolCalled && looksLikeSkippedWorldTools(answer);
+      // 同时问新闻和工厂、只查了新闻就作答，也算没查
+      const skipped = step.stepTools.includes('world_list') && !run.worldToolCalled &&
+        (looksLikeSkippedWorldTools(answer) || asksNewsAndPlant(prompt));
       const invented = inventsPlantFigures(ctx, run, answer);
       const noLookup = NO_LOOKUP.test(prompt);
       if (invented && !run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
@@ -340,7 +358,8 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     enabledSkills, promptSkills, routeDecision, enabledTools, output, outputs, pptxRequest, cognitiveBlocks, deviceList,
     fixedBrand: tables.length === 0 ? fixedBrandBodyCount(pptxRequest) : undefined,
     longDelivery: routeDecision.workflow === 'artifact_creation' && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000,
-    maxSteps: Math.max(1, Math.min(8, settings.maxSteps || 4)),
+    // 同时问新闻和工厂要查的更多，多给两步
+    maxSteps: Math.max(1, Math.min(8, (settings.maxSteps || 4) + (enabledTools.includes('world_query') && asksNewsAndPlant(prompt) ? 2 : 0))),
     sqlErrorThreshold: Math.max(1, Math.min(5, settings.sqlErrorThreshold || 2)),
   };
 

@@ -274,13 +274,40 @@ describe('主循环：没读到数据就给出数值', () => {
   });
 });
 
-it('同时问新闻和工厂：第一步只给联网检索，之后才给工厂查询；只问工厂不受影响', async () => {
-  const names = (body: any) => (body.tools ?? []).map((t: any) => t.function.name);
-  const mixed = await run('今天有什么制造业新闻？我们工厂各产线今日产量是多少件？', [
-    { tool: 'web_search', args: { query: '制造业新闻' } }, { text: '没有查到。' }]);
-  const steps = mixed.bodies.filter((b) => b.tools?.length);
-  assert.deepEqual(names(steps[0]), ['web_search']);
-  assert.ok(names(steps[1]).includes('world_query'));
-  const plant = await run('我们工厂各产线今日产量是多少件？', [{ text: '请稍候。' }]);
-  assert.ok(names(plant.bodies.find((b) => b.tools?.length)).includes('world_query'));
+it('同时问新闻和工厂：新闻由代码先查一次，之后只给工厂工具；漏答的一半如实补上', async () => {
+  const searches: any[] = [];
+  const tavily = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      searches.push(JSON.parse(raw));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ results: [{ title: '新闻甲', url: 'https://news.example/a', content: '内容', score: 0.9 }] }));
+    });
+  });
+  await new Promise<void>((r) => tavily.listen(0, '127.0.0.1', r));
+  const saved = { TAVILY_BASE_URL: process.env.TAVILY_BASE_URL, TAVILY_API_KEY: process.env.TAVILY_API_KEY };
+  process.env.TAVILY_BASE_URL = `http://127.0.0.1:${(tavily.address() as any).port}`;
+  process.env.TAVILY_API_KEY = 'tvly-test';
+  try {
+    const names = (body: any) => (body.tools ?? []).map((t: any) => t.function.name);
+    const mixed = await run('今天有什么制造业新闻？我们工厂各产线今日产量是多少件？', [{ text: '稍后处理。' }]);
+    assert.equal(searches.length, 1);
+    assert.match(searches[0].query, /制造业新闻/);
+    assert.doesNotMatch(searches[0].query, /产量|产线/, '不拿本厂内容去搜');
+    const steps = mixed.bodies.filter((b) => b.tools?.length);
+    assert.ok(names(steps[0]).includes('world_query') && !names(steps[0]).includes('web_search'));
+    assert.match(JSON.stringify(steps[0].messages), /新闻甲/);
+    assert.match(JSON.stringify(steps.at(-1)), new RegExp(PLAN_ANSWER_NUDGE.slice(0, 20)));
+    assert.ok(mixed.text.startsWith(PLAN_ANSWER_NOTICE), mixed.text);
+    assert.match(mixed.text, /新闻检索结果[\s\S]*\[新闻甲\]\(https:\/\/news\.example\/a\)/);
+    const cited = await run('今天有什么制造业新闻？我们工厂各产线今日产量是多少件？', [{ text: '新闻甲发布 [1]。' }]);
+    assert.doesNotMatch(cited.text, /新闻检索结果/);
+    const before = searches.length;
+    await run('我们工厂各产线今日产量是多少件？', [{ text: '请稍候。' }]);
+    assert.equal(searches.length, before, '只问工厂不联网');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    tavily.close();
+  }
 });

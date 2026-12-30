@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ReferenceLedger, WorldError } from '../server/world/index.ts';
 import { validateQueryArguments } from '../server/world/queryGuard.ts';
-import { parameterSource } from '../server/world/tools.ts';
+import { parameterSource, shiftMarks } from '../server/world/tools.ts';
 import { decodeDescribe } from '../server/world/wire.ts';
 import type { CardOperation } from '../server/world/types.ts';
 
@@ -122,4 +122,16 @@ describe('缺必填参数：一次说全，并指出从哪里取', () => {
     assert.equal(parameterSource([...names, 'batch'], [attainment, shifts]), undefined);
     assert.equal(parameterSource(names, [op('envelope', [], names)]), undefined, '信封里的同名字段不是候选值');
   });
+});
+
+it('班次清单：按来源状态标出每条产线的当前班和最近结束的班，状态缺失就不标', () => {
+  const row = (line: string, shift: string, day: string, status?: string) =>
+    ({ line, shift, local_date: day, start_at: `${day}T06:00:00-08:00`, end_at: `${day}T14:00:00-08:00`, status });
+  const marks = shiftMarks({ items: [
+    row('L1', 'A', '2026-12-25', 'ended'), row('L1', 'A', '2026-12-27', 'in_progress'), row('L1', 'B', '2026-12-26', 'ended'),
+    row('L2', 'A', '2026-12-27', 'upcoming'),
+  ] })!;
+  assert.deepEqual(marks.lines.map((l) => [l.line, l.current_shift?.local_date, l.previous_shift?.shift, l.previous_shift?.local_date]),
+    [['L1', '2026-12-27', 'B', '2026-12-26']]);
+  assert.equal(shiftMarks({ items: [row('L1', 'A', '2026-12-27')] }), undefined);
 });

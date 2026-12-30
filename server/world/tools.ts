@@ -1,3 +1,4 @@
+import { asksOutput } from './planAnswer.ts';
 import { NO_SUCH_QUERY } from './registry.ts';
 import type { QueryResolution, QueryAudit } from './queryResolution.ts';
 import { APPROVED_ROUTE, SIM_ROUTE, matchesRoute, processRoute } from './approvedRoute.ts';
@@ -319,8 +320,26 @@ export function matchVisibleQueries(prompt: string, operations: CardOperation[])
       const part = op.label.slice(i-1,i+1);
       if (/^[一-龥]{2}$/.test(part) && text.includes(part)) matches.add(part);
     }
-    return {op, score:matches.size + (ascii ? 4 : 0)};
+    // 问产量、达成时口语很少说出操作的全名：按回包契约认出班次达成，直接把卡片给模型
+    const output = /^shift_attainment@/.test(op.produces ?? '') && asksOutput(text);
+    return {op, score:matches.size + (ascii ? 4 : 0) + (output ? 4 : 0)};
   }).filter(x => x.score >= 2).sort((a,b) => b.score - a.score).slice(0,3);
+}
+
+/**
+ * 班次清单（shift_plans）里每条产线的当前班和上一班。只按来源给出的状态和结束时刻判断，不推算班历：
+ * 弱模型会把进行中的班说成“上一班”。状态缺失就不给。
+ */
+export function shiftMarks(data: Record<string, unknown>) {
+  const rows = (Array.isArray(data.items) ? data.items : []).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object');
+  const brief = (r?: Record<string, unknown>) => r && { shift: r.shift, local_date: r.local_date, start_at: r.start_at, end_at: r.end_at };
+  const end = (r: Record<string, unknown>) => Date.parse(String(r.end_at));
+  const lines = [...new Set(rows.map((r) => r.line))].filter((l) => typeof l === 'string').slice(0, 20).map((line) => {
+    const own = rows.filter((r) => r.line === line);
+    const ended = own.filter((r) => r.status === 'ended' && Number.isFinite(end(r))).sort((a, b) => end(b) - end(a));
+    return { line, current_shift: brief(own.find((r) => r.status === 'in_progress')) ?? null, previous_shift: brief(ended[0]) ?? null };
+  }).filter((l) => l.current_shift || l.previous_shift);
+  return lines.length ? { lines, note: '按来源登记的班次状态得出。“上一班”用 previous_shift，“当班”用 current_shift；“今天”按来源业务日，要把当天各班的产量加起来。' } : undefined;
 }
 
 /** 必填、且不是引用型（引用型在卡片里已写明取自哪里）的参数名 */
@@ -422,6 +441,10 @@ function describeForModel(
         }
       : { note: '该世界未提供详细能力卡片，下面是由对象类型和事件种类推出的最简操作清单，没有字段含义和范围信息。' }),
     count: kept.length,
+    // 筛选条件写错时返回空列表，容易被误读成“来源没有任何查询”
+    ...(!kept.length && operations.length
+      ? { filter_note: `没有符合该 capability 或 operation_id 的操作，不代表来源没有数据。可用的操作：${operations.slice(0, 40).map((o) => o.id).join('、')}` }
+      : {}),
     ...(truncated ? { truncated: true, note: '卡片过长已截断，请用 capability 或 operation_id 缩小范围。' } : {}),
     ...(filter.operationId && kept.length === 0 ? { note: '没有这个操作（或已被管理员关闭）。' } : {}),
     operations: kept,
@@ -532,7 +555,11 @@ export async function runWorldTool(
       const usable = (visible?.operations ?? cardBefore?.operations ?? []).filter((o) => o.kind === 'query' && o.status === 'enabled');
       if (usable.length && !cardBefore?.operations.some((o) => o.id === operation)) {
         // 写错操作名：直接给出能用的，省掉再查一次卡片的一步
-        const list = usable.slice(0, 40).map((o) => `${o.id}（${o.label}${freeRequired(o).length ? '，必填 ' + freeRequired(o).join('、') : ''}）`);
+        // 名字最接近的排在前面（list_shifts → list_shift_plans）
+        const words = (id: string) => (id.toLowerCase().match(/[a-z]{3,}/g) ?? []).map((w) => w.replace(/s$/, '')).filter((w) => !['get', 'read', 'query'].includes(w));
+        const asked = new Set(words(operation));
+        const near = (o: CardOperation) => words(o.id).filter((w) => asked.has(w)).length;
+        const list = [...usable].sort((a, b) => near(b) - near(a)).slice(0, 40).map((o) => `${o.id}（${o.label}${freeRequired(o).length ? '，必填 ' + freeRequired(o).join('、') : ''}）`);
         return { ok: false, code: 'INVALID_ARGUMENT', error: `${NO_SUCH_QUERY}。可用的查询：${list.join('；')}` };
       }
       const absent = (usable.find((o) => o.id === operation)?.parameters ?? [])
@@ -661,9 +688,11 @@ export async function runWorldTool(
         truncated: Boolean(truncated || r.truncated),
         timeContext: r.timeContext,
       }, ctx);
+      const shifts = /^shift_plans@/.test(op?.produces ?? '') ? shiftMarks(r.data) : undefined;
       return {
         ...head,
         ...sessionTime,
+        ...(shifts ? { registered_shifts: shifts } : {}),
         ...(audit ? {query_audit:audit} : {}),
         ...(audit?.mapped || audit?.corrections ? {resolved_filters:Object.fromEntries(Object.entries(parsed.value).filter(([k,v])=>original[k]!==v))} : {}),
         ...(windowMismatch ? {empty_hint:

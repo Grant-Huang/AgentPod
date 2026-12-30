@@ -154,3 +154,10 @@ export const asksForParameters = (answer: string) =>
 /** 一句话里既要外面的新闻，又要自己工厂的数据 */
 export const asksNewsAndPlant = (text: string) =>
   /新闻(?!稿)|资讯|头条/.test(text) && !NO_LOOKUP.test(text) && asksAboutWorld(text);
+/** 混问里要联网检索的那几句，去掉工厂部分，避免拿本厂产量去搜新闻 */
+export const newsPart = (text: string) =>
+  text.split(/[。？！?!；;\n]/).filter((part) => /新闻(?!稿)|资讯|头条/.test(part))
+    .map((part) => part.split(/[，,]/).filter((c) => /新闻(?!稿)|资讯|头条/.test(c) || !asksAboutWorld(c)).join('，')).join('；').trim();
+
+/** 问的是产量或计划达成 */
+export const asksOutput = (text: string) => /产量|产出|达成|多少件|几件/.test(text) && !/不良|报废|返工|质量/.test(text);
