@@ -156,23 +156,41 @@ const closePoints = (plans: PiecePlan[]) => {
 
 export const auditRequest = (plans: PiecePlan[], pieces: Pieces, process: boolean) =>
   '审核下面的大纲，只看用户要求。先逐条对照各' + pieces.name + '、各章的要点，把讲同一内容的归成一组写进 same，换了说法、详略不同的也算（同一个研究、概念、例子，同一组原因或步骤）；keep 是最该展开讲它的那一条，repeat 是其余各条。只是用到同一个概念、讲的是新内容的不算。再找出两类章节写进 drop：一是与用户要的内容无关、听众用不上的' +
-  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 写要点编号的最后一位。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) + closePoints(plans) +
-  '\n返回单个 JSON 对象，编号照抄方括号里的，没有就返回空数组；引用文字用「」，不要用英文双引号：{"same":[{"keep":"1.2.3","repeat":["3.1.2"],"what":"重复的内容，10 字以内"}],"drop":[{"part":1,"chapter":2,"points":[],"why":"原因"}]}';
+  (process ? '' : '，尤其是介绍这份稿子怎么分场、怎么定名、讲给谁、各场什么关系的') + '；二是与前面某章讲同一件事、去掉后不缺内容的。整章都该去掉的，points 留空；只有个别要点该去掉的，points 逐条写编号，并照抄那条要点的开头，编号和文字对不上的不会执行；why 只说被去掉的这几条。核心结论、适用范围和限定条件（例如“只是类比”）是内容，不能去掉。拿不准的不报。\n' + auditLines(plans, pieces) + closePoints(plans) +
+  '\n返回单个 JSON 对象，编号照抄方括号里的，没有就返回空数组；引用文字用「」，不要用英文双引号：{"same":[{"keep":"1.2.3","repeat":["3.1.2"],"what":"重复的内容，10 字以内"}],"drop":[{"part":1,"chapter":2,"heading":"照抄章名","points":[{"id":"1.2.3","text":"照抄这条要点的前 15 个字"}],"why":"原因"}]}';
 
-export const parseAudit = (data: any, plans: PiecePlan[]): { part: number; chapter: number; points: number[]; why: string }[] => {
+/** 去掉要点前核对编号、文字和理由说的是同一条：编号错了会删掉不该删的，宁可不删并记下来（wrong） */
+export function parseAudit(data: any, plans: PiecePlan[]): { drop: { part: number; chapter: number; points: number[]; why: string }[]; wrong: string[] } {
   if (!Array.isArray(data?.drop)) throw Error('缺少 drop');
   const seen = new Set<PieceChapter>();
-  return data.drop.flatMap((x: any) => {
+  const wrong: string[] = [];
+  const drop = data.drop.flatMap((x: any) => {
     const [part, chapter] = [Number(x?.part) - 1, Number(x?.chapter) - 1];
     const own = plans[part]?.chapters[chapter];
     // 同一章只认第一条意见：去掉要点后编号会变
     if (!own || seen.has(own)) return [];
     seen.add(own);
-    const points = [...new Set<number>((Array.isArray(x?.points) ? x.points : []).map((n: unknown) => Number(String(n).split('.').at(-1)!.replace(/\D/g, '')) - 1))].filter((n) => own.points[n] !== undefined);
-    // 要点全被点名，等于整章去掉
-    return [{ part, chapter, points: points.length < own.points.length ? points : [], why: str(x?.why, 160) || '与要求无关' }];
+    const why = str(x?.why, 160) || '与要求无关';
+    const place = [part + 1, chapter + 1].join('.');
+    const refuse = (reason: string) => { wrong.push(place + '「' + own.heading + '」' + reason + '（理由写的是：' + why + '）'); return []; };
+    const key = normalizeQuote(str(x?.heading, 200));
+    if (key && !normalizeQuote(own.heading).includes(key) && !key.includes(normalizeQuote(own.heading))) return refuse('章名与编号对不上');
+    const asked: any[] = Array.isArray(x?.points) ? x.points : [];
+    const points = [...new Set<number>(asked.flatMap((y) => {
+      const n = Number(String(y?.id ?? y).split('.').at(-1)!.replace(/\D/g, '')) - 1;
+      const text = normalizeQuote(str(y?.text, 200)).slice(0, 10);
+      return own.points[n] !== undefined && text.length >= 2 && normalizeQuote(own.points[n]).includes(text) ? [n] : [];
+    }))];
+    if (asked.length && !points.length) return refuse('要去掉的要点编号与文字对不上');
+    // 理由点名了本章别的要点，却没有点到要去掉的这几条
+    const cited = [...why.matchAll(/(\d+)\.(\d+)\.(\d+)/g)].filter((m) => m[1] + '.' + m[2] === place).map((m) => Number(m[3]) - 1);
+    if (points.length && cited.length && !cited.some((n) => points.includes(n))) return refuse('理由说的不是要去掉的要点');
+    if (points.length < asked.length) wrong.push(place + '「' + own.heading + '」有 ' + (asked.length - points.length) + ' 条要点的编号与文字对不上，没有去掉');
+    // 每条要点都核对无误地被点名，等于整章去掉
+    return [{ part, chapter, points: points.length < own.points.length ? points : [], why }];
   });
-};
+  return { drop, wrong };
+}
 
 /**
  * 讲同一内容的要点只留一处展开；其余各处从要点里去掉，改成“只能一句带过”。

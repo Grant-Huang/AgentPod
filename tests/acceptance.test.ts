@@ -7,7 +7,7 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairOutcome, replaceBlocks } from '../server/exec/acceptance.ts';
 import { markdownChapter, passages, writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
-import { assignConcepts, assignLists, belongsElsewhere, isArrangement, parseInventory, unclaimed } from '../server/exec/inventory.ts';
+import { assignConcepts, assignLists, belongsElsewhere, inventoryRequest, isArrangement, parseInventory, sourceLists, unclaimed } from '../server/exec/inventory.ts';
 import { applySentences, isItem, nearestLines, parseTrims, quotesSource, sentenceUnits } from '../server/exec/grounding.ts';
 import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
 import { dropBackrefs, dropRepeats, parseVoice, tidyStructure, voiced } from '../server/exec/polish.ts';
@@ -85,8 +85,23 @@ it('一章漏写前缀或多一章结语，不影响其余各篇的检查', () =
   assert.match(thinPieces([h('讲座一：甲'), h('讲座一：乙')], pieces), /^讲座2只有 0 章/);
 });
 
+it('资料里的表格和编号列表由代码列出，模型只判断要不要讲；漏答的表格照讲', () => {
+  const text = ['## 缺陷与研究方向', '| 序号 | 缺陷 | 研究方向 |', '|---|---|---|', '| 1 | 冲动作答 | 先想再说 |', '| 2 | **顾此失彼** | 分工 |', '| 3 | 记不住 | 外部记忆 |', '',
+    '常见做法：', '1. 分段说：先说结论', '   说明一行', '2. 画草图：边画边想', '3. 找人复述：检查理解', '', '1. 这一项是一整句很长的话根本不是名称不能当清单', '2. 另一项也是一整句很长的话根本不是名称不能当清单', '3. 甲', '',
+    '```', '1. 代码甲', '2. 代码乙', '3. 代码丙', '```', '后来又列了一次', '| 缺陷 | 例子 |', '|---|---|', '| 冲动作答 | 一 |', '| 顾此失彼 | 二 |', '| 记不住 | 三 |'].join('\n');
+  const doc = { ...source, fullText: text };
+  const found = sourceLists([doc]);
+  assert.deepEqual(found, [{ title: '缺陷与研究方向', items: ['冲动作答', '顾此失彼', '记不住'], table: true }, { title: '常见做法', items: ['分段说', '画草图', '找人复述'], table: false }]);
+  assert.match(inventoryRequest(text, '写讲座', found), /\[1\] 表格「缺陷与研究方向」：冲动作答、顾此失彼、记不住/);
+  const judged = (list: object[]) => parseInventory({ lists: [{ title: '同一组', items: ['冲动作答', '记不住'] }], found: list }, [doc], found);
+  assert.deepEqual(judged([{ n: 1, must: false, why: '随口举例' }, { n: 2, must: true }]).lists.map((x) => x.title), ['常见做法', '同一组']);
+  assert.deepEqual(judged([{ n: 1, must: false, why: '随口举例' }, { n: 2, must: true }]).skipped, ['「缺陷与研究方向」（随口举例）']);
+  assert.deepEqual(judged([]).lists.map((x) => [x.id, x.title]), [[1, '缺陷与研究方向']], '没答到的：表格照讲，编号列表不讲；重复的不再收');
+  assert.throws(() => parseInventory({ lists: [] }, [doc], found), /缺少 found/);
+});
+
 it('必讲清单由代码落到章节：没人认领的归内容最相近的一章', () => {
-  const [list] = parseInventory({ lists: [{ title: '方案', items: ['甲方案', '乙方案', '丙方案'] }, { title: '单项', items: ['甲方案'] }] }, [source]);
+  const [list] = parseInventory({ lists: [{ title: '方案', items: ['甲方案', '乙方案', '丙方案'] }, { title: '单项', items: ['甲方案'] }] }, [source]).lists;
   assert.deepEqual(list.items, ['甲方案', '乙方案'], '资料里没有的去掉');
   const outline = [{ heading: '检验', focus: '怎么检验', cards: [2] }, { heading: '方案', focus: '有哪些方案', cards: [1] }];
   const cards = [{ id: 1, claim: '甲方案延迟高', quote: '甲方案先听完再回答' }, { id: 2, claim: '要检验', quote: '独立数据' }];

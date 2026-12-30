@@ -25,7 +25,7 @@ const HEADING = /^\s*#{3,6}\s+\S/;
 const lines = (s: Section) => s.paragraphs.map((p, k) => '[' + (k + 1) + '] ' + p).join('\n') + '\n[0] 结论：' + s.takeaway;
 
 /** 谈讲座本身的话：只作为线索交给审核，资料本来就在讲怎么办讲座时由它判断 */
-const stageTalk = (name: string) => new RegExp('(?:这|本|前面?几?|上|下)一?(?:场|个|次|篇|讲)?' + name + '|' + name + '(?:的)?(?:听众|观众|讲者|现场|开头|结尾|里|中)|前面?几(?:场|讲)|(?:这|本|上|下)(?:一|个)*章节?|(?:本次|这次)讨论|讨论中');
+const stageTalk = (name: string) => new RegExp('(?:这|本|前面?几?|上|下)一?(?:场|个|次|篇|讲)?' + name + '|' + name + '(?:的)?(?:听众|观众|讲者|现场|开头|结尾|里|中)|前面?几(?:场|讲)|(?:这|本|上|下)(?:一|个)*章节?|(?:本次|这次)讨论|讨论中|(?:为|供)(?:这|本|场|次|个|系列)*' + name + '|资料[中里]有');
 
 /** 代码能指出的可疑处；是不是问题由审核判断 */
 export function checkHints(sections: Section[], chapters: number[], name: string, sources: string[], process: boolean, owned: Owned[]): string[] {
@@ -140,8 +140,25 @@ export function parseFinalCheck(raw: string, sections: Section[], chapters: numb
 
 const oldText = (x: Fix, s: Section) => (x.from ? s.paragraphs.slice(x.from - 1, x.to).join('\n') : s.takeaway);
 
-/** 改写稿不能用的原因；能用时返回空 */
-function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], prompt: string): string {
+/** 一段话里谈稿子、资料、讲座的地方 */
+const talkIn = (text: string, name: string, sources: string[]) => text.split('\n').flatMap((l) => [...(l.match(new RegExp(stageTalk(name), 'g')) ?? []), ...voiced(l), ...processTalk(l, sources)]);
+/** 同一分句里把同一个词说了两遍，多半是改了一半（“确实是……确实强”） */
+const STUTTER = /(确实|其实|的确|仍然|依然|因此|所以|但是)[^，,。.；;：:！!？?、\n]{1,14}\1/;
+
+/** 改写稿自带的小标题，前后文里已经有的去掉：小标题常单独成段，核对时只改它下面那段 */
+function withoutDoubleHeading(x: Fix, s: Section): string {
+  if (!x.from) return x.text;
+  const rest = new Set(s.paragraphs.filter((_, k) => k < x.from - 1 || k >= x.to).flatMap((p) => p.split('\n')).filter((l) => HEADING.test(l)).map(normalizeQuote));
+  const kept = x.text.split('\n').filter((l) => !HEADING.test(l) || !rest.has(normalizeQuote(l)));
+  // 前一段就是单独的小标题：下面不能再接一个
+  const above = s.paragraphs[x.from - 2];
+  const first = kept.findIndex((l) => l.trim());
+  if (above && HEADING.test(above) && !above.trim().includes('\n') && first >= 0 && HEADING.test(kept[first]) && !HEADING.test(oldText(x, s))) kept.splice(first, 1);
+  return kept.join('\n').trim();
+}
+
+/** 改写稿不能用的原因；能用时返回空。name 是一篇叫什么（讲座），用户要的就是策划方案时不传，不查口吻 */
+function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], prompt: string, name?: string): string {
   const old = oldText(x, sections[x.chapter]);
   if (!x.text) return '没有给出改写稿';
   if (normalizeQuote(x.text) === normalizeQuote(old)) return '与原文相同';
@@ -152,13 +169,22 @@ function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], 
   const numbers = unsourcedNumbers(x.text, docs, prompt).filter((n) => !had.has(n));
   if (numbers.length) return '带进了资料里没有的数字 ' + numbers.slice(0, 3).join('、');
   if (reviewTalk({ text: old, next: x.text })) return '把核对的话写进了正文';
+  if (STUTTER.test(x.text) && !STUTTER.test(old)) return '「' + STUTTER.exec(x.text)![0] + '」读不通，同一个词说了两遍';
+  if (name) {
+    const sources = docs.map((d) => d.fullText);
+    const [had, has] = [talkIn(old, name, sources), talkIn(x.text, name, sources)];
+    // 新带进来的不收；专门来改口吻的，至少要少一处
+    const added = has.find((y) => !had.some((z) => z === y || y.includes(z) || normalizeQuote(old).includes(normalizeQuote(y))));
+    if (added) return '新稿里又谈到了稿子、资料或讲座本身：「' + added.slice(0, 40) + '」';
+    if (x.type === 'voice' && had.length && has.length >= had.length) return '「' + has[0].slice(0, 40) + '」还在谈稿子、资料或讲座本身';
+  }
   const [was, now] = [normalizeQuote(old).length, normalizeQuote(x.text).length];
   // 去掉重复时可以只留一句；全篇字数由 allowed 把关
   if (now < was * (x.type === 'repeat' ? 0.1 : 0.5) || now > was * 1.7 + 80) return '长度与原来差得太多（原来 ' + was + ' 字，改写稿 ' + now + ' 字）';
-  // 改写稿里新写的句子，不能是别处已有的原句
-  const mine = new Set(sentenceUnits({ paragraphs: old.split('\n'), takeaway: '' }).map((u) => normalizeQuote(u.text)));
+  // 改写稿里新写的句子，不能是别处已有的原句；原稿里就有的不算，否则这一段别的问题也改不了
+  const mine = normalizeQuote(old);
   const rest = sections.map((s, i) => (i !== x.chapter ? bodyText(s) : x.from ? [...s.paragraphs.filter((_, k) => k < x.from - 1 || k >= x.to), s.takeaway].join('\n') : s.paragraphs.join('\n'))).map(normalizeQuote);
-  const copied = sentenceUnits({ paragraphs: x.text.split('\n'), takeaway: '' }).find((u) => { const k = normalizeQuote(u.text); return k.length >= 12 && !mine.has(k) && rest.some((r) => r.includes(k)); });
+  const copied = sentenceUnits({ paragraphs: x.text.split('\n'), takeaway: '' }).find((u) => { const k = normalizeQuote(u.text); return k.length >= 12 && !mine.includes(k) && rest.some((r) => r.includes(k)); });
   return copied ? '「' + copied.text.slice(0, 40) + '」在别处已经写过' : '';
 }
 
@@ -166,13 +192,13 @@ function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], 
  * 逐项替换。编号按核对时的原稿，所以同一章从后往前换；重叠的只用第一项。
  * allowed 判断整篇换完还行不行（字数、必讲内容），返回不行的原因
  */
-export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: UploadedDocumentContext[], prompt: string, allowed: (chapter: number, next: Section) => string): { done: Fix[]; rejected: Rejected[] } {
+export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: UploadedDocumentContext[], prompt: string, allowed: (chapter: number, next: Section) => string, name?: string): { done: Fix[]; rejected: Rejected[] } {
   const done: Fix[] = [];
   const rejected: Rejected[] = [];
   const taken = new Map<number, [number, number][]>();
-  const usable = fixes.filter((x) => {
+  const usable = fixes.map((x) => ({ ...x, text: withoutDoubleHeading(x, sections[x.chapter]) })).filter((x) => {
     const own = taken.get(x.chapter) ?? [];
-    const reason = own.some(([a, b]) => x.from <= b && x.to >= a) ? '与另一处改写重叠' : unusable(x, sections, docs, prompt);
+    const reason = own.some(([a, b]) => x.from <= b && x.to >= a) ? '与另一处改写重叠' : unusable(x, sections, docs, prompt, name);
     if (reason) rejected.push({ ...x, reason }); else taken.set(x.chapter, [...own, [x.from, x.to]]);
     return !reason;
   });

@@ -26,7 +26,7 @@ import {
   repairOutcome, sameGap, type Shortfall,
 } from './acceptance.ts';
 import { isReaderGap, parseReader, readerRequest, stillThere, takeSkipped, wantsProcess } from './readerCheck.ts';
-import { assignConcepts, assignLists, belongsElsewhere, isArrangement, othersConcepts, inventoryRequest, inventoryText, listLine, parseInventory, unclaimed, type SourceList } from './inventory.ts';
+import { assignConcepts, assignLists, belongsElsewhere, isArrangement, othersConcepts, inventoryRequest, inventoryText, listLine, parseInventory, sourceLists, unclaimed, type SourceList } from './inventory.ts';
 import { applyCuts, applyMends, nearRevised, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, tidyStructure, voiced, voiceRequest,
 } from './polish.ts';
 import {
@@ -982,6 +982,15 @@ export async function writeChapters(p: {
     throwIfAborted(signal);
     return fallback;
   });
+  /** 必讲清单：表格和编号列表由代码列出，模型判断要不要讲，再补上散在正文里的。两次都不成时，表格照讲 */
+  const takeInventory = async (stage: Stage, source: string): Promise<SourceList[] | null> => {
+    const candidates = sourceLists(docs);
+    const attempt = (name: string) => optional(ask(stage, name, inventoryRequest(source, prompt, candidates), 2500 + candidates.length * 80, (o) => parseInventory(o, docs, candidates), () => null as ReturnType<typeof parseInventory> | null), null);
+    const found = await attempt('提取必讲清单') ?? (candidates.length ? await attempt('提取必讲清单（重试）') : null);
+    if (found?.skipped.length) state.reviewed.push('资料里这几组判断为不必逐项讲：' + found.skipped.join('；'));
+    if (!found) alertUser('审核', '没能提取必讲清单，成组的内容（几篇、几个方向）是否讲全请核对');
+    return found?.lists ?? (candidates.some((x) => x.table) ? parseInventory({ lists: [], found: [] }, docs, candidates).lists : null);
+  };
   /** 审核的熔断：连续失败说明是配置或模型的问题，逐章重试只会反复报错、白花 Token */
   let auditFailures = 0;
   let auditStopped = false;
@@ -1193,9 +1202,8 @@ export async function writeChapters(p: {
     }
     // 几篇论文、几个方向这类并列项，动笔前就定下来由哪一章负责
     if (scanner && state.cards.length && !state.inventory && !internal && (totalChars <= SHORT_SOURCE_CHARS || await canRescan(scanner))) {
-      const lists = await optional(ask(scanner, '提取必讲清单', inventoryRequest(plainSource(), prompt), 2500, (o) => parseInventory(o, docs), () => null as SourceList[] | null), null);
-      if (!lists) alertUser('审核', '没能提取必讲清单，成组的内容（几篇、几个方向）是否讲全请核对');
-      else if (lists.length) state.reviewed.push('必讲清单：' + lists.map(listLine).join('；'));
+      const lists = await takeInventory(scanner, plainSource());
+      if (lists?.length) state.reviewed.push('必讲清单：' + lists.map(listLine).join('；'));
       state.inventory = lists ?? [];
       save();
     }
@@ -1433,8 +1441,7 @@ export async function writeChapters(p: {
     }
     const lost = state.sourceDoubts;
     if (!state.inventory) {
-      const lists = await optional(ask(strong, '提取必讲清单', inventoryRequest(source, prompt), 2500, (o) => parseInventory(o, docs), () => null as SourceList[] | null), null);
-      if (!lists) alertUser('审核', '没能提取必讲清单，成组的内容（几篇、几个方向）是否讲全请核对');
+      const lists = await takeInventory(strong, source);
       // 讲座怎么分场不算必讲；只剩名称的提法写不出内容
       state.inventory = (lists ?? []).filter((x) => process || !isArrangement(x, pieces.name, []))
         .map((x) => ({ ...x, items: x.items.filter((v) => !usesLost(v, lost)) })).filter((x) => x.items.length > 1);
@@ -1475,11 +1482,12 @@ export async function writeChapters(p: {
     if (failed.length) throw Error('第 ' + failed.map((i) => i + 1).join('、') + ' 篇的要点连续三次不可用，已停止写作。请重试或更换强推理模型');
     let ready = plans as PiecePlan[];
     // 审核只看用户要求：大纲自己写的“本章回答什么”不能当成标准
-    const audit = (name: string) => optional(ask(strong, name, auditRequest(ready, pieces, process), 4000, (o) => ({ drop: parseAudit(o, ready), same: mergeSame(o, ready) }), () => null as { drop: ReturnType<typeof parseAudit>; same: ReturnType<typeof mergeSame> } | null), null);
+    const audit = (name: string) => optional(ask(strong, name, auditRequest(ready, pieces, process), 4000, (o) => ({ ...parseAudit(o, ready), same: mergeSame(o, ready) }), () => null as ReturnType<typeof parseAudit> & { same: ReturnType<typeof mergeSame> } | null), null);
     // 只带大纲、不带资料全文，再试一次花不了多少
     const checked = await audit('检查大纲跑题和重复') ?? await audit('检查大纲跑题和重复（重试）');
     const found = checked?.drop;
     if (!found) alertUser('审核', '大纲没有检查是否跑题或重复');
+    if (checked?.wrong.length) state.reviewed.push('大纲审核有几条意见自相矛盾，没有执行：' + checked.wrong.join('；'));
     const redo: number[] = [];
     const reasons: string[] = [];
     for (const i of new Set((found ?? []).map((x) => x.part))) {
@@ -1976,6 +1984,28 @@ export async function writeChapters(p: {
   /** 整篇写作的定稿核对：一篇一次查完，按段改写；没采用的带着原因重写一次，仍不行的列为未达标 */
   /** 每章归它讲的内容，判断重复时改哪一章 */
   const owned = (): Owned[] => current.outline.map((c) => ({ heading: c.heading, points: c.points ?? [], must: c.must ?? [] }));
+  /** 换完之后不能掉到字数下限以下，也不能少了必讲内容 */
+  const allowedIn = (group: number[]) => (chapter: number, next: { paragraphs: string[]; takeaway: string }) => {
+    const now = group.map((i) => current.sections[i]);
+    const then = group.map((i) => (i === chapter ? next : current.sections[i]));
+    const [a, b] = [wordsIn(now), wordsIn(then)];
+    const lost = (own: typeof then) => pieceLacks(own, 0, mustOf(group))?.missing ?? [];
+    const missing = lost(then).filter((x) => !lost(now).includes(x));
+    return missing.length ? '去掉了必须讲的' + missing.join('、') : b < a && b < pieceFloor(plan) ? '改完全篇不足 ' + pieceFloor(plan) + ' 字，要写得更充实' : '';
+  };
+  /** 用户要的就是策划方案时，谈讲座本身是内容，不查口吻 */
+  const talkName = wantsProcess(prompt) ? undefined : plan.pieces?.name;
+  /** 每处改写落在哪、前后多长，出了问题能追到是哪一步；不记正文 */
+  const traceOf = (x: Fix, was: string, again: boolean) => '第 ' + (x.chapter + 1) + ' 章' + (x.from ? '第 ' + x.from + (x.to > x.from ? '-' + x.to : '') + ' 段' : '结论') + ' ' + x.type + ' ' + was.length + '→' + x.text.length + ' 字' + (again ? '（二次重写）' : '');
+  /** 带着原因重写一次；位置按现在的稿子算 */
+  const rewriteFixes = async (name: string, items: (Rejected & { was: string })[], group: number[], reviewer: NonNullable<Stage['review']>) => {
+    const asked = items.map((fix) => ({ fix, old: fix.was,
+      around: [fix.from - 2, fix.to].map((x) => current.sections[fix.chapter].paragraphs[x]?.slice(-200)).filter(Boolean).join(' …… ') }));
+    const texts = await optional(ask({ ...reviewer, blocks: BLOCK }, name, reviseRequest(asked, nearestLines(docs, asked.map((x) => x.old + x.fix.why), 5000)), Math.min(8192, 800 + asked.reduce((sum, x) => sum + x.old.length * 2, 0)),
+      (o) => parseRevise(o, asked.length), () => new Map<number, string>()), new Map<number, string>());
+    const result = applyFinalCheck(items.map((x, i) => ({ ...x, evidence: '', text: texts.get(i) ?? '' })), current.sections, docs, prompt, allowedIn(group), talkName);
+    return { ...result, trace: result.done.map((x) => traceOf(x, items.find((y) => y.chapter === x.chapter && y.from === x.from)?.was ?? '', true)) };
+  };
   const checkPiece = async (k: number, group: number[], reviewer: NonNullable<Stage['review']>) => {
     const label = plan.pieces!.name + (k + 1);
     const headings = current.outline.map((c) => c.heading);
@@ -1998,28 +2028,17 @@ export async function writeChapters(p: {
     if (!found) return unread();
     const { fixes, lost: misplaced } = found;
     if (misplaced.length) alertUser(label, '核对时有 ' + misplaced.length + ' 处问题没说清在哪一段，没有处理：' + misplaced.join('；'));
-    /** 换完之后不能掉到字数下限以下，也不能少了必讲内容 */
-    const allowed = (chapter: number, next: { paragraphs: string[]; takeaway: string }) => {
-      const now = group.map((i) => current.sections[i]);
-      const then = group.map((i) => (i === chapter ? next : current.sections[i]));
-      const [a, b] = [wordsIn(now), wordsIn(then)];
-      const lost = (own: typeof then) => pieceLacks(own, 0, mustOf(group))?.missing ?? [];
-      const missing = lost(then).filter((x) => !lost(now).includes(x));
-      return missing.length ? '去掉了必须讲的' + missing.join('、') : b < a && b < pieceFloor(plan) ? '改完全篇不足 ' + pieceFloor(plan) + ' 字，要写得更充实' : '';
-    };
     const before = group.map((i) => current.sections[i]).map((s) => ({ paragraphs: [...s.paragraphs], takeaway: s.takeaway }));
     const old = (x: Fix) => textAt(x, before[group.indexOf(x.chapter)]);
-    const first = applyFinalCheck(fixes, current.sections, docs, prompt, allowed);
+    const first = applyFinalCheck(fixes, current.sections, docs, prompt, allowedIn(group), talkName);
     let done = first.done.length;
+    const trace = first.done.map((x) => traceOf(x, old(x), false));
     let left: Rejected[] = first.rejected.filter((x) => x.reason !== '与原文相同' && x.reason !== '与另一处改写重叠');
     // 按现在的稿子重新定位：同一段已被别的改写换掉的，不再处理
     const again = left.flatMap((fix) => { const at = relocate(fix, old(fix), current.sections[fix.chapter]); return at ? [{ ...fix, ...at, was: old(fix) }] : []; });
     if (again.length && !auditStopped) {
-      const items = again.map((fix) => ({ fix, old: textAt(fix, current.sections[fix.chapter]),
-        around: [fix.from - 2, fix.to].map((x) => current.sections[fix.chapter].paragraphs[x]?.slice(-200)).filter(Boolean).join(' …… ') }));
-      const texts = await optional(ask({ ...reviewer, blocks: BLOCK }, '重写没采用的改法：' + label, reviseRequest(items, nearestLines(docs, items.map((x) => x.old + x.fix.why), 5000)), Math.min(8192, 800 + items.reduce((sum, x) => sum + x.old.length * 2, 0)),
-        (o) => parseRevise(o, items.length), () => new Map<number, string>()), new Map<number, string>());
-      const second = applyFinalCheck(again.map((x, i) => ({ ...x, evidence: '', text: texts.get(i) ?? '' })), current.sections, docs, prompt, allowed);
+      const second = await rewriteFixes('重写没采用的改法：' + label, again.map((x) => ({ ...x, was: textAt(x, current.sections[x.chapter]) })), group, reviewer);
+      trace.push(...second.trace);
       done += second.done.length;
       left = second.rejected;
     } else left = again;
@@ -2031,7 +2050,7 @@ export async function writeChapters(p: {
     }
     for (const x of left) state.unmet.push({ chapter: x.chapter, text: '「' + (x.was ?? '').slice(0, 80) + '」' + fixNote(x) + '（没能改好）' });
     state.reviewed.push(label + ' 定稿核对查出 ' + fixes.length + ' 处，改好 ' + done + ' 处' + (fixes.length ? '：' + fixes.map((x) => '第 ' + (x.chapter + 1) + ' 章' + fixNote(x)).join('；') : '') +
-      (first.rejected.length ? '。第一次没采用的原因：' + first.rejected.map((x) => x.reason).join('；') : '') + (left.length ? '。仍没改好的原因：' + left.map((x) => x.reason).join('；') : ''));
+      (first.rejected.length ? '。第一次没采用的原因：' + first.rejected.map((x) => x.reason).join('；') : '') + (left.length ? '。仍没改好的原因：' + left.map((x) => x.reason).join('；') : '') + (trace.length ? '。改动位置：' + trace.join('；') : ''));
   };
   /** 逐章核对；中断续跑时按记录跳过 */
   const verifyAll = async () => {
@@ -2071,7 +2090,19 @@ export async function writeChapters(p: {
       state.checked.push(k);
       if (k === groups.length - 1) {
         // 全部改完再比一遍：仍有整段重复的如实列出，不悄悄放过
-        const left = copiedPassages(current.sections, owned());
+        let left = copiedPassages(current.sections, owned());
+        // 逐篇核对时看不到后面的篇，也可能漏改：剩下的只把这几段再改一次
+        for (const [g, own] of groups.entries()) {
+          const items = [...new Map(left.filter((x) => own.includes(x.chapter)).map((x) => [x.chapter + '.' + x.paragraph, x] as const)).values()];
+          if (!items.length || auditStopped) continue;
+          const at = (x: (typeof items)[number]) => ({ chapter: x.chapter, from: x.paragraph, to: x.paragraph });
+          const again = await rewriteFixes('改掉仍重复的段落：' + plan.pieces!.name + (g + 1), items.map((x) => ({
+            ...at(x), type: 'repeat' as const, evidence: '', text: '', was: current.sections[x.chapter].paragraphs[x.paragraph - 1],
+            why: '「' + x.sample + '」等 ' + x.size + ' 字与第 ' + (x.owner + 1) + ' 章「' + current.outline[x.owner].heading + '」相同', reason: '内容归那一章讲，这里压成一句带过，与它不重复的部分保留',
+          })), own, sectionReviewer!);
+          state.reviewed.push(plan.pieces!.name + (g + 1) + ' 仍有 ' + items.length + ' 段重复，改掉 ' + again.done.length + ' 段' + (again.trace.length ? '：' + again.trace.join('；') : '') + (again.rejected.length ? '。没采用的原因：' + again.rejected.map((x) => x.reason).join('；') : ''));
+        }
+        left = copiedPassages(current.sections, owned());
         for (const [i, o] of new Map(left.map((x) => [x.chapter + '.' + x.owner, [x.chapter, x.owner] as const])).values()) {
           const own = left.filter((x) => x.chapter === i && x.owner === o);
           state.unmet.push({ chapter: i, text: '第 ' + own.map((x) => x.paragraph).sort((a, b) => a - b).join('、') + ' 段与第 ' + (o + 1) + ' 章有 ' + own.reduce((n, x) => n + x.size, 0) + ' 字相同，没能改掉' });

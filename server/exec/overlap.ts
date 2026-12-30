@@ -75,19 +75,25 @@ export function copiedPassages(sections: Section[], owned: Owned[]): Overlap[] {
     .sort((a, b) => b.size - a.size);
 }
 
-/** 一段里并列的各项：表格首列、列表项的名称，或一句话里用顿号隔开的几项。写法不同也能互相比 */
-function itemsOf(p: string): string[] {
-  const rows = p.split('\n').flatMap((l): string[] => {
-    const line = l.trim();
-    if (/^\|/.test(line)) return /^[|\s:-]+$/.test(line) ? [] : [line.split('|').slice(1).find((x) => x.trim() && !/^\s*\d+\s*$/.test(x)) ?? ''];
-    const item = /^(?:[-*+•]|\d+[.、)])\s+(.*)$/.exec(line);
-    if (item) return [item[1].split(/[：:。，,；;（(]|——/)[0]];
-    return line.split(/[。；;！？!?：:，,]/).flatMap((x) => { const list = x.split(/、|以及/); return list.length >= 4 ? list : []; });
-  });
-  return rows.map(normalizeQuote).filter((x) => x.length >= 2 && x.length <= 16);
+/** 一行表格的首列，或一个列表项的名称（原样，不含说明）；不是这两种返回空 */
+export function rowName(line: string): string {
+  const l = line.trim();
+  if (/^\|/.test(l)) return /^[|\s:-]+$/.test(l) ? '' : (l.split('|').slice(1).find((x) => x.trim() && !/^\s*\d+\s*$/.test(x)) ?? '').replace(/\*\*/g, '').trim();
+  return (/^(?:[-*+•]|\d+[.、)])\s+(.*)$/.exec(l)?.[1] ?? '').replace(/\*\*/g, '').split(/[：:。，,；;（(]|——/)[0].trim();
 }
-/** 句子里的首项、末项会带上前后几个字（“可以练复述”），所以首尾对得上也算 */
+const itemsOf = (p: string) => p.split('\n').map((l) => normalizeQuote(rowName(l))).filter((x) => x.length >= 2 && x.length <= 16);
+/** 两份清单里同一项的写法可能一长一短（“复述”“复述训练”） */
 const sameItem = (a: string, b: string) => a === b || a.startsWith(b) || a.endsWith(b) || b.startsWith(a) || b.endsWith(a);
+
+/** 一项平均带这么多字的说明才算逐项讲；只用顿号点一遍名称的是一句话带过 */
+const EXPLAIN = 5;
+/** 这一段是不是逐项讲了这些名称；p 和名称都已去掉标点空格 */
+function explained(p: string, names: string[]): boolean {
+  const at = names.map((x) => [p.indexOf(x), x.length]).filter(([k]) => k >= 0).sort((a, b) => a[0] - b[0]);
+  if (at.length < 3) return false;
+  const said = at.slice(1).reduce((n, [k], i) => n + Math.max(0, k - at[i][0] - at[i][1]), 0);
+  return said / (at.length - 1) >= EXPLAIN;
+}
 
 /** 表格首列或列表项的名称，按一张表、一份列表分组（列表常被拆成一项一段，连着的算一份） */
 function namedGroups(s: Section): { names: string[]; paragraphs: number[] }[] {
@@ -105,30 +111,41 @@ function namedGroups(s: Section): { names: string[]; paragraphs: number[] }[] {
 
 export type Relisted = { chapter: number; owner: number; items: string[]; paragraphs: number[] };
 /**
- * 归别的章讲的成组内容，这一章又列了一遍。三种找法：必讲清单分给了别的章，这里仍提到三项以上且过半；
- * 一章的表格或列表里的名称，在另一章同一段里出现三项以上且过半，不管用什么标点隔开；
- * 或两章各有一组并列项，四项以上相同且过半
+ * 归别的章讲的成组内容，这一章又逐项讲了一遍。名称来自必讲清单分给别章的，或别章的表格、列表：
+ * 在这一章同一段里出现三项以上且过半，并且各带说明，不管用什么标点隔开；或者每项单独起一段。
+ * 两章各有一份清单的，四项以上相同且过半也算。本章自己的主题词、只点一遍名称的不算
  */
 export function relisted(sections: Section[], owned: Owned[]): Relisted[] {
   const keys = sections.map((s) => s.paragraphs.map(normalizeQuote));
+  const topic = owned.map((o) => normalizeQuote([o.heading, ...o.points, ...o.must].join('\n')));
+  /** 这一章里逐项讲这几个名称的段落 */
+  const places = (chapter: number, names: string[]) => {
+    const enough = (n: number) => n >= 3 && n * 2 >= names.length;
+    const inOne = keys[chapter].flatMap((p, i) => { const own = names.filter((x) => p.includes(x)); return enough(own.length) && explained(p, own) ? [i + 1] : []; });
+    const opens = keys[chapter].flatMap((p, i) => { const x = names.find((y) => p.replace(/^\d+/, '').startsWith(y)); return x ? [{ x, at: i + 1 }] : []; });
+    return [...new Set([...inOne, ...(enough(new Set(opens.map((y) => y.x)).size) ? opens.map((y) => y.at) : [])])].sort((a, b) => a - b);
+  };
+  const said = (chapter: number, at: number[], names: string[]) => names.filter((x) => at.some((k) => keys[chapter][k - 1].includes(x)));
   const out: Relisted[] = owned.flatMap((o, owner) => sections.flatMap((_, chapter) => {
-    const items = o.must.filter((x) => normalizeQuote(x).length >= 2 && !owned[chapter].must.includes(x));
-    if (chapter === owner || items.length < 3) return [];
-    const found = items.filter((x) => keys[chapter].some((p) => p.includes(normalizeQuote(x))));
-    if (found.length < 3 || found.length * 2 < items.length) return [];
-    return [{ chapter, owner, items: found, paragraphs: keys[chapter].flatMap((p, i) => (found.some((x) => p.includes(normalizeQuote(x))) ? [i + 1] : [])) }];
+    const must = o.must.filter((x) => { const k = normalizeQuote(x); return k.length >= 2 && !topic[chapter].includes(k); });
+    if (chapter === owner || must.length < 3) return [];
+    const names = must.map(normalizeQuote);
+    const paragraphs = places(chapter, names);
+    const found = said(chapter, paragraphs, names);
+    return paragraphs.length ? [{ chapter, owner, items: must.filter((_x, i) => found.includes(names[i])), paragraphs }] : [];
   }));
   const known = (i: number, j: number) => out.some((y) => (y.chapter === i && y.owner === j) || (y.chapter === j && y.owner === i));
   sections.forEach((s, a) => namedGroups(s).forEach((g) => sections.forEach((_, b) => {
     if (a === b || known(a, b)) return;
-    keys[b].some((p, k) => {
-      const found = g.names.filter((x) => p.includes(x));
-      // “原因”“做法”这类两个字的通用名称，凑三项不算
-      if (found.length < 3 || found.length * 2 < g.names.length || (found.length === 3 && found.some((x) => x.length < 3))) return false;
-      const owner = ownerOf(Math.min(a, b), Math.max(a, b), found.join(''), owned);
-      out.push({ chapter: owner === a ? b : a, owner, items: found, paragraphs: owner === a ? [k + 1] : g.paragraphs });
-      return true;
-    });
+    const paragraphs = places(b, g.names);
+    const found = said(b, paragraphs, g.names);
+    // “原因”“做法”这类两个字的通用名称，凑三项不算
+    if (!paragraphs.length || (found.length === 3 && found.some((x) => x.length < 3))) return;
+    const owner = ownerOf(Math.min(a, b), Math.max(a, b), found.join(''), owned);
+    const chapter = owner === a ? b : a;
+    // 名称就是这一章自己要讲的主题，不算又列一遍
+    if (found.filter((x) => !topic[chapter].includes(x)).length < 3) return;
+    out.push({ chapter, owner, items: found, paragraphs: owner === a ? paragraphs : g.paragraphs });
   })));
   // 列表常被拆成一项一段，所以按整章收集并列项
   const lists = sections.map((s) => s.paragraphs.flatMap((p, i) => itemsOf(p).map((text) => ({ text, at: i + 1 }))));
@@ -141,6 +158,7 @@ export function relisted(sections: Section[], owned: Owned[]): Relisted[] {
     if (common.length < 4 || common.length * 2 < Math.min(group(a), group(b))) return;
     const owner = ownerOf(i, j, common.join(''), owned);
     const chapter = owner === i ? j : i;
+    if (common.filter((x) => !topic[chapter].includes(x)).length < 3) return;
     out.push({ chapter, owner, items: common, paragraphs: [...new Set((chapter === i ? a : b).filter((m) => common.some((c) => sameItem(m.text, c))).map((m) => m.at))] });
   }));
   return out;
