@@ -1,0 +1,54 @@
+{
+ "note": "可选 brief 对照：R13 六格 DOCX 的声明与选择记录（kinds 序列即模型在 optional 声明下的选择；全部 sectionsJson 直接生成=声明阶段排除保持，无 brief 选项点）",
+ "docxSamples": [
+  {
+   "label": "DOCX-on-r1",
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-on-r2",
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-on-r3",
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-off-r1",
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-off-r2",
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-off-r3",
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "retractions": 0
+  }
+ ]
+}

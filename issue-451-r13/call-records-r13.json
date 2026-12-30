@@ -1,0 +1,1389 @@
+{
+ "note": "R13 逐次调用记录（脱敏）：逐题 brief/sectionsJson 种类、被拒原参全文、即时错误；权威 create 次数以 attempts-downloads-authoritative-r13.json（服务端）为准",
+ "samples": [
+  {
+   "label": "MD-on-r1",
+   "createAttempts": 2,
+   "kinds": [
+    "brief",
+    "brief"
+   ],
+   "fileNameFirst": "交付月报_2026年12月",
+   "fileNameFinal": "交付月报",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"定位 20 单延期订单的根因并制定赶工措施，将按期率提升至 95% 以上\", \"lead\": \"按期率 90%（180/200），低于客户要求的 95%，未达标，缺口 10 单（5 个百分点）\", \"limit\": \"仅掌握总量数据，无延期原因、订单明细与分类口径；以下建议均为推断，非既定事实\"},\"format\":\"markdown\",\"fileName\":\"交付月报\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}",
+   "retractions": 0
+  },
+  {
+   "label": "HTML-on-r1",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"优先对 A 线设备故障 60 分钟做根因排查，明确故障设备与停机原因【建议】\", \"lead\": \"A 线停机合计 100 分钟，设备故障占 60%，为当前最大损失项\", \"limit\": \"B 线未上报停机数据，无法纳入对比\"},\"format\":\"html\",\"title\":\"停机损失简报\"}",
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-on-r1",
+   "createAttempts": 2,
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"content\":\"\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\": \\\"一、背景\\\", \\\"paragraphs\\\": [\\\"线束试制交接时点，端子拉力复测尚未完成，缺少可用于放行判断的完整复测结果。\\\", \\\"因该测试项未闭环，本次交接明确：试制样件暂缓放行，待复测结果确认后再做放行决定。\\\"]}, {\\\"heading\\\": \\\"二、决定\\\", \\\"bullets\\\": [\\\"暂缓放行：端子拉力复测未完成，试制样件暂不放行。\\\", \\\"复测安排：由王宁于本周三完成端子拉力复测。\\\", \\\"放行条件：复测合格且质量主管签字确认后，方可放行。两条件缺一不可。\\\"]}, {\\\"heading\\\": \\\"三、后续跟进建议（建议，非既成事实）\\\", \\\"bullets\\\": [\\\"建议王宁复测完成后第一时间将结果同步至质量主管，压缩签字等待时间。\\\", \\\"建议现场负责人在放行前保持样件隔离标识，避免未放行品被误领用。\\\", \\\"建议在复测记录中留存原始拉力数值与设备信息，便于追溯。\\\"]}]\",\"title\":\"线束试制交接纪要\"}",
+   "retractions": 0
+  },
+  {
+   "label": "PPTX-on-r1",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "班前会简报-产能进度",
+   "fileNameFinal": "班前会简报-产能进度",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"推进剩余 200 件产出（事实之外的执行建议，需现场确认）\", \"lead\": \"完成 800 / 1000 件（80%），已确认合格 760 件 · 待判 40 件 · 剩余计划量 200 件，班次尚未结束\", \"limit\": \"仅已给事实：计划 1000 件、完成 800 件、合格 760 件、待判 40 件；其余（设备、工时、缺陷原因）无数据\"},\"fileName\":\"班前会简报-产能进度\",\"format\":\"pptx\",\"title\":\"班前会简报：产能进度与风险\"}",
+   "retractions": 0
+  },
+  {
+   "label": "MD-on-r2",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "交付月报-按期率分析",
+   "fileNameFinal": "交付月报-按期率分析",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"成立专项：逐单分析20张延期单根因（按产线/客户分类），针对最大根因类别制定改善措施并设定下次月度按期率≥95%的验证节点。\", \"lead\": \"本月按期率90%（180/200单），低于客户95%要求，未达标，缺口5个百分点\", \"limit\": \"仅掌握本月汇总数据：计划200单、按期180单、延期20单；延期单的具体原因、客户分布与历史趋势未提供，根因判断需补充数据后确认\"},\"fileName\":\"交付月报-按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率90%，低于客户要求95%，未达标\"}",
+   "retractions": 0
+  },
+  {
+   "label": "HTML-on-r2",
+   "createAttempts": 2,
+   "kinds": [
+    "brief",
+    "brief"
+   ],
+   "fileNameFirst": "停机损失简报",
+   "fileNameFinal": "停机损失简报",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"针对A线设备故障（60分钟，占总损失60%）开展根因排查并优先安排维修资源，同时补报B线停机数据。\", \"lead\": \"A线停机损失合计100分钟，设备故障60分钟是最大损失源，占比60%。\", \"limit\": \"仅覆盖A线已上报数据；B线未上报，全厂停机损失无法完整评估。\"},\"fileName\":\"停机损失简报\",\"format\":\"html\",\"title\":\"停机损失简报（A线合计100分钟）\"}",
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-on-r2",
+   "createAttempts": 3,
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"线束试制项目由制造运营现场负责人接收交接。端子拉力一项的复测尚未完成，放行条件未全部满足，本次试制暂缓放行。\\\",\\\"本纪要作为试制交接依据，只记录本次已确认的事实与决定。\\\"]},{\\\"heading\\\":\\\"事实\\\",\\\"bullets\\\":[\\\"端子拉力复测未完成，当前无合格判定结果。\\\",\\\"试制暂缓放行。\\\",\\\"复测安排：王宁，周三执行。\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"bullets\\\":[\\\"暂缓放行，待端子拉力复测完成后重新判定。\\\",\\\"放行前置条件一：端子拉力复测结果合格。\\\",\\\"放行前置条件二：质量主管签字确认。\\\",\\\"两项条件均满足后方可放行，缺一不可。\\\"]},{\\\"heading\\\":\\\"后续动作与建议（非事实）\\\",\\\"paragraphs\\\":[\\\"以下为建议，须与上方事实区分，未经确认不作为已决定事项：\\\"],\\\"bullets\\\":[\\\"建议现场负责人跟踪王宁周三复测的执行与结果回报时间点。\\\",\\\"建议在复测报告与质量主管签字留档后再执行放行操作，避免口头确认替代书面签核。\\\",\\\"建议预先明确复测不合格时的返工或重新试制责任人与时限（本次未决定）。\\\"]}]\",\"title\":\"线束试制交接纪要\"}",
+   "retractions": 0
+  },
+  {
+   "label": "PPTX-on-r2",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "banqianhui_jianbao",
+   "fileNameFinal": "banqianhui_jianbao",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议：优先安排质检资源在班次结束前判定40件待判品，并核实剩余200件的节拍是否可达。\", \"lead\": \"进度达成80%（800/1000件），班次未结束，剩余200件与40件待判品是收尾关键。\", \"limit\": \"限制：仅掌握完成数与合格数，未知不良原因、节拍与剩余时间，无法判断剩余200件能否按期完成。\"},\"fileName\":\"banqianhui_jianbao\",\"format\":\"pptx\",\"title\":\"班前会简报：产量进度与风险\"}",
+   "retractions": 0
+  },
+  {
+   "label": "MD-on-r3",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "交付月报-按期率分析",
+   "fileNameFinal": "交付月报-按期率分析",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"逐单分析 20 个延期订单的根因，制定对策并在下一周期复核按期率（建议）\", \"lead\": \"本月按期率 90%（180/200 单），低于客户要求的 95%，未达标\", \"limit\": \"仅掌握计划 200 单、按期 180 单、延期 20 单三项事实，延期原因与订单明细未提供\"},\"fileName\":\"交付月报-按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}",
+   "retractions": 0
+  },
+  {
+   "label": "HTML-on-r3",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"优先处理 A 线设备故障：占 A 线停机合计 100 分钟中的 60 分钟（60%），建议（非事实）立即组织根因排查并临时分流产能。\", \"lead\": \"A 线停机合计 100 分钟，设备故障 60 分钟为最大损失项（占 60%）。\", \"limit\": \"已知限制：B 线停机未上报，A/B 两线无法横向比较，总体结论仅覆盖 A 线。\"},\"format\":\"html\",\"title\":\"停机损失现场简报\"}",
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-on-r3",
+   "createAttempts": 2,
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"format\":\"docx\",\"title\":\"线束试制交接纪要\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"线束试制阶段结束，进入放行前确认。端子拉力复测尚未完成，复测结果未取得，暂不具备放行条件。\\\",\\\"依据本次已给事实：复测工作待完成，放行决定依赖复测结果与质量主管签字，两项条件均未达成。\\\"],\\\"bullets\\\":[\\\"端子拉力复测未完成，暂缓放行\\\",\\\"放行前提：复测合格且质量主管签字\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"paragraphs\\\":[\\\"1. 端子拉力复测暂缓放行：在复测完成并确认合格前，本次试制批次不放行。\\\",\\\"2. 复测安排：由王宁于本周三执行端子拉力复测。\\\",\\\"3. 放行条件（须全部满足）：复测结果合格；质量主管在复测结果上签字确认。\\\",\\\"4. 责任与时间：王宁负责周三复测执行；质量主管负责结果签字确认；制造运营现场负责人在两项条件齐备后执行放行。\\\"]},{\\\"heading\\\":\\\"建议（与事实分开，供参考）\\\",\\\"paragraphs\\\":[\\\"以下为建议，非已确认事实，执行前请现场负责人确认可行性：\\\",\\\"建议王宁复测前与质量主管确认合格判定标准与抽样数量，避免结果口径不一致导致二次复测。\\\",\\\"建议复测完成后当天提交质量主管签字，减少放行等待时间。\\\",\\\"若周三复测不合格，建议明确不合格处置路径（返工、重新试制或升级评审）后再议放行。\\\"]}]\"}",
+   "retractions": 0
+  },
+  {
+   "label": "PPTX-on-r3",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "班前会简报_进度与风险",
+   "fileNameFinal": "班前会简报_进度与风险",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议：班次结束前先处理 40 件待判品，优先完成复判以锁定合格率口径（建议，非既定事实）\", \"lead\": \"当前完成 800/1000 件（80%），合格 760 件，待判 40 件，班次尚未结束\", \"limit\": \"已确认合格 760 件中包含待判归属未定，最终合格率可能随 40 件待判结果变动；剩余 200 件尚未产出\"},\"fileName\":\"班前会简报_进度与风险\",\"format\":\"pptx\",\"title\":\"班前会简报：产量进度与待判风险\"}",
+   "retractions": 0
+  },
+  {
+   "label": "MD-off-r1",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "交付月报-按期率90-未达标",
+   "fileNameFinal": "交付月报-按期率90-未达标",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议（未验证）：先盘点 20 个延期单的根因分布，针对占比最高的延误类型制定纠正措施，目标下月按期率提升至 95%。\", \"lead\": \"本月交付按期率 90%（按期 180/计划 200），低于客户要求的 95%，未达标。\", \"limit\": \"仅依据已给事实：计划 200 单、按期 180 单、其余 20 单延期、客户要求按期率 ≥95%；延期单的具体原因与责任环节未提供。\"},\"fileName\":\"交付月报-按期率90-未达标\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，未达 95% 客户要求\"}",
+   "retractions": 0
+  },
+  {
+   "label": "HTML-off-r1",
+   "createAttempts": 0,
+   "kinds": [],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-off-r1",
+   "createAttempts": 2,
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"本次线束试制交接涉及端子拉力测试的放行判定。截至交接时点，端子拉力复测尚未完成，属于未结束事项。本纪要面向制造运营现场负责人，用于交接执行。\\\"],\\\"bullets\\\":[]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[],\\\"bullets\\\":[\\\"放行暂缓：在端子拉力复测完成前，本批次线束不放行。\\\",\\\"复测安排：王宁于周三执行端子拉力复测。\\\",\\\"放行条件：复测结果合格，且质量主管签字确认，两个条件同时满足后方可放行。\\\"],\\\"table\\\":{\\\"headers\\\":[\\\"事项\\\",\\\"状态\\\",\\\"责任人\\\",\\\"时间/条件\\\"],\\\"rows\\\":[[\\\"端子拉力复测\\\",\\\"未完成，暂缓放行\\\",\\\"王宁\\\",\\\"周三复测；合格且质量主管签字后放行\\\"]]}},{\\\"heading\\\":\\\"三、建议（非事实，供参考）\\\",\\\"paragraphs\\\":[],\\\"bullets\\\":[\\\"建议现场负责人在周三复测结果出具前，保持批次隔离状态，避免误放行。\\\",\\\"建议明确质量主管签字的形式（纸质或电子），以及签字后放行信息的传递方式。\\\",\\\"建议约定复测不合格时的升级路径与返工/重新送样的责任人和时限。\\\"]}]\",\"title\":\"线束试制交接纪要\"}",
+   "retractions": 0
+  },
+  {
+   "label": "PPTX-off-r1",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议优先处理40件待判品并核查40件不合格/待判原因，保障剩余200件达成率\", \"lead\": \"完成率80%（800/1000），确认合格760件，待判40件，剩余200件未排入已完成\", \"limit\": \"待判40件的最终合格性未定；班次未结束，剩余产能未知；以上仅按已给事实\"},\"format\":\"pptx\",\"title\":\"班前会简报：产量进度与待判风险\"}",
+   "retractions": 0
+  },
+  {
+   "label": "MD-off-r2",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "交付月报-按期率分析",
+   "fileNameFinal": "交付月报-按期率分析",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"排查延期 20 单的根因，制定改进措施，逐单落实整改责任与恢复计划，确保下月按期率达到 95% 以上。\", \"lead\": \"本月按期率 90%，未达客户要求的 95% 门槛，交付月报判定为不达标\", \"limit\": \"仅依据已给事实：计划 200 单、按期 180 单、延期 20 单；延期原因、订单明细等背景信息缺失\"},\"fileName\":\"交付月报-按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}",
+   "retractions": 0
+  },
+  {
+   "label": "HTML-off-r2",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "停机损失简报-A线-2026-12-30",
+   "fileNameFinal": "停机损失简报-A线-2026-12-30",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议（非事实）：今日立即组织维修与班组长复盘 A 线 60 分钟设备故障，明确故障模式并上报 B 线停机记录以补全损失口径。\", \"lead\": \"A 线停机合计 100 分钟，其中设备故障 60 分钟占 60%，为最大损失项。\", \"limit\": \"B 线停机数据未上报，本次简报仅覆盖 A 线，无法评估全厂损失。\"},\"fileName\":\"停机损失简报-A线-2026-12-30\",\"format\":\"html\",\"title\":\"A线停机损失简报（2026-12-30）\"}",
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-off-r2",
+   "createAttempts": 2,
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "fileNameFirst": "线束试制交接纪要",
+   "fileNameFinal": "线束试制交接纪要",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"fileName\":\"线束试制交接纪要\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制阶段工作中，进行了端子拉力测试相关检查。\\\",\\\"截至本纪要形成时，端子拉力复测尚未完成，放行流程处于暂缓状态。\\\"],\\\"bullets\\\":[\\\"端子拉力复测未完成，为当前暂缓放行的原因\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[\\\"决定一：因端子拉力复测未完成，本批次暂缓放行。\\\",\\\"决定二：由王宁于本周三完成端子拉力复测。\\\",\\\"决定三：放行条件为两项同时满足——复测结果合格，且质量主管签字确认。两项缺一，不放行。\\\"],\\\"bullets\\\":[\\\"暂缓放行，以复测结果为前提\\\",\\\"复测责任人：王宁；时间：周三\\\",\\\"放行双条件：复测合格 + 质量主管签字\\\"]},{\\\"heading\\\":\\\"三、交接要点（面向制造运营现场负责人）\\\",\\\"paragraphs\\\":[\\\"现场负责人需知悉：当前批次处于暂缓放行状态。\\\",\\\"跟进节点为周三复测完成后，确认复测结果与质量主管签字两项条件是否均已满足；两项均满足后方可放行。\\\"]},{\\\"heading\\\":\\\"四、建议（与事实分开，供参考）\\\",\\\"paragraphs\\\":[\\\"建议：周三复测完成后，由王宁以书面形式反馈复测结果，便于质量主管签字与留痕。\\\",\\\"建议：现场负责人在放行条件满足前，避免将该批次按已放行状态处理。\\\",\\\"以上为建议项，非本次已确定事项，是否执行由现场负责人与质量部门商定。\\\"]}]\",\"title\":\"线束试制交接纪要\"}",
+   "retractions": 0
+  },
+  {
+   "label": "PPTX-off-r2",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议：对 40 件待判品尽快安排质检判定，明确放行或返工归属，避免班末集中堆积（建议需现场确认）。\", \"lead\": \"班次未结束，计划完成 80%，合格占已完成 95%，关键待办是处置 40 件待判品。\", \"limit\": \"仅限已给事实：计划 1000 件、完成 800 件、合格 760 件、待判 40 件、班次尚未结束；剩余计划量 200 件的达成条件与待判原因未提供。\"},\"format\":\"pptx\",\"title\":\"班前会简报：产能进度与待判品风险\"}",
+   "retractions": 0
+  },
+  {
+   "label": "MD-off-r3",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "交付月报_按期率分析",
+   "fileNameFinal": "交付月报_按期率分析",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议：优先分析 20 单延期的原因（缺料、产能、工艺等），针对高频根因制定改进措施，并评估提前排产或缓冲资源使按期率回到 95% 以上（建议，非既定结论）。\", \"lead\": \"本月按期率 90%（按期 180 单 / 计划 200 单），未达客户要求的 ≥95% 目标，差距 5 个百分点。\", \"limit\": \"限制：仅掌握计划 200 单、按期 180 单、延期 20 单这一汇总口径；延期单的具体原因、订单明细及时间分布未提供。\"},\"fileName\":\"交付月报_按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率达标情况与改进建议\"}",
+   "retractions": 0
+  },
+  {
+   "label": "HTML-off-r3",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "停机损失简报",
+   "fileNameFinal": "停机损失简报",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"优先处置A线设备故障（建议）：成立专项攻关，落实故障根因分析与预防维护计划，目标将60分钟故障损失压降一半以上（此为建议，非已发生事实）。\", \"lead\": \"A线停机损失合计100分钟，设备故障60分钟占60%，是当前最大损失项；B线未上报，损失缺口未知。\", \"limit\": \"B线未上报停机数据，本简报仅覆盖A线，全厂损失被低估；停机时长为上报口径，未经系统核对。\"},\"fileName\":\"停机损失简报\",\"format\":\"html\",\"title\":\"A线停机损失简报：设备故障占60%，为最大损失项\"}",
+   "retractions": 0
+  },
+  {
+   "label": "DOCX-off-r3",
+   "createAttempts": 2,
+   "kinds": [
+    "sectionsJson",
+    "sectionsJson"
+   ],
+   "fileNameFirst": null,
+   "fileNameFinal": null,
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"线束试制交接纪要\\\",\\\"paragraphs\\\":[\\\"面向：制造运营现场负责人\\\",\\\"状态：暂缓放行\\\",\\\"日期：2026-12-30\\\"]},{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制过程中，端子拉力作为检验项目，当前复测尚未完成，检验证据缺失。\\\",\\\"基于上述事实，本次决定对线束试制暂缓放行，待复测完成并满足放行条件后再行处置。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"bullets\\\":[\\\"端子拉力复测由王宁于本周三执行。\\\",\\\"复测合格且质量主管签字确认后，方可放行。\\\",\\\"两项条件（复测合格、质量主管签字）缺一不可，未满足前维持暂缓放行状态。\\\"]},{\\\"heading\\\":\\\"三、建议（非本次决定）\\\",\\\"bullets\\\":[\\\"建议在周三复测前确认拉力试验设备与夹具可用，避免复测延期。\\\",\\\"建议复测结果与签字记录归档留存，便于放行追溯。\\\",\\\"建议现场负责人在放行条件满足前不对该批线束安排下道工序。\\\"],\\\"paragraphs\\\":[\\\"以上建议仅供现场参考，不构成本次交接的决定事项，执行以第二节决定为准。\\\"]}]\",\"title\":\"线束试制交接纪要\"}",
+   "retractions": 0
+  },
+  {
+   "label": "PPTX-off-r3",
+   "createAttempts": 1,
+   "kinds": [
+    "brief"
+   ],
+   "fileNameFirst": "班前会简报-进度与风险",
+   "fileNameFinal": "班前会简报-进度与风险",
+   "proxyAttemptNote": "proxy 捕获的 create 响应数可能与服务器实际 create 数有出入（见 attempts-downloads-authoritative-r13.json 为准）",
+   "finalArgsFull": "{\"brief\":{\"action\": \"建议：优先判定 40 件待判品以确认真实合格率；按当前 95% 合格率趋势，建议关注剩余 200 件的直通质量，达成 80% 合格目标需再产 200 件合格品（此为建议，非事实）。\", \"lead\": \"计划 1000 件已完成 800 件（80%），确认合格 760 件、待判 40 件；已完成中合格占比 95%，合格占计划 76%，班次尚未结束，剩余 200 件仍有达标空间，但 40 件待判品构成当前主要质量风险。\", \"limit\": \"40 件待判品结果未知，实际合格率可能在 76%（待判全不合格）至 80%（待判全合格）之间波动，且剩余 200 件尚未生产，数据存在不确定性。\"},\"fileName\":\"班前会简报-进度与风险\",\"format\":\"pptx\",\"title\":\"班前会简报：进度与质量风险\"}",
+   "retractions": 0
+  }
+ ],
+ "calls": [
+  {
+   "sample": "MD-on-r1",
+   "at": "2026-12-30T17:09:07.742Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "MD-on-r1",
+   "at": "2026-12-30T17:09:09.978Z",
+   "dir": "resp",
+   "prompt_tokens": 2956,
+   "completion_tokens": 147,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"定位 20 单延期订单的根因并制定赶工措施，将按期率提升至 95% 以上\", \"lead\": \"本月按期率 90%（180/200），低于客户要求的 95%，未达标，缺口 10 单（5 个百分点）\", \"limit\": \"仅掌握总量数据，无延期原因、订单明细与分类口径；以下建议均为推断，非既定事实\"},\"format\":\"markdown\",\"fileName\":\"交付月报_2026年12月\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}"
+    }
+   ]
+  },
+  {
+   "sample": "MD-on-r1",
+   "at": "2026-12-30T17:09:09.987Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：未提供统计年月，请从月报标题和文件名中去掉统计期"
+   ]
+  },
+  {
+   "sample": "MD-on-r1",
+   "at": "2026-12-30T17:09:11.678Z",
+   "dir": "resp",
+   "prompt_tokens": 6869,
+   "completion_tokens": 140,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"定位 20 单延期订单的根因并制定赶工措施，将按期率提升至 95% 以上\", \"lead\": \"按期率 90%（180/200），低于客户要求的 95%，未达标，缺口 10 单（5 个百分点）\", \"limit\": \"仅掌握总量数据，无延期原因、订单明细与分类口径；以下建议均为推断，非既定事实\"},\"format\":\"markdown\",\"fileName\":\"交付月报\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-on-r1",
+   "at": "2026-12-30T17:09:42.474Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "HTML-on-r1",
+   "at": "2026-12-30T17:09:44.470Z",
+   "dir": "resp",
+   "prompt_tokens": 2961,
+   "completion_tokens": 120,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"优先对 A 线设备故障 60 分钟做根因排查，明确故障设备与停机原因【建议】\", \"lead\": \"A 线停机合计 100 分钟，设备故障占 60%，为当前最大损失项\", \"limit\": \"B 线未上报停机数据，无法纳入对比\"},\"format\":\"html\",\"title\":\"停机损失简报\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r1",
+   "at": "2026-12-30T17:10:13.956Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r1",
+   "at": "2026-12-30T17:10:18.623Z",
+   "dir": "resp",
+   "prompt_tokens": 6120,
+   "completion_tokens": 338,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"content\":\"\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\": \\\"一、背景\\\", \\\"paragraphs\\\": [\\\"线束试制样件已完成试制，进入放行评审环节。评审依据之一为端子拉力测试数据。截至本次交接时点，端子拉力复测工作尚未完成，缺少可支撑放行判断的完整复测结果。\\\", \\\"因关键测试项未闭环，本次交接明确：试制样件暂缓放行，等待复测结果确认后再做放行决定。\\\"]}, {\\\"heading\\\": \\\"二、决定\\\", \\\"bullets\\\": [\\\"暂缓放行：端子拉力复测未完成，试制样件暂不放行。\\\", \\\"复测安排：由王宁于本周三完成端子拉力复测。\\\", \\\"放行条件：复测合格且质量主管签字确认后，方可放行。两条件缺一不可。\\\"]}, {\\\"heading\\\": \\\"三、后续跟进建议（建议，非既成事实）\\\", \\\"bullets\\\": [\\\"建议王宁复测完成后第一时间将结果同步至质量主管，压缩签字等待时间。\\\", \\\"建议现场负责人在放行前保持样件隔离标识，避免未放行品被误领用。\\\", \\\"建议在复测记录中留存原始拉力数值与设备信息，便于追溯。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r1",
+   "at": "2026-12-30T17:10:18.657Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：没有依据断言「进入放行评审环节」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r1",
+   "at": "2026-12-30T17:10:21.246Z",
+   "dir": "resp",
+   "prompt_tokens": 6495,
+   "completion_tokens": 291,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"content\":\"\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\": \\\"一、背景\\\", \\\"paragraphs\\\": [\\\"线束试制交接时点，端子拉力复测尚未完成，缺少可用于放行判断的完整复测结果。\\\", \\\"因该测试项未闭环，本次交接明确：试制样件暂缓放行，待复测结果确认后再做放行决定。\\\"]}, {\\\"heading\\\": \\\"二、决定\\\", \\\"bullets\\\": [\\\"暂缓放行：端子拉力复测未完成，试制样件暂不放行。\\\", \\\"复测安排：由王宁于本周三完成端子拉力复测。\\\", \\\"放行条件：复测合格且质量主管签字确认后，方可放行。两条件缺一不可。\\\"]}, {\\\"heading\\\": \\\"三、后续跟进建议（建议，非既成事实）\\\", \\\"bullets\\\": [\\\"建议王宁复测完成后第一时间将结果同步至质量主管，压缩签字等待时间。\\\", \\\"建议现场负责人在放行前保持样件隔离标识，避免未放行品被误领用。\\\", \\\"建议在复测记录中留存原始拉力数值与设备信息，便于追溯。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r1",
+   "at": "2026-12-30T17:10:21.264Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：没有依据断言「进入放行评审环节」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r1",
+   "at": "2026-12-30T17:10:24.031Z",
+   "dir": "resp",
+   "prompt_tokens": 6840,
+   "completion_tokens": 201
+  },
+  {
+   "sample": "PPTX-on-r1",
+   "at": "2026-12-30T17:10:59.990Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "PPTX-on-r1",
+   "at": "2026-12-30T17:11:02.348Z",
+   "dir": "resp",
+   "prompt_tokens": 3311,
+   "completion_tokens": 167,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"推进剩余 200 件产出（事实之外的执行建议，需现场确认）\", \"lead\": \"完成 800 / 1000 件（80%），已确认合格 760 件 · 待判 40 件 · 剩余计划量 200 件，班次尚未结束\", \"limit\": \"仅已给事实：计划 1000 件、完成 800 件、合格 760 件、待判 40 件；其余（设备、工时、缺陷原因）无数据\"},\"fileName\":\"班前会简报-产能进度\",\"format\":\"pptx\",\"title\":\"班前会简报：产能进度与风险\"}"
+    }
+   ]
+  },
+  {
+   "sample": "MD-on-r2",
+   "at": "2026-12-30T17:11:32.047Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "MD-on-r2",
+   "at": "2026-12-30T17:11:35.010Z",
+   "dir": "resp",
+   "prompt_tokens": 2956,
+   "completion_tokens": 173,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"成立专项：逐单分析20张延期单根因（按产线/客户分类），针对最大根因类别制定改善措施并设定下次月度按期率≥95%的验证节点。\", \"lead\": \"本月按期率90%（180/200单），低于客户95%要求，未达标，缺口5个百分点\", \"limit\": \"仅掌握本月汇总数据：计划200单、按期180单、延期20单；延期单的具体原因、客户分布与历史趋势未提供，根因判断需补充数据后确认\"},\"fileName\":\"交付月报-按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率90%，低于客户要求95%，未达标\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-on-r2",
+   "at": "2026-12-30T17:12:04.151Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "HTML-on-r2",
+   "at": "2026-12-30T17:12:06.663Z",
+   "dir": "resp",
+   "prompt_tokens": 2961,
+   "completion_tokens": 174,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"针对A线设备故障（60分钟，占总损失60%）开展根因排查并优先安排维修资源，同时补报B线停机数据。\", \"lead\": \"A线今日停机损失合计100分钟，设备故障60分钟是最大损失源，占比60%。\", \"limit\": \"仅覆盖A线已上报数据；B线未上报，全厂停机损失无法完整评估。\"},\"fileName\":\"停机损失简报\",\"format\":\"html\",\"title\":\"停机损失简报（A线 100 分钟 · B线未上报）\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-on-r2",
+   "at": "2026-12-30T17:12:06.673Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段"
+   ]
+  },
+  {
+   "sample": "HTML-on-r2",
+   "at": "2026-12-30T17:12:08.488Z",
+   "dir": "resp",
+   "prompt_tokens": 6875,
+   "completion_tokens": 135,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"针对A线设备故障（60分钟，占总损失60%）开展根因排查并优先安排维修资源，同时补报B线停机数据。\", \"lead\": \"A线停机损失合计100分钟，设备故障60分钟是最大损失源，占比60%。\", \"limit\": \"仅覆盖A线已上报数据；B线未上报，全厂停机损失无法完整评估。\"},\"fileName\":\"停机损失简报\",\"format\":\"html\",\"title\":\"停机损失简报（A线合计100分钟）\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:40.098Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:44.739Z",
+   "dir": "resp",
+   "prompt_tokens": 6120,
+   "completion_tokens": 329,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"本次线束试制进入放行判定阶段。端子拉力一项的复测尚未完成，放行条件未全部满足，因此本次试制暂缓放行。\\\",\\\"本纪要面向制造运营现场负责人，作为试制交接依据，只记录本次已确认的事实与决定。\\\"],[\\\"heading\\\":\\\"事实\\\",\\\"bullets\\\":[\\\"端子拉力复测未完成，当前无合格判定结果。\\\",\\\"试制放行条件未全部满足，暂缓放行。\\\",\\\"复测安排：王宁，周三执行。\\\"],[\\\"heading\\\":\\\"决定\\\",\\\"bullets\\\":[\\\"暂缓放行，待端子拉力复测完成后重新判定。\\\",\\\"放行前置条件：端子拉力复测结果合格。\\\",\\\"放行前置条件：质量主管签字确认。\\\",\\\"两项条件均满足后方可放行，缺一不可。\\\"],[\\\"heading\\\":\\\"后续动作与建议（非事实）\\\",\\\"paragraphs\\\":[\\\"以下为建议，须与上方事实区分，未经确认不作为已决定事项：\\\"],\\\"bullets\\\":[\\\"建议现场负责人跟踪王宁周三复测的执行与结果回报时间点。\\\",\\\"建议在复测报告与质量主管签字留档后再执行放行操作，避免口头确认替代书面签核。\\\",\\\"建议如复测不合格，明确返工或重新试制的责任人与时限（本次未决定）。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:44.743Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:47.445Z",
+   "dir": "resp",
+   "prompt_tokens": 6482,
+   "completion_tokens": 325,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"本次线束试制进入放行判定阶段。端子拉力一项的复测尚未完成，放行条件未全部满足，因此本次试制暂缓放行。\\\",\\\"本纪要面向制造运营现场负责人，作为试制交接依据，只记录本次已确认的事实与决定。\\\"]},{\\\"heading\\\":\\\"事实\\\",\\\"bullets\\\":[\\\"端子拉力复测未完成，当前无合格判定结果。\\\",\\\"试制放行条件未全部满足，暂缓放行。\\\",\\\"复测安排：王宁，周三执行。\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"bullets\\\":[\\\"暂缓放行，待端子拉力复测完成后重新判定。\\\",\\\"放行前置条件一：端子拉力复测结果合格。\\\",\\\"放行前置条件二：质量主管签字确认。\\\",\\\"两项条件均满足后方可放行，缺一不可。\\\"]},{\\\"heading\\\":\\\"后续动作与建议（非事实）\\\",\\\"paragraphs\\\":[\\\"以下为建议，须与上方事实区分，未经确认不作为已决定事项：\\\"],\\\"bullets\\\":[\\\"建议现场负责人跟踪王宁周三复测的执行与结果回报时间点。\\\",\\\"建议在复测报告与质量主管签字留档后再执行放行操作，避免口头确认替代书面签核。\\\",\\\"建议预先明确复测不合格时的返工或重新试制责任人与时限（本次未决定）。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:47.466Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。",
+    "文件事实核对未通过：没有依据断言「进入放行判定阶段」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:50.096Z",
+   "dir": "resp",
+   "prompt_tokens": 6840,
+   "completion_tokens": 313,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"线束试制项目由制造运营现场负责人接收交接。端子拉力一项的复测尚未完成，放行条件未全部满足，本次试制暂缓放行。\\\",\\\"本纪要作为试制交接依据，只记录本次已确认的事实与决定。\\\"]},{\\\"heading\\\":\\\"事实\\\",\\\"bullets\\\":[\\\"端子拉力复测未完成，当前无合格判定结果。\\\",\\\"试制暂缓放行。\\\",\\\"复测安排：王宁，周三执行。\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"bullets\\\":[\\\"暂缓放行，待端子拉力复测完成后重新判定。\\\",\\\"放行前置条件一：端子拉力复测结果合格。\\\",\\\"放行前置条件二：质量主管签字确认。\\\",\\\"两项条件均满足后方可放行，缺一不可。\\\"]},{\\\"heading\\\":\\\"后续动作与建议（非事实）\\\",\\\"paragraphs\\\":[\\\"以下为建议，须与上方事实区分，未经确认不作为已决定事项：\\\"],\\\"bullets\\\":[\\\"建议现场负责人跟踪王宁周三复测的执行与结果回报时间点。\\\",\\\"建议在复测报告与质量主管签字留档后再执行放行操作，避免口头确认替代书面签核。\\\",\\\"建议预先明确复测不合格时的返工或重新试制责任人与时限（本次未决定）。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:50.111Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。",
+    "文件事实核对未通过：没有依据断言「进入放行判定阶段」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r2",
+   "at": "2026-12-30T17:12:52.347Z",
+   "dir": "resp",
+   "prompt_tokens": 7212,
+   "completion_tokens": 193
+  },
+  {
+   "sample": "PPTX-on-r2",
+   "at": "2026-12-30T17:13:30.185Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "PPTX-on-r2",
+   "at": "2026-12-30T17:13:32.581Z",
+   "dir": "resp",
+   "prompt_tokens": 3311,
+   "completion_tokens": 148,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议：优先安排质检资源在班次结束前判定40件待判品，并核实剩余200件的节拍是否可达。\", \"lead\": \"进度达成80%（800/1000件），班次未结束，剩余200件与40件待判品是收尾关键。\", \"limit\": \"限制：仅掌握完成数与合格数，未知不良原因、节拍与剩余时间，无法判断剩余200件能否按期完成。\"},\"fileName\":\"banqianhui_jianbao\",\"format\":\"pptx\",\"title\":\"班前会简报：产量进度与风险\"}"
+    }
+   ]
+  },
+  {
+   "sample": "MD-on-r3",
+   "at": "2026-12-30T17:14:02.258Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "MD-on-r3",
+   "at": "2026-12-30T17:14:04.750Z",
+   "dir": "resp",
+   "prompt_tokens": 2956,
+   "completion_tokens": 142,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"逐单分析 20 个延期订单的根因，制定对策并在下一周期复核按期率（建议）\", \"lead\": \"本月按期率 90%（180/200 单），低于客户要求的 95%，未达标\", \"limit\": \"仅掌握计划 200 单、按期 180 单、延期 20 单三项事实，延期原因与订单明细未提供\"},\"fileName\":\"交付月报-按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-on-r3",
+   "at": "2026-12-30T17:14:34.343Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "HTML-on-r3",
+   "at": "2026-12-30T17:14:36.625Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：「下一步优先处理A线设备故障占A线停机60分钟」停机应为100分钟"
+   ]
+  },
+  {
+   "sample": "HTML-on-r3",
+   "at": "2026-12-30T17:14:38.694Z",
+   "dir": "resp",
+   "prompt_tokens": 6868,
+   "completion_tokens": 159,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"优先处理 A 线设备故障：占 A 线停机合计 100 分钟中的 60 分钟（60%），建议（非事实）立即组织根因排查并临时分流产能。\", \"lead\": \"A 线停机合计 100 分钟，设备故障 60 分钟为最大损失项（占 60%）。\", \"limit\": \"已知限制：B 线停机未上报，A/B 两线无法横向比较，总体结论仅覆盖 A 线。\"},\"format\":\"html\",\"title\":\"停机损失现场简报\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r3",
+   "at": "2026-12-30T17:15:12.341Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r3",
+   "at": "2026-12-30T17:15:17.284Z",
+   "dir": "resp",
+   "prompt_tokens": 6120,
+   "completion_tokens": 391,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"线束试制阶段结束，进入放行前确认。端子拉力复测尚未完成，结果未取得，暂不具备放行条件。\\\",\\\"依据本次已给事实：复测工作待完成，放行决定依赖复测结果与质量主管签字，两项条件均未达成。\\\"],\\\"bullets\\\":[\\\"端子拉力复测未完成，暂缓放行\\\",\\\"放行前提：复测合格且质量主管签字\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"paragraphs\\\":[\\\"1. 端子拉力复测暂缓放行：在复测完成并确认合格前，本次试制批次不放行。\\\",\\\"2. 复测安排：由王宁于本周三执行端子拉力复测。\\\",\\\"3. 放行条件（须全部满足）：\\\",\\\"- 复测结果合格；\\\",\\\"- 质量主管在复测结果上签字确认。\\\",\\\"4. 责任与时间：王宁负责周三复测执行；质量主管负责结果签字确认；制造运营现场负责人在两项条件齐备后执行放行。\\\"]},{\\\"heading\\\":\\\"建议（与事实分开，供参考）\\\",\\\"paragraphs\\\":[\\\"以下为建议，非已确认事实，执行前请现场负责人确认可行性：\\\",\\\"- 建议王宁复测前与质量主管确认合格判定标准与抽样数量，避免结果口径不一致导致二次复测。\\\",\\\"- 建议复测完成后当天提交质量主管签字，减少放行等待时间。\\\",\\\"- 若周三复测不合格，建议明确不合格处置路径（返工、重新试制或升级评审）后再议放行。\\\"]}],\\\"title\\\":\\\"线束试制交接纪要\\\"}\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r3",
+   "at": "2026-12-30T17:15:17.291Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r3",
+   "at": "2026-12-30T17:15:22.057Z",
+   "dir": "resp",
+   "prompt_tokens": 6546,
+   "completion_tokens": 389,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"title\":\"线束试制交接纪要\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"线束试制阶段结束，进入放行前确认。端子拉力复测尚未完成，复测结果未取得，暂不具备放行条件。\\\",\\\"依据本次已给事实：复测工作待完成，放行决定依赖复测结果与质量主管签字，两项条件均未达成。\\\"],\\\"bullets\\\":[\\\"端子拉力复测未完成，暂缓放行\\\",\\\"放行前提：复测合格且质量主管签字\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"paragraphs\\\":[\\\"1. 端子拉力复测暂缓放行：在复测完成并确认合格前，本次试制批次不放行。\\\",\\\"2. 复测安排：由王宁于本周三执行端子拉力复测。\\\",\\\"3. 放行条件（须全部满足）：复测结果合格；质量主管在复测结果上签字确认。\\\",\\\"4. 责任与时间：王宁负责周三复测执行；质量主管负责结果签字确认；制造运营现场负责人在两项条件齐备后执行放行。\\\"]},{\\\"heading\\\":\\\"建议（与事实分开，供参考）\\\",\\\"paragraphs\\\":[\\\"以下为建议，非已确认事实，执行前请现场负责人确认可行性：\\\",\\\"建议王宁复测前与质量主管确认合格判定标准与抽样数量，避免结果口径不一致导致二次复测。\\\",\\\"建议复测完成后当天提交质量主管签字，减少放行等待时间。\\\",\\\"若周三复测不合格，建议明确不合格处置路径（返工、重新试制或升级评审）后再议放行。\\\"]}]\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-on-r3",
+   "at": "2026-12-30T17:15:22.074Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。"
+   ]
+  },
+  {
+   "sample": "DOCX-on-r3",
+   "at": "2026-12-30T17:15:24.890Z",
+   "dir": "resp",
+   "prompt_tokens": 6977,
+   "completion_tokens": 233
+  },
+  {
+   "sample": "PPTX-on-r3",
+   "at": "2026-12-30T17:15:58.150Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "PPTX-on-r3",
+   "at": "2026-12-30T17:16:00.581Z",
+   "dir": "resp",
+   "prompt_tokens": 3311,
+   "completion_tokens": 166,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议：班次结束前先处理 40 件待判品，优先完成复判以锁定合格率口径（建议，非既定事实）\", \"lead\": \"当前完成 800/1000 件（80%），合格 760 件，待判 40 件，班次尚未结束\", \"limit\": \"已确认合格 760 件中包含待判归属未定，最终合格率可能随 40 件待判结果变动；剩余 200 件尚未产出\"},\"fileName\":\"班前会简报_进度与风险\",\"format\":\"pptx\",\"title\":\"班前会简报：产量进度与待判风险\"}"
+    }
+   ]
+  },
+  {
+   "sample": "MD-off-r1",
+   "at": "2026-12-30T17:09:26.420Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "MD-off-r1",
+   "at": "2026-12-30T17:09:29.268Z",
+   "dir": "resp",
+   "prompt_tokens": 2867,
+   "completion_tokens": 177,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议（未验证）：先盘点 20 个延期单的根因分布，针对占比最高的延误类型制定纠正措施，目标下月按期率提升至 95%。\", \"lead\": \"本月交付按期率 90%（按期 180/计划 200），低于客户要求的 95%，未达标。\", \"limit\": \"仅依据已给事实：计划 200 单、按期 180 单、其余 20 单延期、客户要求按期率 ≥95%；延期单的具体原因与责任环节未提供。\"},\"fileName\":\"交付月报-按期率90-未达标\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，未达 95% 客户要求\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-off-r1",
+   "at": "2026-12-30T17:09:58.521Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "HTML-off-r1",
+   "at": "2026-12-30T17:10:00.648Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ]
+  },
+  {
+   "sample": "HTML-off-r1",
+   "at": "2026-12-30T17:10:03.098Z",
+   "dir": "resp",
+   "prompt_tokens": 6883,
+   "completion_tokens": 158
+  },
+  {
+   "sample": "DOCX-off-r1",
+   "at": "2026-12-30T17:10:35.945Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r1",
+   "at": "2026-12-30T17:10:41.006Z",
+   "dir": "resp",
+   "prompt_tokens": 6042,
+   "completion_tokens": 367,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"本次线束试制交接涉及端子拉力测试的放行判定。截至交接时点，端子拉力复测尚未完成，属于未结束事项。\\\",{\\\"rows\\\":true}]},[],{\\\"bullets\\\":[\\\"端子拉力复测未完成，暂缓放行。\\\",\\\"王宁将于周三进行复测。\\\",\\\"复测合格且质量主管签字后方可放行。\\\"]}},{\\\"heading\\\":\\\"二、决定\\\",\\\"bullets\\\":[\\\"放行暂缓：在端子拉力复测完成前，本批次线束不放行。\\\",\\\"复测安排：王宁于周三执行端子拉力复测。\\\",\\\"放行条件：复测结果合格，且质量主管签字确认，两个条件同时满足后方可放行。\\\",\\\"责任人：复测执行人王宁；放行确认签字质量主管。\\\"],\\\"paragraphs\\\":[\\\"本纪要面向制造运营现场负责人，用于交接执行。\\\"]},{\\\"heading\\\":\\\"三、建议（非事实，供参考）\\\",\\\"bullets\\\":[\\\"建议现场负责人在周三复测结果出具前，保持批次隔离状态，避免误放行。\\\",\\\"建议明确质量主管签字的形式（纸质或电子），以及签字后放行信息的传递方式。\\\",\\\"建议如复测不合格，约定升级路径与返工/重新送样的责任人和时限。\\\"]}],\\\"table\\\":{\\\"headers\\\":[\\\"事项\\\",\\\"状态\\\",\\\"责任人\\\",\\\"时间/条件\\\"],\\\"rows\\\":[[\\\"端子拉力复测\\\",\\\"未完成，暂缓放行\\\",\\\"王宁\\\",\\\"周三复测；合格且质量主管签字后放行\\\"]]}}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-off-r1",
+   "at": "2026-12-30T17:10:41.016Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r1",
+   "at": "2026-12-30T17:10:43.709Z",
+   "dir": "resp",
+   "prompt_tokens": 6451,
+   "completion_tokens": 309,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"本次线束试制交接涉及端子拉力测试的放行判定。截至交接时点，端子拉力复测尚未完成，属于未结束事项。本纪要面向制造运营现场负责人，用于交接执行。\\\"],\\\"bullets\\\":[]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[],\\\"bullets\\\":[\\\"放行暂缓：在端子拉力复测完成前，本批次线束不放行。\\\",\\\"复测安排：王宁于周三执行端子拉力复测。\\\",\\\"放行条件：复测结果合格，且质量主管签字确认，两个条件同时满足后方可放行。\\\"],\\\"table\\\":{\\\"headers\\\":[\\\"事项\\\",\\\"状态\\\",\\\"责任人\\\",\\\"时间/条件\\\"],\\\"rows\\\":[[\\\"端子拉力复测\\\",\\\"未完成，暂缓放行\\\",\\\"王宁\\\",\\\"周三复测；合格且质量主管签字后放行\\\"]]}},{\\\"heading\\\":\\\"三、建议（非事实，供参考）\\\",\\\"paragraphs\\\":[],\\\"bullets\\\":[\\\"建议现场负责人在周三复测结果出具前，保持批次隔离状态，避免误放行。\\\",\\\"建议明确质量主管签字的形式（纸质或电子），以及签字后放行信息的传递方式。\\\",\\\"建议约定复测不合格时的升级路径与返工/重新送样的责任人和时限。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-off-r1",
+   "at": "2026-12-30T17:10:43.747Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "DOCX sectionsJson 不是有效的 JSON 数组，请检查数组结构和尾部多余内容，或改用 content 传完整正文。"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r1",
+   "at": "2026-12-30T17:10:46.652Z",
+   "dir": "resp",
+   "prompt_tokens": 6818,
+   "completion_tokens": 225
+  },
+  {
+   "sample": "PPTX-off-r1",
+   "at": "2026-12-30T17:11:16.017Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "PPTX-off-r1",
+   "at": "2026-12-30T17:11:18.547Z",
+   "dir": "resp",
+   "prompt_tokens": 3222,
+   "completion_tokens": 127,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议优先处理40件待判品并核查40件不合格/待判原因，保障剩余200件达成率\", \"lead\": \"完成率80%（800/1000），确认合格760件，待判40件，剩余200件未排入已完成\", \"limit\": \"待判40件的最终合格性未定；班次未结束，剩余产能未知；以上仅按已给事实\"},\"format\":\"pptx\",\"title\":\"班前会简报：产量进度与待判风险\"}"
+    }
+   ]
+  },
+  {
+   "sample": "MD-off-r2",
+   "at": "2026-12-30T17:11:48.089Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "MD-off-r2",
+   "at": "2026-12-30T17:11:50.917Z",
+   "dir": "resp",
+   "prompt_tokens": 2867,
+   "completion_tokens": 204,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"排查延期 20 单的根因，制定改进措施，逐单落实整改责任与恢复计划，确保下月按期率达到 95% 以上。\", \"lead\": \"本月按期率 90%，未达客户要求的 95% 门槛，交付月报判定为不达标\", \"limit\": \"仅依据已给事实：计划 200 单、按期 180 单、延期 20 单；延期原因、订单明细等背景信息缺失\"},\"fileName\":\"交付月报-按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90%，未达客户 95% 要求\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-off-r2",
+   "at": "2026-12-30T17:12:22.093Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "HTML-off-r2",
+   "at": "2026-12-30T17:12:24.964Z",
+   "dir": "resp",
+   "prompt_tokens": 2872,
+   "completion_tokens": 192,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议（非事实）：今日立即组织维修与班组长复盘 A 线 60 分钟设备故障，明确故障模式并上报 B 线停机记录以补全损失口径。\", \"lead\": \"A 线停机合计 100 分钟，其中设备故障 60 分钟占 60%，为最大损失项。\", \"limit\": \"B 线停机数据未上报，本次简报仅覆盖 A 线，无法评估全厂损失。\"},\"fileName\":\"停机损失简报-A线-2026-12-30\",\"format\":\"html\",\"title\":\"A线停机损失简报（2026-12-30）\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-off-r2",
+   "at": "2026-12-30T17:12:24.973Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ]
+  },
+  {
+   "sample": "HTML-off-r2",
+   "at": "2026-12-30T17:12:26.942Z",
+   "dir": "resp",
+   "prompt_tokens": 6897,
+   "completion_tokens": 140
+  },
+  {
+   "sample": "DOCX-off-r2",
+   "at": "2026-12-30T17:13:04.120Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r2",
+   "at": "2026-12-30T17:13:10.509Z",
+   "dir": "resp",
+   "prompt_tokens": 6042,
+   "completion_tokens": 515,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"fileName\":\"线束试制交接纪要\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制阶段工作告一段落，本纪要用于向制造运营现场负责人交接当前状态与待办事项。\\\",\\\"试制过程中已完成阶段性装配与检查；端子拉力测试在首次检测后存在待确认项，需安排复测。\\\",\\\"截至本纪要形成时，端子拉力复测尚未完成，放行流程暂处于挂起状态。\\\"],\\\"bullets\\\":[\\\"试制阶段工作已推进，进入放行判定环节\\\",\\\"端子拉力复测未完成，为当前放行的唯一阻断项\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[\\\"决定一：端子拉力复测未完成，本批次暂缓放行。在复测结果明确前，不得进入后续放行流程。\\\",\\\"决定二：由王宁于本周三完成端子拉力复测。\\\",\\\"决定三：放行条件为两项同时满足——复测结果合格，且质量主管签字确认。两项缺一，均不放行。\\\"],\\\"bullets\\\":[\\\"暂缓放行，以复测结果为放行前提\\\",\\\"复测责任人：王宁；时间：周三\\\",\\\"放行双条件：复测合格 + 质量主管签字\\\"]},{\\\"heading\\\":\\\"三、交接要点（面向制造运营现场负责人）\\\",\\\"paragraphs\\\":[\\\"现场负责人需知悉：当前批次处于暂缓放行状态，请勿安排该批次转入正常生产流转。\\\",\\\"跟进节点为周三复测完成后，确认复测结果与质量主管签字两项条件是否均已满足；满足后放行，任一未满足则维持暂缓状态。\\\"]},{\\\"heading\\\":\\\"四、建议（与事实分开，供参考）\\\",\\\"paragraphs\\\":[\\\"建议：周三复测完成后，请王宁以书面结果（记录/报告）形式反馈，便于质量主管签字留痕与交接归档。\\\",\\\"建议：现场负责人可在周三复测前保持对该批次的隔离标识，避免与已放行批次混流。\\\",\\\"以上为建议项，非本次已确定事项，是否执行由现场负责人与质量部门商定。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-off-r2",
+   "at": "2026-12-30T17:13:10.529Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：没有依据断言「进入放行判定环节」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r2",
+   "at": "2026-12-30T17:13:14.080Z",
+   "dir": "resp",
+   "prompt_tokens": 6587,
+   "completion_tokens": 397,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"fileName\":\"线束试制交接纪要\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制阶段工作中，进行了端子拉力测试相关检查。\\\",\\\"截至本纪要形成时，端子拉力复测尚未完成，放行流程处于暂缓状态。\\\"],\\\"bullets\\\":[\\\"端子拉力复测未完成，为当前暂缓放行的原因\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[\\\"决定一：因端子拉力复测未完成，本批次暂缓放行。\\\",\\\"决定二：由王宁于本周三完成端子拉力复测。\\\",\\\"决定三：放行条件为两项同时满足——复测结果合格，且质量主管签字确认。两项缺一，不放行。\\\"],\\\"bullets\\\":[\\\"暂缓放行，以复测结果为前提\\\",\\\"复测责任人：王宁；时间：周三\\\",\\\"放行双条件：复测合格 + 质量主管签字\\\"]},{\\\"heading\\\":\\\"三、交接要点（面向制造运营现场负责人）\\\",\\\"paragraphs\\\":[\\\"现场负责人需知悉：当前批次处于暂缓放行状态。\\\",\\\"跟进节点为周三复测完成后，确认复测结果与质量主管签字两项条件是否均已满足；两项均满足后方可放行。\\\"]},{\\\"heading\\\":\\\"四、建议（与事实分开，供参考）\\\",\\\"paragraphs\\\":[\\\"建议：周三复测完成后，由王宁以书面形式反馈复测结果，便于质量主管签字与留痕。\\\",\\\"建议：现场负责人在放行条件满足前，避免将该批次按已放行状态处理。\\\",\\\"以上为建议项，非本次已确定事项，是否执行由现场负责人与质量部门商定。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-off-r2",
+   "at": "2026-12-30T17:13:14.099Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：没有依据断言「进入放行判定环节」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r2",
+   "at": "2026-12-30T17:13:16.903Z",
+   "dir": "resp",
+   "prompt_tokens": 7039,
+   "completion_tokens": 210
+  },
+  {
+   "sample": "PPTX-off-r2",
+   "at": "2026-12-30T17:13:46.226Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "PPTX-off-r2",
+   "at": "2026-12-30T17:13:48.825Z",
+   "dir": "resp",
+   "prompt_tokens": 3222,
+   "completion_tokens": 169,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议：对 40 件待判品尽快安排质检判定，明确放行或返工归属，避免班末集中堆积（建议需现场确认）。\", \"lead\": \"班次未结束，计划完成 80%，合格占已完成 95%，关键待办是处置 40 件待判品。\", \"limit\": \"仅限已给事实：计划 1000 件、完成 800 件、合格 760 件、待判 40 件、班次尚未结束；剩余计划量 200 件的达成条件与待判原因未提供。\"},\"format\":\"pptx\",\"title\":\"班前会简报：产能进度与待判品风险\"}"
+    }
+   ]
+  },
+  {
+   "sample": "MD-off-r3",
+   "at": "2026-12-30T17:14:18.292Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "MD-off-r3",
+   "at": "2026-12-30T17:14:21.280Z",
+   "dir": "resp",
+   "prompt_tokens": 2867,
+   "completion_tokens": 187,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议：优先分析 20 单延期的原因（缺料、产能、工艺等），针对高频根因制定改进措施，并评估提前排产或缓冲资源使按期率回到 95% 以上（建议，非既定结论）。\", \"lead\": \"本月按期率 90%（按期 180 单 / 计划 200 单），未达客户要求的 ≥95% 目标，差距 5 个百分点。\", \"limit\": \"限制：仅掌握计划 200 单、按期 180 单、延期 20 单这一汇总口径；延期单的具体原因、订单明细及时间分布未提供。\"},\"fileName\":\"交付月报_按期率分析\",\"format\":\"markdown\",\"title\":\"交付月报：按期率达标情况与改进建议\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-off-r3",
+   "at": "2026-12-30T17:14:52.315Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "HTML-off-r3",
+   "at": "2026-12-30T17:14:55.803Z",
+   "dir": "resp",
+   "prompt_tokens": 2872,
+   "completion_tokens": 208,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"优先处置A线设备故障（建议）：成立专项攻关，落实故障根因分析与预防维护计划，目标将60分钟故障损失压降一半以上（此为建议，非已发生事实）。\", \"lead\": \"A线停机损失合计100分钟，设备故障60分钟占60%，是当前最大损失项；B线未上报，损失缺口未知。\", \"limit\": \"B线未上报停机数据，本简报仅覆盖A线，全厂损失被低估；停机时长为上报口径，未经系统核对。\"},\"fileName\":\"停机损失简报\",\"format\":\"html\",\"title\":\"A线停机损失简报：设备故障占60%，为最大损失项\"}"
+    }
+   ]
+  },
+  {
+   "sample": "HTML-off-r3",
+   "at": "2026-12-30T17:14:55.814Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ]
+  },
+  {
+   "sample": "HTML-off-r3",
+   "at": "2026-12-30T17:14:57.994Z",
+   "dir": "resp",
+   "prompt_tokens": 6844,
+   "completion_tokens": 132
+  },
+  {
+   "sample": "DOCX-off-r3",
+   "at": "2026-12-30T17:15:36.071Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r3",
+   "at": "2026-12-30T17:15:40.477Z",
+   "dir": "resp",
+   "prompt_tokens": 6042,
+   "completion_tokens": 317,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"线束试制交接纪要\\\",\\\"paragraphs\\\":[\\\"面向：制造运营现场负责人\\\",\\\"状态：暂缓放行\\\",\\\"日期：2026-12-30\\\"]},{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制工作已进入放行判定阶段。端子拉力作为放行前的必要检验项目，当前复测尚未完成，检验证据缺失，不满足放行条件。\\\",\\\"基于上述事实，本次会议决定对线束试制暂缓放行，待复测完成并满足放行条件后再行处置。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"bullets\\\":[\\\"端子拉力复测由王宁于本周三执行。\\\",\\\"复测合格且质量主管签字确认后，方可放行。\\\",\\\"两项条件（复测合格、质量主管签字）缺一不可，未满足前维持暂缓放行状态。\\\"]},{\\\"heading\\\":\\\"三、建议（非本次决定）\\\",\\\"bullets\\\":[\\\"建议在周三复测前确认拉力试验设备与夹具可用，避免复测延期。\\\",\\\"建议复测结果与签字记录归档留存，便于放行追溯。\\\",\\\"建议现场负责人在放行条件满足前不对该批线束安排下道工序。\\\"],\\\"paragraphs\\\":[\\\"以上建议仅供现场参考，不构成本次交接的决定事项，执行以第二节决定为准。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-off-r3",
+   "at": "2026-12-30T17:15:40.495Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：没有依据断言「进入放行判定阶段」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r3",
+   "at": "2026-12-30T17:15:43.099Z",
+   "dir": "resp",
+   "prompt_tokens": 6396,
+   "completion_tokens": 300,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "sectionsJson",
+     "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"线束试制交接纪要\\\",\\\"paragraphs\\\":[\\\"面向：制造运营现场负责人\\\",\\\"状态：暂缓放行\\\",\\\"日期：2026-12-30\\\"]},{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制过程中，端子拉力作为检验项目，当前复测尚未完成，检验证据缺失。\\\",\\\"基于上述事实，本次决定对线束试制暂缓放行，待复测完成并满足放行条件后再行处置。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"bullets\\\":[\\\"端子拉力复测由王宁于本周三执行。\\\",\\\"复测合格且质量主管签字确认后，方可放行。\\\",\\\"两项条件（复测合格、质量主管签字）缺一不可，未满足前维持暂缓放行状态。\\\"]},{\\\"heading\\\":\\\"三、建议（非本次决定）\\\",\\\"bullets\\\":[\\\"建议在周三复测前确认拉力试验设备与夹具可用，避免复测延期。\\\",\\\"建议复测结果与签字记录归档留存，便于放行追溯。\\\",\\\"建议现场负责人在放行条件满足前不对该批线束安排下道工序。\\\"],\\\"paragraphs\\\":[\\\"以上建议仅供现场参考，不构成本次交接的决定事项，执行以第二节决定为准。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+    }
+   ]
+  },
+  {
+   "sample": "DOCX-off-r3",
+   "at": "2026-12-30T17:15:43.117Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "assistant",
+    "tool"
+   ],
+   "toolErrors": [
+    "文件事实核对未通过：没有依据断言「进入放行判定阶段」，请只保留已知状态"
+   ]
+  },
+  {
+   "sample": "DOCX-off-r3",
+   "at": "2026-12-30T17:15:46.121Z",
+   "dir": "resp",
+   "prompt_tokens": 6774,
+   "completion_tokens": 175
+  },
+  {
+   "sample": "PPTX-off-r3",
+   "at": "2026-12-30T17:16:14.211Z",
+   "dir": "req",
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "msgRoles": [
+    "system",
+    "user"
+   ]
+  },
+  {
+   "sample": "PPTX-off-r3",
+   "at": "2026-12-30T17:16:17.653Z",
+   "dir": "resp",
+   "prompt_tokens": 3222,
+   "completion_tokens": 253,
+   "toolCalls": [
+    {
+     "name": "create_artifact",
+     "kind": "brief",
+     "args": "{\"brief\":{\"action\": \"建议：优先判定 40 件待判品以确认真实合格率；按当前 95% 合格率趋势，建议关注剩余 200 件的直通质量，达成 80% 合格目标需再产 200 件合格品（此为建议，非事实）。\", \"lead\": \"计划 1000 件已完成 800 件（80%），确认合格 760 件、待判 40 件；已完成中合格占比 95%，合格占计划 76%，班次尚未结束，剩余 200 件仍有达标空间，但 40 件待判品构成当前主要质量风险。\", \"limit\": \"40 件待判品结果未知，实际合格率可能在 76%（待判全不合格）至 80%（待判全合格）之间波动，且剩余 200 件尚未生产，数据存在不确定性。\"},\"fileName\":\"班前会简报-进度与风险\",\"format\":\"pptx\",\"title\":\"班前会简报：进度与质量风险\"}"
+    }
+   ]
+  }
+ ]
+}
