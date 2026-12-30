@@ -273,3 +273,14 @@ describe('主循环：没读到数据就给出数值', () => {
     assert.equal(concept.bodies.length, 1);
   });
 });
+
+it('同时问新闻和工厂：第一步只给联网检索，之后才给工厂查询；只问工厂不受影响', async () => {
+  const names = (body: any) => (body.tools ?? []).map((t: any) => t.function.name);
+  const mixed = await run('今天有什么制造业新闻？我们工厂各产线今日产量是多少件？', [
+    { tool: 'web_search', args: { query: '制造业新闻' } }, { text: '没有查到。' }]);
+  const steps = mixed.bodies.filter((b) => b.tools?.length);
+  assert.deepEqual(names(steps[0]), ['web_search']);
+  assert.ok(names(steps[1]).includes('world_query'));
+  const plant = await run('我们工厂各产线今日产量是多少件？', [{ text: '请稍候。' }]);
+  assert.ok(names(plant.bodies.find((b) => b.tools?.length)).includes('world_query'));
+});

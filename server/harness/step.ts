@@ -5,6 +5,7 @@ import { resolveContextWindow } from '../modelContext.ts';
 import type { IntentKind, SkillToolId } from '../../src/shared/types.ts';
 import { listAllDags } from '../dagEngine.ts';
 import { FILE_FORMAT, deliveryPhase, documentBrief } from '../exec/documentPlan.ts';
+import { asksNewsAndPlant } from '../world/planAnswer.ts';
 import { pptxRequestHint } from '../pptxRequest.ts';
 import type { HarnessContext } from './context.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
@@ -56,6 +57,9 @@ export function needsBoardStep(ctx: HarnessContext, run: HarnessRun): boolean {
 /** 本步提供的工具。每步只声明下一步能用的，避免在发现来源时重复发送文件、报表等大段 schema。 */
 function stepToolsFor(ctx: HarnessContext, run: HarnessRun, phase: StepPlan['phase']): SkillToolId[] {
   const { tables, routeDecision, enabledTools, deviceList } = ctx;
+  // 同时问新闻和工厂：第一步只给联网检索。否则步数先被工厂查询用完，新闻那半没查就作答
+  if (!deviceList && phase === 'prepare' && run.stepCount === 1 && !run.collectedSources.length &&
+      enabledTools.includes('web_search') && enabledTools.includes('world_query') && asksNewsAndPlant(ctx.prompt)) return ['web_search'];
   return enabledTools.filter((t) => {
     if (deviceList) {
       if (t === 'world_list') return run.deviceStage === 'list';

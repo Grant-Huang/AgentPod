@@ -150,3 +150,7 @@ export const findParametersNudge = (operation: string) =>
 /** 回答在向用户要产线、班次或日期 */
 export const asksForParameters = (answer: string) =>
   /(?:提供|指定|告知|告诉我|补充|确认|需要|明确|哪[条个一]).{0,30}(?:产线|班次|日期|\bline|\bshift|local_date)/i.test(answer);
+
+/** 一句话里既要外面的新闻，又要自己工厂的数据 */
+export const asksNewsAndPlant = (text: string) =>
+  /新闻(?!稿)|资讯|头条/.test(text) && !NO_LOOKUP.test(text) && asksAboutWorld(text);
