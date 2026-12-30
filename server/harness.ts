@@ -153,8 +153,10 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       if (corrected === 'retry') continue;
       if (corrected === 'stop') break;
       // 各班产量已由代码读好，回答里却没有任何一班：工厂这一半漏了，提醒一次
+      // 不看日期（新闻里也有）；太短的班次名如 A、B 会撞上普通文字，也不作数
       if (run.prefetchedShifts.length && !run.planNudged && run.stepCount < maxSteps &&
-          !run.prefetchedShifts.some((v) => (modelResp.text || '').includes(v)) && !/\d\s*件/.test(modelResp.text || '')) {
+          !run.prefetchedShifts.some((v) => v.length > 2 && (modelResp.text || '').includes(v)) &&
+          !/\d\s*件|达成率|合格|当班|上一班/.test(modelResp.text || '')) {
         run.planNudged = true;
         run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
         run.conversation.push({ role: 'user', text: '工厂部分还没有回答。上面 shift_role 标明的班次数据已经读到，请把新闻和工厂两部分一起完整写出。' });

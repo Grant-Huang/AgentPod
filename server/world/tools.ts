@@ -225,7 +225,7 @@ async function sessionTimeFields(
     // 来源自己有带状态的班次清单时，指明去哪里查：每份回包都写“不可用”，实测模型会据此放弃读上一班
     const shiftList = (await shiftReadOperations(worldId)).list;
     const unavailable = { kind: 'unavailable', reason: shiftList
-      ? `这里没有配置站点班历，不推算班次。当班和上一班以 ${shiftList} 返回的 registered_shifts 为准，可据此读取，不要说成查不到`
+      ? `这里没有配置站点班历，不推算班次。当班和上一班以 ${shiftList} 返回的 registered_shifts 为准，请先查它；它也没有返回时才说明查不到`
       : lookup.reason };
     relative.current_shift = unavailable;
     relative.previous_shift = unavailable;

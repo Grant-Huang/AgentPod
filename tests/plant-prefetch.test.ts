@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { it } from 'node:test';
-import { shiftsToRead } from '../server/harness/plantPrefetch.ts';
+import { asksCurrentOutput, shiftsToRead } from '../server/harness/plantPrefetch.ts';
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 const row = (shift: string, local_date: string, status: string, line = 'L1') => ({ line, shift, local_date, status });
@@ -35,7 +35,16 @@ it('多条产线、清单被截断、没有登记状态或没有站点日期时�
   assert.deepEqual(shiftsToRead(list(items, prev, { truncated: true })), []);
   assert.deepEqual(shiftsToRead(list(items, prev, { registered_shifts: undefined })), []);
   assert.deepEqual(shiftsToRead(list(items, prev, { relative_window: {} })), []);
+  assert.deepEqual(shiftsToRead(list(items, prev, { data: { items, next_offset: 20 } })), [], '还有下一页时可能有别的产线');
+  assert.equal(shiftsToRead(list(items, prev, { data: { items, next_offset: null } })).length, 2);
   assert.deepEqual(shiftsToRead(undefined), []);
+});
+
+it('只在工厂部分问今天、当班或上一班的产量时预读；新闻里的“今天”不算', () => {
+  for (const q of ['今天有什么制造业新闻？另外，我们工厂今天到目前做了多少件', '我们工厂上一班达成率是多少？顺便看看半导体新闻', '今天的制造业新闻和我们工厂今天的产量'])
+    assert.equal(asksCurrentOutput(q), true, q);
+  for (const q of ['今天有什么制造业新闻？我们工厂昨天做了多少件', '今天有什么新闻，我们工厂上周的产量是多少', '今天有什么新闻？我们工厂今天不良率多少'])
+    assert.equal(asksCurrentOutput(q), false, q);
 });
 
 /** 真实主循环 + 真实 stdio 假世界 + 假模型、假检索服务 */
@@ -87,7 +96,7 @@ it('主循环：第一次问模型时上一班已读好；直接答全不再提�
     assert.doesNotMatch(JSON.stringify(bodies), /工厂部分还没有回答/);
     assert.match(full, /110 件/);
     assert.doesNotMatch(full, /没有执行查询|没有依据/);
-    await ask(['新闻甲 [1]。', '新闻甲 [1]。上一班合格 110 件。']);
+    await ask(['AI 新闻甲，2026-12-26 发布 [1]。', '新闻甲 [1]。上一班合格 110 件。']);
     assert.equal(JSON.stringify(bodies).includes('工厂部分还没有回答'), true);
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

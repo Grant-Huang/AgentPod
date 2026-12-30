@@ -5,7 +5,7 @@
  * 自己挑班次又常把还没开始的班当成“上一班”。来源已登记每个班次的状态，该读哪几班可以由代码确定。
  * 读取全部走模型同一套工具（授权、核对、审计不变），结果按模型自己调用工具的样子写进对话。
  */
-import { asksOutput } from '../world/planAnswer.ts';
+import { asksOutput, NEWS } from '../world/planAnswer.ts';
 import { shiftReadOperations } from '../world/tools.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
@@ -21,8 +21,11 @@ export interface ShiftRead { label: string; args: { line: string; shift: string;
  */
 export function shiftsToRead(result: Row | undefined): ShiftRead[] {
   const marks = result?.registered_shifts as { lines?: Array<{ line: string; current_shift: Row | null; previous_shift: Row | null }> } | undefined;
-  const items = (result?.data as Row | undefined)?.items;
-  if (result?.truncated || marks?.lines?.length !== 1 || !Array.isArray(items)) return [];
+  const data = result?.data as Row | undefined;
+  const items = data?.items;
+  // 还有下一页：别的产线可能在后面，不能当成只有一条
+  const more = [data?.next_offset, data?.next_cursor].some((v) => v !== undefined && v !== null && v !== '');
+  if (more || result?.truncated || marks?.lines?.length !== 1 || !Array.isArray(items)) return [];
   const { line, previous_shift: previous } = marks.lines[0];
   const today = (result?.relative_window as { today?: { date?: string } } | undefined)?.today?.date;
   const rows = (items as Row[]).filter((r) => r.line === line);
@@ -36,6 +39,14 @@ export function shiftsToRead(result: Row | undefined): ShiftRead[] {
   });
   // 一天通常不超过三班；更多说明清单和预期不同，不替模型决定
   return reads.length <= 4 ? reads : [];
+}
+
+/** 工厂那一半问的是不是今天、当班或上一班的产量。新闻小段里的“今天”不算；昨天、上周等历史产量交给模型按日期查 */
+export function asksCurrentOutput(prompt: string): boolean {
+  const plant = prompt.split(/[。？！?!；;，,\n]/).filter((part) => !NEWS.test(part)).join('，');
+  // 新闻和工厂写在同一小段里拆不开时，看整句
+  const text = asksOutput(plant) ? plant : prompt;
+  return asksOutput(text) && /今[天日]|目前|至今|当班|这[一个]*班|上一?个?班/.test(text);
 }
 
 /** 先做能确定的读取。只有一个可用外部系统时才往下读；读到达成数据才算本轮查过业务 */
@@ -57,7 +68,7 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   if (usable.length !== 1 || !ctx.enabledTools.includes('world_describe')) return void restore();
   const world_id = usable[0].world_id;
   await call('world_describe', { world_id });
-  const ops = asksOutput(ctx.prompt) ? await shiftReadOperations(world_id) : {};
+  const ops = asksCurrentOutput(ctx.prompt) ? await shiftReadOperations(world_id) : {};
   if (!ops.list) return void restore();
   const reads = shiftsToRead(await call('world_query', { world_id, operation: ops.list, arguments_json: '{}' }));
   restore();
@@ -66,7 +77,7 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
     const result = await call('world_query', { world_id, operation: ops.attainment, arguments_json: JSON.stringify(args) });
     // 写明这份数据是哪一班，免得模型再推一遍；也写明产线范围，实测模型会去猜不存在的 LINE-B、LINE-C
     const last = run.conversation.at(-1);
-    if (last?.role === 'tool' && result) last.toolResult = { shift_role: label, line_scope: `班次清单只登记了 ${args.line} 一条产线。不要猜其他产线编号，也不要当成全厂合计`, ...result };
-    if (result?.ok) run.prefetchedShifts.push(args.shift, args.local_date);
+    if (last?.role === 'tool' && result) last.toolResult = { shift_role: label, line_scope: `班次清单只登记了 ${args.line} 一条产线。除非用户点名，不要猜其他产线编号，也不要当成全厂合计`, ...result };
+    if (result?.ok) run.prefetchedShifts.push(args.shift);
   }
 }

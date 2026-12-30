@@ -82,7 +82,7 @@ export class HarnessRun {
   readonly calendarStops = new Set<string>();
   /** 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次） */
   worldToolCalled = false;
-  /** 代码已读到达成数据的班次名和日期，用来判断回答有没有漏掉工厂部分 */
+  /** 代码已读到达成数据的班次名，用来判断回答有没有漏掉工厂部分 */
   readonly prefetchedShifts: string[] = [];
   worldReadAttempted = false;
   /** 至少一次业务读取成功：之后回答里的数值才可能有依据 */
