@@ -207,9 +207,9 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
   const { runHarnessSession } = await import('../server/harness.ts');
   const cases = [
     { format: 'markdown', prompt: delivery + '生成 MD 文件。', lead: '12 月交付按期率90%，未达标', action: '建议逐单核对延期原因', expected: /90%.*95%.*未达标/ },
-    { format: 'html', prompt: tasks.html, lead: '今日A线停机100分钟', action: '建议补报B线记录', expected: /今日A线停机/ },
+    { format: 'html', prompt: tasks.html.replace('只依据已给事实，', ''), lead: '今日A线停机100分钟', action: '建议补报B线记录', expected: /今日A线停机/ },
     { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
-    { format: 'docx', prompt: tasks.docx, lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
+    { format: 'docx', prompt: tasks.docx.replace('本次要求先交代背景，再写决定。', ''), lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
     { format: 'pptx', prompt: tasks.pptx, lead: '剩余计划量 200 件', action: '建议明确判定时间，先集中判定待判品，根据结果核对合格数量，再由现场决定是否调整投产节奏', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间.*投产节奏/s },
   ];
   let current = cases[0];
@@ -632,4 +632,120 @@ test('#451 R9 计划分母不能当成交付实绩，剩余数量不代表未开
   assert.match(result.content!, /> 计划交付 200 单中按期 180 单.*建议本月复盘/s);
   assert.match(check(shift,'剩余200件未开始。').join(), /是否已经开工/);
   assert.doesNotMatch(check(shift,'剩余200件未完成。').join(), /是否已经开工/);
+});
+
+test('#485 指定顺序的交接不声明 brief，读者简称不自动获得执行权', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  assert.equal(operationsBrief({prompt: tasks.docx, docs: []}, 'docx'), undefined);
+  for (const verb of ['已推进至', '已进行到'])
+    assert.throws(() => check(tasks.docx, '试制' + verb + '放行判定环节。'), /没有依据/);
+  for (const text of ['计划进入放行环节', '尚未进入放行阶段', '建议核对是否已进行到放行环节'])
+    assert.doesNotThrow(() => check(tasks.docx, text));
+  const table = handover + '\n|放行执行|现场负责人|签字后|';
+  assert.throws(() => check(tasks.docx, table), /读者身份/);
+  assert.doesNotThrow(() => check(tasks.docx + '明确授权现场负责人执行放行。', table));
+  assert.doesNotThrow(() => check(tasks.docx, handover + '建议通知现场负责人。'));
+});
+
+test('#485 不从完成率推断节奏或开工状态，保留来源确认、条件和疑问', () => {
+  const prompt = '计划生产120台，完成75台，班次未结束。只依据已给数据。';
+  for (const text of ['- 剩余 45 台未开工，班次尚未结束', '进度基本正常但班次未结束'])
+    assert.throws(() => check(prompt, text), /文件事实核对/);
+  for (const text of ['剩余45台未完成', '是否进度正常？', '若进度正常，建议按计划执行', '完成率不代表进度正常'])
+    assert.doesNotThrow(() => check(prompt, text));
+  assert.doesNotThrow(() => check(prompt + '剩余45台未开工。', '剩余45台未开工'));
+  assert.throws(() => check(tasks.pptx, '进度大体正常但班次未结束'), /没有依据/);
+});
+
+test('#485 普通会话退回虚构停机时段，修订保留建议日期且仅登记一份', async () => {
+  const events: StreamEvent[] = [], conversation: GatewayTurnMessage[] = [];
+  const factSource = { prompt: tasks.html, docs: [] };
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const run = (lead: string) => runCreateArtifactCall({
+    stepCount: conversation.length + 1, conversation, emit: e => events.push(e), params: {},
+    output: 'html', outputs: ['html'], factSource, pptxRequest: undefined, brief: operationsBrief(factSource, 'html'),
+    call: { id: 'loss', name: 'create_artifact', args: { format: 'html', title: '停机简报',
+      brief: { lead, action: '建议今日优先排查设备故障', limit: 'B线未上报' } } },
+  });
+  assert.equal((await run('A线今日停机合计100分钟')).emittedArtifact, false);
+  assert.match(JSON.stringify(conversation[0].toolResult), /统计日期/);
+  assert.ok((await run('A线停机合计100分钟')).emittedArtifact);
+  const cards = events.filter(e => e.type === 'artifact');
+  assert.equal(cards.length, 1);
+  assert.match(getStoredArtifact(cards[0].artifact.artifactId)!.buffer.toString(), /建议今日优先排查/);
+});
+
+test('#485 月报不把客户要求推成合同，建议期限保留', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const prompt = delivery + '只依据已给事实。';
+  assert.throws(() => check(prompt, '客户95%的合同要求'), /合同依据/);
+  assert.doesNotThrow(() => check(prompt, '建议核对合同要求'));
+  assert.doesNotThrow(() => check(prompt + '要求来自合同。', '客户95%的合同要求'));
+  const { content } = operationsBrief({ prompt, docs: [] }, 'markdown')!.render({
+    lead: '按期率90%，未达标', limit: '仅有本月交付数据', action: '建议本月复核',
+  }, '月报');
+  const revised = operationsBrief({ prompt, docs: [] }, "markdown")!.render({ lead: "交付200单，按期180单", action: "复盘" }, "月报");
+  assert.match(revised.content!, /计划交付200单，按期180单/);
+  assert.doesNotMatch(content!, /本月交付数据/);
+  assert.match(content!, /建议本月复核/);
+});
+
+test('#485 读者未被授权时可将放行责任人改为待确认，不再误报警告', () => {
+  assert.doesNotMatch(check(tasks.docx, handover + '\n|放行执行|待确认|签字齐全后|').join(), /授权/);
+});
+
+test('#485 PPTX 续页不得把计划差额写成未开工', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const factSource = { prompt: tasks.pptx, docs: [] };
+  const plan = operationsBrief(factSource, 'pptx')!;
+  const make = (status: string) => createArtifactFile({ format: 'pptx', title: '班前会', factSource,
+    ...plan.render({ lead: '已完成800件', action: '建议优先复核待判品',
+      limit: '待判40件，暂不能确定最终合格率；剩余200件' + status + '，班次尚未结束。' }, '班前会') });
+  await assert.rejects(make('未开工'), /是否已经开工/);
+  await make('未完成');
+});
+
+test('#485 R11 核对统计时段、试制状态与待判分母，保留建议和有据状态', async () => {
+  assert.throws(() => check(tasks.html, 'A线当日停机损失合计100分钟'), /统计日期/);
+  assert.doesNotThrow(() => check(tasks.html, '建议当日排查停机损失'));
+  assert.throws(() => check(tasks.docx, '复测安排已确定但尚未执行'), /尚未开始/);
+  assert.doesNotThrow(() => check(tasks.docx + '复测未开始。', '复测尚未开始'));
+  const done = '试制阶段工作已完成阶段任务';
+  assert.throws(() => check(tasks.docx, done), /没有依据/);
+  assert.doesNotThrow(() => check(tasks.docx + done, done));
+  assert.throws(() => check(tasks.pptx, '合格率仅基于已判定的760/800件计算'), /已含待判/);
+  assert.doesNotThrow(() => check(tasks.pptx, '已完成中确认合格760/800件'));
+  const report = (fileName: string, extra = '') => createArtifactFile({
+    format: 'markdown', title: '交付月报', fileName, content: '按期率90%，未达标。延期20单。',
+    factSource: { prompt: delivery + '只依据已给事实。' + extra, docs: [] },
+  });
+  await assert.rejects(report('交付月报-2025-03'), /统计年月/);
+  await report('交付月报-2025-03', '统计范围2025年3月。');
+  await report('交付月报-生成于2025-03-31');
+});
+
+test('#485 R11 放行前提不等于已进入放行环节，后续独立断言仍核对', () => {
+  const pre = '复测合格，且质量主管在结果上签字确认后，';
+  for (const modal of ['方可', '才可', '才能']) {
+    const text = pre + modal + '进入放行环节';
+    assert.doesNotMatch(check(tasks.docx, handover + text).join(), /进入放行/);
+    assert.throws(() => check(tasks.docx, text + '，目前已进入放行阶段'), /没有依据/);
+  }
+});
+
+test('#485 R12 月报标题与文件名共用统计期核验，建议和生成日期独立', async () => {
+  const report = (title: string, fileName: string, extra = '') => createArtifactFile({
+    format: 'markdown', title, fileName, content: '按期率90%，延期20单。建议3月复盘。',
+    factSource: { prompt: delivery + '只依据已给事实。' + extra, docs: [] },
+  });
+  for (const period of ['2025 年', '2025-03', '3月']) {
+    await assert.rejects(report('交付月报（' + period + '）', '交付'), /统计年月/);
+    await assert.rejects(report('交付月报', '交付月报-' + period), /统计年月/);
+  }
+  assert.throws(() => check(delivery + '只依据已给事实。', '交付月报\n# 交付月报：2025 年交付情况'), /统计年月/);
+  await report('3月交付月报', '交付月报-3月', '统计3月。');
+  await report('交付月报', '交付月报-2025-03-31');
+  assert.throws(() => check(tasks.html, '设备故障是当日最大损失项'), /统计日期/);
+  assert.doesNotThrow(() => check(tasks.html, '建议当日排查最大损失项'));
+  assert.doesNotThrow(() => check(tasks.html + '当日数据。', '设备故障是当日最大损失项'));
 });
