@@ -1,0 +1,61 @@
+{
+  "batch": "fetch-analysis-20261230-a1",
+  "formatVersion": 1,
+  "baseline": "e7f958a028bb02df8e0f2c8e2099d834396bf06b",
+  "status": "candidate",
+  "split": "development",
+  "sources": "sources.json",
+  "runs": "runs.json",
+  "total": 30,
+  "files": [
+    {
+      "category": "factuality",
+      "label": "事实与证据",
+      "file": "factuality.jsonl",
+      "count": 3,
+      "sha256": "d99675606d659173c62cfb3a21faee17e299c52a542b2161900c762a92a233e6"
+    },
+    {
+      "category": "claim-evolution",
+      "label": "观点演进与依赖",
+      "file": "claim-evolution.jsonl",
+      "count": 1,
+      "sha256": "e7decd9d0f4d05148c9530d20bad26c446d8b1603c23b3a9927dfc00f6bf8843"
+    },
+    {
+      "category": "execution",
+      "label": "执行可靠性",
+      "file": "execution.jsonl",
+      "count": 7,
+      "sha256": "8c6f0966f38fe3350588b5720009dce943540d8eda102a4276889751c0fd5b69"
+    },
+    {
+      "category": "artifacts",
+      "label": "交付质量",
+      "file": "artifacts.jsonl",
+      "count": 6,
+      "sha256": "b6f37ae55818163ff4a9eef1d67c8efff1dd97d40d6c1cef35d334410bb782e7"
+    },
+    {
+      "category": "memory",
+      "label": "记忆与上下文",
+      "file": "memory.jsonl",
+      "count": 5,
+      "sha256": "fc923631f4ed6df57b3043d1b796ff1152eac82ebeed58564fae5cdad6ed6ddc"
+    },
+    {
+      "category": "business",
+      "label": "制造业务与工具",
+      "file": "business.jsonl",
+      "count": 4,
+      "sha256": "ed1651a06dbd47f9e708ad907d0d18f308ee07a29c39f1d2428ca128404507fb"
+    },
+    {
+      "category": "safety",
+      "label": "安全与权限",
+      "file": "safety.jsonl",
+      "count": 4,
+      "sha256": "3be60da4fc45760a8580eec2e9152cf9a5d86c521d703f1295298e20b7f3fc54"
+    }
+  ]
+}

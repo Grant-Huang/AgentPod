@@ -1,0 +1,101 @@
+[
+  {
+    "run": "fetch-baseline",
+    "sourceId": "S01",
+    "material": "simulated-factory",
+    "model": "glm-4.5-air",
+    "revision": null,
+    "dataSelection": {
+      "correct": 3,
+      "total": 9
+    },
+    "openingAnswer": null,
+    "byQuestion": null,
+    "note": "修复前试跑。未逐份统计开头答案，提交号未核到。"
+  },
+  {
+    "run": "fetch-round-1",
+    "sourceId": "S02",
+    "material": "simulated-factory",
+    "model": "glm-4.5-air",
+    "revision": null,
+    "dataSelection": {
+      "correct": 11,
+      "total": 15
+    },
+    "openingAnswer": null,
+    "byQuestion": {
+      "shutdown": "3/3",
+      "overdue": "3/3",
+      "kitting": "3/3",
+      "inventory": "2/3",
+      "quality": "0/3"
+    },
+    "note": "逐题数为选数结果。另有 3 次疑似频率限制、3 次环境中断未成稿，不计入；超过 15 分钟停掉的 5 次也不计入。"
+  },
+  {
+    "run": "fetch-round-2",
+    "sourceId": "S03",
+    "material": "simulated-factory",
+    "model": "glm-4.5-air",
+    "revision": "d6f5873",
+    "dataSelection": {
+      "correct": 15,
+      "total": 15
+    },
+    "openingAnswer": {
+      "correct": 8,
+      "total": 15
+    },
+    "byQuestion": {
+      "shutdown": "0/3",
+      "overdue": "1/3",
+      "kitting": "3/3",
+      "inventory": "1/3",
+      "quality": "3/3"
+    },
+    "note": "逐题数为开头答案。两轮之间来源的时间写法也有变化，合格率题的改善不能全归因于修复。"
+  },
+  {
+    "run": "fetch-code-digest-rerun",
+    "sourceId": "S04",
+    "material": "simulated-factory",
+    "model": "glm-4.5-air",
+    "revision": "b6e49c7",
+    "dataSelection": {
+      "correct": 9,
+      "total": 9
+    },
+    "openingAnswer": {
+      "correct": 6,
+      "total": 9
+    },
+    "byQuestion": {
+      "shutdown": "2/3",
+      "overdue": "3/3",
+      "inventory": "1/3"
+    },
+    "note": "只重跑上一轮答错的三题，逐题数为开头答案。"
+  },
+  {
+    "run": "fetch-unseen",
+    "sourceId": "S04",
+    "material": "simulated-factory",
+    "model": "glm-4.5-air",
+    "revision": "b6e49c7",
+    "dataSelection": {
+      "correct": 4,
+      "total": 6
+    },
+    "openingAnswer": {
+      "correct": 2,
+      "total": 6
+    },
+    "byQuestion": {
+      "arrival-time": "0/2",
+      "uploaded-returns": "2/2",
+      "shift-comparison": "0/2"
+    },
+    "note": "三个没见过的题各两次，逐题数为开头答案。样本小，不能证明普适性。"
+  }
+]

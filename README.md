@@ -308,7 +308,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSION_SECRET` | 可选，会话签名密钥（至少 32 字符）；不设则自动生成并保存 | 环境变量 |
 | `AGENTPOD_TRUST_PROXY` / `AGENTPOD_COOKIE_SECURE` | 位于反向代理或隧道之后时设置：受信任的代理范围 / 设为 `1` 强制 Cookie 加 `Secure`。两者都要求先配登录 | 环境变量 |
 | `AGENTPOD_TIMEZONE` | 注入提示词的当前日期所用时区（IANA 名称，默认服务器本地时区） | 环境变量 |
-| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
+| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒，可能查外部系统的任务 420 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
 | `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
 | `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |
 | `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；设为 `0` 不限 | 环境变量 |
@@ -722,7 +722,7 @@ POST 同一组件接口时，add 项可携带服务端签发的 binding。传 `{
 
 Native 长附件按需搜索使用本轮内存索引。页码匹配解析标题，其他查询结合标题、完整短语和 BM25 词项排序。结果仅用于选择阅读批次，全文审阅仍顺序遍历。
 
-普通问答在未读取业务记录就回答“暂无产量数据”等情况时，最多提醒模型补查一次。空查询的时间窗超过来源业务截止时，提示核对同源时间，不自动平移用户指定的日期。详见 [World 协议](docs/WORLD_PROTOCOL.md)。
+普通问答在未读取业务记录就回答“暂无产量数据”等情况时，最多提醒模型补查一次。没读到数据却给出产量、百分比等数值时同样提醒一次，仍不查就不显示这些数字；提问或历史里可能有依据、或只读到一部分时，保留回答并在前面标明未核实。空查询的时间窗超过来源业务截止时，提示核对同源时间，不自动平移用户指定的日期。详见 [World 协议](docs/WORLD_PROTOCOL.md)。
 
 普通问答对结构化序列保留完整点列用于图表，模型接收统计摘要。第二阶段验证脚本 `scripts/verify-spc-live.mjs` 的执行与隐私要求见 [部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md)。
 

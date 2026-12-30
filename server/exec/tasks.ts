@@ -10,7 +10,7 @@ import { matchWriting } from './small/flow.ts';
 import { loadFinal, saveFinal, type LatestFinal } from './finalDraft.ts';
 import { reusableMaterials } from './materials.ts';
 import { pageFinal } from './pageEdit.ts';
-import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
+import { limitMs, WORLD_TASK_MS, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
 import { currentSharedScope, runInSharedScope } from '../sharedResults.ts';
@@ -515,7 +515,7 @@ export class TaskManager {
         stop: error => ctrl.abort(error),
         extend: ms => {
           if (task.tier !== 'native' || process.env.AGENTPOD_NATIVE_TIMEOUT_MS || input.settings?.timeouts?.native
-            || task.budget.timeoutMs !== limitMs('native') && task.budget.timeoutMs !== plannedTimeout
+            || ![limitMs('native'), WORLD_TASK_MS].includes(task.budget.timeoutMs) && task.budget.timeoutMs !== plannedTimeout
             || ms <= task.budget.timeoutMs) return;
           plannedTimeout = task.budget.timeoutMs = ms;
           armTimeout(ms);

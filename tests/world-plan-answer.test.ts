@@ -14,7 +14,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { StreamEvent } from '../src/shared/types.ts';
-import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE } from '../server/world/planAnswer.ts';
+import {
+  asksNewsAndPlant, asksSiteFact, newsPart, looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE,
+  UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures,
+} from '../server/world/planAnswer.ts';
 
 describe('looksLikeSkippedWorldTools：像"计划/否认"而不是回答', () => {
   it('命中：提到世界工具名；否认存在外部系统接入（含 issue 里的原话）', () => {
@@ -31,13 +34,30 @@ describe('looksLikeSkippedWorldTools：像"计划/否认"而不是回答', () =>
   });
 });
 
+describe('没读数据却给出数值：判断规则', () => {
+  it('问自己工厂的现场算，问概念、算法、行业水平或给定文字的加工不算', () => {
+    for (const p of ['我们工厂今天到目前做了多少件？', '为什么上一班的产量达成率是这个水平？', '各产线产量对比', 'LINE-A 的 OEE 是多少'])
+      assert.equal(asksSiteFact(p), true, p);
+    for (const p of ['OEE 怎么计算', '一般汽车厂的 OEE 是多少', '假设产线节拍 60 秒，今天能做多少件', '今天有什么新闻'])
+      assert.equal(asksSiteFact(p), false, p);
+  });
+
+  it('只看带业务单位的数值和表格里的数；提问或历史里有的不算', () => {
+    assert.equal(unsupportedFigures('达成率 78.3%', ''), true);
+    assert.equal(unsupportedFigures('| 产量 | 1,240 |', ''), true);
+    assert.equal(unsupportedFigures('达成率 78.3 %，共 1,240 件', '78.3%，1240件'), false);
+    assert.equal(unsupportedFigures('给你 3 条建议：1. 先查 2026-12-27 的班次', ''), false);
+    assert.equal(unsupportedFigures('| LINE-A | 2026-12-27 | 06:00 |', ''), false);
+  });
+});
+
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 const origCwd = process.cwd();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plananswer-'));
 process.chdir(dir);
 fs.writeFileSync(
   path.join(dir, '.agentpod_worlds.json'),
-  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a' } }] })
+  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a', ATTAINMENT: 'on', SHIFTS: 'on' } }] })
 );
 const { runHarnessSession } = await import('../server/harness.ts');
 const { getWorldRegistry } = await import('../server/world/index.ts');
@@ -75,13 +95,13 @@ async function scripted(replies: Reply[]) {
   return { url: `http://127.0.0.1:${(server.address() as any).port}/v1`, bodies, close: () => { server.closeAllConnections?.(); server.close(); } };
 }
 
-async function run(prompt: string, replies: Reply[], maxSteps?: number) {
+async function run(prompt: string, replies: Reply[], maxSteps?: number, history: Array<{ role: 'user' | 'assistant'; content: string }> = []) {
   const ep = await scripted(replies);
   const events: StreamEvent[] = [];
   try {
     await runHarnessSession({
       prompt,
-      history: [],
+      history,
       settings: {
         lightweight: { provider: 'local', modelId: 'light-m', baseUrl: ep.url },
         escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: ep.url },
@@ -183,4 +203,122 @@ it('步数耗尽切换强模型时，保留世界工具定义和已取得的结�
   assert.equal(previousResult?.tool_call_id, 'call_1');
   assert.match(previousResult?.content, /制造执行/);
   assert.equal(r.worldCalls, 2);
+});
+
+describe('主循环：没读到数据就给出数值', () => {
+  // 带“产线”的提问不经路由模型，第一条脚本回复就是主循环的
+  const ASK = '我们工厂各产线今日产量是多少件？';
+  const MADE_UP = '根据 MES 系统数据，今天共完成 1,240 件，达成率 78.3%。';
+  const summary: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'mes.work_order.read_summary', arguments_json: '{}' } };
+
+  it('提醒一次；仍然编造就不显示那些数字', async () => {
+    const r = await run(ASK, [{ text: MADE_UP }]);
+    assert.equal(r.bodies.length, 2, '只提醒一次');
+    assert.equal(r.text, UNREAD_FIGURES_REPLY);
+  });
+
+  it('提醒后真的去读了，按读数回答，不加提醒', async () => {
+    const r = await run(ASK, [{ text: MADE_UP }, summary, { text: '工单汇总共 3 件。' }]);
+    assert.equal(r.worldCalls, 1);
+    assert.equal(r.text, '工单汇总共 3 件。');
+  });
+
+  it('看板里的编造数字同样退回，不会显示', async () => {
+    const board: Reply = { tool: 'emit_report_ui', args: { components: [{ kind: 'kpi', items: [{ label: '今日产量', value: 1240 }] }] } };
+    const r = await run('用看板展示：' + ASK, [board, { text: MADE_UP }]);
+    assert.equal(r.events.some((e) => e.type === 'a2ui_surface'), false);
+    assert.equal(r.text, UNREAD_FIGURES_REPLY);
+  });
+
+  it('关键查询缺参数没读成：点名提醒补读；仍不补就写明哪项没读成', async () => {
+    const broken: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'mes.work_order.find', arguments_json: '{}' } };
+    const r = await run(ASK, [summary, broken, { text: '今天共完成 12,400 件。' }]);
+    assert.match(JSON.stringify(r.bodies[3]), /mes\.work_order\.find 因参数有误没有读成/);
+    assert.match(r.text, /^> ⚠️ 本轮有查询没有读成（mes\.work_order\.find）/);
+  });
+
+  it('产线、班次能自己查到却反问用户：提醒一次，并点名去哪里查', async () => {
+    const describe: Reply = { tool: 'world_describe', args: { world_id: 'mes', operation_id: 'mes.production.attainment' } };
+    const why = '为什么上一班的产量达成率是这个水平？';
+    const r = await run(why, [describe, { text: '需要您提供以下参数：\n\n| 参数 | 类型 | 必填 |\n|---|---|---|\n| line | 产线标识 | 是 |' }, { text: '仍需您提供产线。' }]);
+    assert.match(JSON.stringify(r.bodies[2]), /现在就用 world_query 查询 mes\.production\.shifts/);
+    assert.equal(r.bodies.length, 3, '只提醒一次');
+    // 必填参数一次列全，并给出来源
+    const bare: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'mes.production.attainment', arguments_json: '{}' } };
+    const missing = await run(why, [bare, { text: '读不到。' }]);
+    assert.match(JSON.stringify(missing.bodies[1]), /「line」、「shift」、「local_date」。先查询 mes\.production\.shifts/);
+    const typo: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'get_statistics', arguments_json: '{}' } };
+    const listed = await run(why, [typo, { text: '读不到。' }]);
+    assert.match(JSON.stringify(listed.bodies[1]), /可用的查询：.*mes\.production\.attainment（读班次达成，必填 line、shift、local_date）/);
+  });
+
+  it('写错操作名、随后读到了别的数据：不算漏读，不加提醒', async () => {
+    const wrong: Reply = { tool: 'world_query', args: { world_id: 'mes', operation: 'get_statistics', arguments_json: '{}' } };
+    const r = await run(ASK, [wrong, summary, { text: '工单汇总共 3 件，占比 60%。' }]);
+    assert.equal(r.text, '工单汇总共 3 件，占比 60%。');
+  });
+
+  it('历史里已有数据的追问保留回答，只加提醒；沿用历史里的数字则不提醒', async () => {
+    const history = [{ role: 'user' as const, content: ASK }, { role: 'assistant' as const, content: '今天完成 170 件，计划 190 件。' }];
+    const derived = await run('我们工厂今天的产量达成率呢？', [{ text: '约为 89.5%。' }], undefined, history);
+    assert.ok(derived.text.startsWith(UNREAD_FIGURES_NOTICE) && derived.text.endsWith('约为 89.5%。'), derived.text);
+    const reused = await run('我们工厂今天的计划产量是多少？', [{ text: '计划 190 件。' }], undefined, history);
+    assert.equal(reused.text, '计划 190 件。');
+  });
+
+  it('用户说不要查、或问的是概念，不干预', async () => {
+    const said = await run('不要查系统，估一下今天能做多少件', [{ text: '约 200 件。' }]);
+    assert.equal(said.text, '约 200 件。');
+    const concept = await run('OEE 怎么计算', [{ text: '例如 90% × 95% × 99% = 84.6%。' }]);
+    assert.equal(concept.bodies.length, 1);
+  });
+});
+
+it('同时问新闻和工厂：新闻由代码先查一次，之后只给工厂工具；漏答的一半如实补上', async () => {
+  const searches: any[] = [];
+  const tavily = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      searches.push(JSON.parse(raw));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ results: [{ title: '新闻甲', url: 'https://news.example/a', content: '内容', score: 0.9 }] }));
+    });
+  });
+  await new Promise<void>((r) => tavily.listen(0, '127.0.0.1', r));
+  const saved = { TAVILY_BASE_URL: process.env.TAVILY_BASE_URL, TAVILY_API_KEY: process.env.TAVILY_API_KEY };
+  process.env.TAVILY_BASE_URL = `http://127.0.0.1:${(tavily.address() as any).port}`;
+  process.env.TAVILY_API_KEY = 'tvly-test';
+  try {
+    const names = (body: any) => (body.tools ?? []).map((t: any) => t.function.name);
+    const mixed = await run('今天有什么制造业新闻？我们工厂各产线今日产量是多少件？', [{ text: '稍后处理。' }]);
+    assert.equal(searches.length, 1);
+    assert.match(searches[0].query, /制造业新闻/);
+    assert.doesNotMatch(searches[0].query, /产量|产线/, '不拿本厂内容去搜');
+    const steps = mixed.bodies.filter((b) => b.tools?.length);
+    assert.ok(names(steps[0]).includes('world_query') && !names(steps[0]).includes('web_search'));
+    assert.match(JSON.stringify(steps[0].messages), /新闻甲/);
+    assert.match(JSON.stringify(steps.at(-1)), new RegExp(PLAN_ANSWER_NUDGE.slice(0, 20)));
+    assert.ok(mixed.text.startsWith(PLAN_ANSWER_NOTICE), mixed.text);
+    assert.match(mixed.text, /新闻检索结果[\s\S]*\[新闻甲\]\(https:\/\/news\.example\/a\)/);
+    const cited = await run('今天有什么制造业新闻？我们工厂各产线今日产量是多少件？', [{ text: '新闻甲发布 [1]。' }]);
+    assert.doesNotMatch(cited.text, /新闻检索结果/);
+    const before = searches.length;
+    await run('我们工厂各产线今日产量是多少件？', [{ text: '请稍候。' }]);
+    assert.equal(searches.length, before, '只问工厂不联网');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    tavily.close();
+  }
+});
+
+it('只问行业新闻不算混问；公开的产能话题不算在问自己工厂', () => {
+  for (const q of ['最近半导体设备行业有什么新闻？', '今天有哪些工业事件的新闻', '钢铁和汽车新闻有哪些']) {
+    assert.equal(asksNewsAndPlant(q), false, q);
+    assert.equal(asksSiteFact(q), false, q);
+  }
+  assert.equal(asksNewsAndPlant('今天的制造业新闻和我们工厂今天的产量'), true);
+  assert.equal(newsPart('今天的制造业新闻和我们工厂今天的产量'), '今天的制造业新闻');
+  for (const q of ['中国目前新能源汽车产能利用率是多少？', '目前光伏产能过剩有多严重']) assert.equal(asksSiteFact(q), false, q);
+  for (const q of ['我们工厂目前产能是多少', 'LINE-A 目前产能是多少', '中国区各产线今天产量', '目前产能是多少']) assert.equal(asksSiteFact(q), true, q);
 });

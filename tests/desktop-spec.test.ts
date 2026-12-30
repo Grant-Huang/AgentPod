@@ -1322,6 +1322,7 @@ describe('#306 W2 设计决定', () => {
 
     // 只去掉指标：图保留，直接可以生成；模型原样返回也由服务端删掉
     const kpi = await turn(ask.spec, pick(ask, '「产量」'), start);
+    assert.match(kpi.reply, /重新生成并固化后，工作桌面的页面才会变化/);
     assert.deepEqual([kpi.readiness.state, kpi.spec.metrics, kpi.spec.blocks.length, kpi.spec.pendingChoices], ['ready', ['良率'], 2, undefined], JSON.stringify(kpi.readiness.blockers));
     // 图可以继续改名；重新加入被去掉的指标仍拒绝
     const renamed = spec({ sections: [], metrics: ['良率'], blocks: [table, { ...chart, label: '产量与良率对比图（近7天）' }] });

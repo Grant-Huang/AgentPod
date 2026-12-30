@@ -1,3 +1,5 @@
+import { asksOutput } from './planAnswer.ts';
+import { NO_SUCH_QUERY } from './registry.ts';
 import type { QueryResolution, QueryAudit } from './queryResolution.ts';
 import { APPROVED_ROUTE, SIM_ROUTE, matchesRoute, processRoute } from './approvedRoute.ts';
 import { createHash } from 'node:crypto';
@@ -318,8 +320,49 @@ export function matchVisibleQueries(prompt: string, operations: CardOperation[])
       const part = op.label.slice(i-1,i+1);
       if (/^[一-龥]{2}$/.test(part) && text.includes(part)) matches.add(part);
     }
-    return {op, score:matches.size + (ascii ? 4 : 0)};
+    // 问产量、达成时口语很少说出操作的全名：按回包契约认出班次达成，直接把卡片给模型
+    const output = /^shift_attainment@/.test(op.produces ?? '') && asksOutput(text);
+    return {op, score:matches.size + (ascii ? 4 : 0) + (output ? 4 : 0)};
   }).filter(x => x.score >= 2).sort((a,b) => b.score - a.score).slice(0,3);
+}
+
+/**
+ * 班次清单（shift_plans）里每条产线的当前班和上一班。只按来源给出的状态和结束时刻判断，不推算班历：
+ * 弱模型会把进行中的班说成“上一班”。状态缺失就不给。
+ * 筛选过班次、日期或翻过页的结果不标：其中最近结束的一班未必是真正的上一班。
+ * 只读到一部分时，要看得见这条产线进行中或未开始的班，才能确认已结束的班读到了最近一班。
+ */
+export function shiftMarks(data: Record<string, unknown>, args: Record<string, unknown> = {}, truncated = false) {
+  if (Object.keys(args).some((k) => k !== 'line' && k !== 'limit')) return undefined;
+  const more = [data.next_offset, data.next_cursor].some((v) => v !== undefined && v !== null && v !== '');
+  const partial = truncated || more;
+  const rows = (Array.isArray(data.items) ? data.items : []).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object');
+  const brief = (r?: Record<string, unknown>) => r && { shift: r.shift, local_date: r.local_date, start_at: r.start_at, end_at: r.end_at };
+  const end = (r: Record<string, unknown>) => Date.parse(String(r.end_at));
+  const lines = [...new Set(rows.map((r) => r.line))].filter((l) => typeof l === 'string').slice(0, 20).map((line) => {
+    const own = rows.filter((r) => r.line === line);
+    if (partial && !own.some((r) => r.status === 'in_progress' || r.status === 'upcoming')) return { line, current_shift: null, previous_shift: null };
+    const ended = own.filter((r) => r.status === 'ended' && Number.isFinite(end(r))).sort((a, b) => end(b) - end(a));
+    return { line, current_shift: brief(own.find((r) => r.status === 'in_progress')) ?? null, previous_shift: brief(ended[0]) ?? null };
+  }).filter((l) => l.current_shift || l.previous_shift);
+  return lines.length ? { lines, note: '按来源登记的班次状态得出。“上一班”用 previous_shift，“当班”用 current_shift；“今天”按来源业务日，要把当天各班的产量加起来。' } : undefined;
+}
+
+/** 必填、且不是引用型（引用型在卡片里已写明取自哪里）的参数名 */
+const freeRequired = (o: CardOperation) => (o.parameters ?? []).filter((p) => p.required && !p.from).map((p) => p.name);
+
+/**
+ * 必填参数能从哪个查询取得：找一个自己没有必填参数、回包字段里含有全部这些名称的已启用查询。
+ * 例如班次达成要产线、班次、日期，都在“列出班次”的回包里。只作提示，取值仍由模型从真实回包里抄。
+ */
+export function parameterSource(names: string[], operations: CardOperation[]): string | undefined {
+  if (!names.length) return undefined;
+  return operations.find((o) => {
+    if (o.kind !== 'query' || o.status !== 'enabled' || o.parameters?.some((p) => p.required)) return false;
+    // 只看明细行里的字段（items[].line、items.line），信封里的同名字段不是候选值
+    const leaves = new Set((o.fields ?? []).filter((f) => /[.[]/.test(f.name)).map((f) => f.name.split(/[.[\]]+/).filter(Boolean).at(-1)));
+    return names.every((n) => leaves.has(n));
+  })?.id;
 }
 
 /**
@@ -332,12 +375,19 @@ function describeForModel(
   caps: import('./types.ts').WorldCapabilities,
   operations: CardOperation[],
   filter: { capability?: string; operationId?: string },
+  /** 可以拿来取参数的全部可见操作；默认就是要展示的这些 */
+  all: CardOperation[] = operations,
 ): Record<string, unknown> {
+  const fillFrom = (o: CardOperation) => {
+    const from = o.kind === 'query' ? parameterSource(freeRequired(o), all) : undefined;
+    return from ? { required_values_from: from } : {};
+  };
   const detail = Boolean(filter.capability || filter.operationId);
   let ops = operations;
   if (filter.capability) ops = ops.filter((o) => o.capability === filter.capability);
   if (filter.operationId) ops = ops.filter((o) => o.id === filter.operationId);
   const shaped = ops.map((o) => ({
+    ...fillFrom(o),
     id: o.id,
     label: o.label,
     capability: o.capability,
@@ -397,6 +447,10 @@ function describeForModel(
         }
       : { note: '该世界未提供详细能力卡片，下面是由对象类型和事件种类推出的最简操作清单，没有字段含义和范围信息。' }),
     count: kept.length,
+    // 筛选条件写错时返回空列表，容易被误读成“来源没有任何查询”
+    ...(!kept.length && operations.length
+      ? { filter_note: `没有符合该 capability 或 operation_id 的操作，不代表来源没有数据。可用的操作：${operations.slice(0, 40).map((o) => o.id).join('、')}` }
+      : {}),
     ...(truncated ? { truncated: true, note: '卡片过长已截断，请用 capability 或 operation_id 缩小范围。' } : {}),
     ...(filter.operationId && kept.length === 0 ? { note: '没有这个操作（或已被管理员关闭）。' } : {}),
     operations: kept,
@@ -459,7 +513,7 @@ export async function runWorldTool(
         try {
           const {caps,operations} = await reg.visibleOperations(w.worldId);
           return matchVisibleQueries(prompt,operations).map(({op,score}) => ({
-            score, card:describeForModel(w.worldId,caps,[op],{operationId:op.id})
+            score, card:describeForModel(w.worldId,caps,[op],{operationId:op.id},operations)
           }));
         } catch { return []; }
       }))).flat().sort((a,b) => b.score - a.score) : [];
@@ -503,6 +557,23 @@ export async function runWorldTool(
       const caps = visible?.caps ?? await reg.capabilities(worldId);
       const cardBefore = caps.card;
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
+      // 只对看得见、已启用的操作给提示；停用或不存在的由下面的正常检查报错
+      const usable = (visible?.operations ?? cardBefore?.operations ?? []).filter((o) => o.kind === 'query' && o.status === 'enabled');
+      if (usable.length && !cardBefore?.operations.some((o) => o.id === operation)) {
+        // 写错操作名：直接给出能用的，省掉再查一次卡片的一步
+        // 名字最接近的排在前面（list_shifts → list_shift_plans）
+        const words = (id: string) => (id.toLowerCase().match(/[a-z]{3,}/g) ?? []).map((w) => w.replace(/s$/, '')).filter((w) => !['get', 'read', 'query'].includes(w));
+        const asked = new Set(words(operation));
+        const near = (o: CardOperation) => words(o.id).filter((w) => asked.has(w)).length;
+        const list = [...usable].sort((a, b) => near(b) - near(a)).slice(0, 40).map((o) => `${o.id}（${o.label}${freeRequired(o).length ? '，必填 ' + freeRequired(o).join('、') : ''}）`);
+        return { ok: false, code: 'INVALID_ARGUMENT', error: `${NO_SUCH_QUERY}。可用的查询：${list.join('；')}` };
+      }
+      const absent = (usable.find((o) => o.id === operation)?.parameters ?? [])
+        .filter((p) => p.required && parsed.value[p.name] === undefined).map((p) => p.name);
+      const source = absent.length ? parameterSource(absent, usable) : undefined;
+      if (source) {
+        return { ok: false, code: 'INVALID_ARGUMENT', error: `缺少必填参数「${absent.join('」、「')}」。先查询 ${source}，从返回的同一行里取这些值，不要猜` };
+      }
       const calendar = lookupCalendarForWorld(worldId);
       // Flat scalar arguments: key order must not change the stop decision.
       const stopKey = JSON.stringify([worldId, operation, Object.keys(parsed.value).sort().map(k => [k, parsed.value[k]])]);
@@ -623,9 +694,11 @@ export async function runWorldTool(
         truncated: Boolean(truncated || r.truncated),
         timeContext: r.timeContext,
       }, ctx);
+      const shifts = /^shift_plans@/.test(op?.produces ?? '') ? shiftMarks(r.data, parsed.value, Boolean(r.truncated)) : undefined;
       return {
         ...head,
         ...sessionTime,
+        ...(shifts ? { registered_shifts: shifts } : {}),
         ...(audit ? {query_audit:audit} : {}),
         ...(audit?.mapped || audit?.corrections ? {resolved_filters:Object.fromEntries(Object.entries(parsed.value).filter(([k,v])=>original[k]!==v))} : {}),
         ...(windowMismatch ? {empty_hint:

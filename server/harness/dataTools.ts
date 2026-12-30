@@ -5,9 +5,11 @@ import type { A2UIComponent, A2UISurface } from '../../src/shared/types.ts';
 import { BOARD_IN_TEXT, findBrokenComponents } from '../boardCheck.ts';
 import { executeReadOnlySql } from '../excelToSql.ts';
 import { recordQuery, worldRecord } from '../exec/queryReuse.ts';
-import { runWorldTool, worldReadDetail, type WorldToolName } from '../world/index.ts';
+import { NO_SUCH_QUERY, runWorldTool, worldReadDetail, type WorldToolName } from '../world/index.ts';
 import { normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext } from './context.ts';
+import { inventsPlantFigures } from './finalAnswer.ts';
+import { partialReadNudge, UNREAD_FIGURES_NUDGE } from '../world/planAnswer.ts';
 import type { HarnessRun } from './runState.ts';
 import type { ToolCall } from './toolContext.ts';
 
@@ -126,6 +128,14 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
   const reusable = worldRes.series_summary || audit?.empty || audit?.mapped || audit?.corrections ? undefined : worldRecord(toolName, call.args, worldRes);
   if (reusable) recordQuery(params.queryLog, reusable);
   const worldOk = worldRes.ok === true;
+  if (worldOk && ['world_query', 'world_observe', 'world_poll'].includes(toolName)) run.worldReadOk = true;
+  run.parameterSource ||= JSON.stringify(worldRes).match(/"required_values_from":"([^"]+)"/)?.[1] ?? '';
+  if (toolName === 'world_query') {
+    const operation = String(call.args.operation ?? '');
+    if (worldOk) run.unfinishedReads.delete(operation);
+    // 模型写错了操作名（卡片里没有）不算漏读：没有可补读的对象
+    else if (worldRes.code === 'INVALID_ARGUMENT' && operation && !String(worldRes.error).includes(NO_SUCH_QUERY)) run.unfinishedReads.add(operation);
+  }
   if (deviceList && worldOk) {
     if (toolName === 'world_list') run.deviceStage = 'describe';
     if (toolName === 'world_describe' && run.deviceStage === 'describe') run.deviceStage = 'read';
@@ -161,6 +171,10 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
   });
 }
 
+/** 把看板里的数字排成表格行，供数值依据检查 */
+const boardNumbers = (components: unknown[]): string =>
+  (JSON.stringify(components).match(/-?\d+(?:\.\d+)?/g) ?? []).map((n) => `| ${n} |`).join('\n');
+
 /** 编排内嵌看板与追问建议 */
 export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call: ToolCall): Promise<void> {
   const { emit } = ctx;
@@ -172,6 +186,12 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
   });
 
   const rawComponents = Array.isArray(call.args.components) ? call.args.components : [];
+  // 看板成功后主循环就结束，编造的数字必须在这里拦下
+  if (inventsPlantFigures(ctx, run, boardNumbers(rawComponents))) {
+    emit({ type: 'tool_result', step: run.stepCount, tool: 'emit_report_ui', ok: false, error: run.worldReadOk ? '有查询没有读成，看板里有读数中找不到的数值，已退回' : '还没有读到业务数据，看板里的数值没有依据，已退回', durationMs: 0 });
+    run.conversation.push({ role: 'tool', toolCallId: call.id, toolName: 'emit_report_ui', toolResult: { ok: false, error: run.worldReadOk ? partialReadNudge([...run.unfinishedReads]) : UNREAD_FIGURES_NUDGE } });
+    return;
+  }
   const broken = findBrokenComponents(rawComponents, run.lastSqlColumns);
   if (broken.length > 0) {
     run.boardFailed = true;

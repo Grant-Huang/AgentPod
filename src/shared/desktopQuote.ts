@@ -8,6 +8,7 @@
  *    宿主只做校验、截断和清理，不据此做任何授权或判定。
  * 本文件不得使用 Node 环境变量或 Node 内置模块（会被 Vite 前端打包）。
  */
+import type { DesktopBlockResult, DesktopChartModel } from './desktopBlocks.ts';
 import type { DesktopReadRecord } from './desktopReadLog.ts';
 
 /** 引用文字上限（按字符，非字节；产品给定） */
@@ -184,4 +185,86 @@ export function formatInteractionContext(input: InteractionContextInput): string
   }
 
   return sections.join('\n\n');
+}
+
+/** 逐行放进预算；放不下时留开头几行和最后一行，并写明省略了多少 */
+function fitLines(lines: string[], budget: number): string[] {
+  if (lines.join('\n').length <= budget) return lines;
+  const last = clampChars(lines[lines.length - 1], Math.floor(budget / 3)).text;
+  const head: string[] = [];
+  let used = last.length + 24;
+  for (const line of lines.slice(0, -1)) {
+    if (used + line.length + 1 > budget) break;
+    head.push(line);
+    used += line.length + 1;
+  }
+  const skipped = lines.length - head.length - 1;
+  return [...head, ...(skipped ? [`（中间省略 ${skipped} 行）`] : []), last];
+}
+
+const cell = (v: unknown) => (v === null || v === undefined ? '—' : String(v));
+
+/** 图上的内容按图型列成文字：汇总在前，逐点在后。数值取内核算好的文字，不重新计算 */
+function chartLines(m: DesktopChartModel): { head: string[]; items: string[] } {
+  const summary = Array.isArray(m.summary) ? m.summary.join(' · ') : cell(m.summary ?? m.total ?? '');
+  const head = [summary, ...(m.notes ?? [])].filter(Boolean);
+  const texts = (points: Array<{ text: string } | null> = []) => points.filter((p) => p !== null).map((p) => p.text);
+  switch (m.kind) {
+    case 'pareto':
+      return { head, items: m.items.map((i: any) => `${i.label}：${i.text}，累计 ${i.cumText}`) };
+    case 'andon':
+      return { head, items: m.tiles.map((t: any) => `${t.label}：${t.text}${t.alert ? '（异常）' : ''}`) };
+    case 'timeline':
+      return {
+        head: [`${m.axis[0]} 至 ${m.axis[1]}`, ...m.legend.map((l: any) => l.text), ...head],
+        items: m.lanes.flatMap((l: any) => l.bars.map((b: any) => `${l.label}：${b.state ?? '未给出状态'} ${b.fromText} 至 ${b.toText}`)),
+      };
+    case 'trend':
+      return { head: [...m.series.map((s: any) => s.text), ...head], items: m.series.flatMap((s: any) => texts(s.points)) };
+    case 'combo':
+      return {
+        head: [...head, ...m.lineSeries.map((s: any) => s.latestText)],
+        items: [...m.items.map((i: any) => `${i.label}：${m.barTitle} ${i.barText}`), ...m.lineSeries.flatMap((s: any) => texts(s.points))],
+      };
+    case 'vsm':
+      return {
+        head: [...head, m.takt].filter(Boolean),
+        items: m.steps.map((s: any) => `${s.label}：加工 ${s.process}，等待 ${s.wait}${s.move ? `，搬运 ${s.move}` : ''}`),
+      };
+    case 'spc_control': {
+      // 异常点最可能被问到，排在前面
+      const bad = m.points.filter((p: any) => p.outOfControl || p.outOfSpec);
+      const rest = m.points.filter((p: any) => !bad.includes(p));
+      return { head, items: [...bad.map((p: any) => `${p.text}（${p.outOfSpec ? '超规格' : '超控制限'}）`), ...texts(rest)] };
+    }
+    case 'histogram':
+      return { head, items: m.bins.map((b: any) => `${b.label}：${b.count} 个`) };
+    default:
+      return { head, items: texts(m.points) };
+  }
+}
+
+/**
+ * 组件引用的正文：取宿主已算好的结果，不从页面抓字，所以图和滚动表格里没露出来的行也在内。
+ * 超长时每部分留首尾并写明省略，不会从中间截断一行。
+ */
+export function describeBlockResult(result: DesktopBlockResult): string {
+  if (!result.ok) return `状态：${result.reason || result.state}`;
+  if (result.state === 'empty') return `无记录${result.reason ? `（${result.reason}）` : ''}`;
+  const parts: Array<{ head: string[]; items: string[] }> = [];
+  const scalar = !result.chart && !result.shown;
+  // 有统计值时它总在 visible 第一个；caption 只随统计值出现
+  if (scalar || result.caption) parts.push({ head: [[result.visible[0], result.caption].filter(Boolean).join('，')], items: [] });
+  if (result.chart) parts.push(chartLines(result.chart));
+  if (result.shown?.length && result.columns) {
+    const total = result.rows ?? result.shown.length;
+    parts.push({
+      head: [`共 ${total} 行${total > result.shown.length ? `，页面列出 ${result.shown.length} 行` : ''}`],
+      items: result.shown.map((row) => result.columns!.map((c) => `${c.label} ${cell(row[c.key])}`).join('，')),
+    });
+  }
+  const tail = result.coverage ? [result.coverage] : [];
+  const heads = parts.flatMap((p) => p.head).concat(tail).join('\n').length;
+  const budget = Math.max(120, Math.floor((QUOTE_MAX_CHARS - heads - 20) / Math.max(1, parts.filter((p) => p.items.length).length)));
+  return [...parts.flatMap((p) => [...p.head, ...(p.items.length ? fitLines(p.items, budget) : [])]), ...tail].join('\n');
 }
