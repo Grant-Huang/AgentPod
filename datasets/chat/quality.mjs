@@ -3,7 +3,7 @@
  *
  *   node datasets/chat/quality.mjs 成品1.html 成品2.html --pieces 讲座:4:5000:2
  *   可选：--facts 必讲内容.json（{"说明":"正则"}，私人资料的必讲项放在本机，不提交）
- *        --judge 再请审核模型查前后矛盾和图文不符，需要 QUALITY_URL、QUALITY_MODEL，密钥放 QUALITY_KEY。
+ *        --judge 再请审核模型查前后矛盾、跨章重复和图文不符，需要 QUALITY_URL、QUALITY_MODEL，密钥放 QUALITY_KEY。
  *        思考过长会很慢，建议用 QUALITY_BODY 设低档，例如智谱 {"reasoning_effort":"low"}
  *        加 --request 用户原话 --audience 目标读者，再做读者验收：审核模型扮演没看过附件的读者，查对读者没用、看不懂的段落
  *
@@ -33,8 +33,13 @@ export function chapters(html) {
     const rest = s.replace(/<figure\b[\s\S]*?<\/figure>/gi, '').replace(/<svg\b[\s\S]*?<\/svg>/gi, '').replace(/<a\b[^>]*href="#top"[\s\S]*?<\/a>/gi, '');
     const heading = text(/<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(rest)?.[1] ?? '');
     const takeaway = [...rest.matchAll(/<aside\b[^>]*>([\s\S]*?)<\/aside>/gi)].map((m) => text(m[1])).join('\n');
-    const body = text(rest.replace(/<h2\b[\s\S]*?<\/h2>/i, '').replace(/<aside\b[\s\S]*?<\/aside>/gi, ''));
-    return { heading, body, takeaway, figures: figures.map((f) => [...f.matchAll(/<(?:text|tspan)\b[^>]*>([^<]+)</gi)].map((m) => unescape(m[1]).trim()).filter(Boolean).join(' / ')) };
+    const prose = rest.replace(/<h2\b[\s\S]*?<\/h2>/i, '').replace(/<aside\b[\s\S]*?<\/aside>/gi, '');
+    const body = text(prose);
+    // 可读性只看版式：小标题个数和最长一段的字数
+    const subheads = (prose.match(/<h[34]\b/gi) ?? []).length;
+    let longest = 0;
+    for (const m of prose.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)) longest = Math.max(longest, countWords(text(m[1])));
+    return { heading, body, takeaway, subheads, longest, figures: figures.map((f) => [...f.matchAll(/<(?:text|tspan)\b[^>]*>([^<]+)</gi)].map((m) => unescape(m[1]).trim()).filter(Boolean).join(' / ')) };
   });
 }
 
@@ -42,10 +47,11 @@ export function chapters(html) {
 const flat = (s) => String(s ?? '').replace(/[\s/|「」“”"]/g, '');
 const DIGITS = '一二三四五六七八九十';
 const number = (s) => (/^\d+$/.test(s) ? Number(s) : s === '两' ? 2 : DIGITS.indexOf(s) + 1);
-const NOTES = /此处(?:列全|列出其中|不(?:再|做)?(?:作|做)?补全)|不做补全|资料(?:中)?未(?:完整)?列|未标注说话人|待核对|回查原文|本章后续章节|资料(?:中|里)?(?:直接|同时|还)?(?:给出|归纳|提醒)|以修正后的口径为准|旧标题|早期拟定|演讲逻辑|讲座[一二三四五六七八九十](?:建议时长|提出|建议|的(?:讨论素材|演讲))|讲座(?:可以|建议)改名|回答方|回答者认为/;
+const NOTES = /此处(?:列全|列出其中|不(?:再|做)?(?:作|做)?补全)|不做补全|资料(?:中)?未(?:完整)?列|未标注说话人|待核对|回查原文|本章后续章节|资料(?:中|里)?(?:直接|同时|还)?(?:给出|归纳|提醒)|以修正后的口径为准|旧标题|早期拟定|演讲逻辑|讲座[一二三四五六七八九十](?:建议时长|提出|建议|的(?:讨论素材|演讲))|讲座(?:可以|建议)改名|回答方|回答者认为|提问者|讨论中(?:先|提出|建议|出现过|把|曾)/;
 const RESIDUE = [
   ['图形源码', /<svg|<rect|viewBox=|```/],
   ['没渲染的标题', /^#{1,6}\s*\S/m],
+  ['没渲染的加粗', /\*\*/],
   ['内部行号', /(?<![A-Za-z0-9])L\d{2,}(?![A-Za-z0-9])|\[资料[-–]\d+\]/],
   // 清理行号时留下的短横；破折号“——”和“1–2”这样的范围不算
   ['多出的短横', /[\u4e00-\u9fa5）)”」][-–][。；，、]/],
@@ -87,6 +93,9 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
     if (!c.figures.length) add('figure', where, '没有 SVG 图');
     const all = c.body + '\n' + c.takeaway;
     for (const [name, re] of RESIDUE) if (re.test(all)) add('residue', where, name + '：' + re.exec(all)[0].trim());
+    // 分篇长文要便于浏览：长章没有小标题、一段写到三百多字都算不合格
+    if (pieces && countWords(c.body) >= 800 && c.subheads < 2) add('layout', where, '小标题 ' + c.subheads + ' 个，长章至少 2 个');
+    if (pieces && c.longest > 300) add('layout', where, '最长一段 ' + c.longest + ' 字，不宜超过 300');
     const note = NOTES.exec(all);
     if (note) add('notes', where, note[0]);
     // 同一句话出现两次，包括整句被嵌进另一句里；结论概括正文，不比对
@@ -103,6 +112,10 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
       const after = c.body.slice(m.index + m[0].length, m.index + m[0].length + 1500);
       // 同一句里已用顿号列全，后面的“第一、第二”说的是别的事
       if (after.split(/[。\n]/)[0].split('、').length >= number(m[1])) continue;
+      // 紧跟着的表格或“名称：说明”各段已列全，再往后的“第一种、第二种”说的也是别的事
+      const lead = after.split(/(?:^|[。；：\n]\s*)(?:第|其)一/)[0].split('\n');
+      if (lead.filter((l) => l.includes(' | ')).length > number(m[1])) continue;
+      if (lead.slice(1).filter((l) => /^\s*[^：。，\n]{2,16}：\S/.test(l)).length >= number(m[1])) continue;
       let reached = 0;
       for (const o of after.matchAll(/(?:^|[。；：\n]\s*)(?:第|其)([一二三四五六七八九十])(?:[，、：是]|种|个)/g)) if (number(o[1]) === reached + 1) reached++;
       if (reached >= 2 && reached < number(m[1])) add('count', where, '“' + m[0] + '”只写到第 ' + reached + ' 项');
@@ -144,14 +157,15 @@ async function ask(prompt, { url, model, key = 'none', body = {} }) {
 
 const REPLY = '拿不准的不报，措辞、文风、详略不报。只返回一个 JSON 对象 {"issues":[{"chapter":1,"quote":"有问题的文字，逐字复制 6 到 40 个字","against":"与它不符的正文，逐字复制 6 到 40 个字","why":"一句话"}]}，没有问题时 issues 为空数组。引用文字用「」，不要用英文双引号。';
 
-/** 请审核模型查代码判断不了的两类问题；引用的句子由代码核实，成品里找不到的不采用 */
+/** 请审核模型查代码判断不了的问题；引用的句子由代码核实，成品里找不到的不采用 */
 export async function judge(html, options) {
   const list = chapters(html);
   const name = (c, i) => '第' + (i + 1) + '章 ' + c.heading;
-  const jobs = list.flatMap((c, i) => (c.figures.length ? [{ check: 'judge-figure', prompt: name(c, i) + '\n' + c.body + '\n\n配图文字（按出现顺序）：\n' + c.figures.join('\n') +
-    '\n\n逐个核对配图里每个名称和它下面的内容，在正文里是不是说的同一件事。只报配图与正文不符，例如把甲的内容标成乙；简写、概括不算。quote 填配图文字，against 填正文。' + REPLY }] : []));
+  const jobs = list.flatMap((c, i) => (c.figures.length ? [{ check: 'judge-figure', chapter: i + 1, prompt: name(c, i) + '\n' + c.body + '\n\n配图文字（按出现顺序）：\n' + c.figures.join('\n') +
+    '\n\n逐个核对配图里每个名称和它下面的内容，在正文里是不是说的同一件事。只报配图与正文不符，例如把甲的内容标成乙；把“可能”画成确定、文字明确写错关联对象也算。仅提供文字，不推断图中连线方向；简写、概括不算。quote 填配图文字，against 填正文。' + REPLY }] : []));
   jobs.unshift({ check: 'judge-contradiction', prompt: list.map((c, i) => name(c, i) + '\n' + c.body + '\n结论：' + c.takeaway).join('\n\n') +
-    '\n\n以上是一份成品。只报两类问题：前后说法互相矛盾；后文说前文讲过某内容，实际没有讲。后一类 against 留空。' + REPLY });
+    '\n\n以上是一份成品。只报三类问题：一、前后说法互相矛盾；二、后文说前文讲过某内容，实际没有讲，against 留空；' +
+    '三、两个不同的章把同一组内容（例如同样几条原因、同样几个概念的解释）都完整展开讲了一遍，换了措辞也算，quote 和 against 各填一章里的一句，同一组只报一次。后文用一两句话回扣前文不算。' + REPLY });
   // 读者验收：给出用户原话和受众时才查。审核模型只看成品，不看附件，和真正的读者一样
   if (options.request) jobs.push({ check: 'judge-reader', prompt: '用户的要求：' + options.request + '\n目标读者：' + (options.audience || '按用户的要求判断') + '\n\n' +
     list.map((c, i) => name(c, i) + '\n' + c.body + '\n结论：' + c.takeaway).join('\n\n') +
@@ -162,7 +176,10 @@ export async function judge(html, options) {
     '用户要的本来就是策划方案时，第一类不算；为引出下一部分而写的过渡句、对适用范围的说明不算。同一段只报最严重的一句，against 留空。' + REPLY });
   const source = flat(list.map((c) => c.heading + c.body + c.takeaway + c.figures.join('')).join(''));
   // 引文允许用省略号跳过中间内容，每一段都要在成品里找得到
-  const quoted = (s) => String(s ?? '').split(/…+|\.{3,}/).every((part) => source.includes(flat(part)));
+  const quoted = (s, inText = source) => {
+    const parts = String(s ?? '').split(/…+|\.{3,}/).map(flat).filter(Boolean);
+    return parts.join('').length >= 4 && parts.every((part) => inText.includes(part));
+  };
   /** @type {{tokens: number, dropped: number, problems: {check: string, where: string, detail: string}[]}} */
   const out = { tokens: 0, dropped: 0, problems: [] };
   // 同时最多 2 个请求；限流或没写完时隔 5、15、30 秒再试，仍失败就整份算没审完
@@ -180,7 +197,11 @@ export async function judge(html, options) {
       const got = await retry(job.prompt);
       out.tokens += got.tokens;
       for (const x of got.issues) {
-        if (flat(x.quote).length < 4 || !quoted(x.quote) || !quoted(x.against)) out.dropped++;
+        const chapter = list[Number(x.chapter) - 1];
+        const supported = job.check === 'judge-figure'
+          ? Number(x.chapter) === job.chapter && chapter.figures.some((f) => quoted(x.quote, flat(f))) && quoted(x.against, flat(chapter.body))
+          : quoted(x.quote) && (!x.against || quoted(x.against));
+        if (!Number.isInteger(Number(x.chapter)) || !chapter || !supported) out.dropped++;
         else out.problems.push({ check: job.check, where: '第 ' + x.chapter + ' 章', detail: '「' + x.quote + '」' + (x.against ? ' 对照「' + x.against + '」' : '') + '：' + x.why });
       }
     }
