@@ -3,7 +3,7 @@
  *
  * 原先的做法是把资料拆成要点、分到各章、逐章写，再反复审核改写。各章只看得到片段，容易重复、跑题，
  * 改写又会带来新问题。这里改为：先定各篇分工，再列各篇要点，然后由强模型看着资料全文把一篇一次写完。
- * 写完一篇马上由代码数字数、查漏项，不够就当场续写完整的小节；仍不够的如实标明。全部写完后才核对（finalCheck.ts）。
+ * 写完一篇马上由代码数字数、查漏项，不够就把整篇重写一次，不往稿子里插段落；仍不够的如实标明。全部写完后才核对（finalCheck.ts）。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
 import { stripCitations } from './citations.ts';
@@ -16,8 +16,6 @@ export type PiecePart = { title: string; question: string; covers: string[]; lea
 export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[] };
 export type PiecePlan = PiecePart & { chapters: PieceChapter[] };
 type Section = { paragraphs: string[]; takeaway: string };
-/** 续写的一节：插到 chapter 章第 after 段之后（从 1 数），总在两节之间或章末 */
-export type Addition = { chapter: number; after: number; text: string };
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strs = (v: unknown, max: number, count: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(0, count) : []);
@@ -161,16 +159,20 @@ export function shareWords(chapters: PieceChapter[], words: number): number[] {
 const PLAIN = '直接讲内容，像一篇写给读者的文章：不提“资料”“附件”“对话”“讨论中”“提问者”，也不提讲座本身（“这场讲座”“讲者”“听众”“现场”“本讲将”“前面几场”“上一章讲过”）。' +
   '说“第几条”“这个框架”“上述几点”之前，前文必须已经列出来；说了有几项就逐项写全。';
 
-/** written：前面各篇的成稿，放在请求里避免重复 */
-export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; written: string; cautions: string; visual: boolean; process: boolean }) {
+/** written：前面各篇的成稿，放在请求里避免重复。redo：初稿不合格时带上原稿和缺口，要求整篇重写 */
+export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; written: string; cautions: string; visual: boolean; process: boolean; redo?: { sections: Section[]; words: number; missing: string[] } }) {
   const { pieces, index, plans } = p;
   const label = pieces.name + (index + 1);
   const own = plans[index].chapters;
   const each = shareWords(own, p.words);
+  const have = p.redo?.sections.map((s) => wordsIn([s]));
   return intro(p.source) + '全文大纲\n' + planLines(plans, pieces) + '\n\n' +
     (p.written ? '前面已经写好的内容，不要重复里面讲过的研究、例子和结论，需要时一句话带过\n' + p.written + '\n\n' : '') + p.cautions +
-    '现在一次写完整个' + label + '《' + plans[index].title + '》，正文不少于 ' + p.words + ' 字。篇幅按下面分配，写完一章对照一次，不够就把要点再展开，不要提前收尾：\n' +
-    own.map((c, k) => '- 「' + c.heading + '」约 ' + each[k] + ' 字，' + (each[k] > 1500 ? '3 到 4' : '2 到 3') + ' 节，共约 ' + Math.max(6, Math.round(each[k] / 150)) + ' 段').join('\n') +
+    (p.redo ? '下面是' + label + '的原稿，不合格，要整篇重写。\n' + writtenText(own.map((c) => c.heading), p.redo.sections) + '\n\n原稿的问题：' +
+      [p.redo.words ? '正文只有 ' + wordsIn(p.redo.sections) + ' 字，还差约 ' + p.redo.words + ' 字' : '', p.redo.missing.length ? '没有讲到' + p.redo.missing.join('、') : ''].filter(Boolean).join('；') +
+      '。写得好的段落可以保留，在它们的基础上把原因、机制、例子、限定条件和做法写透，新内容融进相应的小节，不要堆在末尾；不能删掉原稿已经讲到的内容，也不能编造。\n' : '') +
+    (p.redo ? '现在重写整个' : '现在一次写完整个') + label + '《' + plans[index].title + '》，输出完整的一篇，正文不少于 ' + p.words + ' 字。篇幅按下面分配，写完一章对照一次，不够就把要点再展开，不要提前收尾：\n' +
+    own.map((c, k) => '- 「' + c.heading + '」约 ' + each[k] + ' 字，' + (each[k] > 1500 ? '3 到 4' : '2 到 3') + ' 节，共约 ' + Math.max(6, Math.round(each[k] / 150)) + ' 段' + (have ? '（原稿 ' + have[k] + ' 字' + (have[k] < each[k] * 0.75 ? '，偏短' : '') + '）' : '')).join('\n') +
     '\n每个要点至少写两段：是什么、为什么这样、具体例子或数字、在什么条件下不成立、读者可以怎么用。不要压缩成提纲，也不要用空话和重复凑字数。' +
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
     '只写资料里有的事实、数字、研究和例子；自己的推断标明“本文判断”。引号只用于资料原句。资料前后说法不同时，以后来确定的为准。' +
@@ -207,47 +209,12 @@ export function pieceLacks(sections: Section[], floor: number, must: string[]): 
   return words || missing.length ? { words, missing } : undefined;
 }
 
-/** 写完一篇当场续写。只给与要点有关的原文，别的篇只给要点：整份资料再读一遍要多花几倍用量 */
-export const extendRequest = (source: string, plans: PiecePlan[], pieces: Pieces, index: number, sections: Section[], lacks: { words: number; missing: string[] }, cautions: string, process: boolean) =>
-  '以下是资料里与本篇有关的内容。\n' + source + '\n\n别的' + pieces.name + '要讲的，不要写\n' + plans.flatMap((_, i) => (i === index ? [] : [planLines(plans, pieces, i)])).join('\n') + '\n\n' + cautions +
-  '下面是刚写好的' + pieces.name + (index + 1) + '，段落前是编号。\n' +
-  sections.map((s, i) => '第 ' + (i + 1) + ' 章 ' + plans[index].chapters[i].heading + '\n' + s.paragraphs.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n')).join('\n\n') +
-  '\n\n续写：原稿一个字都不改，只增加完整的小节，插在两节之间或章末。每节以“### 小标题”开头，写 3 到 5 段，每段 120 到 200 字，单独看也完整，不用“上面这个”“其中第几条”指代别处。' +
-  // 模型只写出要求的一半左右
-  (lacks.words ? '还差约 ' + lacks.words + ' 字，合计续写不少于 ' + Math.max(400, Math.round(lacks.words * 1.8)) + ' 字，需要几节就写几节，分到不同的章。' : '') +
-  (lacks.missing.length ? '这些还没有讲，逐项写上名称和说明：' + lacks.missing.join('、') + '。' : '') +
-  '内容必须出自资料、稿子里还没有：没讲透的原因、机制、例子、限定条件或做法。不写小结，不重复。' + (process ? '' : PLAIN) + '\n' +
-  '返回单个 JSON 对象，after 是插在第几段之后：{"add":[{"chapter":1,"after":3,"text":"### 小标题\\n\\n第一段\\n\\n第二段"}]}。文字里引用用「」，不要用英文双引号。';
-
-/** 位置对到两节之间；不成一节的、小标题重名的、与原稿雷同的不要 */
-export function parseExtend(data: any, sections: Section[]): Addition[] {
-  if (!Array.isArray(data?.add)) throw Error('缺少 add');
-  const old = normalizeQuote(sections.flatMap((s) => s.paragraphs).join('\n'));
-  const titles = new Set(sections.flatMap((s) => s.paragraphs.flatMap((p) => p.split('\n').filter((l) => /^#{3,6}\s/.test(l)).map((l) => normalizeQuote(l.replace(/^#+/, ''))))));
-  const out = data.add.flatMap((x: any): Addition[] => {
-    const chapter = Number(x?.chapter) - 1;
-    const at = Number(x?.after);
-    const text = str(x?.text, 6000);
-    const title = normalizeQuote((/^###\s+([^\n]+)\n/.exec(text)?.[1] ?? ''));
-    const own = sections[chapter]?.paragraphs;
-    const first = normalizeQuote(text.split('\n').slice(1).join('\n')).slice(0, 40);
-    if (!own || !Number.isInteger(at) || at < 0 || at > own.length || !title || titles.has(title) || first.length < 20 || old.includes(first)) return [];
-    titles.add(title);
-    const next = own.findIndex((p, k) => k >= Math.max(1, at) && /^\s*#{3,6}\s/.test(p));
-    return [{ chapter, after: next < 0 ? own.length : next, text }];
-  });
-  if (!out.length) throw Error('没有可用的续写内容');
-  return out;
-}
-
-/** 只插入，不动原有段落；同一处有几段时保持给出的顺序 */
-export function insertAdditions<T extends Section>(sections: T[], adds: { chapter: number; after: number; paragraphs: string[] }[]): T[] {
-  return sections.map((s, i) => {
-    const own = adds.filter((x) => x.chapter === i);
-    if (!own.length) return s;
-    const at = (k: number) => own.filter((x) => x.after === k).flatMap((x) => x.paragraphs);
-    return { ...s, paragraphs: [...at(0), ...s.paragraphs.flatMap((p, k) => [p, ...at(k + 1)])] };
-  });
+/** 两稿取较好的：重写稿合格就用；都不合格时，要更长、原稿讲到的必讲项一项不少，才换掉原稿 */
+export function betterDraft(before: Section[], after: Section[], floor: number, must: string[]): boolean {
+  const old = pieceLacks(before, floor, must);
+  const now = pieceLacks(after, floor, must);
+  if (!old || !now) return !now;
+  return wordsIn(after) > wordsIn(before) && now.missing.every((x) => old.missing.includes(x));
 }
 
 /** 前面各篇的成稿，供后面的篇避免重复 */

@@ -1,4 +1,4 @@
-/** 整篇写作：定分工、列要点、审核跑题、整篇写、当场续写、只核对一轮。模型用本地假服务代替，不验证写作质量 */
+/** 整篇写作：定分工、列要点、审核跑题、整篇写、不够就整篇重写、只核对一轮。模型用本地假服务代替，不验证写作质量 */
 import { reviewTalk } from '../server/exec/factCheck.ts';
 import { figureObject } from '../server/exec/modelOutput.ts';
 import { applyMends } from '../server/exec/polish.ts';
@@ -10,7 +10,7 @@ import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
-import { askedWords, auditRequest, insertAdditions, mergeSame, parseAudit, parseExtend, parsePoints, parseSplit, shareWords, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
+import { askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, shareWords, pieceLacks, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { groundingReply } from './grounding-fake.ts';
@@ -49,18 +49,14 @@ it('整篇稿子按章名切开，多写的总标题和代码块里的井号不�
   assert.throws(() => splitPiece('## 起点\n甲。', chapters), /大纲有 2 章/);
 });
 
-it('续写只加完整的小节，位置对到两节之间；不成一节、重名、越界、照抄的不要', () => {
-  const own = [section('### 起点', '甲方案先听完再回答。', '所以延迟高。', '### 转折', '乙方案边听边想。'), section('乙方案的检验。')];
-  const body = '这里是新写的一段内容，讲清楚甲方案为什么会有较高的延迟，以及读者可以怎么用。';
-  const adds = parseExtend({ add: [
-    { chapter: 1, after: 2, text: '### 原因\n\n' + body }, { chapter: 1, after: 5, text: '没有小标题的一段' + body }, { chapter: 1, after: 5, text: '### 起点\n\n' + body },
-    { chapter: 9, after: 0, text: '### 越界\n\n' + body }, { chapter: 2, after: 0, text: '### 补充\n\n另一节' + body },
-  ] }, own);
-  assert.deepEqual(adds.map((x) => [x.chapter, x.after]), [[0, 3], [1, 1]], '插在“转折”之前，不切断“起点”这一节');
-  assert.deepEqual(insertAdditions(own, [{ chapter: 0, after: 3, paragraphs: ['### 原因', '新的一段。'] }])[0].paragraphs,
-    ['### 起点', '甲方案先听完再回答。', '所以延迟高。', '### 原因', '新的一段。', '### 转折', '乙方案边听边想。']);
-  assert.deepEqual(pieceLacks(own, 0, ['乙方案', '丙方案']), { words: 0, missing: ['丙方案'] });
-  assert.equal(pieceLacks(own, 0, ['乙方案']), undefined);
+it('两稿取较好的：合格就换，没变长或丢了必讲项就留原稿', () => {
+  const old = [section('甲方案先听完再回答。')];
+  assert.deepEqual(pieceLacks(old, 0, ['甲方案', '丙方案']), { words: 0, missing: ['丙方案'] });
+  assert.equal(pieceLacks(old, 0, ['甲方案']), undefined);
+  assert.equal(betterDraft(old, [section('甲方案、丙方案。')], 0, ['甲方案', '丙方案']), true, '补上了漏项，短一点也合格');
+  assert.equal(betterDraft(old, [section('甲方案先听完再回答，所以延迟较高。')], 5000, ['甲方案']), true, '仍不够但更长');
+  assert.equal(betterDraft(old, [section('甲方案。')], 5000, ['甲方案']), false, '更短');
+  assert.equal(betterDraft(old, [section('另一种办法先听完再回答，所以延迟较高。')], 5000, ['甲方案']), false, '丢了必讲项');
 });
 
 it('篇幅按要点分到各章，总数比下限多要四成', () => {
@@ -122,32 +118,41 @@ it('强模型看着全文一篇写一次，不走分章、逐句核对和反复�
   assert.equal(writes.length, 2);
   assert.ok(writes.every((c) => c.model === 'strong' && c.text.includes('乙方案边听边想')));
   assert.match(writes[1].text, /前面已经写好的内容[^]*方案一刀说明/);
-  for (const old of ['通读下面这一段原文', '只写第', '交付前验收：', '读者验收：', '逐句核对下面稿件', '续写：', '返回单个 JSON 对象 {"edits"', '检查剩下的正文有没有断开']) assert.equal(count(calls, old), 0, old);
+  for (const old of ['通读下面这一段原文', '只写第', '交付前验收：', '读者验收：', '逐句核对下面稿件', '现在重写整个', '返回单个 JSON 对象 {"edits"', '检查剩下的正文有没有断开']) assert.equal(count(calls, old), 0, old);
   assert.equal(count(calls, '定稿核对'), 2, '每篇对照全文核对一次');
   assert.match(html, /讲座一：方案[^]*讲座二：数据/);
   assert.doesNotMatch(text, /未达标/);
 });
 
-it('字数和漏项写完当场续写，后一篇看得到；没有起色就停，标成未达标', async (t) => {
-  const own = (enough: boolean) => (x: string) =>
+it('字数或必讲项不够就整篇重写一次，后一篇看到重写稿；重写稿不行就留原稿，标成未达标', async (t) => {
+  const own = (redo: string) => (x: string) =>
     x.includes('必讲清单：从头到尾找出') ? '{"lists":[{"title":"方案","items":["甲方案","乙方案"]}]}'
     : x.includes('现在一次写完整个讲座1') ? '## 方案\n甲方案先听完再回答。\n\n> 结论：要选。\n\n## 延迟\n甲方案延迟较高。\n\n> 结论：要等。'
-    : x.includes('续写：') ? JSON.stringify({ add: enough ? [{ chapter: 1, after: 1, text: '### 换个办法\n\n乙方案边听边想。' + filler('续写', 100) }] : [] }) : undefined;
-  const good = await run(t, own(true));
+    : x.includes('现在重写整个讲座1') ? redo : undefined;
+  const good = await run(t, own('## 方案\n乙方案边听边想。' + filler('重写', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'));
   assert.equal(good.error, undefined);
-  assert.equal(count(good.calls, '续写：'), 1);
-  const asked = good.calls.findIndex((c) => c.text.includes('续写：'));
-  assert.match(good.calls[asked].text, /还差约 \d+ 字[^]*逐项写上名称和说明：乙方案/);
+  assert.equal(count(good.calls, '现在重写整个'), 1, '只重写不合格的那一篇，只重写一次');
+  const asked = good.calls.findIndex((c) => c.text.includes('现在重写整个讲座1'));
+  assert.equal(good.calls[asked].model, 'strong');
+  assert.match(good.calls[asked].text, /原稿，不合格[^]*甲方案延迟较高[^]*还差约 \d+ 字；没有讲到乙方案[^]*（原稿 \d+ 字，偏短）/);
+  assert.match(good.calls[asked].text, /以下是资料全文[^]*乙方案边听边想/, '重写时看得到资料全文');
   const second = good.calls.findIndex((c) => c.text.includes('现在一次写完整个讲座2'));
   const check = good.calls.findIndex((c) => c.text.includes('定稿核对'));
-  assert.ok(asked < second && second < check, '先写够两篇，再核对');
-  assert.match(good.calls[second].text, /续写一刀说明/, '后一篇看得到续写的内容');
-  assert.match(good.calls[check].text, /续写一刀说明/, '续写的内容也要核对');
-  assert.deepEqual(good.saved.sections[0].paragraphs.slice(0, 1), ['甲方案先听完再回答。'], '原稿不动');
+  assert.ok(asked < second && second < check, '先定下两篇，再核对');
+  assert.match(good.calls[second].text, /重写一刀说明/, '后一篇看到的是重写稿');
+  assert.match(good.calls[check].text, /重写一刀说明/, '核对的是重写稿');
+  assert.ok(good.saved.reviewed.some((x: string) => /讲座1 整篇重写（原稿字数不够，原稿没讲到乙方案）：原稿 \d+ 字，重写稿 \d+ 字.*采用重写稿/.test(x)));
   assert.doesNotMatch(good.text, /未达标/);
-  const bad = await run(t, own(false));
-  assert.equal(bad.error, undefined);
-  assert.match(bad.text, /^\*\*未达标\*\*[^]*没有讲到：乙方案[^]*讲座1约 \d+ 字，要求不少于 2000 字/);
+  // 章数不对、比原稿短：都不再请求第二遍，保留原稿
+  for (const [redo, note] of [['## 方案\n只有一章。', '重写稿不可用，保留原稿'], ['## 方案\n甲方案。\n\n## 延迟\n较高。', '更短或丢了必讲内容，保留原稿']]) {
+    const bad = await run(t, own(redo));
+    assert.equal(bad.error, undefined);
+    assert.equal(count(bad.calls, '现在重写整个'), 1, note);
+    assert.ok(bad.saved.reviewed.some((x: string) => x.includes(note)), note);
+    assert.match(bad.html!, /甲方案先听完再回答/);
+    assert.match(bad.text, /^\*\*未达标\*\*[^]*没有讲到：乙方案[^]*讲座1约 \d+ 字，要求不少于 2000 字/);
+    assert.equal(count(bad.calls, '交付前验收：'), 0, '不会走分章流程的补写');
+  }
 });
 
 it('大纲格式不对只重列那一篇；审核出的跑题章去掉后重列', async (t) => {

@@ -2,8 +2,8 @@ import { forceReview } from './reviewHistory.ts';
 import { chapterEvidence } from './chapterEvidence.ts';
 import { reviewVersion, verifySections } from './factReview.ts';
 import {
-  askedWords, auditRequest, extendRequest, insertAdditions, mergeSame, parseAudit, parseExtend, parsePoints, parseSplit, pieceLacks, pieceRequest, pointsRequest, splitPiece, splitRequest, wordsIn, writtenText,
-  type Addition, type PieceChapter, type PiecePlan,
+  askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, pieceLacks, pieceRequest, pointsRequest, splitPiece, splitRequest, wordsIn, writtenText,
+  type PieceChapter, type PiecePlan,
 } from './pieceWriter.ts';
 import { chapterReading, readingLayout, canResumeReading, readingAllowance } from './chapterReading.ts';
 import { writingForCall } from '../cognition.ts';
@@ -894,8 +894,8 @@ export async function writeChapters(p: {
     gist: text(saved.gist, 2000),
     /** 整篇写作：强模型看着资料全文一次写完一篇（pieceWriter.ts） */
     whole: Boolean(saved.whole),
-    /** 整篇写作时，写完并续写过的篇、定稿核对过的篇（从 0 数） */
-    extended: (saved.extended ?? []) as number[],
+    /** 整篇写作时，写完并定下用哪一稿的篇、定稿核对过的篇（从 0 数） */
+    drafted: (saved.drafted ?? []) as number[],
     checked: (saved.checked ?? []) as number[],
     /** 整篇写作时，段落和小标题是否已整理 */
     readable: Boolean(saved.readable),
@@ -1717,41 +1717,41 @@ export async function writeChapters(p: {
   const mustOf = (group: number[]) => [...new Set(group.flatMap((i) => current.outline[i].must ?? []))];
   const written = (list: number[]) => writtenText(list.map((i) => current.outline[i].heading), list.map((i) => current.sections[i]));
   for (const [k, group] of groups.entries()) {
-    if (state.extended.includes(k)) continue;
+    if (state.drafted.includes(k)) continue;
     const plans = groups.map((g, x): PiecePlan => ({
       title: plan.pieces!.name + (x + 1), question: g.map((i) => current.outline[i].ask).filter(Boolean).join(' '), covers: [], leaves: '',
       chapters: g.map((i) => ({ heading: bareHeading(i), ask: current.outline[i].ask ?? '', points: current.outline[i].points ?? [], brief: current.outline[i].brief })),
     }));
     const label = plan.pieces!.name + (k + 1);
     const cautions = doubtCautions(state.sourceDoubts ?? []);
+    const words = askedWords(pieceFloor(plan), plan.pieces!.words);
+    const outputCap = Math.round(words * 1.8) + 2500;
+    const requestOf = (redo?: Parameters<typeof pieceRequest>[0]['redo']) => pieceRequest({
+      source: plainSource(), plans, pieces: plan.pieces!, index: k, words, must: mustOf(group), written: written(groups.slice(0, k).flat()),
+      cautions, visual: Boolean(plan.visual), process: wantsProcess(prompt), redo,
+    });
+    const split = (o: string) => splitPiece(o, plans[k].chapters).map((x) => unquote(body(markdownChapter(x, Boolean(plan.visual))), docs));
     if (!group.every((i) => current.sections[i])) {
-      const words = askedWords(pieceFloor(plan), plan.pieces!.words);
-      const parts = await ask({ ...sectionReviewer!, prose: true, raw: true }, '撰写' + label, pieceRequest({
-        source: plainSource(), plans, pieces: plan.pieces!, index: k, words, must: mustOf(group), written: written(groups.slice(0, k).flat()),
-        cautions, visual: Boolean(plan.visual), process: wantsProcess(prompt),
-      }), Math.round(words * 1.8) + 2500, (o: string) => splitPiece(o, plans[k].chapters).map((x) => unquote(body(markdownChapter(x, Boolean(plan.visual))), docs)));
+      const parts = await ask({ ...sectionReviewer!, prose: true, raw: true }, '撰写' + label, requestOf(), outputCap, split);
       group.forEach((i, x) => { current.sections[i] = parts[x]; });
       state.reviewed.push(label + ' 初稿 ' + wordsIn(parts) + ' 字，各章 ' + parts.map((x) => wordsIn([x])).join('、') + ' 字');
       save();
     }
-    // 写完当场数字数、查漏项，不够就续写完整的小节：后面的篇看得到，也赶在核对之前
-    for (let round = 0; round < 2 && !auditStopped; round++) {
-      const own = group.map((i) => current.sections[i]);
-      const lacks = pieceLacks(own, pieceFloor(plan), mustOf(group));
-      if (!lacks) break;
-      const all = plainSource();
-      const source = all.length <= 9000 ? all : nearestLines(docs, [...lacks.missing, ...plans[k].chapters.flatMap((c) => c.points)], 9000);
-      const adds = await optional(ask(sectionReviewer!, '续写' + label + (round ? '（第二次）' : ''), extendRequest(source, plans, plan.pieces!, k, own, lacks, cautions, wantsProcess(prompt)),
-        Math.min(8192, 2000 + lacks.words * 4), (o) => parseExtend(o, own), () => null as Addition[] | null), null);
-      const ready = (adds ?? []).flatMap((a) => {
-        try { return [{ ...a, paragraphs: unquote(body(markdownChapter(a.text, true)), docs).paragraphs }]; } catch { return []; }
-      });
-      insertAdditions(own, ready).forEach((s, x) => { current.sections[group[x]] = s; });
-      state.reviewed.push(label + ' 续写 ' + ready.length + ' 节，' + wordsIn(own) + ' 字增加到 ' + wordsIn(group.map((i) => current.sections[i])) + ' 字' + (lacks.missing.length ? '；原先没讲到' + lacks.missing.join('、') : ''));
-      save();
-      if (!ready.length) break;
+    // 写完当场数字数、查漏项，不合格就整篇重写一次：后面的篇看到的是定下来的一稿，也赶在核对之前
+    const own = group.map((i) => current.sections[i]);
+    const lacks = pieceLacks(own, pieceFloor(plan), mustOf(group));
+    if (lacks && !auditStopped) {
+      // 章数对不上时返回空，不再请求第二遍：重写一次就要带一遍资料全文
+      const parts = await optional(ask({ ...sectionReviewer!, prose: true, raw: true }, '重写' + label, requestOf({ sections: own, ...lacks }), outputCap, (o: string) => {
+        try { return split(o); } catch { return null; }
+      }), null);
+      const better = parts && betterDraft(own, parts, pieceFloor(plan), mustOf(group));
+      if (better) group.forEach((i, x) => { current.sections[i] = parts[x]; });
+      const why = [lacks.words ? '原稿字数不够' : '', lacks.missing.length ? '原稿没讲到' + lacks.missing.join('、') : ''].filter(Boolean).join('，');
+      state.reviewed.push(label + ' 整篇重写（' + why + '）：原稿 ' + wordsIn(own) + ' 字，' + (!parts ? '重写稿不可用，保留原稿'
+        : '重写稿 ' + wordsIn(parts) + ' 字，各章 ' + parts.map((x) => wordsIn([x])).join('、') + ' 字，' + (better ? '采用重写稿' : '更短或丢了必讲内容，保留原稿')));
     }
-    state.extended.push(k);
+    state.drafted.push(k);
     save();
   }
   for (let i = 0; i < n; i++) {

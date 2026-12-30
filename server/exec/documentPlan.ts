@@ -401,7 +401,7 @@ export function estimateWriting(
   // 原文写作 DAG：全文通读、必讲清单、原文存疑检查、全文核对、关系、大纲审核与依据核对各带一次长输入，每章逐句核对一次
   const audit = plan.audit ? plan.audit * 2.8 + (plan.audit > SHORT_SOURCE_CHARS ? plan.audit * 1.4 + 22_000 : 0) + 16_000 + plan.words * 2.6 + chapters * perRequest(9000) : 0;
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 9_000 + chapters * 1200 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
-  // 整篇写作（pieceWriter.ts）：动笔前带四遍全文；每篇写、核对各带一遍，约半数要补写；成稿另作后面各篇和核对的输入
+  // 整篇写作（pieceWriter.ts）：动笔前带四遍全文；每篇写、核对各带一遍，约半数要整篇重写；成稿另作后面各篇和核对的输入
   const whole = plan.pieces && plan.audit && !plan.gather
     ? docChars * 0.7 * (4 + plan.pieces.count * 2.5) + plan.words * 1.3 * (2 + plan.pieces.count / 2) + 12_000 + output + (plan.visual ? chapters * 2500 + plan.words * 0.7 : 0) : 0;
   const tokens = whole || perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
