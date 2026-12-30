@@ -163,7 +163,7 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
-| F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/compare-guard.test.ts`（对照运行里的写入拦截）；其余无专门测试 | — |
+| F-COG-01 | 分层记忆（按工作簿附件 ID 隔离，同名不互用）、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/compare-guard.test.ts`（对照运行里的写入拦截）；其余无专门测试 | — |
 | F-COG-06 | 认知数据文件读不出来时拒绝写入，不用默认值覆盖原文件；写入改为临时文件加原子替换 | `server/cognition.ts`（`CognitionFileError`、`editSnapshot`）、`server/appRoutes.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/cognition-storage.test.ts` | A；另用损坏文件起真实服务，核对过接口错误响应与设置页提示条（本机，未在部署环境验证） |
 | F-COG-02 | 普通回答完成后复用系统轻量档按原话证据、长期价值和具体改善筛选业务记忆、人设与准则、输出品味、会议词典（`found` / `nothing_to_save` / `parse_failed`，坏输出同模型重试一次，脱敏诊断区分模型空结果与过滤原因），识别阶段不写库；有候选才显示大脑图标，逐条预览影响，遇相似项选择合并或替代，多选后统一确认，未选自动忽略，取消保留，准则待审批、新词待确认 | `server/cognition.ts`（`detectMemoryCandidatesWithLLM`、`saveMemoryCandidates`）、`src/components/useReplyMemory.ts`、`src/components/ReplyActions.tsx` | `tests/cognition-fixes.test.ts` | A；第五轮覆盖周期扩写拦截、工作簿隔离、词典方向、品味归属与独立双候选。36 题三次稳定性 由 `scripts/cognition-replay.mjs --judge` 在部署端复测 |
 | F-COG-03 | 「请记住… / 以后按… / 调整你的身份」由路由层确定性升到 Native；`propose_soul_update`（只出待审批提案）与 `save_memory` 都按措辞提供，不常驻；两层共用同一套意图规则 | `server/cognitionIntent.ts`、`server/exec/router.ts`、`server/harness/toolSelection.ts` | `tests/cognition-fixes.test.ts` | A；规则按措辞模式匹配，不是语义理解，没覆盖的说法仍会漏；未在真实模型上验证 |

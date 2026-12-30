@@ -301,6 +301,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     stats: { memoryCount: 0, memoryTokensEst: 0, soulTokensEst: 0, tasteRulesCount: 0 },
   } : buildCognitivePromptBlocks({
     queryText: prompt,
+    workbookId: session?.workbookId,
     workbookName: session?.fileName,
   });
 
