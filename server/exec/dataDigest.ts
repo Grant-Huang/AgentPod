@@ -219,9 +219,9 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const declared = countable.filter((c) => unitOf(c) && !NOT_ADDITIVE.test(unitOf(c))).slice(0, MAX_SUMS);
   const unlabeled = countable.filter((c) => !unitOf(c) && !UNIT_COLUMN.test(c) && rows.every((r) => blank(r[c]) || Number.isInteger(Number(r[c]))) &&
     new Set(rows.map((r) => show(r[c]))).size > 1).slice(0, MAX_SUMS);
-  /** own：这些行属于同一个对象或批次 */
-  const measure = (at: number[], own = false) => {
-    const parts = [at.length + ' 条'];
+  /** own：这些行属于同一个对象或批次；note 紧跟在条数后面，放到句末会被看漏 */
+  const measure = (at: number[], own = false, note = '') => {
+    const parts = [at.length + ' 条' + note];
     if (spans) parts.push('共 ' + round(at.reduce((s, i) => s + spans[i], 0)) + ' 分钟');
     // 逐行写了单位的，单位一致才相加
     const loose = rowUnit ? (new Set(at.map((i) => show(rows[i][rowUnit]))).size === 1 ? unlabeled : []) : own ? unlabeled : [];
@@ -244,7 +244,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const sorted = (by: Map<string, number[]>) => [...by].filter(([k]) => k !== '空值').sort((a, b) => weight(b[1]) - weight(a[1]));
   const label = (i: number) => (id ? String(rows[i][id]) : (entity && !blank(rows[i][entity.column]) ? show(rows[i][entity.column]) + ' ' : '') + '第' + (i + 1) + '条' + (pair && !blank(rows[i][pair[0]]) ? '（' + show(rows[i][pair[0]]) + ' 起）' : ''));
 
-  const lines = [title + '：共 ' + measure(rows.map((_, i) => i)) + (total ? '（不含 ' + total + ' 条来源汇总行）' : '') + (spans ? '（时长只算查询窗口内的部分，没有结束时刻的算到窗口终点）' : '') +
+  const lines = [title + '：共 ' + measure(rows.map((_, i) => i), false, total ? '（不含 ' + total + ' 条来源汇总行，明细编号把它也排在内）' : '') + (spans ? '（时长只算查询窗口内的部分，没有结束时刻的算到窗口终点）' : '') +
     (rollup ? '。有 ' + entity!.by.get('空值')!.length + ' 条没有 ' + entity!.column + '，可能是小计或总计，比较时不要与其他行混在一起' : '')];
   for (const { column, by } of [...categories, ...(categories.length ? [] : groups.filter((g) => g !== entity))]) {
     const missing = by.get('空值');

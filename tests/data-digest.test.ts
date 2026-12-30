@@ -76,7 +76,7 @@ it('只有单位相同的两列相除才写成百分数：单件用电不写', (
 it('来源给的汇总行按数值认出来，不与明细相加，也不参加排名', () => {
   const groups = [[null, 43200, 15000], ['A', 21600, 9000], ['B', 21600, 6000]].map(([center, planned_minutes, running_minutes]) => ({ center, planned_minutes, running_minutes }));
   const out = text({ groups }, {}, true);
-  assert.match(out, /共 2 条，planned_minutes 合计 43200，running_minutes 合计 15000（不含 1 条来源汇总行）/);
+  assert.match(out, /共 2 条（不含 1 条来源汇总行，明细编号把它也排在内），planned_minutes 合计 43200，running_minutes 合计 15000/);
   assert.match(out, /running_minutes 从大到小：A 9000；B 6000/);
   assert.doesNotMatch(out, /86400|A.*15000/);
   assert.ok(out.split('\n').every((x) => x.includes('只算本次返回的 2 行，不是全部')), '分页时每行都写明');
