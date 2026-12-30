@@ -15,6 +15,11 @@ export type Rework = { notes: ReworkNote[]; /** 做完的步骤：第几轮.第�
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 /** 意见说的是缺了内容：改写稿可以比原稿长得多，改完要查缺的补上没有 */
 export const asksMore = (x: ReworkNote) => /缺(?!陷|点)|漏|补[全上充齐]|没有?(?:讲|写|列)[到全出]?|只(?:讲|写|列|剩)|不全/.test((x.type ?? '') + '｜' + x.issue);
+/** 意见要求删内容：改写稿可以比原稿短得多 */
+export const asksLess = (x: ReworkNote) => /删(?!节)|去掉|拿掉|只保?留|(?:没有?|无|缺乏?)(?:资料|附件|原文)?(?:的)?依据/.test((x.type ?? '') + '｜' + x.issue);
+/** 意见点名要去掉的说法，写在“删掉「……」”里；改完还在就不算落实 */
+export const banned = (x: ReworkNote): string[] => [...x.issue.matchAll(/(?:删[掉除去]?|去掉|拿掉)[^「“。；;」”]{0,12}((?:[「“][^」”]{4,}[」”][、和与及]?)+)/g)]
+  .flatMap((m) => [...m[1].matchAll(/[「“]([^」”]+)[」”]/g)].map((y) => y[1]));
 /** 意见点到了这一组：写了组名，或写了至少一半（最少两个）名称 */
 export const mentions = (x: ReworkNote, list: { title: string; items: string[] }, more = '') => {
   const said = normalizeQuote([x.issue, x.evidence ?? '', more].join('\n'));

@@ -6,7 +6,7 @@ import { voiced } from '../server/exec/polish.ts';
 import { applyFinalCheck, freshSentences, parseReview, type Fix } from '../server/exec/finalCheck.ts';
 import { assignLists, parsePlaces, rowLine, rowsFor, sourceLists, thinRows, unplaced } from '../server/exec/inventory.ts';
 import { applyProof, parseProof } from '../server/exec/proofread.ts';
-import { reworkChapters, reworkLines, withRework } from '../server/exec/rework.ts';
+import { asksLess, asksMore, banned, reworkChapters, reworkLines, withRework } from '../server/exec/rework.ts';
 import type { RunnerContext } from '../server/exec/runner.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
@@ -116,4 +116,19 @@ it('返修后逐条作答：没依据、没回答、依据对不上的分开；�
   assert.deepEqual(freshSentences('旧句子在这里已经写过一遍了。', section('旧句子在这里已经写过一遍了。工程师关心的是接口和性能指标。本文判断：可以先讲结论再讲过程。', '| 受众不同 | 信息的选择和结构也应不同 |'), sources), ['工程师关心的是接口和性能指标。']);
   for (const x of ['资料中共列出八项对应关系。', '这里可见的只有两项。']) assert.equal(voiced(x).length, 1, x);
   for (const x of ['故障共有八项，逐一说明。', '这里只有两种办法。']) assert.equal(voiced(x).length, 0, x);
+});
+
+it('意见要求删内容时可以删短；普通改写的下限不变；点名去掉的说法还在就退回', () => {
+  const keep = '面对不同的人，信息的选择、结构、术语和呈现方式都应当不同，因为他们的背景并不一样。先弄清对方知道什么，再决定从哪里讲起。';
+  const old = keep + Array.from('甲乙丙丁戊己庚辛', (c, i) => c + '类听众更看重' + '水电油气声光热力'[i] + '方面的细节，讲的时候要多给例子。').join('');
+  const apply = (leeway?: object) => applyFinalCheck([fix({ type: 'fact', text: keep })], [section(old)], doc(keep), '', () => '', undefined, undefined, leeway && (() => leeway));
+  assert.match(apply().rejected[0].reason, /长度/);
+  assert.equal(apply({ short: true }).done.length, 1);
+  assert.match(apply({ short: true, banned: ['先弄清对方知道什么'] }).rejected[0].reason, /意见要求去掉/);
+  const note = (issue: string, type = '') => ({ chapter: 1, issue, type });
+  for (const x of ['删掉四类听众各关心什么', '只保留附件说的四点', '这句没有资料依据']) assert.ok(asksLess(note(x)), x);
+  for (const x of ['补全其余五行', '错字：反而帮倒忙', '因果不通']) assert.ok(!asksLess(note(x)), x);
+  assert.ok(asksMore(note('补全其余五行')) && !asksMore(note('错字')) && !asksMore(note('表述有缺陷')));
+  assert.deepEqual(banned(note('去掉「资料中共列出八项」和「这里可见的只有两项」，补全「漏油」一行')), ['资料中共列出八项', '这里可见的只有两项']);
+  assert.deepEqual(banned(note('把「先停机在检查」改成「先停机再检查」')), []);
 });

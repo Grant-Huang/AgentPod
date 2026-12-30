@@ -27,7 +27,7 @@ import {
 } from './acceptance.ts';
 import { isReaderGap, parseReader, readerRequest, stillThere, takeSkipped, wantsProcess } from './readerCheck.ts';
 import { applyProof, parseProof, proofRequest, type Typo } from './proofread.ts';
-import { asksMore, contentOf, mentions, reworkChapters, reworkLines, type Rework } from './rework.ts';
+import { asksLess, asksMore, banned, contentOf, mentions, reworkChapters, reworkLines, type Rework } from './rework.ts';
 import { parsePlaces, listPlaceRequest, rowLine, rowsFor, thinRows, unplaced, type Candidate, assignConcepts, assignExtras, assignLists, missingItems, belongsElsewhere, isArrangement, othersConcepts, inventoryRequest, inventoryText, listLine, parseInventory, sourceLists, unclaimed, type SourceList } from './inventory.ts';
 import { applyCuts, applyMends, nearRevised, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, tidyStructure, voiced, voiceRequest,
 } from './polish.ts';
@@ -37,7 +37,7 @@ import {
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, reviewTalk, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
 import { alike, copiedPassages, relisted, repeatedInside, type Owned } from './overlap.ts';
-import { applyFinalCheck, BLOCK, checkHints, foreignWords, freshSentences, parseReview, type Review, finalCheckRequest, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
+import { type Leeway, applyFinalCheck, BLOCK, checkHints, foreignWords, freshSentences, parseReview, type Review, finalCheckRequest, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
 import { doubtCautions, doubtNotes, honestHeading, lostPhrases, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
@@ -2047,9 +2047,15 @@ export async function writeChapters(p: {
     const kept = coveredRows(then) < coveredRows(now) ? '表格里讲到的行比原来少了，已经讲到的要保留' : '';
     return missing.length ? '去掉了必须讲的' + missing.join('、') : kept || b < a && b < pieceFloor(plan) ? kept || '改完全篇不足 ' + pieceFloor(plan) + ' 字，要写得更充实' : '';
   };
-  /** 改写稿多讲了表格的几行，或意见说这一章缺内容：不管模型把它归成哪一类，都可以写长 */
-  const roomy = (x: Fix, old: string) => Boolean(state.rework?.notes.some((y) => asksMore(y) && (y.moveTo ?? y.chapter) - 1 === x.chapter)) ||
-    coveredRows([{ paragraphs: [x.text], takeaway: '' }]) > coveredRows([{ paragraphs: [old], takeaway: '' }]);
+  /** 按意见放宽长度，不管模型把改动归成哪一类：多讲了表格的几行、意见说缺内容的可以写长，意见要求删、没有依据的可以删短 */
+  const leeway = (x: Fix, old: string): Leeway => {
+    const notes = (state.rework?.notes ?? []).filter((y) => y.chapter - 1 === x.chapter || (y.moveTo ?? 0) - 1 === x.chapter);
+    return {
+      long: notes.some((y) => asksMore(y) && (y.moveTo ?? y.chapter) - 1 === x.chapter) || coveredRows([{ paragraphs: [x.text], takeaway: '' }]) > coveredRows([{ paragraphs: [old], takeaway: '' }]),
+      short: Boolean(x.baseless) || notes.some((y) => y.chapter - 1 === x.chapter && (asksLess(y) || Boolean(y.moveTo))),
+      banned: notes.filter((y) => y.chapter - 1 === x.chapter).flatMap(banned),
+    };
+  };
   /** 用户要的就是策划方案时，谈讲座本身是内容，不查口吻 */
   const talkName = wantsProcess(prompt) ? undefined : plan.pieces?.name;
   /** 每处改写落在哪、前后多长，出了问题能追到是哪一步；不记正文 */
@@ -2062,7 +2068,7 @@ export async function writeChapters(p: {
     const rows = [...new Set(items.map((x) => x.chapter))].flatMap((i) => rowHints(i));
     const texts = await optional(ask({ ...reviewer, blocks: BLOCK }, name, reviseRequest(asked, (rows.length ? rows.join('\n') + '\n' : '') + nearestLines(docs, asked.map((x) => x.old + x.fix.why), 5000)), Math.min(8192, 800 + (rows.length ? 1500 : 0) + asked.reduce((sum, x) => sum + x.old.length * 2, 0)),
       (o) => parseRevise(o, asked.length), () => new Map<number, string>()), new Map<number, string>());
-    const result = applyFinalCheck(items.map((x, i) => ({ ...x, evidence: '', text: texts.get(i) ?? '' })), current.sections, docs, prompt, allowedIn(group), talkName, movedTo, roomy);
+    const result = applyFinalCheck(items.map((x, i) => ({ ...x, evidence: '', text: texts.get(i) ?? '' })), current.sections, docs, prompt, allowedIn(group), talkName, movedTo, leeway);
     return { ...result, trace: result.done.map((x) => traceOf(x, items.find((y) => y.chapter === x.chapter && y.from === x.from)?.was ?? '', true)) };
   };
   const knownLists = () => [...(state.inventory ?? []), ...(state.extras ?? [])].map((x) => x.title);
@@ -2120,13 +2126,13 @@ export async function writeChapters(p: {
       const at = s.paragraphs.findIndex((x) => x.includes(text));
       const from = at < 0 ? 0 : at + 1;
       if (at < 0 && !s.takeaway.includes(text)) continue;
-      if (!fixes.some((x) => x.chapter === i && x.from <= from && x.to >= from)) fixes.push({ chapter: i, from, to: from, type: 'fact', why: '「' + text.slice(0, 60) + '」是返修时新写的，资料里没有依据，去掉或改成资料里有的说法', evidence: '', text: '' });
+      if (!fixes.some((x) => x.chapter === i && x.from <= from && x.to >= from)) fixes.push({ chapter: i, from, to: from, type: 'fact', why: '「' + text.slice(0, 60) + '」是返修时新写的，资料里没有依据，去掉或改成资料里有的说法', evidence: '', text: '', baseless: true });
     }
     renameChapters(titles);
     if (misplaced.length) alertUser(label, '核对时有 ' + misplaced.length + ' 处问题没说清在哪一段，没有处理：' + misplaced.join('；'));
     const before = group.map((i) => current.sections[i]).map((s) => ({ paragraphs: [...s.paragraphs], takeaway: s.takeaway }));
     const old = (x: Fix) => textAt(x, before[group.indexOf(x.chapter)]);
-    const first = applyFinalCheck(fixes, current.sections, docs, prompt, allowedIn(piece), talkName, rework?.movedTo, roomy);
+    const first = applyFinalCheck(fixes, current.sections, docs, prompt, allowedIn(piece), talkName, rework?.movedTo, leeway);
     let done = first.done.length;
     const trace = first.done.map((x) => traceOf(x, old(x), false));
     let left: Rejected[] = first.rejected.filter((x) => x.reason !== '与原文相同' && x.reason !== '与另一处改写重叠');
@@ -2281,6 +2287,10 @@ export async function writeChapters(p: {
         delete s.figures; delete s.parallel; delete s.slides;
       }
       for (const x of rework.notes) if (!changed.includes(x.chapter - 1) && !(x.moveTo && changed.includes(x.moveTo - 1))) addUnmet({ chapter: x.chapter - 1, text: '返修意见没有改动正文：' + x.issue.slice(0, 120) });
+      // 点名要去掉的说法还在，也不算落实
+      for (const x of rework.notes) for (const y of banned(x)) {
+        if (normalizeQuote(contentOf(current.sections[x.chapter - 1])).includes(normalizeQuote(y))) addUnmet({ chapter: x.chapter - 1, text: '返修意见要求去掉的「' + y.slice(0, 80) + '」还在' });
+      }
       // 说缺内容的意见由代码再查一遍：缺的行还在缺，就不算落实
       for (const x of rework.notes.filter(asksMore)) {
         const lists = (state.inventory ?? []).filter((y) => mentions(x, y));

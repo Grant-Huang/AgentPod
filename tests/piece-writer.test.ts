@@ -624,3 +624,18 @@ it('返修补不全：缺的行写进未达标，不因为这一章改动过就�
   assert.match(text, /未达标[^]*返修意见没有落实/);
   assert.match(text, /返修后「设备故障对策」仍缺：[^\n]*卡滞[^\n]*偏移/);
 });
+
+it('按意见删掉没有依据的内容：标成 fact 也能删短；要求去掉的说法还在就写进未达标', async (t) => {
+  const first = await run(t, () => undefined);
+  const base = first.saved;
+  const keep = '检验要用独立数据，两种方案都一样：先把没用过的那批材料单独留出来，等方案定下来以后再拿它检验，中途不能拿来调整，否则结果会偏好。';
+  const long = keep + Array.from('甲乙丙丁戊己庚辛', (c, i) => c + '类人员更看重' + '水电油气声光热力'[i] + '方面的细节，讲的时候要多给例子。').join('');
+  base.sections[2].paragraphs.splice(1, 0, long);
+  const draft = withRework('chapters-v1\n' + JSON.stringify(base), [{ chapter: 3, paragraph: 2, issue: '各类人员看重什么没有依据，删掉「甲类人员更看重水方面的细节」等说法' }]);
+  const fixed = await run(t, (x) => (x.includes('按意见返修') ? fixesText([{ chapter: 3, from: 2, to: 2, type: 'fact', why: '没有依据', evidence: '', text: keep }]) : x.includes('读者提过的意见') ? answer() : undefined), draft);
+  assert.equal(fixed.error, undefined);
+  assert.equal(fixed.saved.sections[2].paragraphs[1], keep);
+  assert.doesNotMatch(fixed.text, /未达标/);
+  const kept = await run(t, (x) => (x.includes('读者提过的意见') ? answer() : undefined), draft);
+  assert.match(kept.text, /未达标[^]*要求去掉的「甲类人员更看重水方面的细节」还在/);
+});
