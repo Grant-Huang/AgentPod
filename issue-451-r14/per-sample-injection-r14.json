@@ -1,0 +1,165 @@
+{
+ "note": "R14 逐题画像注入（脱敏）。可选 brief 对照：六格 DOCX 全部 sectionsJson 直接生成（声明阶段排除保持），无 brief 选项点。",
+ "samples": [
+  {
+   "label": "DOCX-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 4,
+   "injection": "disabled"
+  },
+  {
+   "label": "DOCX-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 3,
+   "injection": "disabled"
+  },
+  {
+   "label": "DOCX-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 3,
+   "injection": "disabled"
+  },
+  {
+   "label": "DOCX-on-r1",
+   "styleInjectionRequests": 3,
+   "requests": 3,
+   "injection": "enabled"
+  },
+  {
+   "label": "DOCX-on-r2",
+   "styleInjectionRequests": 3,
+   "requests": 3,
+   "injection": "enabled"
+  },
+  {
+   "label": "DOCX-on-r3",
+   "styleInjectionRequests": 3,
+   "requests": 3,
+   "injection": "enabled"
+  },
+  {
+   "label": "HTML-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "HTML-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "HTML-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "HTML-on-r1",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "injection": "enabled"
+  },
+  {
+   "label": "HTML-on-r2",
+   "styleInjectionRequests": 4,
+   "requests": 4,
+   "injection": "enabled"
+  },
+  {
+   "label": "HTML-on-r3",
+   "styleInjectionRequests": 2,
+   "requests": 2,
+   "injection": "enabled"
+  },
+  {
+   "label": "MD-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "MD-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "MD-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "MD-on-r1",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "injection": "enabled"
+  },
+  {
+   "label": "MD-on-r2",
+   "styleInjectionRequests": 4,
+   "requests": 4,
+   "injection": "enabled"
+  },
+  {
+   "label": "MD-on-r3",
+   "styleInjectionRequests": 2,
+   "requests": 2,
+   "injection": "enabled"
+  },
+  {
+   "label": "PPTX-off-r1",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "PPTX-off-r2",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "PPTX-off-r3",
+   "styleInjectionRequests": 0,
+   "requests": 1,
+   "injection": "disabled"
+  },
+  {
+   "label": "PPTX-on-r1",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "injection": "enabled"
+  },
+  {
+   "label": "PPTX-on-r2",
+   "styleInjectionRequests": 1,
+   "requests": 1,
+   "injection": "enabled"
+  },
+  {
+   "label": "PPTX-on-r3",
+   "styleInjectionRequests": 2,
+   "requests": 2,
+   "injection": "enabled"
+  }
+ ],
+ "armSummary": {
+  "on": {
+   "requests": 27,
+   "injected": 27
+  },
+  "off": {
+   "requests": 19,
+   "injected": 0
+  }
+ },
+ "tokens": {
+  "on": 169528,
+  "off": 98660,
+  "maxSinglePrompt": 11971,
+  "models": "glm-5.3-flash Native，升级 0"
+ }
+}

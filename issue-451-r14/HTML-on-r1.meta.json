@@ -1,0 +1,17 @@
+{
+ "label": "HTML-on-r1",
+ "appPort": 8093,
+ "t0": "2026-12-30T17:48:35.272Z",
+ "tSent": "2026-12-30T17:48:36.728Z",
+ "tDone": "2026-12-30T17:48:44.756Z",
+ "tFile": "2026-12-30T17:48:45.923Z",
+ "genMs": 8028,
+ "totalMs": 10651,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-HTML-on-r1"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟",
+ "downloaded": "HTML-on-r1.html"
+}

@@ -1,0 +1,17 @@
+{
+ "label": "MD-off-r1",
+ "appPort": 8094,
+ "t0": "2026-12-30T17:48:19.310Z",
+ "tSent": "2026-12-30T17:48:20.743Z",
+ "tDone": "2026-12-30T17:48:28.764Z",
+ "tFile": "2026-12-30T17:48:29.926Z",
+ "genMs": 8021,
+ "totalMs": 10616,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-MD-off-r1"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少",
+ "downloaded": "MD-off-r1.md"
+}

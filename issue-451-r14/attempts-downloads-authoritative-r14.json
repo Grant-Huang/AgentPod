@@ -1,0 +1,809 @@
+{
+ "note": "R14 权威逐题记录（服务端即时口径 + download 直接映射）",
+ "samples": [
+  {
+   "label": "MD-on-r1",
+   "traceId": "6ce6aca7",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "17:48:06.808",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "401751f9",
+     "at": "17:48:06.813",
+     "bytes": 627
+    }
+   ],
+   "download": {
+    "artifactId": "401751f9",
+    "registeredBytes": 627,
+    "fileBytes": 627,
+    "byteMatch": true,
+    "sha256": "f69c473c9450676ea70e2c101a621cdf771d6f0131d89b87da10ff7676178556"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r1",
+   "traceId": "53d7099a",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "17:48:38.773",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "d0b83af7",
+     "at": "17:48:38.779",
+     "bytes": 1580
+    }
+   ],
+   "download": {
+    "artifactId": "d0b83af7",
+    "registeredBytes": 1580,
+    "fileBytes": 1580,
+    "byteMatch": true,
+    "sha256": "4686b5a5fb5024f5cb501775d5de2969d037535f150f24a5ecfb9d62afe36f40"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r1",
+   "traceId": "bae8e867",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "17:49:14.746",
+     "create": "error"
+    },
+    {
+     "at": "17:49:18.508",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "83dbd95b",
+     "at": "17:49:18.524",
+     "bytes": 10570
+    }
+   ],
+   "download": {
+    "artifactId": "83dbd95b",
+    "registeredBytes": 10570,
+    "fileBytes": 10570,
+    "byteMatch": true,
+    "sha256": "5fa4cbb1e076e91e4c3a6d48d76388191c36d608ec1716d40c4db35f32f3f949"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r1",
+   "traceId": "4c16bad3",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "17:50:08.158",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "1f4a21bc",
+     "at": "17:50:08.186",
+     "bytes": 78817
+    }
+   ],
+   "download": {
+    "artifactId": "1f4a21bc",
+    "registeredBytes": 78817,
+    "fileBytes": 78817,
+    "byteMatch": true,
+    "sha256": "0a2c47716b0ab52a625193f96652243a411fa7ab7ccde027eeb9ea48c0a284a5"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-on-r2",
+   "traceId": "61341672",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "17:50:41.838",
+     "create": "error"
+    },
+    {
+     "at": "17:50:43.722",
+     "create": "error"
+    },
+    {
+     "at": "17:51:00.057",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "c2088d4b",
+     "at": "17:51:00.059",
+     "bytes": 3119
+    }
+   ],
+   "download": {
+    "artifactId": "c2088d4b",
+    "registeredBytes": 3119,
+    "fileBytes": 3119,
+    "byteMatch": true,
+    "sha256": "dda0753d5453d162d93d363e616526ffcceafa94eca59796ee79ea65f9bd696b"
+   },
+   "deliveredAttempt": 3,
+   "retractionCount": 2,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r2",
+   "traceId": "226f6ba9",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "17:51:33.818",
+     "create": "error"
+    },
+    {
+     "at": "17:52:05.679",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "13d893f9",
+     "at": "17:52:05.681",
+     "bytes": 7001
+    }
+   ],
+   "download": {
+    "artifactId": "13d893f9",
+    "registeredBytes": 7001,
+    "fileBytes": 7001,
+    "byteMatch": true,
+    "sha256": "a17c659ef4815a26eb9506d5cb9a81408b0ff30b58600c1b1cf8623b34e50627"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r2",
+   "traceId": "a96f5007",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "17:52:41.097",
+     "create": "error"
+    },
+    {
+     "at": "17:52:43.618",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "25c09fd7",
+     "at": "17:52:43.633",
+     "bytes": 10497
+    }
+   ],
+   "download": {
+    "artifactId": "25c09fd7",
+    "registeredBytes": 10497,
+    "fileBytes": 10497,
+    "byteMatch": true,
+    "sha256": "b872653a294d9214c0582870fc9c4d3267601cef64c6c17977af615a1f26ac37"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r2",
+   "traceId": "f819dc7e",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "17:53:29.493",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "d5186b55",
+     "at": "17:53:29.507",
+     "bytes": 76965
+    }
+   ],
+   "download": {
+    "artifactId": "d5186b55",
+    "registeredBytes": 76965,
+    "fileBytes": 76965,
+    "byteMatch": true,
+    "sha256": "32d864c8df8e4a038c80f8e975b1109ab993b98706d59d8a698d8605af43a193"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-on-r3",
+   "traceId": "7f6114ef",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "17:54:03.487",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "b72a3ccb",
+     "at": "17:54:03.489",
+     "bytes": 520
+    }
+   ],
+   "download": {
+    "artifactId": "b72a3ccb",
+    "registeredBytes": 520,
+    "fileBytes": 520,
+    "byteMatch": true,
+    "sha256": "fd9fd6f8480e95d6fdcae1da7c01b1ed65c9fb62f5b62d4d85fc879b2c80ef34"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-on-r3",
+   "traceId": "f1dfdde8",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "17:54:41.214",
+     "create": "error"
+    },
+    {
+     "at": "17:54:42.805",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "c0519fd7",
+     "at": "17:54:42.806",
+     "bytes": 1554
+    }
+   ],
+   "download": {
+    "artifactId": "c0519fd7",
+    "registeredBytes": 1554,
+    "fileBytes": 1554,
+    "byteMatch": true,
+    "sha256": "f74d1a3b2fbd8be80dccb9d1a6c51559f666124abf92da9a3b34bd98cccf00e8"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-on-r3",
+   "traceId": "2fdb9678",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "17:55:19.475",
+     "create": "error"
+    },
+    {
+     "at": "17:55:22.676",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "50480ba6",
+     "at": "17:55:22.688",
+     "bytes": 10739
+    }
+   ],
+   "download": {
+    "artifactId": "50480ba6",
+    "registeredBytes": 10739,
+    "fileBytes": 10739,
+    "byteMatch": true,
+    "sha256": "740948940f9b321832a74664239f1bd94ef2933062aa1c4744cde1d955bf2821"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-on-r3",
+   "traceId": "68ba9c6e",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "17:56:12.357",
+     "create": "error"
+    },
+    {
+     "at": "17:56:14.109",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "28ff865c",
+     "at": "17:56:14.118",
+     "bytes": 78202
+    }
+   ],
+   "download": {
+    "artifactId": "28ff865c",
+    "registeredBytes": 78202,
+    "fileBytes": 78202,
+    "byteMatch": true,
+    "sha256": "416e4fd3d75dbb09523c550986f1c3764741294470145e7a0a83dd99bf1b00c4"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r1",
+   "traceId": "bdda887d",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "17:48:23.505",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "2db2b1e7",
+     "at": "17:48:23.510",
+     "bytes": 658
+    }
+   ],
+   "download": {
+    "artifactId": "2db2b1e7",
+    "registeredBytes": 658,
+    "fileBytes": 658,
+    "byteMatch": true,
+    "sha256": "9b405d9ebcad657256d56c68e7421ce6b634a5d52f1dbb30faac448479c63c65"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r1",
+   "traceId": "6f71b3c5",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "17:48:55.325",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "488d16fb",
+     "at": "17:48:55.332",
+     "bytes": 1723
+    }
+   ],
+   "download": {
+    "artifactId": "488d16fb",
+    "registeredBytes": 1723,
+    "fileBytes": 1723,
+    "byteMatch": true,
+    "sha256": "fddca3a1ceee794aa24c769e4fa6c990464bd2cbe06b6ac16359fa54d5568793"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r1",
+   "traceId": "ab1f6df1",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "17:49:41.591",
+     "create": "error"
+    },
+    {
+     "at": "17:49:45.051",
+     "create": "error"
+    },
+    {
+     "at": "17:49:48.896",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "db29a6d2",
+     "at": "17:49:48.910",
+     "bytes": 10741
+    }
+   ],
+   "download": {
+    "artifactId": "db29a6d2",
+    "registeredBytes": 10741,
+    "fileBytes": 10741,
+    "byteMatch": true,
+    "sha256": "5b3aef9ea108794666c50e76edb8c8641370497fd91c71c1f34211ceeb5ea92b"
+   },
+   "deliveredAttempt": 3,
+   "retractionCount": 2,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-off-r1",
+   "traceId": "1128ae28",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "17:50:25.835",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "382b3f34",
+     "at": "17:50:25.862",
+     "bytes": 78027
+    }
+   ],
+   "download": {
+    "artifactId": "382b3f34",
+    "registeredBytes": 78027,
+    "fileBytes": 78027,
+    "byteMatch": true,
+    "sha256": "c0833ffafb4596d780105bbe9bfadddb1c7444afbf344dfdaa21d6a629b2b4ca"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r2",
+   "traceId": "170073e1",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "17:51:17.619",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "d5b52dd3",
+     "at": "17:51:17.621",
+     "bytes": 693
+    }
+   ],
+   "download": {
+    "artifactId": "d5b52dd3",
+    "registeredBytes": 693,
+    "fileBytes": 693,
+    "byteMatch": true,
+    "sha256": "c3dd8e1b210a6e9176edf1079dc0f00f2b3bac0167646dacb03d3cee76187980"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r2",
+   "traceId": "76385bbb",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "17:52:25.648",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "53409ca4",
+     "at": "17:52:25.653",
+     "bytes": 1778
+    }
+   ],
+   "download": {
+    "artifactId": "53409ca4",
+    "registeredBytes": 1778,
+    "fileBytes": 1778,
+    "byteMatch": true,
+    "sha256": "93a448572294589e37c4cef91d68480b9024018d26d84670e6009df39f67133d"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r2",
+   "traceId": "2d251558",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "17:53:06.183",
+     "create": "error"
+    },
+    {
+     "at": "17:53:09.702",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "e3ad2725",
+     "at": "17:53:09.715",
+     "bytes": 10565
+    }
+   ],
+   "download": {
+    "artifactId": "e3ad2725",
+    "registeredBytes": 10565,
+    "fileBytes": 10565,
+    "byteMatch": true,
+    "sha256": "0badf360837814da8ff046b24e7077b851bbce0c10dc5a241d55b30aa515719d"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-off-r2",
+   "traceId": "6811b612",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "17:53:46.388",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "6c582144",
+     "at": "17:53:46.399",
+     "bytes": 74977
+    }
+   ],
+   "download": {
+    "artifactId": "6c582144",
+    "registeredBytes": 74977,
+    "fileBytes": 74977,
+    "byteMatch": true,
+    "sha256": "4882d1e9ffbd6c0962ef9376aaa69c56410deb5861fe5812e113cff37466481c"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "MD-off-r3",
+   "traceId": "7f794e8b",
+   "format": "MD",
+   "attempts": [
+    {
+     "at": "17:54:24.978",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "8a9b6e4b",
+     "at": "17:54:24.980",
+     "bytes": 765
+    }
+   ],
+   "download": {
+    "artifactId": "8a9b6e4b",
+    "registeredBytes": 765,
+    "fileBytes": 765,
+    "byteMatch": true,
+    "sha256": "8f2af1c69513cc5c51a488fb70a83d95df1f3613476ab46bdb370996d85db581"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "HTML-off-r3",
+   "traceId": "a2ab1386",
+   "format": "HTML",
+   "attempts": [
+    {
+     "at": "17:55:00.013",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "4e42245e",
+     "at": "17:55:00.015",
+     "bytes": 1523
+    }
+   ],
+   "download": {
+    "artifactId": "4e42245e",
+    "registeredBytes": 1523,
+    "fileBytes": 1523,
+    "byteMatch": true,
+    "sha256": "21c415b463602597a7f731527fe3f89e37186c9151652e11f76286f32f8b9dd7"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "DOCX-off-r3",
+   "traceId": "8d297b61",
+   "format": "DOCX",
+   "attempts": [
+    {
+     "at": "17:55:44.659",
+     "create": "error"
+    },
+    {
+     "at": "17:55:48.653",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "error",
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "6dca7cc8",
+     "at": "17:55:48.666",
+     "bytes": 10714
+    }
+   ],
+   "download": {
+    "artifactId": "6dca7cc8",
+    "registeredBytes": 10714,
+    "fileBytes": 10714,
+    "byteMatch": true,
+    "sha256": "78e5b8aadc3d3b0953e655d31e581376da7dcd82a74a17499e0ebb99f0acf294"
+   },
+   "deliveredAttempt": 2,
+   "retractionCount": 1,
+   "postDeliveryCreates": 0
+  },
+  {
+   "label": "PPTX-off-r3",
+   "traceId": "d27c4817",
+   "format": "PPTX",
+   "attempts": [
+    {
+     "at": "17:56:30.102",
+     "create": "ok"
+    }
+   ],
+   "attemptOutcomes": [
+    "ok"
+   ],
+   "registrations": [
+    {
+     "artifactId": "530462d7",
+     "at": "17:56:30.113",
+     "bytes": 74705
+    }
+   ],
+   "download": {
+    "artifactId": "530462d7",
+    "registeredBytes": 74705,
+    "fileBytes": 74705,
+    "byteMatch": true,
+    "sha256": "e13d8b53a2093fe383352d463654e09c418c10134ad145e0f67e47d2dbb922ef"
+   },
+   "deliveredAttempt": 1,
+   "retractionCount": 0,
+   "postDeliveryCreates": 0
+  }
+ ]
+}

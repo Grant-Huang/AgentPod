@@ -1,0 +1,17 @@
+{
+ "label": "PPTX-off-r3",
+ "appPort": 8094,
+ "t0": "2026-12-30T17:56:25.983Z",
+ "tSent": "2026-12-30T17:56:27.466Z",
+ "tDone": "2026-12-30T17:56:35.506Z",
+ "tFile": "2026-12-30T17:56:36.693Z",
+ "genMs": 8040,
+ "totalMs": 10710,
+ "poll": "DONE",
+ "sessionInfo": [
+  "redacted-session-PPTX-off-r3"
+ ],
+ "pageTitle": "生产进度与风险班前会简报",
+ "taskPreview": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待",
+ "downloaded": "PPTX-off-r3.pptx"
+}

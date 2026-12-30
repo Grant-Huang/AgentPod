@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>停机损失简报</title>
+<style>
+  :root{
+    --ink:#1a1a1a; --muted:#6b6b6b; --line:#d9d9d9; --bg:#f7f7f5; --card:#ffffff;
+    --accent:#b42318; --accent-soft:#fdecea; --mid:#f0b429; --low:#8a8f98;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--bg); line-height:1.6;}
+  .wrap{max-width:920px; margin:0 auto; padding:40px 28px 64px;}
+  header{border-bottom:3px solid var(--ink); padding-bottom:16px; margin-bottom:28px;}
+  h1{font-size:26px; font-weight:700; letter-spacing:.5px;}
+  .sub{color:var(--muted); font-size:14px; margin-top:6px;}
+  .lead{background:var(--card); border-left:4px solid var(--accent); padding:14px 18px; font-size:17px; font-weight:600; margin-bottom:24px;}
+  .kpi-row{display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-bottom:28px;}
+  .kpi{background:var(--card); border:1px solid var(--line); border-radius:6px; padding:16px 18px;}
+  .kpi .v{font-size:30px; font-weight:700;}
+  .kpi .l{font-size:13px; color:var(--muted); margin-top:2px;}
+  .kpi.hot .v{color:var(--accent);}
+  .kpi.hot{border-color:var(--accent); background:var(--accent-soft);}
+  section{margin-bottom:28px;}
+  h2{font-size:17px; font-weight:700; border-bottom:1px solid var(--line); padding-bottom:6px; margin-bottom:14px;}
+  figure{background:var(--card); border:1px solid var(--line); border-radius:6px; padding:18px;}
+  figcaption{font-size:13px; color:var(--muted); margin-top:10px;}
+  .facts{list-style:none;}
+  .facts li{padding:8px 0 8px 18px; position:relative; border-bottom:1px dashed var(--line); font-size:15px;}
+  .facts li::before{content:""; position:absolute; left:0; top:16px; width:8px; height:8px; background:var(--ink); border-radius:1px;}
+  .sug{list-style:none;}
+  .sug li{padding:8px 0 8px 18px; position:relative; border-bottom:1px dashed var(--line); font-size:15px;}
+  .sug li::before{content:"▸"; position:absolute; left:0; color:var(--accent); font-weight:700;}
+  .tag{display:inline-block; font-size:12px; font-weight:700; padding:1px 8px; border-radius:3px; margin-right:8px; vertical-align:1px;}
+  .tag.s{background:var(--accent-soft); color:var(--accent); border:1px solid var(--accent);}
+  .limit{background:#fff8e6; border:1px solid var(--mid); border-radius:6px; padding:12px 16px; font-size:14px; margin-bottom:28px;}
+  .limit b{color:#8a6d00;}
+  details{margin-top:12px; font-size:14px;}
+  summary{cursor:pointer; color:var(--muted);}
+  table{width:100%; border-collapse:collapse; font-size:14px;}
+  th,td{text-align:left; padding:8px 10px; border-bottom:1px solid var(--line);}
+  th{background:#f0f0ee; font-weight:700;}
+  @media print{
+    body{background:#fff;} .wrap{padding:16px;}
+    figure,.kpi,.limit,.lead{break-inside:avoid;}
+  }
+  @media (max-width:640px){ .kpi-row{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>停机损失简报</h1>
+    <div class="sub">面向制造运营现场负责人 · 口径：A 线已上报三类停机，B 线未上报</div>
+  </header>
+
+  <div class="lead">A 线停机合计 100 分钟，其中设备故障 60 分钟、占 60%，是当前最大损失项。</div>
+
+  <div class="limit"><b>数据限制：</b>B 线未上报任何停机数据，本次无法做 A/B 线对比与全厂合计，合计口径不完整。</div>
+
+  <div class="kpi-row">
+    <div class="kpi hot"><div class="v">60 <span style="font-size:15px;">分钟</span></div><div class="l">设备故障 · 占 60%（最大项）</div></div>
+    <div class="kpi"><div class="v">25 <span style="font-size:15px;">分钟</span></div><div class="l">换型 · 占 25%</div></div>
+    <div class="kpi"><div class="v">15 <span style="font-size:15px;">分钟</span></div><div class="l">待料 · 占 15%</div></div>
+  </div>
+
+  <section>
+    <h2>A 线停机构成（分钟）</h2>
+    <figure>
+      <svg viewBox="0 0 960 240" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica, PingFang SC, sans-serif" width="100%">
+        <text x="40" y="28" font-size="17" font-weight="bold" fill="#1a1a1a">A 线停机构成：设备故障 60 分钟为最大项</text>
+        <g font-size="15" fill="#1a1a1a">
+          <text x="180" y="78" text-anchor="end">设备故障</text>
+          <rect x="190" y="58" width="640" height="34" fill="#b42318"/>
+          <text x="840" y="81" font-weight="bold" fill="#b42318">60 分钟 · 60%</text>
+
+          <text x="180" y="138" text-anchor="end">换型</text>
+          <rect x="190" y="118" width="267" height="34" fill="#f0b429"/>
+          <text x="467" y="141">25 分钟 · 25%</text>
+
+          <text x="180" y="198" text-anchor="end">待料</text>
+          <rect x="190" y="178" width="160" height="34" fill="#8a8f98"/>
+          <text x="360" y="201">15 分钟 · 15%</text>
+        </g>
+        <line x1="190" y1="45" x2="190" y2="222" stroke="#d9d9d9"/>
+        <text x="40" y="230" font-size="12" fill="#6b6b6b">合计 100 分钟（仅 A 线已上报数据）</text>
+      </svg>
+      <figcaption>条形长度按分钟数等比绘制；最大项设备故障以红色突出。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>已核实事实</h2>
+    <ul class="facts">
+      <li>A 线换型停机 25 分钟。</li>
+      <li>A 线待料停机 15 分钟。</li>
+      <li>A 线设备故障停机 60 分钟。</li>
+      <li>A 线三项停机合计 100 分钟。</li>
+      <li>B 线未上报停机数据（视为数据缺失，不视为零停机）。</li>
+    </ul>
+    <details>
+      <summary>明细数据表</summary>
+      <table>
+        <tr><th>类别</th><th>分钟</th><th>占 A 线合计</th></tr>
+        <tr><td>设备故障</td><td>60</td><td>60%</td></tr>
+        <tr><td>换型</td><td>25</td><td>25%</td></tr>
+        <tr><td>待料</td><td>15</td><td>15%</td></tr>
+        <tr><td>合计（仅 A 线）</td><td>100</td><td>100%</td></tr>
+      </table>
+    </details>
+  </section>
+
+  <section>
+    <h2>建议（本文建议，与上述事实分开，非上报数据）</h2>
+    <ul class="sug">
+      <li><span class="tag s">建议</span>优先对 A 线设备故障立项排查：故障占停机 60%，为单项最大损失，要求责任班组给出根因与防再发措施。</li>
+      <li><span class="tag s">建议</span>核实换型 25 分钟是否超出标准换型时间，超出部分按 SMED 拆分内外作业并行化。</li>
+    </ul>
+    <details>
+      <summary>次要建议</summary>
+      <ul class="sug">
+        <li><span class="tag s">建议</span>待料 15 分钟应追溯到物料计划或叫料环节，与供应部门核对到料节拍。</li>
+        <li><span class="tag s">建议</span>补齐 B 线停机上报：缺失即无法做线间对比与全厂损失排序。</li>
+      </ul>
+    </details>
+  </section>
+</div>
+</body>
+</html>
