@@ -101,7 +101,9 @@ import {
   a2uiRightAxisTick,
 } from '../shared/a2uiTheme';
 import {
+  axisNumberFormatter,
   buildChartMetaSummary,
+  controlLimitFormatter,
   formatAxisNumber,
   formatShortAxisLabel,
   getAdaptiveTickMaxLen,
@@ -1891,6 +1893,20 @@ function ChartCard({
           component.analysis
         )
       : null;
+  // 控制图的数值常常很大而波动很小：刻度和控制限都按上下限的间距决定小数位
+  const spcLimit = controlLimitFormatter(spcAnalysis?.lcl ?? 0, spcAnalysis?.ucl ?? 0);
+  const spcRange = spcAnalysis
+    ? [spcAnalysis.lcl, spcAnalysis.ucl, ...spcAnalysis.points.map((p) => p.value)].filter(Number.isFinite)
+    : [];
+  const spcMin = spcRange.reduce((a, b) => Math.min(a, b), Infinity);
+  const spcMax = spcRange.reduce((a, b) => Math.max(a, b), -Infinity);
+  const spcAxis = axisNumberFormatter(spcMin, spcMax);
+  const textWidth = (texts: string[]) => Math.max(...texts.map((t) => t.length)) * 7 + 10; // 11px 等宽字，每字约 7px
+  const spcAxisWidth = Math.max(58, textWidth([spcAxis(spcMin), spcAxis(spcMax)]));
+  // 控制限的文字放在绘图区右侧，不压折线
+  const spcLabelWidth = spcAnalysis
+    ? textWidth([`UCL ${spcLimit(spcAnalysis.ucl)}`, `CL ${spcLimit(spcAnalysis.cl)}`, `LCL ${spcLimit(spcAnalysis.lcl)}`])
+    : 16;
   const yamazumiAnalysis =
     chartType === 'yamazumi' && component.series.length > 0 && !resourceLoad
       ? buildYamazumiData(component.data, component.xKey, component.series, component.thresholds)
@@ -2052,7 +2068,7 @@ function ChartCard({
       {spcAnalysis && (
         <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
           <span>
-            CL {spcAnalysis.cl} · UCL {spcAnalysis.ucl} · LCL {spcAnalysis.lcl} · σ {spcAnalysis.sigma} · n={spcAnalysis.validCount}
+            CL {spcLimit(spcAnalysis.cl)} · UCL {spcLimit(spcAnalysis.ucl)} · LCL {spcLimit(spcAnalysis.lcl)} · σ {spcLimit(spcAnalysis.sigma)} · n={spcAnalysis.validCount}
             {spcAnalysis.truncatedForDisplay ? ` (展示 ${spcAnalysis.displayedCount})` : ''}
           </span>
           <span
@@ -2918,7 +2934,7 @@ function ChartCard({
               ) : spcAnalysis && primarySeries ? (
                 <LineChart
                   data={spcAnalysis.points}
-                  margin={{ top: 10, right: 16, left: 0, bottom: 2 }}
+                  margin={{ top: 10, right: spcLabelWidth, left: 0, bottom: 2 }}
                   onClick={
                     canLink
                       ? (state) => {
@@ -2954,11 +2970,11 @@ function ChartCard({
                           : Math.max(Math.abs(spcAnalysis.ucl - spcAnalysis.lcl) / 6, 1)) *
                           0.4,
                     ]}
-                    tickFormatter={formatAxisNumber}
+                    tickFormatter={spcAxis}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={58}
+                    width={spcAxisWidth}
                   />
                   <ReferenceArea
                     y1={spcAnalysis.lcl}
@@ -2971,9 +2987,9 @@ function ChartCard({
                     stroke={A2UI_STATUS_COLORS.danger.mark}
                     strokeDasharray="4 4"
                     label={a2uiRefLabel(
-                      `UCL ${spcAnalysis.ucl}`,
+                      `UCL ${spcLimit(spcAnalysis.ucl)}`,
                       A2UI_STATUS_COLORS.danger.text,
-                      'insideTopRight'
+                      'right'
                     )}
                   />
                   <ReferenceLine
@@ -2981,9 +2997,9 @@ function ChartCard({
                     stroke={A2UI_STATUS_COLORS.positive.mark}
                     strokeDasharray="3 3"
                     label={a2uiRefLabel(
-                      `CL ${spcAnalysis.cl}`,
+                      `CL ${spcLimit(spcAnalysis.cl)}`,
                       A2UI_STATUS_COLORS.positive.text,
-                      'insideTopLeft'
+                      'right'
                     )}
                   />
                   <ReferenceLine
@@ -2991,9 +3007,9 @@ function ChartCard({
                     stroke={A2UI_STATUS_COLORS.danger.mark}
                     strokeDasharray="4 4"
                     label={a2uiRefLabel(
-                      `LCL ${spcAnalysis.lcl}`,
+                      `LCL ${spcLimit(spcAnalysis.lcl)}`,
                       A2UI_STATUS_COLORS.danger.text,
-                      'insideBottomRight'
+                      'right'
                     )}
                   />
                   <Tooltip
@@ -4016,7 +4032,7 @@ function tryParseVisualJson(code: string): unknown | null {
   }
 }
 
-/** 和其他组件放在一起的图表画不出来时，换成提示卡，不悄悄丢掉；单独一张图则由调用方显示源码 */
+/** 和其他组件放在一起的图表画不出来时，换成提示卡，不悄悄丢掉；单独一张图则由调用方提示 */
 function normalizeInlineGroup(list: Record<string, unknown>[], lang: string): A2UIComponent[] {
   return list.flatMap((raw, idx): A2UIComponent[] => {
     const component = normalizeInlineComponent(raw, idx, lang);
@@ -4032,6 +4048,11 @@ function normalizeInlineComponent(
   idx: number,
   normalizedLang: string
 ): A2UIComponent | null {
+  // 模型常把洞察写成 bullets 要点列表而不是 summary
+  if (raw.summary === undefined && Array.isArray(raw.bullets) && (raw.kind === 'insight' || normalizedLang === 'insight')) {
+    const bullets = raw.bullets.filter((b): b is string => typeof b === 'string' && Boolean(b.trim()));
+    if (bullets.length) raw = { ...raw, summary: bullets.map((b) => `- ${b.trim()}`).join('\n') };
+  }
   const inferredKind =
     typeof raw.kind === 'string'
       ? raw.kind
@@ -4301,6 +4322,26 @@ function normalizeInlineComponent(
   return null;
 }
 
+/** 画不出来的可视化代码块：json 可能是用户要的代码，照样显示；其余给提示，源码收起但不丢 */
+function UndrawnVisual({ lang, code }: { lang: string; code: string }) {
+  const source = (
+    <pre className="my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-700 overflow-x-auto">
+      {code}
+    </pre>
+  );
+  if (lang === 'json') return source;
+  const parsed = tryParseVisualJson(code) as { title?: unknown } | null;
+  const title = typeof parsed?.title === 'string' ? parsed.title.trim() : '';
+  return (
+    <details className="my-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-slate-500">
+      <summary className="cursor-pointer">
+        {title ? `「${title}」` : '这段图表'}没有画出来：数据格式无法识别。点开查看源码
+      </summary>
+      {source}
+    </details>
+  );
+}
+
 export function InlineVisualCodeBlock({
   lang,
   code,
@@ -4329,9 +4370,7 @@ export function InlineVisualCodeBlock({
       );
     }
     return (
-      <pre className="my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-700 overflow-x-auto">
-        {code}
-      </pre>
+      <UndrawnVisual lang={normalizedLang} code={code} />
     );
   }
 
@@ -4350,9 +4389,7 @@ export function InlineVisualCodeBlock({
 
   if (components.length === 0) {
     return (
-      <pre className="my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-700 overflow-x-auto">
-        {code}
-      </pre>
+      <UndrawnVisual lang={normalizedLang} code={code} />
     );
   }
 
