@@ -302,6 +302,7 @@ it('同时问新闻和工厂：新闻由代码先查一次，之后只给工厂�
     const ready = steps[0].messages.filter((x: any) => x.role === 'tool').map((x: any) => x.content).join('\n');
     assert.match(ready, /"worlds":/);
     assert.match(ready, /mes\.work_order\.find/);
+    assert.match(ready, /"registered_shifts":[\s\S]*"previous_shift":\{"shift":"B"/, '问到产量时班次清单也已读好');
     assert.match(JSON.stringify(steps.at(-1)), new RegExp(PLAN_ANSWER_NUDGE.slice(0, 20)));
     assert.ok(mixed.text.startsWith(PLAN_ANSWER_NOTICE), mixed.text);
     assert.match(mixed.text, /新闻检索结果[\s\S]*\[新闻甲\]\(https:\/\/news\.example\/a\)/);

@@ -191,6 +191,21 @@ function analysisNow(ctx: WorldToolContext): Date {
   return ctx.timeSlices ? new Date(ctx.timeSlices.frozenAt) : new Date();
 }
 
+/** 带班次状态、不用填参数就能读的班次清单 */
+const isShiftList = (o: CardOperation) => o.kind === 'query' && o.status === 'enabled' && /^shift_plans@/.test(o.produces ?? '') && !o.parameters?.some((p) => p.required);
+
+/** 班次达成：必填参数正好能从班次清单的一行里取到 */
+const isAttainment = (o: CardOperation) => o.kind === 'query' && o.status === 'enabled' && /^shift_attainment@/.test(o.produces ?? '') &&
+  !o.parameters?.some((p) => p.required && !['line', 'shift', 'local_date'].includes(p.name));
+
+/** 这个外部系统的班次清单和班次达成操作（管理员关掉的不算）；读不到卡片时当作没有 */
+export async function shiftReadOperations(worldId: string): Promise<{ list?: string; attainment?: string }> {
+  try {
+    const { operations } = await getWorldRegistry().visibleOperations(worldId);
+    return { list: operations.find(isShiftList)?.id, attainment: operations.find(isAttainment)?.id };
+  } catch { return {}; }
+}
+
 /** 附上服务端解析的相对日期；同一次分析已读到另一个世界时，附上对账结论。 */
 async function sessionTimeFields(
   worldId: string,
@@ -208,9 +223,9 @@ async function sessionTimeFields(
   }));
   if (lookup.reason) {
     // 来源自己有带状态的班次清单时，指明去哪里查：每份回包都写“不可用”，实测模型会据此放弃读上一班
-    const shiftList = caps.card?.operations.find((o) => o.kind === 'query' && o.status === 'enabled' && /^shift_plans@/.test(o.produces ?? ''));
+    const shiftList = (await shiftReadOperations(worldId)).list;
     const unavailable = { kind: 'unavailable', reason: shiftList
-      ? `这里没有配置站点班历，不推算班次。当班和上一班以 ${shiftList.id} 返回的 registered_shifts 为准，可据此读取，不要说成查不到`
+      ? `这里没有配置站点班历，不推算班次。当班和上一班以 ${shiftList} 返回的 registered_shifts 为准，可据此读取，不要说成查不到`
       : lookup.reason };
     relative.current_shift = unavailable;
     relative.previous_shift = unavailable;
