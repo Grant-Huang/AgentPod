@@ -1,0 +1,40 @@
+{
+ "note": "回应 #485 结验检查行动项 1：仅凭现存记录恢复 R9 PPTX-off-r2 与 R10 HTML-off-r3 两处缺失的代理响应。来源=实例服务端 trace 日志（server-r9-8094.log / server-r10-8094.log）+ 注册字节数与交付原件精确比对。",
+ "cells": [
+  {
+   "cell": "PPTX-off-r2 (R9 @ fd31aa9)",
+   "proxyCapture": "缺失（proxy-r9-8294.jsonl 无该响应行；请求行 21:50:0x 在档）",
+   "recovered": {
+    "source": "server-r9-8094.log trace 事件链",
+    "traceId": "a8788807…",
+    "modelCalls": 1,
+    "chain": "21:50:11.303 model.call ok → artifact.arguments(pptx) ok → artifact.register ok bytes=77737 artifactId=81d5fa95… → artifact.create ok → task.run ok",
+    "registeredBytes": 77737,
+    "deliveredFile": "PPTX-off-r2.pptx",
+    "deliveredBytes": 77737,
+    "byteMatch": true
+   },
+   "reclassification": "由「捕获缺失、推定成功」更正为「服务端 trace 证实单次 create 尝试且成功」——首次工具成功成立（非推定）",
+   "unrecoverable": "SSE 响应原文（create_artifact 参数逐字文本）与该次调用的 usage tokens 不可恢复；相关字段保留未知",
+   "verdictImpact": "该格数字/散文审计以交付原件（77,737B）为准，原判不变"
+  },
+  {
+   "cell": "HTML-off-r3 (R10 @ 77346fa)",
+   "proxyCapture": "缺失（proxy-r10-8294.jsonl 无该响应行；请求行 20:53:26.429 在档）",
+   "recovered": {
+    "source": "server-r10-8094.log trace 事件链",
+    "traceId": "b49cbc84…",
+    "modelCalls": 1,
+    "chain": "20:53:28.561 model.call ok → artifact.arguments(html) ok → artifact.register ok bytes=1575 artifactId=4b98eb97… → artifact.create ok → task.run ok",
+    "registeredBytes": 1575,
+    "deliveredFile": "HTML-off-r3.html",
+    "deliveredBytes": 1575,
+    "byteMatch": true
+   },
+   "reclassification": "由「捕获缺失、推定成功」更正为「服务端 trace 证实单次 create 尝试且成功」——首次工具成功成立（非推定）",
+   "unrecoverable": "SSE 响应原文与 usage tokens 不可恢复；相关字段保留未知",
+   "verdictImpact": "该格审计以交付原件（1,575B）为准，原判不变"
+  }
+ ],
+ "summary": "两格均可恢复：各自恰 1 次 model.call → create ok，注册字节数与交付原件精确相等（77,737B / 1,575B），artifactId 已登记。R10 首次工具即成功由 18（+1 推定）更正为 19（+0 待定）；R9 同构由 18（+1 推定）更正为 19。两轮「24 份文件交付」与「首次工具成功 19/24、5 格多次尝试」口径维持，不得记为 24/24。"
+}
