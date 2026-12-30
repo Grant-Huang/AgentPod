@@ -70,7 +70,7 @@ const fields = (columns: string[]) => nest(columns, (_, leaf) => leaf, '、');
 /** 时刻换成分钟：虚拟分钟是整数，其余是带时区的文字 */
 function minuteOf(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
-  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  const ms = typeof v === 'string' && MOMENT.test(v) ? Date.parse(v) : NaN;
   return Number.isNaN(ms) ? undefined : ms / 60_000;
 }
 
@@ -91,9 +91,13 @@ function interval(columns: string[]): readonly [string, string] | undefined {
 
 /** 行是区间时，算出每行落在查询窗口内的分钟数；没有结束时刻的算到窗口终点。有一行算不出就整体不算 */
 function durations(rows: Row[], data: Row, pair: readonly [string, string] | undefined): number[] | undefined {
-  const window = WINDOWS.map(([a, b]) => [minuteOf(data[a]), minuteOf(data[b])] as const).find(([a, b]) => a !== undefined && b !== undefined);
   if (!pair) return;
+  const kind = typeof rows[0][pair[0]];
+  if (rows.some(r => pair.some(k => !blank(r[k]) && typeof r[k] !== kind))) return;
+  const window = WINDOWS.map(([a, b]) => [minuteOf(data[a]), minuteOf(data[b])] as const).find(([a, b]) => a !== undefined && b !== undefined);
+  if (window && WINDOWS.some(keys => keys.every(k => minuteOf(data[k]) !== undefined) && keys.some(k => typeof data[k] !== kind))) return;
   const [from, to] = (window ?? [-Infinity, Infinity]) as readonly [number, number];
+  if (to < from) return;
   const values = rows.map((r) => {
     const start = minuteOf(r[pair[0]]);
     const end = blank(r[pair[1]]) ? to : minuteOf(r[pair[1]]);
@@ -150,11 +154,13 @@ const identifier = (rows: Row[], columns: string[]) =>
 function totalRows(rows: Row[], columns: string[]): Set<number> {
   for (const id of columns) {
     const empty = rows.flatMap((r, i) => (blank(r[id]) ? [i] : []));
-    const named = rows.filter((r) => typeof r[id] === 'string');
+    const named = rows.filter((r) => typeof r[id] === 'string' && !blank(r[id]));
     if (!empty.length || named.length < 2 || empty.length + named.length !== rows.length) continue;
     const adds = (i: number) => columns.filter((c) => numeric(rows[i][c]) && Number(rows[i][c]) > 0 && named.every((r) => numeric(r[c])) &&
       Math.abs(named.reduce((n, r) => n + Number(r[c]), 0) - Number(rows[i][c])) < 1e-6).length >= 2;
-    if (empty.some(adds) && (empty.length === 1 || new Set(named.map((r) => r[id])).size === named.length)) return new Set(empty);
+    if (new Set(named.map((r) => r[id])).size !== named.length) continue;
+    const totals = empty.filter(adds);
+    if (totals.length) return new Set(totals);
   }
   return new Set();
 }
@@ -168,19 +174,19 @@ function ratioOf(rows: Row[], ratio: string, numbers: string[]): [string, string
     const digits = (String(r[ratio]).split('.')[1] ?? '').length;
     // 来源可能只保留了几位小数，按它自己的位数比
     return numeric(r[a]) && numeric(r[b]) && Number(r[b]) > 0 &&
-      Math.abs(Number(r[a]) / Number(r[b]) - Number(r[ratio])) <= 0.5 * 10 ** -Math.min(digits, 9) + 1e-9;
+      Math.abs(Number(r[a]) / Number(r[b]) - Number(r[ratio])) <= (digits ? 0.5 * 10 ** -Math.min(digits, 9) : 0) + 1e-9;
   };
   // 至少有一行带两位以上小数，才足以认定是这两列相除
   if (!known.some((r) => (String(r[ratio]).split('.')[1] ?? '').length >= 2)) return;
   // 有几列数值恰好相同时，优先选与比率写在同一层的，算式才不会张冠李戴
   const level = (c: string) => c.slice(0, c.lastIndexOf('.') + 1);
-  const near = [...numbers].sort((a, b) => Number(level(b) === level(ratio)) - Number(level(a) === level(ratio)));
+  const near = numbers.filter((c) => c !== ratio).sort((a, b) => Number(level(b) === level(ratio)) - Number(level(a) === level(ratio)));
   for (const b of near) for (const a of near)
     if (a !== b && known.every((r) => fits(r, a, b))) return [a, b];
 }
 
 /** 一张清单的合计行；每行都能单独引用。total 是已剔除的来源汇总行数，partial 表示来源分页或截断过 */
-function summarize(name: string, rows: Row[], around: Row, units: Record<string, string>, total: number, partial: boolean): string[] {
+function summarize(name: string, rows: Row[], around: Row, units: Record<string, string>, totals: Set<number>, partial: boolean): string[] {
   const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const { texts, numbers, empty } = shape(rows, columns);
   const pair = interval(columns);
@@ -188,7 +194,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const title = '合计 ' + (name || '清单') + (partial ? '（只算本次返回的 ' + rows.length + ' 行，不是全部）' : '');
   const unitOf = (c: string) => units[(name ? name + '.' : '') + c] ?? '';
   const minutes = (c: string) => MINUTES.test(unitOf(c)) || /(?:_min(?:utes)?|分钟|[（(]min[）)])$/i.test(c);
-  const ratios = new Map(numbers.flatMap((c) => { const p = ratioOf(rows, c, numbers); return p ? [[c, p] as const] : []; }));
+  const ratios = new Map(numbers.filter((c) => !unitOf(c) || RATIO.test(unitOf(c)) || /[/每]|\bper\b/i.test(unitOf(c))).flatMap((c) => { const p = ratioOf(rows, c, numbers); return p ? [[c, p] as const] : []; }));
   /** 占比类的数字写成百分数：来源写明是比率，或由单位相同的两列相除 */
   const share = (c: string) => {
     const [a, b] = ratios.get(c) ?? [];
@@ -212,9 +218,13 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   // 没写单位又带小数的多是比率或目标值，各行相同的多是标准值，都不合计
   // 对象列有空值的，那几行可能是小计或总计，再相加会重复，也不合计
   const rollup = !spans && Boolean(entity?.by.has('空值'));
-  const sums = rollup ? [] : numbers.filter((c) => minutes(c) && !/(?:^|_)age(?:_|$)/i.test(c) && !pair?.includes(c) && !ratios.has(c)).slice(0, MAX_SUMS);
+  const sums = rollup ? [] : numbers.filter((c) => minutes(c) && !POINT.test(c) && !pair?.includes(c) && !ratios.has(c)).slice(0, MAX_SUMS);
   const inputs = new Set([...ratios.values()].flat()); // 比率的算式里已经写了它们的合计
-  const rowUnit = columns.find((c) => UNIT_COLUMN.test(c));
+  const rowUnits = columns.filter((c) => UNIT_COLUMN.test(c) && !numbers.includes(c));
+  const sameUnits = (at: number[]) => rowUnits.every((key) => {
+    const unit = rows[at[0]][key];
+    return typeof unit === 'string' && unit.trim() !== '' && at.every((i) => rows[i][key] === unit);
+  });
   const countable = rollup ? [] : numbers.filter((c) => !minutes(c) && !POINT.test(c) && !pair?.includes(c) && !ratios.has(c) && !inputs.has(c));
   const declared = countable.filter((c) => unitOf(c) && !NOT_ADDITIVE.test(unitOf(c))).slice(0, MAX_SUMS);
   const unlabeled = countable.filter((c) => !unitOf(c) && !UNIT_COLUMN.test(c) && rows.every((r) => blank(r[c]) || Number.isInteger(Number(r[c]))) &&
@@ -224,14 +234,15 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     const parts = [at.length + ' 条' + note];
     if (spans) parts.push('共 ' + round(at.reduce((s, i) => s + spans[i], 0)) + ' 分钟');
     // 逐行写了单位的，单位一致才相加
-    const loose = rowUnit ? (new Set(at.map((i) => show(rows[i][rowUnit]))).size === 1 ? unlabeled : []) : own ? unlabeled : [];
+    if (!sameUnits(at)) return parts.join('，') + '（单位混杂或缺失，不合计数值）';
+    const loose = rowUnits.length || own ? unlabeled : [];
     for (const c of [...sums, ...declared, ...loose]) {
       const known = at.filter((i) => !blank(rows[i][c]));
       if (known.length) parts.push(c + ' 合计 ' + round(known.reduce((s, i) => s + Number(rows[i][c]), 0)) + (known.length < at.length ? '（' + (at.length - known.length) + ' 条为空，未计）' : ''));
     }
     // 比率按合计重算，不取各行平均；被除数和除数的合计写在算式里
     for (const [c, [a, b]] of rollup ? [] : ratios) {
-      const known = at.filter((i) => numeric(rows[i][a]) && numeric(rows[i][b]));
+      const known = at.filter((i) => numeric(rows[i][c]) && numeric(rows[i][a]) && numeric(rows[i][b]));
       const [above, below] = [a, b].map((x) => known.reduce((s, i) => s + Number(rows[i][x]), 0));
       if (below) parts.push(c + '（' + a.split('.').at(-1) + '÷' + b.split('.').at(-1) + '）=' + round(above) + '÷' + round(below) + '=' + write(c)(Number((above / below).toFixed(4))) + (known.length < at.length ? '（' + (at.length - known.length) + ' 条为空，未计）' : ''));
     }
@@ -242,7 +253,9 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const categories = groups.filter((g) => g !== entity && g.by.size <= (g.known === 'day' ? MAX_GROUPS : MAX_CATEGORIES))
     .sort((a, b) => Number(a.known === 'flag') - Number(b.known === 'flag') || Number(varies(b)) - Number(varies(a)) || b.by.size - a.by.size).slice(0, MAX_CROSS);
   const sorted = (by: Map<string, number[]>) => [...by].filter(([k]) => k !== '空值').sort((a, b) => weight(b[1]) - weight(a[1]));
-  const label = (i: number) => (id ? String(rows[i][id]) : (entity && !blank(rows[i][entity.column]) ? show(rows[i][entity.column]) + ' ' : '') + '第' + (i + 1) + '条' + (pair && !blank(rows[i][pair[0]]) ? '（' + show(rows[i][pair[0]]) + ' 起）' : ''));
+  const total = totals.size;
+  const positions = Array.from({ length: rows.length + total }, (_, i) => i).filter(i => !totals.has(i));
+  const label = (i: number) => (id ? String(rows[i][id]) : (entity && !blank(rows[i][entity.column]) ? show(rows[i][entity.column]) + ' ' : '') + '第' + (positions[i] + 1) + '条' + (pair && !blank(rows[i][pair[0]]) ? '（' + show(rows[i][pair[0]]) + ' 起）' : ''));
 
   const lines = [title + '：共 ' + measure(rows.map((_, i) => i), false, total ? '（不含 ' + total + ' 条来源汇总行，明细编号把它也排在内）' : '') + (spans ? '（时长只算查询窗口内的部分，没有结束时刻的算到窗口终点）' : '') +
     (rollup ? '。有 ' + entity!.by.get('空值')!.length + ' 条没有 ' + entity!.column + '，可能是小计或总计，比较时不要与其他行混在一起' : '')];
@@ -288,9 +301,10 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     lines.push(title + ' ' + c + ' 从大到小：' + ranking(items, write(c), isRatio(c) ? MAX_GROUPS : MAX_RANKED) + low + (items.length < rows.length ? '。另有 ' + (rows.length - items.length) + ' 条空值，不参加排名' : ''));
   }
   // 只给一部分合计时，模型会以为题目要的都在这里，不再自己算其余的，所以写明哪些列没有合计
-  const summed = new Set([...sums, ...declared, ...(rowUnit && new Set(rows.map((r) => show(r[rowUnit]))).size === 1 ? unlabeled : []), ...(rollup ? [] : [...ratios.values()].flat())]);
+  const comparable = sameUnits(rows.map((_, i) => i));
+  const summed = new Set(comparable ? [...sums, ...declared, ...(rowUnits.length ? unlabeled : []), ...(rollup ? [] : [...ratios.values()].flat())] : []);
   const rest = numbers.filter((c) => !summed.has(c) && !isRatio(c) && !pair?.includes(c));
-  if (rest.length) lines.splice(1, 0, title + ' 以下数字列代码没有算总计：' + fields(rest) + '。报告需要它们的总计、各行的比率或差额时，按下面的明细计算；等待时长、目标值这类相加没有意义的除外');
+  if (comparable && rest.length) lines.splice(1, 0, title + ' 以下数字列代码没有算总计：' + fields(rest) + '。报告需要它们的总计、各行的比率或差额时，按下面的明细计算；等待时长、目标值这类相加没有意义的除外');
   if (empty.length && empty.length < columns.length) lines.push(title + ' 全部为空的列（没有记录，不等于 0）：' + fields(empty));
   return lines;
 }
@@ -342,7 +356,7 @@ export function digestData(value: unknown, { partial = false, units = {} }: { pa
   for (const { name, rows, around } of lists) {
     const totals = totalRows(rows, [...new Set(rows.flatMap((r) => Object.keys(r)))]);
     const detail = rows.filter((_, i) => !totals.has(i));
-    if (detail.length > 1) facts.push(...summarize(name, detail, around, units, totals.size, partial));
+    if (detail.length > 1) facts.push(...summarize(name, detail, around, units, totals, partial));
     lines.push(...detailLines(name, rows, totals));
   }
   return { facts, lines };

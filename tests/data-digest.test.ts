@@ -139,3 +139,31 @@ it('别的数据里有、这份没有记录的对象由代码点名；没取全�
   assert.equal(absentObjects({ ...count, cut: true }, [stock]), undefined);
   assert.equal(absentObjects({ ...count, source: 'a' }, [stock]), undefined);
 });
+
+it('逐行单位混杂或缺失时不能用字段单位强行汇总，同单位子组仍可合计', () => {
+  const items = [{ lot: 'A', unit: '件', qty: 3 }, { lot: 'A', unit: '件', qty: 5 }, { lot: 'B', unit: '箱', qty: 9 }];
+  const out = text({ items }, { 'items.qty': '件' });
+  assert.doesNotMatch(out, /qty 合计 17/);
+  assert.match(out, /lot=A：2 条，qty 合计 8/);
+  assert.doesNotMatch(text({ items: items.map(r => ({ ...r, unit: null })) }), /qty 合计/);
+});
+
+it('比率不能引用自身，不能把缺失比率行补进分子分母，整数比率也须严格吻合', () => {
+  assert.doesNotMatch(text({ items: [{ cost: 0.45, count: 1 }, { cost: 0.65, count: 1 }] }), /cost（cost÷count）/);
+  const records = [{ a: 3, b: 4, rate: 0.75 }, { a: 2, b: 4, rate: 0.5 }];
+  const units = { 'items.rate': 'ratio' };
+  assert.doesNotMatch(text({ items: [...records, { a: 90, b: 100, rate: null }] }, units), /95÷108/);
+  assert.doesNotMatch(text({ items: [...records, { a: 60, b: 100, rate: 1 }] }, units), /rate（a÷b）/);
+});
+
+it('空编号行逐条验算，不因一条总计排除其他明细', () => {
+  const items = [{ id: 'A', a: 2, b: 3 }, { id: 'B', a: 3, b: 4 }, { id: null, a: 5, b: 7 }, { id: null, a: 8, b: 9 }];
+  assert.doesNotMatch(whole({ items }), /第4条（汇总行/);
+  assert.match(text({ items: [items[2], items[0], items[1], items[3]] }), /第4条 9/);
+});
+
+it('时间点即使明确标为 min 也不求和，普通数字字符串不按年月日期推算时长', () => {
+  assert.doesNotMatch(text({ items: [{ first_minute: 5 }, { first_minute: 7 }] }, { 'items.first_minute': 'min' }), /first_minute 合计/);
+  assert.doesNotMatch(text({ items: [{ from: 0, to: 5 }, { from: 5, to: '2026-01-01T00:00:00Z' }] }), /共 \d+ 分钟/);
+  assert.doesNotMatch(text({ items: [{ from: '1', to: '5' }, { from: '5', to: '9' }] }), /共 \d+ 分钟/);
+});

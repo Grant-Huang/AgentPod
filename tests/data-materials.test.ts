@@ -329,3 +329,9 @@ it('重试沿用素材；条款撤回后重新取材；业务系统数据不写�
 it('任意结构展开成一行一条，空列表写明无记录', () => {
   assert.deepEqual(dataLines({ a: { b: 1 }, rows: [{ x: null, y: 2 }], none: [] }), ['a.b：1', 'rows 第1条：x=空值；y=2', 'none：无记录']);
 });
+
+it('资料行号只清理引用内或同行紧随的标记，保留下行产线及业务数字', () => {
+  assert.equal(normalizeCitations('甲{资料1 L3、L5}，乙｛资料2 L4｝。', 2), '甲[资料1]，乙[资料2]。');
+  assert.equal(normalizeCitations('{资料1}L3，2024 年\n{[资料2]}\nL3 产线', 2), '[资料1]，2024 年\n[资料2]\nL3 产线');
+  assert.equal(normalizeCitations('甲{资料9}L5乙{[资料8]}L7。', 2), '甲乙。');
+});

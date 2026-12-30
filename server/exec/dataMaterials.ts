@@ -133,11 +133,11 @@ export function summaryFirst(head: string[], summary: string[], lines: string[],
  * 表格查询结果：前面先写代码合计，模型不必自己数；明细整份放得下就原样列出，放不下时压缩并写明截断。
  * 合计最多占一半篇幅，不能为了合计把放得下的明细挤掉。
  */
-function withDigest(head: string[], data: unknown, limit: number, body: string[]): string {
+function withDigest(head: string[], data: unknown, partial: boolean, limit: number, body: string[]): string {
   const whole = fit(head, body, limit);
   const cut = whole.includes(CUT_MARK);
   const room = Math.floor(cut ? limit / 2 : Math.min(limit / 2, limit - whole.length - 100));
-  const { facts, lines } = digestData(data);
+  const { facts, lines } = digestData(data, { partial });
   if (room < 200 || !facts.length) return whole;
   return fit([...head, ...fitFacts(facts, room)], cut ? lines : body, limit, WHOLE_NOTE);
 }
@@ -216,7 +216,7 @@ export async function gatherSql(c: DataContext): Promise<SourceResult> {
         '语句：' + q.sql.replace(/\s+/g, ' '),
         // 沙箱给没写 LIMIT 的语句自动加 200 行上限，所以达到上限时不能说成总数
         '返回行数：' + res.rowCount + (res.rowCount >= 200 ? '（可能受查询行数上限限制，不能当作总数）' : '') + (more ? '，下面只列前 ' + SQL_ROWS + ' 行' : ''),
-      ], { 结果: res.rows }, Math.floor(chars / items), res.rows.length ? dataLines(res.rows.slice(0, SQL_ROWS), '结果') : ['结果：没有符合条件的记录']);
+      ], { 结果: res.rows }, res.rowCount >= 200, Math.floor(chars / items), res.rows.length ? dataLines(res.rows.slice(0, SQL_ROWS), '结果') : ['结果：没有符合条件的记录']);
       const queriedAt = '查询于 ' + new Date().toISOString();
       const empty = emptyColumns(res.rows);
       const trace: EvidenceTrace = {
