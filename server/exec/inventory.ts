@@ -3,7 +3,7 @@
  * 不靠大纲模型自觉：漏列就整组不讲，后面的验收也发现不了。
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
-import { rowName } from './overlap.ts';
+import { bareName, rowName } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 
 export type SourceList = { id: number; title: string; items: string[] };
@@ -13,7 +13,7 @@ type Card = { id: number; claim: string; quote: string };
 const MAX_LISTS = 8;
 /** 代码列出的表格和编号列表另算，最多再加这么多组 */
 const MAX_TOTAL = 16;
-const MAX_CANDIDATES = 30;
+const MAX_CANDIDATES = 40;
 const MAX_ITEMS = 12;
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -22,23 +22,30 @@ const sameList = (a: string[], b: string[]) => a.filter((v) => b.some((w) => nor
 
 export type Candidate = { title: string; items: string[]; table: boolean };
 /**
- * 资料里现成的表格和编号列表，由代码直接列出来。
+ * 资料里现成的表格、编号列表和带序号的同级小标题，由代码直接列出来。
  * 靠模型每次重新找，同一份附件这次找得到、下次找不到；代码列好后模型只判断要不要讲。
  */
 export function sourceLists(docs: UploadedDocumentContext[]): Candidate[] {
   const all: Candidate[] = [];
+  const add = (names: string[], title: string, table: boolean) => {
+    const items = [...new Map(names.filter((x) => { const n = normalizeQuote(x).length; return n >= 2 && n <= 16; }).map((x) => [normalizeQuote(x), x] as const)).values()];
+    // 多数项是整句话的不是名称清单
+    if (items.length >= 3 && items.length * 2 > names.filter(Boolean).length) all.push({ title: (title || '并列项').slice(0, 40), items: items.slice(0, MAX_ITEMS), table });
+  };
   for (const doc of docs) {
-    let title = '';
+    /** 当前所在的各级小标题；组名取它，或紧挨着的一句短引语 */
+    let path: { level: number; text: string }[] = [];
+    let lead = '';
+    /** 每一级正在数的带序号小标题 */
+    const series = new Map<number, { title: string; names: string[] }>();
+    const endSeries = (level: number) => { for (const [k, x] of [...series]) if (k >= level) { add(x.names, x.title, false); series.delete(k); } };
     let group: { rows: string[]; table: boolean } | undefined;
     const close = () => {
       if (!group) return;
       const names = group.rows.map(rowName);
       // 分隔行（|---|）上面的是表头
       const cut = group.table ? group.rows.findIndex((l) => /^[|\s:-]+$/.test(l.trim())) + 1 : 0;
-      const items = [...new Map(names.slice(cut).filter((x) => { const n = normalizeQuote(x).length; return n >= 2 && n <= 16; }).map((x) => [normalizeQuote(x), x] as const)).values()];
-      const total = names.slice(cut).filter(Boolean).length;
-      // 多数项是整句话的不是名称清单
-      if (items.length >= 3 && items.length * 2 > total) all.push({ title: (title || (cut ? names[0] : '') || '并列项').slice(0, 40), items: items.slice(0, MAX_ITEMS), table: group.table });
+      add(names.slice(cut), lead || path.at(-1)?.text || (cut ? names[0] : ''), group.table);
       group = undefined;
     };
     let fenced = false;
@@ -47,20 +54,38 @@ export function sourceLists(docs: UploadedDocumentContext[]): Candidate[] {
       if (/^(?:`{3,}|~{3,})/.test(line)) { fenced = !fenced; close(); continue; }
       if (fenced) continue;
       const table = /^\|.*\|/.test(line);
-      const numbered = /^\d+[.、)]\s+\S/.test(line);
+      const numbered = /^\d+\\?[.、)]\s+\S/.test(line);
       if (table || numbered) {
         if (group && group.table !== table) close();
         // 从 1 重新编号的是另一份列表
-        if (group && numbered && /^1[.、)]/.test(line)) close();
+        if (group && numbered && /^1\\?[.、)]/.test(line)) close();
         (group ??= { rows: [], table }).rows.push(line);
       } else if (line) {
         // 列表项下面缩进的说明不打断列表
         if (group && !group.table && /^\s/.test(raw)) continue;
         close();
-        title = line.replace(/^#+\s*/, '').replace(/\*\*/g, '').replace(/[：:]$/, '');
+        const head = /^(#{1,6})\s+(.+)$/.exec(line);
+        const text = (head?.[2] ?? line).replace(/\*\*/g, '').trim();
+        // 引出清单的短句才当组名，整句正文不当
+        lead = !head && /[：:]$/.test(text) && text.length <= 24 && !/[。！？]/.test(text) ? text.slice(0, -1) : '';
+        if (!head) continue;
+        const level = head[1].length;
+        endSeries(level + 1);
+        path = path.filter((x) => x.level < level);
+        const name = bareName(text);
+        const order = name !== text && /^第?(\d+|[一二三四五六七八九十]+)/.exec(text)?.[1];
+        // 不带序号，或又从一数起，前面那一串就结束了
+        if (!order || order === '1' || order === '一') endSeries(level);
+        if (order) {
+          const own = series.get(level) ?? { title: path.at(-1)?.text ?? '', names: [] };
+          own.names.push(name.split(/[：:（(]|——/)[0].trim());
+          series.set(level, own);
+        }
+        path.push({ level, text: name });
       } else if (group?.table) close();
     }
     close();
+    endSeries(1);
   }
   const out: Candidate[] = [];
   // 表格比编号列表更可能是成组的内容，超出上限时先留表格
@@ -74,8 +99,8 @@ export const inventoryRequest = (source: string, prompt: string, candidates: Can
   '以下是资料全文。\n' + source + '\n\n必讲清单：从头到尾找出资料里成组出现、写成稿时读者会期待逐项讲到的并列项，例如几篇论文、几个方向、几种方法、几个模块、几个步骤。' +
   '返回单个 JSON 对象 {"lists":[{"title":"这一组是什么","items":["名称"]}]}。同一组分散在资料各处的合并成一组，一项都不能漏；items 只写名称，照资料里的写法逐字抄，中英文都有时写最常用的那个。' +
   '讲座或稿子本身的安排（系列有哪几场、各章标题、各场受众）不是内容，不列。只列与用户要求有关、对理解全文重要的，最多 ' + MAX_LISTS + ' 组；随口举的例子、只有一项的、一句话带过的不列。没有就返回空数组。' +
-  (candidates.length ? '\n下面几组是代码从资料的表格和编号列表里列出来的，名称不用再抄，也不要在 lists 里重复。逐组判断：按用户要求，读者会不会期待成稿逐项讲到？在同一个 JSON 对象里加上 "found":[{"n":1,"must":true,"title":"这一组是什么","why":"不必讲时写原因"}]，每组都要有一项。对照资料里前后文判断；后来被否定或替换掉的、随口举例的、讲稿子怎么安排的，must 写 false。\n' +
-    candidates.map((x, k) => '[' + (k + 1) + '] ' + (x.table ? '表格' : '列表') + '「' + x.title + '」：' + x.items.join('、')).join('\n') : '') +
+  (candidates.length ? '\n下面几组是代码从资料的表格、编号列表和带序号的小标题里列出来的，名称不用再抄，也不要在 lists 里重复。逐组判断：按用户要求，读者会不会期待成稿逐项讲到？在同一个 JSON 对象里加上 "found":[{"n":1,"must":true,"title":"这一组是什么","why":"不必讲时写原因"}]，每组都要有一项。对照资料里前后文判断；后来被否定或替换掉的、随口举例的、讲稿子怎么安排的，must 写 false。\n' +
+    candidates.map((x, k) => '[' + (k + 1) + '] ' + (x.table ? '表格' : '清单') + '「' + x.title + '」：' + x.items.join('、')).join('\n') : '') +
   '\n用户要求：' + prompt.slice(0, 800);
 
 /**
@@ -109,7 +134,7 @@ export function parseInventory(data: any, docs: UploadedDocumentContext[], candi
 
 /** 说的是稿子本身怎么分场、叫什么名的清单：列成必讲，等于要求正文介绍策划 */
 export function isArrangement(x: SourceList, piece: string | undefined, planned: string[]): boolean {
-  if (/系列|分场|场次|(?:讲座|课程|分享|章节|稿子|文章)(?:的)?(?:安排|标题|名称|顺序|结构|受众)/.test(x.title) || (piece && x.title.includes(piece))) return true;
+  if (/系列|分场|场次|(?:演讲|叙事|讲述)(?:的)?(?:逻辑|顺序|主线)|(?:讲座|课程|分享|章节|稿子|文章)(?:的)?(?:安排|标题|名称|顺序|结构|受众)/.test(x.title) || (piece && x.title.includes(piece))) return true;
   const notes = planned.map(normalizeQuote);
   return x.items.filter((v) => notes.some((y) => y.includes(normalizeQuote(v)))).length > x.items.length / 2;
 }

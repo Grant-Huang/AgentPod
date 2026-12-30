@@ -98,6 +98,11 @@ it('资料里的表格和编号列表由代码列出，模型只判断要不要�
   assert.deepEqual(judged([{ n: 1, must: false, why: '随口举例' }, { n: 2, must: true }]).skipped, ['「缺陷与研究方向」（随口举例）']);
   assert.deepEqual(judged([]).lists.map((x) => [x.id, x.title]), [[1, '缺陷与研究方向']], '没答到的：表格照讲，编号列表不讲；重复的不再收');
   assert.throws(() => parseInventory({ lists: [] }, [doc], found), /缺少 found/);
+  // 带序号的同级小标题也收；转义编号去掉；整句正文不当组名，用所在的小标题
+  const heads = { ...source, fullText: ['# 资料', '## 五个方向', '### 1\\. 记忆外置', '说明。', '#### 细节', '### 2\\. **分工协作**：各做一段', '### 3. 先想再说', '## 演讲逻辑', '这里可以讲几个自己观察到的现象。', '| 环节 | 说明 |', '|---|---|', '| 1\\. 开场设问 | 一 |', '| 2\\. 中段展开 | 二 |', '| 3\\. 收尾回扣 | 三 |', '## 一、背景', '## 二、3.5 倍的差距', '## 三、结论'].join('\n') };
+  const groups = sourceLists([heads]);
+  assert.deepEqual(groups, [{ title: '演讲逻辑', items: ['开场设问', '中段展开', '收尾回扣'], table: true }, { title: '五个方向', items: ['记忆外置', '分工协作', '先想再说'], table: false }, { title: '资料', items: ['背景', '3.5 倍的差距', '结论'], table: false }]);
+  assert.ok(isArrangement({ id: 1, ...groups[0] }, '讲座', []) && !isArrangement({ id: 2, ...groups[1] }, '讲座', []), '讲稿怎么安排的表不算必讲');
 });
 
 it('必讲清单由代码落到章节：没人认领的归内容最相近的一章', () => {

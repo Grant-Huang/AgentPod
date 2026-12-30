@@ -75,11 +75,13 @@ export function copiedPassages(sections: Section[], owned: Owned[]): Overlap[] {
     .sort((a, b) => b.size - a.size);
 }
 
+/** 去掉加粗、转义反斜杠和名称前的编号（“1\\. 甲”“一、甲”）；“3.5 倍”这样的数字不动 */
+export const bareName = (s: string) => s.replace(/\*\*/g, '').replace(/\\([^\w\s])/g, '$1').trim().replace(/^第?(?:\d+|[一二三四五六七八九十]+)(?:[.．)](?!\d)|[、）]|[个类层项条步种点]?[：:，,])\s*/, '').trim();
 /** 一行表格的首列，或一个列表项的名称（原样，不含说明）；不是这两种返回空 */
 export function rowName(line: string): string {
   const l = line.trim();
-  if (/^\|/.test(l)) return /^[|\s:-]+$/.test(l) ? '' : (l.split('|').slice(1).find((x) => x.trim() && !/^\s*\d+\s*$/.test(x)) ?? '').replace(/\*\*/g, '').trim();
-  return (/^(?:[-*+•]|\d+[.、)])\s+(.*)$/.exec(l)?.[1] ?? '').replace(/\*\*/g, '').split(/[：:。，,；;（(]|——/)[0].trim();
+  if (/^\|/.test(l)) return /^[|\s:-]+$/.test(l) ? '' : bareName(l.split('|').slice(1).find((x) => x.trim() && !/^\s*\d+\s*$/.test(x)) ?? '');
+  return bareName(/^(?:[-*+•]|\d+\\?[.、)])\s+(.*)$/.exec(l)?.[1] ?? '').split(/[：:。，,；;（(]|——/)[0].trim();
 }
 const itemsOf = (p: string) => p.split('\n').map((l) => normalizeQuote(rowName(l))).filter((x) => x.length >= 2 && x.length <= 16);
 /** 两份清单里同一项的写法可能一长一短（“复述”“复述训练”） */
