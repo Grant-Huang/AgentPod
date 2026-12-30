@@ -240,7 +240,7 @@ describe('主循环：没读到数据就给出数值', () => {
   it('产线、班次能自己查到却反问用户：提醒一次，并点名去哪里查', async () => {
     const describe: Reply = { tool: 'world_describe', args: { world_id: 'mes', operation_id: 'mes.production.attainment' } };
     const why = '为什么上一班的产量达成率是这个水平？';
-    const r = await run(why, [describe, { text: '请提供产线、班次和日期。' }, { text: '仍需您提供产线。' }]);
+    const r = await run(why, [describe, { text: '需要您提供以下参数：\n\n| 参数 | 类型 | 必填 |\n|---|---|---|\n| line | 产线标识 | 是 |' }, { text: '仍需您提供产线。' }]);
     assert.match(JSON.stringify(r.bodies[2]), /现在就用 world_query 查询 mes\.production\.shifts/);
     assert.equal(r.bodies.length, 3, '只提醒一次');
     // 必填参数一次列全，并给出来源
