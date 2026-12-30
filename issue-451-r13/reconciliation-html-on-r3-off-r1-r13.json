@@ -1,0 +1,32 @@
+{
+ "sample": "HTML-on-r3",
+ "attempt": 1,
+ "rejectedKind": "sectionsJson",
+ "rejectedArgs": "{\"content\":\"\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\": \\\"一、背景\\\", \\\"paragraphs\\\": [\\\"线束试制样件已完成试制，进入放行评审环节。评审依据之一为端子拉力测试数据。截至本次交接时点，端子拉力复测工作尚未完成，缺少可支撑放行判断的完整复测结果。\\\", \\\"因关键测试项未闭环，本次交接明确：试制样件暂缓放行，等待复测结果确认后再做放行决定。\\\"]}, {\\\"heading\\\": \\\"二、决定\\\", \\\"bullets\\\": [\\\"暂缓放行：端子拉力复测未完成，试制样件暂不放行。\\\", \\\"复测安排：由王宁于本周三完成端子拉力复测。\\\", \\\"放行条件：复测合格且质量主管签字确认后，方可放行。两条件缺一不可。\\\"]}, {\\\"heading\\\": \\\"三、后续跟进建议（建议，非既成事实）\\\", \\\"bullets\\\": [\\\"建议王宁复测完成后第一时间将结果同步至质量主管，压缩签字等待时间。\\\", \\\"建议现场负责人在放行前保持样件隔离标识，避免未放行品被误领用。\\\", \\\"建议在复测记录中留存原始拉力数值与设备信息，便于追溯。\\\"]}]\",\"title\":\"线束试制交接纪要\"}",
+ "recoveredFrom": "重试请求的 assistant 历史回放（代理缺该次响应行）",
+ "immediateError": "见 retractions-r13.json 对应该次的校验错误",
+ "note": "HTML-on-r3 服务端 2 次 create（error→ok）；代理仅捕获成功次响应，被拒次原参由历史恢复",
+ "htmlOffR1": {
+  "cell": "HTML-off-r1",
+  "gap": "成功次（唯一一次）create 响应未被代理捕获",
+  "serverSide": "服务端 trace 证实单次 create ok（attempts-downloads-authoritative-r13.json，byteMatch True）",
+  "argsRecovery": "无后续请求可回放历史（样本即终）——原参不可恢复，按指令标缺",
+  "warnings": "同因不可恢复，标缺"
+ },
+ "reconciliation": {
+  "serverCreates": 34,
+  "proxyPerSampleTotal": 32,
+  "gaps": [
+   {
+    "cell": "HTML-on-r3",
+    "issue": "少一次退回（被拒次响应行未捕获）",
+    "resolved": "被拒原参已由重试请求历史恢复（本文件）+ 即时错误在 retractions-r13.json"
+   },
+   {
+    "cell": "HTML-off-r1",
+    "issue": "少一次成功原参（响应行未捕获）",
+    "resolved": "标缺；服务端 trace 证实单次成功与交付映射"
+   }
+  ]
+ }
+}
