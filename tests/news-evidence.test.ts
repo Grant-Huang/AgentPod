@@ -16,6 +16,8 @@ process.chdir(dir);
 const { cleanCitations, dropUnsourced, looksSourced, NEWS_NUDGE, OFFLINE_NEWS_NOTICE, planNews } = await import('../server/harness/newsEvidence.ts');
 const { createManualDocumentContext } = await import('../server/docParser.ts');
 const { runHarnessSession } = await import('../server/harness.ts');
+const { shouldBypassSmallModelRouter } = await import('../server/harness/route.ts');
+const { fastRoute } = await import('../server/exec/router.ts');
 
 const ASK = '最近半导体设备行业有什么新闻？';
 const FAKE = '1. 2026年12月28日，甲公司发布新一代光刻机 [1]\n2. 2026年12月27日，乙公司扩产 [2]\n\n来源：\n[1] 某某财经\n[2] 某某日报';
@@ -31,6 +33,21 @@ describe('规则：能否联网、是否必须有来源', () => {
       assert.ok(r.query, p);
     }
     assert.equal(plan('行业最近动态，我们工厂今天产量多少').query.includes('工厂'), false);
+  });
+  it('头条和英文问法也走新闻流程，不交给没有工具的单次直答', () => {
+    for (const p of ['今天科技头条有哪些', '最近有什么头条', 'latest AI news', "What are today's top headlines?"]) {
+      assert.equal(fastRoute({ prompt: p, tables: [], docs: [] } as any)?.target, 'native', p);
+      assert.equal(shouldBypassSmallModelRouter(p, [], [], [], 0)?.workflow, 'news_search', p);
+      const r = plan(p);
+      assert.deepEqual([r.guard, r.explicit, !!r.query], ['whole', true, true], p);
+    }
+    for (const p of ['有哪些头条标题技巧', 'write a news article about our picnic']) assert.notEqual(shouldBypassSmallModelRouter(p, [], [], [], 0)?.workflow, 'news_search', p);
+  });
+  it('只是名称里带“新闻”：不强制检索，检索失败也不替换回答；同时在问新闻的照常约束', () => {
+    for (const p of ['新闻网站有哪些', '有什么好的新闻App推荐', '新闻的五要素有哪些', '知识库里找一下新闻发布流程', '查一下新闻联播几点播']) {
+      assert.deepEqual([plan(p).guard, plan(p).explicit], ['mark', false], p);
+    }
+    for (const p of ['新闻联播今天有什么新闻', '各大新闻网站最近的新闻', '新闻发布会上的最新动态']) assert.equal(plan(p).guard, 'whole', p);
   });
   it('翻译润色、要求不联网、问附件：不联网，也没有检索词', () => {
     for (const p of ['把这段新闻翻译成英文：甲公司 12 月 1 日发布新品', '润色：甲公司今日发布新闻', '翻译成英文 甲公司今天宣布的新闻', '下面这条新闻帮我润色一下\n甲公司发布新品',

@@ -55,7 +55,9 @@ const instruction = (text: string) => text.split(/[：:\n“「『"]/)[0];
 const WRITING = /(?:写|撰写|起草|草拟|拟|编)(?:一|几)?[篇则条段个份][^，。；\n]{0,30}(?:新闻|资讯)(?!.{0,8}(?:摘要|总结|汇总|简报|综述|盘点|日报|周报))/;
 /** 解释概念或问写法 */
 const CONCEPT = /^(?:请|帮我)*(?:解释|什么是|怎么写|如何写)|新闻(?:学|系|专业|写作|伦理|记者)/;
-const LIVE = /热搜|快讯|时事|\bnews\b|(?<!物)联网(?:搜|查|检索)|(?:最新|今[日天]|近期|最近).{0,12}(?:动态|消息|进展)/i;
+/** 只是名称里带“新闻、头条”，不是在要新闻：去掉后再看剩下的话 */
+const COMPOUND = /新闻(?:发布会?|联播|网站|媒体|中心|栏目|模块|接口|流程|\s*app|应用|软件|的?.{0,2}要素)|头条(?:号|文章|标题|推文)|资讯(?:模块|网站|栏目|\s*app|应用|软件)/gi;
+const LIVE = /热搜|快讯|时事|\b(?:news|headlines)\b|(?<!物)联网(?:搜|查|检索)|(?:最新|今[日天]|近期|最近).{0,12}(?:动态|消息|进展)/i;
 
 /** 翻译、润色或归纳用户已给出（或前面对话里）的文字：不需要联网，也不能把这些文字发出去 */
 function worksOnGivenText(prompt: string, hasHistory: boolean): boolean {
@@ -76,7 +78,9 @@ export function planNews(prompt: string, workflow: IntentKind, hasFiles: boolean
   const pasted = GIVEN.test(prompt) || LONG_BODY.test(prompt) || prompt.length > 200;
   const base = { offline, declined, private: hasFiles || pasted, explicit: false, query: '' };
   if (!news) return { ...base, guard: 'none' };
-  if (offline || WRITING.test(prompt) || CONCEPT.test(prompt)) return { ...base, guard: 'mark' };
+  const topic = prompt.replace(COMPOUND, '');
+  const nameOnly = topic !== prompt && !NEWS.test(topic) && !LIVE.test(topic) && !SEARCH_COMMAND.test(topic.replace(/查一?下/g, ''));
+  if (offline || nameOnly || WRITING.test(prompt) || CONCEPT.test(prompt)) return { ...base, guard: 'mark' };
   const plant = asksSiteFact(prompt);
   if (base.private || plant) return { ...base, guard: 'part', explicit: asksNewsAndPlant(prompt) && !base.private,
     query: asksNewsAndPlant(prompt) && !base.private ? newsPart(prompt) : '' };
