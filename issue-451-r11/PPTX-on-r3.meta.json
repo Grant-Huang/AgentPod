@@ -1,0 +1,17 @@
+{
+ "label": "PPTX-on-r3",
+ "appPort": 8093,
+ "t0": "2026-12-30T05:26:20.765Z",
+ "tSent": "2026-12-30T05:26:22.242Z",
+ "tDone": "2026-12-30T05:26:30.284Z",
+ "tFile": "2026-12-30T05:26:31.459Z",
+ "genMs": 8042,
+ "totalMs": 10694,
+ "poll": "DONE",
+ "sessionInfo": [
+  "agentpod_sessions_v1=[{\"id\":\"sess_1798608380784_7wla2\",\"title\":\"新会话\",\"pinned\":fal"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待",
+ "downloaded": "PPTX-on-r3.pptx"
+}

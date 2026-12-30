@@ -1,0 +1,17 @@
+{
+ "label": "HTML-on-r2",
+ "appPort": 8093,
+ "t0": "2026-12-30T05:22:22.744Z",
+ "tSent": "2026-12-30T05:22:24.215Z",
+ "tDone": "2026-12-30T05:22:32.253Z",
+ "tFile": "2026-12-30T05:22:33.440Z",
+ "genMs": 8038,
+ "totalMs": 10696,
+ "poll": "DONE",
+ "sessionInfo": [
+  "agentpod_sessions_v1=[{\"id\":\"sess_1798608142767_ir3gr\",\"title\":\"新会话\",\"pinned\":fal"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟",
+ "downloaded": "HTML-on-r2.html"
+}

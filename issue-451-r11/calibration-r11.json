@@ -1,0 +1,77 @@
+{
+ "on-8093": {
+  "enabled": true,
+  "revision": "5fd60dcf",
+  "maxAnchors": 0,
+  "questionnaireVersion": "v7",
+  "input": {
+   "answers": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "reversed": [
+    true,
+    false,
+    true,
+    false,
+    false,
+    true
+   ],
+   "detail": "按任务决定",
+   "words": [],
+   "patterns": []
+  },
+  "dimensions": {
+   "opening": -1,
+   "density": -1,
+   "voice": -1,
+   "support": 1,
+   "rhetoric": -1,
+   "layout": 1
+  },
+  "scope": "跨场景商务写作",
+  "detail_preference": "按任务决定"
+ },
+ "off-8094": {
+  "enabled": false,
+  "revision": "b4a828f8",
+  "maxAnchors": 0,
+  "questionnaireVersion": "v7",
+  "input": {
+   "answers": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "reversed": [
+    true,
+    false,
+    true,
+    false,
+    false,
+    true
+   ],
+   "detail": "按任务决定",
+   "words": [],
+   "patterns": []
+  },
+  "dimensions": {
+   "opening": -1,
+   "density": -1,
+   "voice": -1,
+   "support": 1,
+   "rhetoric": -1,
+   "layout": 1
+  },
+  "scope": "跨场景商务写作",
+  "detail_preference": "按任务决定"
+ },
+ "note": "R11 双臂画像：8093 UI 同路径 API 校准启用 5fd60dcf；8094 同 input 校准后停用 b4a828f8。六轴一致（opening/density/voice/rhetoric=−1、support/layout=+1），唯一差异为 enabled。臂分离请求级实证：启用臂 18/18 请求含【写作偏好】注入、停用臂 0/22。"
+}

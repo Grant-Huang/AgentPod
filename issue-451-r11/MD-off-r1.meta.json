@@ -1,0 +1,17 @@
+{
+ "label": "MD-off-r1",
+ "appPort": 8094,
+ "t0": "2026-12-30T05:19:27.616Z",
+ "tSent": "2026-12-30T05:19:29.066Z",
+ "tDone": "2026-12-30T05:19:37.085Z",
+ "tFile": "2026-12-30T05:19:38.258Z",
+ "genMs": 8019,
+ "totalMs": 10642,
+ "poll": "DONE",
+ "sessionInfo": [
+  "agentpod_sessions_v1=[{\"id\":\"sess_1798607967632_qddu7\",\"title\":\"新会话\",\"pinned\":fal"
+ ],
+ "pageTitle": "新会话",
+ "taskPreview": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少",
+ "downloaded": "MD-off-r1.md"
+}

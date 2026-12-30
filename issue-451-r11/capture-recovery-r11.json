@@ -1,0 +1,16 @@
+{
+ "note": "DOCX-on-r1 的 create_artifact 响应行未被代理捕获；以下为服务端 trace 恢复（R11 唯一捕获缺口）",
+ "cell": "DOCX-on-r1 (R11 @ 16ed058)",
+ "proxyCapture": "缺失",
+ "recovered": {
+  "source": "server-r11-8093.log trace",
+  "traceId": "01085720…",
+  "chain": "05:20:26.609 artifact.arguments(docx) ok → register ok bytes=10681 artifactId(见日志) → create ok",
+  "modelCalls": 1,
+  "registeredBytes": 10681,
+  "deliveredFile": "DOCX-on-r1.docx",
+  "deliveredBytes": 10681,
+  "byteMatch": true
+ },
+ "reclassification": "单次尝试成功（trace 证实），首次工具成功成立；SSE 原文与 usage 保留未知"
+}
