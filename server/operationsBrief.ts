@@ -9,7 +9,9 @@ import type { PptxRequest } from './pptxRequest.ts';
 export function operationsBrief(source: ArtifactSource, format: string, request?: PptxRequest) {
   if (!['markdown', 'docx', 'html', 'pptx'].includes(format) || request?.branded || request?.count || request?.sourcePages.length) return;
   const axes = writingAxes(source.prompt);
-  if (axes.includes('layout') || askedTopics(source.prompt).length) return;
+  // 固定版式不能承诺用户指定的叙述顺序，声明与执行共用同一判断。
+  if (axes.includes('layout') || askedTopics(source.prompt).length ||
+      /顺序|依次|章节|结构|先[^。]*再/.test(source.prompt)) return;
   const { chart, table } = requestedOutputs(source.prompt);
   if (table || chart !== undefined || /纯文字|模板|原样/.test(source.prompt)) return;
   const visual = requestedOutputs(source.prompt, /图示|图形|图解/).chart;
@@ -23,9 +25,9 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
   const total = figure?.parts.reduce((sum, p) => sum + p[1], 0) ?? 0;
   const data = rows.map(item => item.label + ' ' + item.value).join(' · ');
   const hint = [caption, data, figure?.detail, ...limits].filter(Boolean).join('，');
-  // 有未覆盖的数值或特定顺序时，完整正文仍可使用。不能仅凭出现一个限制就收窄工具。
+  // 有未覆盖的数值时，完整正文仍可使用。不能仅凭出现一个限制就收窄工具。
   const compact = facts.covered && shortReportPattern(false).test(source.prompt) &&
-    !axes.includes('opening') && !/顺序|依次|章节|结构|先[^。]*再/.test(source.prompt);
+    !axes.includes('opening');
   return {
     declaration: { hint, format, compact },
     render(raw: unknown, title: string) {
@@ -35,7 +37,8 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
       };
       // 月报只指定粒度。无月份依据时，去掉指标前擅加的月份，保留行动期限和原有判断。
       const rawLead = field('lead');
-      let lead = compact && source.prompt.includes('月报') && !/(?:\d|[本上下一二三四五六七八九十])\s*月/.test(source.prompt)
+      const undated = compact && source.prompt.includes('月报') && !/(?:\d|[本上下一二三四五六七八九十])\s*月/.test(source.prompt);
+      let lead = undated
         ? rawLead.replace(/^(?:本|0?[1-9]|1[0-2])\s*月\s*(?=(?:交付按期|按期(?:交付)?)率|(?:计划)?交付\s*\d)/, '')
         : rawLead;
       // 计划是按期率分母，不证明所有订单都已交付。
@@ -43,8 +46,9 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
           lead.replace(/\s/g, '').startsWith(figure.inputs[0].slice(2) + '中按期')) lead = '计划' + lead;
       const action = field('action');
       if (!lead || !action) throw Error('brief 需要 lead 和 action，或改用完整正文');
-      const given = [lead, field('limit'), action].join('。').replace(/\s/g, '');
-      const limit = [field('limit').replace(/。$/, ''), ...limits.filter(s => !given.includes(s.replace(/\s/g, '')))].filter(Boolean).join('。');
+      const limitation = undated ? field('limit').replace(/本月(?=交付数据|按期率)/g, '') : field('limit');
+      const given = [lead, limitation, action].join('。').replace(/\s/g, '');
+      const limit = [limitation.replace(/。$/, ''), ...limits.filter(s => !given.includes(s.replace(/\s/g, '')))].filter(Boolean).join('。');
       const detail = figure?.detail && !given.includes(figure.detail.replace(/\s/g, '')) ? figure.detail : '';
       const context = [caption, limit, format === 'pptx' ? '' : detail].filter(Boolean).join('　');
       if (format === 'docx') return { sectionsJson: JSON.stringify([
@@ -63,7 +67,7 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
         };
         const headline = fit(lead, 30, caption);
         const subtitle = [headline === caption ? '' : caption, ...limits,
-          fit(field('limit'), 24, '')].filter((v, i, all) => v && all.indexOf(v) === i).join('　');
+          fit(limitation, 24, '')].filter((v, i, all) => v && all.indexOf(v) === i).join('　');
         const quote = fit(action, 76, '行动建议见后页');
         const slides = [{ title: headline, subtitle, layout: 'stats', items: rows, quote }];
         const extra = [];

@@ -89,7 +89,7 @@ export function briefFacts(source: ArtifactSource) {
 }
 
 // 只对单一口径、同单位的明确数量关系作硬校验。目标值出现在原文中也不能充当实际值。
-function computedFacts(source: string, text: string, figures?: BriefFigure[], warnings?: string[]) {
+function computedFacts(source: string, text: string, figures?: BriefFigure[], warnings?: string[], strict = false) {
   const facts: { label: string; unit: string; value: number; upper?: number; line?: string }[] = [];
   let scope: string | undefined;
   const errors = new Set<string>();
@@ -134,6 +134,14 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         });
         if (gap > 0 && /(?:^|[，。；！\n]|按期率(?:为?[0-9.]+%)?)(?:已达标|符合目标|达标|达到目标)(?:[，。；！\n]|$)/.test(text))
           errors.add('按期率低于目标，尚未达标');
+      }
+    }
+    if (done[1] === '完成' && actual < total && !/未开始|未开工/.test(source)) {
+      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:未开始|未开工)$');
+      if (text.split(/[，。；！\n]/).some(part => unstarted.test(part))) {
+        const reason = '剩余计划量只表示未完成，无法判断是否已经开工';
+        if (strict) errors.add(reason);
+        else warnings?.push(reason);
       }
     }
     const good = unique(source, /其中合格(\d+)(件|单|台|套)/g);
@@ -181,9 +189,6 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         put('待判', unit, +pending[1]);
         put('已确认合格', unit, confirmed);
         if (actual <= total) put('剩余计划量', unit, total - actual);
-        if (actual < total && !/未开始|未开工/.test(source) &&
-            new RegExp('(?:^|[，。；\\n])剩余(?:计划量)?' + (total - actual) + unit + '(?:未开始|未开工)(?:[，。；\\n]|$)').test(text))
-          warnings?.push('剩余计划量只表示未完成，无法判断是否已经开工');
         // 数量闭合能证明包含关系，不能证明风险等级或流转授权。
         if (+pending[1] && confirmed && /(?<!不|非)互斥/.test(text) && text.includes('完成') && text.includes('待判') && !source.includes('互斥'))
           warnings?.push('请核对互斥范围：已完成量包含合格和待判');
@@ -319,16 +324,22 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   // 仅在用户明确限定事实来源时退回确定语气的额外结论。建议、疑问和条件句保留人工复核。
   const strict = /(?:只|仅)(?:依据|根据)(?:已给|已知|所给|提供的|上述)(?:事实|信息|数据)/.test(input);
   if (strict) {
-    if (html && input.includes('未上报') && !/月|日期|今日|当日|本班|\d[-/]\d/.test(input) &&
-        /停机[^。；\n]{0,12}\d{1,2}月\d{1,2}日/.test(output) && /(?:今日|当日)停机(?:合计)?\d/.test(output))
-      throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
+    const missingPeriod = input.includes('停机') && !/月|日期|今日|今天|当日|本班|昨日|昨天|本周|本日|\d[-/]\d/.test(input);
+    const deliveryReport = input.includes('按期率') && input.includes('月报');
+    const progressClaim = /进度(?:大体|基本|总体)?(?:正常|达标)(?!吗|与否)/;
+    const unknownPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
     for (const clause of output.split(/[。；！\n]/)) {
-      if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|尚未|并非|(?:计划|准备|禁止|不得)进入/.test(clause)) continue;
+      if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|并非|不代表|不足以|不等于/.test(clause)) continue;
+      if (deliveryReport && !input.includes('合同') && /合同(?:要求|约定|规定)/.test(clause))
+        throw Error('文件事实核对未通过：客户要求未注明合同依据，请勿写成合同约定');
+      if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?停机(?:合计|共)?\d+分钟/.test(clause))
+        throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
       const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
-        clause.match(/(?<!未|不|待|拟|将)(?:进入|处于)放行[^，。；]{0,6}(?:阶段|环节)/);
-      const pace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input) &&
+        clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得)(?:进入|处于|已(?:推进|进行)[至到])放行[^，。；]{0,6}(?:阶段|环节)/);
+      const pace = unknownPace &&
         clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
-      const claim = stage || pace;
+      const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
+      const claim = stage || pace || progress;
       if (claim) throw Error('文件事实核对未通过：没有依据断言「' + claim[0] + '」，请只保留已知状态');
     }
   }
@@ -342,7 +353,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     warnings.push('未提供停机统计时段，请核对日期或班次');
   if (input.includes('未上报') && /全厂[^，。；\n]{0,12}(?:被[低高]估|(?<!是否|可能)实际[高低]于\d)/.test(output))
     warnings.push('缺报不能确定全厂偏差方向，请核对判断依据');
-  const derived = computedFacts(input, output, undefined, warnings);
+  const derived = computedFacts(input, output, undefined, warnings, strict);
   if (derived.length) {
     const extra = numbersOutsideSources(prose, [], [prompt, ...derived].join('\n'));
     if (extra.length) warnings.push('下列数字未能从输入或计算中核实：' + extra.slice(0, 3).join('、'));
@@ -376,13 +387,15 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     if (input.includes('暂缓' + action) && prose.split('\n').some(row => {
       if (!row.trim().startsWith('|')) return false;
       const [task, owner] = row.slice(row.indexOf('|') + 1).split('|').map(s => s.trim());
-      if (!task?.replace(/执行$/, '').endsWith(action) || !owner || /^(?:待定|未定|[—-]+)$/.test(owner)) return false;
+      if (!task?.replace(/执行$/, '').endsWith(action) || !owner || /^(?:待定|未定|待确认|[—-]+)$/.test(owner)) return false;
       if (/^待[^，。]{1,16}后执行$/.test(owner)) {
         conditionAsOwner = true;
         return false;
       }
       const assigned = input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
-      if (!assigned && strict && input.includes('面向' + owner) && !task.includes('建议'))
+      const reader = input.match(/面向([^，。；、]{2,30})/)?.[1];
+      const readerOnly = owner.length >= 2 && (reader?.endsWith(owner) || reader?.startsWith(owner));
+      if (!assigned && strict && readerOnly && !task.includes('建议'))
         throw Error('文件事实核对未通过：读者身份不能代替' + action + '授权，请将未指定的执行人留待确认');
       return !assigned;
     })) warnings.push('请核对' + action + '执行人的授权，前置条件不能代替授权');
