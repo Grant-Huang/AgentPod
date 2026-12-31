@@ -4,6 +4,7 @@
  *
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
+import type { Hedge } from './acceptance.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 import { voiced } from './polish.ts';
@@ -102,12 +103,14 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
   const chapter = paragraphs.join('\n\n') + '\n' + takeaway;
   const errors: string[] = [];
   const placed: PlacedFigure[] = [];
+  // 多给了几张时取前面合格的，不整批退回
   if (items.length > most) errors.push((kept.length ? '这次只画 ' : '一章最多 ') + most + ' 张图，现在是 ' + items.length + ' 张');
-  items.slice(0, most).forEach((item, i) => {
+  items.forEach((item, i) => {
+    if (placed.length >= most) return;
     const label = '第 ' + (i + 1) + ' 张图：';
     try {
       const spec = parseChapterFigure(diagramOf(item), chapter);
-      const poor = tangled(spec) || sameTable(spec, paragraphs) || invented(spec, chapter) || figureTalk(spec, chapter);
+      const poor = tangled(spec) || sameTable(spec, paragraphs) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
       if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
       const digits = typeof item.after === 'string' ? /^\s*\[?\s*(\d+)\s*\]?\s*$/.exec(item.after)?.[1] : undefined;
@@ -126,7 +129,8 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       errors.push(label + why + (short.length ? '。可以换成正文小标题里的说法，全名放进单元格或说明：' + short.join('、') : ''));
     }
   });
-  if (errors.length && !(final && placed.length)) throw Error(errors.join('\n'));
+  const spared = items.length > most && placed.length === most;
+  if (errors.length && !spared && !(final && placed.length)) throw Error(errors.join('\n'));
   return placed.sort((a, b) => a.after - b.after);
 }
 
@@ -154,6 +158,34 @@ export function tangled(spec: FigureSpec): string {
   const crossings = diagramCrossings(spec);
   return crossings > 2 ? '连线有 ' + crossings + ' 处交叉，看不清。减少关系，或改用 compare' : '';
 }
+/** 对照表里两行说的是同一件事 */
+function twinRows(spec: FigureSpec): string {
+  if (!('rows' in spec)) return '';
+  for (const [k, a] of spec.rows.entries()) for (const b of spec.rows.slice(k + 1)) {
+    const same = a.cells.every((x, i) => normalizeQuote(x).length >= 4 && Math.min(sharedIn(x, b.cells[i]), sharedIn(b.cells[i], x)) >= 0.7);
+    if (same) return '「' + a.title + '」和「' + b.title + '」两行内容几乎一样，合成一行或换一个维度';
+  }
+  return '';
+}
+/** 核对说只是丢了“可能”“理论上”这类限定的，直接换掉那几个字，不必整张重画；换不成的原样返回，由调用方重画 */
+export function addHedges(figures: PlacedFigure[], hedges: Hedge[], chapter: string): { figures: PlacedFigure[]; failed: Hedge[] } {
+  let out = figures;
+  const failed = hedges.filter(({ old, next }) => {
+    const word = HEDGES.find((w) => next.includes(w) && !old.includes(w) && chapter.includes(w));
+    const digits = (s: string) => (s.match(/\d+/g) ?? []).join();
+    // 只许补上正文里有的限定，不许借机改别的内容
+    if (!word || digits(old) !== digits(next) || visualLength(next) > visualLength(old) + 8 || sharedIn(old, next) < 0.6) return true;
+    let hits = 0;
+    const swap = (v: unknown, key = ''): unknown => typeof v === 'string' ? (v === old && !/^(?:id|type|from|to|kind)$/.test(key) ? (hits++, next) : v)
+      : Array.isArray(v) ? v.map((x) => swap(x, key)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x, k)])) : v;
+    const changed = out.map((x) => ({ after: x.after, spec: swap(x.spec) }));
+    if (hits !== 1) return true;
+    try { out = changed.map((x) => ({ after: x.after, spec: parseChapterFigure(x.spec, chapter) })); return false; } catch { return true; }
+  });
+  return { figures: out, failed };
+}
+const HEDGES = ['可能', '理论上', '或许', '有时', '往往', '通常', '多数', '未必', '不一定', '推测', '有望', '如果', '大约', '部分'];
+
 /** 对照表的各行（或各列）就是正文里某张表的各行：等于把表重画一遍 */
 function sameTable(spec: FigureSpec, paragraphs: string[]): string {
   if (!('rows' in spec)) return '';

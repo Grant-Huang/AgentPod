@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.ts';
-import { figureRequest, figureSvg, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
+import { addHedges, figureRequest, figureSvg, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength } from '../src/shared/diagramLayout.ts';
 import { parseFigureSpec } from '../src/shared/figureLayout.ts';
 
@@ -91,4 +91,28 @@ it('图里谈稿子或资料的话退回；同样字眼的真内容不误伤', (
   const say = (column: string) => place(table([column, '做法'], [['先', ['先看油位', '先看油位']], ['后', ['再看温度', '再看温度']]]), text);
   for (const bad of ['正文举的例子', '正文里的例子', '本章内容', '资料中的说法']) assert.throws(() => say(bad), /谈稿子或资料/, bad);
   for (const good of ['正文字号', '资料中心', '本章程']) assert.equal(say(good).length, 1, good);
+});
+
+it('多给一张时取前两张合格的；两行内容几乎一样的退回', () => {
+  const text = ['定期保养先看油位再看温度。', '临时保养先停机再查声音。', '大修要拆开主轴逐件测量。', '大修之后还要试运行一天。'];
+  const one = (a: string, b: string) => table(['先做', '再做'], [['甲类', [a, b]], ['乙类', ['先停机', '再查声音']]]);
+  const three = { figures: [{ after: 1, diagram: one('先看油位', '再看温度') }, { after: 2, diagram: { type: '不存在' } }, { after: 3, diagram: one('拆开主轴', '逐件测量') }] };
+  assert.equal(parseChapterFigures(three, text, '').length, 2);
+  assert.throws(() => parseChapterFigures({ figures: three.figures.slice(0, 2) }, text, ''), /第 2 张图/);
+  const twin = table(['定期', '临时'], [['风险', ['先看油位再看温度', '先停机再查声音']], ['后果', ['先看油位再看温度', '先停机再查声音']]]);
+  assert.throws(() => place(twin, text), /几乎一样/);
+});
+
+it('只丢了限定的由代码补上；借机改内容、正文没有的限定、对不上位置的不收', () => {
+  const chapter = '边说边想理论上能缩短等待，先停机再查声音一共 3 步，换油能延长寿命。';
+  const figures = [{ after: 1, spec: parseFigureSpec(table(['做法', '结果'], [['甲', ['边说边想', '能缩短等待']], ['乙', ['先停机', '再查声音']]])) }];
+  const go = (old: string, next: string) => addHedges(figures, [{ old, next, text: '丢了限定' }], chapter);
+  const ok = go('能缩短等待', '理论上能缩短等待');
+  assert.equal(ok.failed.length, 0);
+  assert.ok(JSON.stringify(ok.figures).includes('理论上能缩短等待'));
+  assert.ok(!JSON.stringify(figures).includes('理论上'), '不改原来的图');
+  for (const [old, next] of [['能缩短等待', '可能缩短等待'], ['能缩短等待', '理论上换油延长寿命'], ['没有这一格', '理论上没有这一格'], ['能缩短等待', '能缩短等待吧']]) assert.equal(go(old, next).failed.length, 1, next);
+  const parsed = parseFigureCheck({ problems: [{ type: 'certainty', text: '丢了限定', old: '能缩短等待', new: '理论上能缩短等待' }, { type: 'certainty', text: '推测画成确定' }] });
+  assert.equal(parsed.hedges.length, 1);
+  assert.equal(parsed.wrong, '推测画成确定', '没给改法的仍要重画');
 });

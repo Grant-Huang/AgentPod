@@ -183,7 +183,7 @@ it('字数或必讲项不够就整篇重写一次，后一篇看到重写稿；�
   assert.ok(good.saved.reviewed.some((x: string) => /讲座1 整篇重写（原稿字数不够，原稿没讲到乙方案）：原稿 \d+ 字，重写稿 \d+ 字.*采用重写稿/.test(x)));
   assert.doesNotMatch(good.text, /未达标/);
   // 章数不对、比原稿短：都不再请求第二遍，保留原稿
-  for (const [redo, note] of [['## 方案\n只有一章。', '重写稿不可用，保留原稿'], ['## 方案\n甲方案。\n\n## 延迟\n较高。', '更短或丢了必讲内容，保留原稿']]) {
+  for (const [redo, note] of [['## 方案\n只有一章。', '重写稿不可用（章节数量不对：大纲有 2 章，稿件里以“## ”开头的有 1 个），保留原稿'], ['## 方案\n甲方案。\n\n## 延迟\n较高。', '更短或丢了必讲内容，保留原稿']]) {
     const bad = await run(t, own(redo));
     assert.equal(bad.error, undefined);
     assert.equal(count(bad.calls, '现在重写整个'), 1, note);
@@ -738,4 +738,32 @@ it('重画不成的章只在未达标里说一次', async (t) => {
   const again = await run(t, (x) => (drawing(x) ? '不是 JSON' : undefined), withRedraw(first.saves.at(-1), [{ chapter: 2 }]), drawPrompt);
   assert.equal(again.error, undefined);
   assert.equal((again.text.match(/^- 第 2 章/gm) ?? []).length, 1, again.text);
+});
+
+it('前面几章一直画不成，后面的章仍有自己的重试机会；抄正文的备用图不放', async (t) => {
+  const tried: Record<string, number> = {};
+  const { calls, saved, html, error } = await run(t, () => undefined, undefined, drawPrompt, (_, x) => {
+    if (!drawing(x)) return undefined;
+    const n = /为第 (\d)/.exec(x)![1];
+    tried[n] = (tried[n] ?? 0) + 1;
+    return n === '4' && tried[n] > 1 ? compare('两种方案') : '{"figures":[{"after":1,"diagram":{"type":"没有这种"}}]}';
+  });
+  assert.equal(error, undefined);
+  assert.equal(saved.sections[3].figures?.length, 1, '最后一章第二次画成');
+  assert.ok(calls.filter((c) => drawing(c.text)).length <= 12, '总数仍有上限');
+  assert.equal((html!.match(/<figure class="diagram">/g) ?? []).length, 1);
+});
+
+it('核对只说丢了限定时直接补字，不重画；强模型的 JSON 没写完整再给一次', async (t) => {
+  const fact = '甲方案理论上能更快回答。';
+  const draft = (x: string) => (x.includes('现在一次写完整个讲座1') ? '## 方案\n' + fact + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。' : undefined);
+  const quick = compare('两种方案').replace('先听完', '能更快回答');
+  const a = await run(t, (x) => draft(x) ?? (drawing(x) ? (/为第 1 章/.test(x) ? quick : compare('两种方案')) : x.includes('核对图示与正文') && x.includes('能更快回答"') ? '{"problems":[{"type":"certainty","text":"丢了理论上","old":"能更快回答","new":"理论上能更快回答"}]}' : undefined), undefined, drawPrompt);
+  assert.equal(a.error, undefined);
+  assert.equal(a.calls.filter((c) => /为第 1 章[^]*配图，只返回/.test(c.text)).length, 1);
+  assert.match(JSON.stringify(a.saved.sections[0].figures), /理论上能更快回答/);
+  let strong = 0;
+  const b = await run(t, () => undefined, undefined, drawPrompt, (model, x) => (!drawing(x) ? undefined : !/为第 1 章/.test(x) ? compare('两种方案') : model === 'light' ? '不是 JSON' : ++strong === 1 ? '{"figures":[{"after":1,"diagram":{"title":"半' : compare('两种方案')));
+  assert.equal(b.saved.sections[0].figures?.length, 1);
+  assert.equal(strong, 2);
 });

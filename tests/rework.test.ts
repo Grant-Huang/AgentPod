@@ -114,8 +114,8 @@ it('返修后逐条作答：没依据、没回答、依据对不上的分开；�
   assert.deepEqual([...got.notes], [[0, ''], [1, '还缺两行']]);
   assert.deepEqual([got.baseless, got.silent], [[1], [2, 4]]);
   assert.deepEqual(freshSentences('旧句子在这里已经写过一遍了。', section('旧句子在这里已经写过一遍了。工程师关心的是接口和性能指标。本文判断：可以先讲结论再讲过程。', '| 受众不同 | 信息的选择和结构也应不同 |'), sources), ['工程师关心的是接口和性能指标。']);
-  for (const x of ['资料中共列出八项对应关系。', '这里可见的只有两项。']) assert.equal(voiced(x).length, 1, x);
-  for (const x of ['故障共有八项，逐一说明。', '这里只有两种办法。']) assert.equal(voiced(x).length, 0, x);
+  for (const x of ['资料中共列出八项对应关系。', '这里可见的只有两项。', '它值得另作专门讨论，这里只需知道它存在。']) assert.equal(voiced(x).length, 1, x);
+  for (const x of ['故障共有八项，逐一说明。', '这里只有两种办法。', '价格由双方另行商定。']) assert.equal(voiced(x).length, 0, x);
 });
 
 it('意见要求删内容时可以删短；普通改写的下限不变；点名去掉的说法还在就退回', () => {

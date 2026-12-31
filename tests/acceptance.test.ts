@@ -51,7 +51,7 @@ it('验收意见先核实：原句对不上的病句、说不出名称的缺项�
   assert.equal(gap({ kind: 'undefined', text: '前面讲过的乙方案更快' }), 1, '原句可以在别章');
   assert.throws(() => parseGaps({}, sections));
   assert.deepEqual(linesAbout([source], ['乙方案', '没有的']), [{ doc: 1, line: 2 }]);
-  assert.deepEqual(parseFigureCheck({ problems: [{ type: 'minor', text: '“或”写成并列' }, { type: 'opposite', text: '意思反了' }] }), { wrong: '意思反了', minor: '“或”写成并列' });
+  assert.deepEqual(parseFigureCheck({ problems: [{ type: 'minor', text: '“或”写成并列' }, { type: 'opposite', text: '意思反了' }] }), { wrong: '意思反了', minor: '“或”写成并列', hedges: [] });
   const minor = (text: string) => parseFigureCheck({ problems: [{ type: 'minor', text }] }).wrong;
   assert.ok(minor('正文是可能提升，图里画成确定上升'), '标成措辞出入也不放行');
   assert.ok(minor('嘴巴的延伸连到了大脑的延伸，正文是表达'));
@@ -217,7 +217,7 @@ it('关系图一直画不成时，由代码画 SVG 步骤图', async (t) => {
   assert.ok(html.includes('先听') && !html.includes('<ol class="flow">'));
 });
 
-it('连续几章画图失败后，后面每章仍各试一次强模型，总次数不超过章数的两倍，缺图的章节由代码画', async (t) => {
+it('连续几章画图失败后，后面每章仍请强模型画、能改一次，总次数不超过章数的三倍，缺图的章节由代码画', async (t) => {
   const heads = ['甲', '乙', '丙', '丁'];
   const { html, calls } = await run(t, '乙方案边听边想。', true, '根据附件写一份深度报告，html格式，约8000字，要有svg配图', (text) =>
     text.includes('配图，只返回') ? '不是 JSON'
@@ -227,7 +227,7 @@ it('连续几章画图失败后，后面每章仍各试一次强模型，总次�
   assert.ok(chapters >= 3);
   assert.equal(html.match(/<svg/g)?.length, chapters);
   const asked = calls.filter((c) => c.includes('配图，只返回'));
-  assert.ok(asked.length <= chapters * 2, '画图请求 ' + asked.length);
+  assert.ok(asked.length <= chapters * 3, '画图请求 ' + asked.length);
   for (let i = 1; i <= chapters; i++) assert.ok(asked.some((c) => c.includes('为第 ' + i + ' 章')), '第 ' + i + ' 章没有试过');
 });
 
