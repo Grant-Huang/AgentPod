@@ -53,11 +53,12 @@ test('没有建议时报错，不出空栏目', () => {
   for (const s of [undefined, [], [' '], [1]]) assert.throws(() => plan(prompt)!.render({ suggestions: s }, '纪要'), /suggestions/);
 });
 
-test('普通会话只向模型索要建议，首次调用即登记完整 Word，退回后恢复完整正文选项', async () => {
+test('普通会话只向模型索要建议，首次调用即登记完整 Word，首次退回仍只改建议，再次退回才开放完整正文', async () => {
   const { runHarnessSession } = await import('../server/harness.ts');
   const calls: any[] = [];
   // 首稿在建议里写入无依据的状态，应被退回；第二稿正常
-  const drafts = [['试制阶段已完成，进入放行评审阶段'], ['留存复测原始记录']];
+  const bad = ['试制阶段已完成，进入放行评审阶段'];
+  const drafts = [bad, bad, ['留存复测原始记录']];
   let first = 0;
   const endpoint = createServer((req, res) => {
     if (req.method !== 'POST') { res.writeHead(404).end(); return; }
@@ -76,19 +77,21 @@ test('普通会话只向模型索要建议，首次调用即登记完整 Word，
     const addr = endpoint.address();
     assert.ok(addr && typeof addr !== 'string');
     const model = { provider: 'local' as const, modelId: 'fixture', baseUrl: 'http://127.0.0.1:' + addr.port + '/v1' };
-    for (first of [1, 0]) {
+    for (first of [2, 1, 0]) {
       calls.length = 0;
       const events: StreamEvent[] = [];
       await runHarnessSession({ prompt, history: [], enterpriseAssets: 'none',
-        settings: { lightweight: model, escalation: model, maxSteps: 3, sqlErrorThreshold: 2, autoEscalate: false },
+        settings: { lightweight: model, escalation: model, maxSteps: 4, sqlErrorThreshold: 2, autoEscalate: false },
         emit: ev => events.push(ev) });
       const tools = calls.map(c => c.tools.find((t: any) => t.function.name === 'create_artifact').function.parameters);
       assert.deepEqual(Object.keys(tools[0].properties).sort(), ['brief', 'fileName', 'format', 'title']);
       assert.deepEqual(Object.keys(tools[0].properties.brief.properties), ['suggestions']);
       const artifacts = events.filter(e => e.type === 'artifact');
       assert.equal(artifacts.length, 1, JSON.stringify(events.filter(e => e.type === 'tool_result')));
-      if (first) assert.equal(calls.length, 1, '无警告时一次即结束');
-      else assert.ok(tools[1].properties.sectionsJson && tools[1].properties.brief);
+      assert.equal(calls.length, 3 - first, '无警告时交付即结束');
+      // 第二次仍只要建议；第三次同时提供完整正文
+      if (first < 2) assert.deepEqual(Object.keys(tools[1].properties).sort(), ['brief', 'fileName', 'format', 'title']);
+      if (!first) assert.ok(tools[2].properties.sectionsJson && tools[2].properties.brief);
       const zip = await JSZip.loadAsync(getStoredArtifact((artifacts[0] as any).artifact.artifactId)!.buffer);
       const text = (await zip.file('word/document.xml')!.async('text')).replace(/<[^>]+>/g, '');
       assert.match(text, /背景.*复测未完成.*决定.*暂缓放行.*王宁周三.*复测合格且质量主管签字后，方可放行.*待确认.*建议留存复测原始记录/s);

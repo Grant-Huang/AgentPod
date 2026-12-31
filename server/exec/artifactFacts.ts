@@ -112,6 +112,10 @@ function strictClaims(input: string, output: string, warnings: string[], figure?
       if (/待判[^。；]*合格率(?:可能|会|将)?(?:上浮或|上升或)?(?:下修|下降|降低|(?:存在)?上下(?:浮动|波动))/.test(clause)
         && !/已判|预测|预计|班次结束|新增|扩大|不一定|不应|不可能|不代表|不意味着|无法判断|未必|历史|环比/.test(clause))
         reasons.add('本批待判结果不会降低已完成中的确认合格占比，请区分班末预测与当前批次');
+      // 全部待判都不合格时占比等于现值，因此写成“低于现值”必然不成立；高于现值的门槛不在此列
+      const floor = /待判[^。；]*合格率(?:可能|会|将)?(?:跌破|低于|跌至)(\d+(?:\.\d+)?)%/.exec(clause);
+      if (floor && +floor[1] <= 100 * confirmed / (confirmed + pending) && !/已判|班末|预测|预计|班次结束|新增|历史|环比|占计划|未必|不一定/.test(clause))
+        reasons.add('待判全部不合格时，已完成中的合格占比仍是' + percent(confirmed, confirmed + pending) + '，不会更低');
       const lower = /待判.*?合格(?:品)?(?:产出|产量|数量?|件数|量)(?:可能|会|将)?(?:低于|少于|不足)(?:当前|目前|现有|已确认的?)?(\d+)(?![\d.%])/.exec(clause);
       if (lower && +lower[1] <= confirmed) {
         const reason = '待判结果不会减少已确认合格的' + confirmed + figure!.unit;
@@ -361,7 +365,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       // 区分差额和实绩。动词后的数量修饰任务对象时，不是产量。
       if ((label === '按期' || label === '完成') && /(?<!至)[少多差]$/.test(prefix)) break;
       if (label === '完成' &&
-          /^(?:待判品?|产品|物料)?(?:的)?(?:判定|复测|检验|复核|检测|检查)/.test(text.slice(m.index + m[0].length))) break;
+          /^(?:待判品?|产品|物料)?(?:的)?(?:质量|品质|最终)?(?:判定|复测|检验|复核|检测|检查)/.test(text.slice(m.index + m[0].length))) break;
       if (label === '合格率' && /已判(?:定)?(?:件|量)?$/.test(prefix)) break;
       // 未知分项或小计无法证明是整线总量。
       if ((unit === '分钟' || unit === '小时') && totals.includes(label) &&
