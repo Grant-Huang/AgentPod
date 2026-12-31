@@ -1,0 +1,30 @@
+{
+ "label": "PPTX-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 74934,
+ "sha256": "66bdeb9146b973b0de695e69e235940d108261a5b63c49715822196352baecd7",
+ "artifactId": "2e5c511b-89fd-47e1-b586-9ffac8361396",
+ "fileName": "班前会简报_班次进度与风险.pptx",
+ "sessionFile": "sess_1798675390794_64g0p.json",
+ "route": {
+  "conversationId": "sess_1798675390794_64g0p",
+  "traceId": "a6e21663-cb26-42d2-bbe2-5e5cbefa49ff",
+  "taskId": "task_myasvxx92ks69g",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 10,
+   "successRate": 0.4,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "sessionRef": "[local-session]"
+}

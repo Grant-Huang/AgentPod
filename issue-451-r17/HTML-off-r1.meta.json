@@ -1,0 +1,30 @@
+{
+ "label": "HTML-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1562,
+ "sha256": "f5ce0f886b2009ec1b1f72e7b9868468d2a6c4b0818084a2eeb26dd8db315a82",
+ "artifactId": "2a096924-9799-4009-a0cc-05f222414e2e",
+ "fileName": "停机损失简报-A线-B线未上报.html",
+ "sessionFile": "sess_1798674884777_5sml4.json",
+ "route": {
+  "conversationId": "sess_1798674884777_5sml4",
+  "traceId": "9bc6c5fe-af85-4eaa-a926-124aa7484cac",
+  "taskId": "task_myasl3h91qc6iv",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 25,
+   "successRate": 0.28,
+   "deliverable": "html",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "sessionRef": "[local-session]"
+}

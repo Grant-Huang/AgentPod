@@ -1,0 +1,30 @@
+{
+ "label": "HTML-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1785,
+ "sha256": "09bb75ee94e6ce8d48c7cf44ad93ed7fa6b660d418772efccbfc74db117334b2",
+ "artifactId": "1c312a5c-38ea-4e06-81ca-899d38b42163",
+ "fileName": "downtime-loss-brief.html",
+ "sessionFile": "sess_1798674985956_hw70i.json",
+ "route": {
+  "conversationId": "sess_1798674985956_hw70i",
+  "traceId": "e483c9d5-b6fd-471d-8cb8-1f4627ee504d",
+  "taskId": "task_myasn9jr1wktnf",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 28,
+   "successRate": 0.35714285714285715,
+   "deliverable": "html",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "sessionRef": "[local-session]"
+}

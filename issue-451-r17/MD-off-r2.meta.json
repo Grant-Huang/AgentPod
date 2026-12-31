@@ -1,0 +1,30 @@
+{
+ "label": "MD-off-r2",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 568,
+ "sha256": "b3d6a2d9178eec3daf938b34f76baae6b054fdea44571549a3fc0b4a728c1dca",
+ "artifactId": "f4ee2b92-4f9b-42d8-874c-352235eb72b0",
+ "fileName": "delivery-monthly-report.md",
+ "sessionFile": "sess_1798674749848_nrt03.json",
+ "route": {
+  "conversationId": "sess_1798674749848_nrt03",
+  "traceId": "8d6ee224-9efd-4dee-9939-5c79f9b31c62",
+  "taskId": "task_myasi7d81i7y0s",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 21,
+   "successRate": 0.14285714285714285,
+   "deliverable": "markdown",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "sessionRef": "[local-session]"
+}

@@ -1,0 +1,30 @@
+{
+ "label": "MD-on-r2",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 545,
+ "sha256": "d7bed014007b660416bc9f7d4a8279c6b74205304fe92651be47f13e2cdfb351",
+ "artifactId": "4f8be56d-d05c-4cd7-a477-eff506cd5633",
+ "fileName": "交付月报_按期率分析.md",
+ "sessionFile": "sess_1798674716117_g6204.json",
+ "route": {
+  "conversationId": "sess_1798674716117_g6204",
+  "traceId": "2e8c333f-adb0-4c7e-bd38-0c696d0c2ee1",
+  "taskId": "task_myashhc91g08x9",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 20,
+   "successRate": 0.1,
+   "deliverable": "markdown",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "sessionRef": "[local-session]"
+}

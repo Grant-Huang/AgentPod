@@ -1,0 +1,30 @@
+{
+ "label": "PPTX-on-r2",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 76695,
+ "sha256": "c3f31750208a60258a21041bb033165371e5151110086aa4d22f0c3244558580",
+ "artifactId": "1f51e7c2-d7bb-4f51-8d62-1f0c1daa8139",
+ "fileName": "班前会简报_班次进度与质量风险.pptx",
+ "sessionFile": "sess_1798675323327_o4f1c.json",
+ "route": {
+  "conversationId": "sess_1798675323327_o4f1c",
+  "traceId": "fc64b9ad-131b-4e90-9b52-82cf6deab10d",
+  "taskId": "task_myasuhv62gdsn8",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 8,
+   "successRate": 0.25,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "sessionRef": "[local-session]"
+}

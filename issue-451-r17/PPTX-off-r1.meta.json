@@ -1,0 +1,30 @@
+{
+ "label": "PPTX-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 80606,
+ "sha256": "c8eaac390a21fde6c03a76f371918c55e419736ae198e2ae43c2aa70675294cf",
+ "artifactId": "ad006a2c-bb5f-4369-ae24-4c72fbec4c27",
+ "fileName": "班前会简报.pptx",
+ "sessionFile": "sess_1798675289594_8jwcj.json",
+ "route": {
+  "conversationId": "sess_1798675289594_8jwcj",
+  "traceId": "04657b80-3d37-4f80-8752-bf1cd13efd3b",
+  "taskId": "task_myastru72es5oi",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 7,
+   "successRate": 0.14285714285714285,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 4,
+ "serverEntries": 22,
+ "sessionRef": "[local-session]"
+}

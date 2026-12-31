@@ -1,0 +1,30 @@
+{
+ "label": "DOCX-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": false,
+ "size": 0,
+ "sha256": null,
+ "artifactId": null,
+ "fileName": null,
+ "sessionFile": "sess_1798675087185_6nfvj.json",
+ "route": {
+  "conversationId": "sess_1798675087185_6nfvj",
+  "traceId": "20a278c2-68c7-438c-a0f7-f273a9ba08f1",
+  "taskId": "task_myaspfnp22qy2q",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 31,
+   "successRate": 0.41935483870967744,
+   "deliverable": "word",
+   "approval": false
+  }
+ },
+ "proxyEntries": 8,
+ "serverEntries": 31,
+ "sessionRef": "[local-session]"
+}

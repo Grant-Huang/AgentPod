@@ -1,0 +1,30 @@
+{
+ "label": "DOCX-on-r2",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 10017,
+ "sha256": "7071993f0c0e6fdf0c3726d538425f780ef7412f6f369e91ebc85b6c010a6ebd",
+ "artifactId": "b5dacba1-14c2-4b81-b1af-fa6b8fbed001",
+ "fileName": "线束试制交接纪要.docx",
+ "sessionFile": "sess_1798675120883_z9bhn.json",
+ "route": {
+  "conversationId": "sess_1798675120883_z9bhn",
+  "traceId": "6bd36cef-2517-45b2-ae29-82b626e03ba1",
+  "taskId": "task_myasq5ns2417kf",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 32,
+   "successRate": 0.40625,
+   "deliverable": "word",
+   "approval": false
+  }
+ },
+ "proxyEntries": 4,
+ "serverEntries": 20,
+ "sessionRef": "[local-session]"
+}

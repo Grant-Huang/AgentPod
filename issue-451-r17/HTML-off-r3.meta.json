@@ -1,0 +1,30 @@
+{
+ "label": "HTML-off-r3",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1694,
+ "sha256": "79bf3b544f9969953254626c67ecf855166fe0c113dab315478a4064aa26af4a",
+ "artifactId": "73ac6de1-f3ac-4b8b-be97-500501fca7e3",
+ "fileName": "停机损失简报-A线.html",
+ "sessionFile": "sess_1798675019705_ahp08.json",
+ "route": {
+  "conversationId": "sess_1798675019705_ahp08",
+  "traceId": "c4a5839a-c6cf-4dd3-8894-d37c0f5aeac7",
+  "taskId": "task_myasnzl81yovsh",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 29,
+   "successRate": 0.3793103448275862,
+   "deliverable": "html",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "sessionRef": "[local-session]"
+}

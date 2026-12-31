@@ -1,0 +1,30 @@
+{
+ "label": "PPTX-off-r2",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 75702,
+ "sha256": "459002136f67a24b87953ac1eb16b649cf002cf5d2b054f9356765aa02eb9c47",
+ "artifactId": "cf96f65d-8df5-4948-b7a4-9117b306cf50",
+ "fileName": "班前会进度简报.pptx",
+ "sessionFile": "sess_1798675357060_ni5io.json",
+ "route": {
+  "conversationId": "sess_1798675357060_ni5io",
+  "traceId": "6c4e64cc-da04-42b8-b5e7-00a1af0df573",
+  "taskId": "task_myasv7w82iasgz",
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 9,
+   "successRate": 0.3333333333333333,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 4,
+ "serverEntries": 22,
+ "sessionRef": "[local-session]"
+}
