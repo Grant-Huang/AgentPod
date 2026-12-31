@@ -16,6 +16,15 @@ const EXTRA_FORMAT = new RegExp(
   '(?:附(?!件|录)|配|另|再|外加|加上|同时|并|也)(?:(?!章|节|段|根据|读|查|用|从|参考|对照|讲|介绍|分析)[^，,。；]){0,8}?(' + FORMAT + '(?:' + JOINED + FORMAT + ')*)', 'i');
 /** 能与单独写出的格式搭配成交付要求的动作；比正文里的动作词宽，因为格式已单独点明 */
 const WRITING_ACTION = /整理|总结|梳理|提炼|汇总|归纳|改写|写|做|生成|创建|制作|输出|导出|交付|编写|改编|转换/;
+/**
+ * “交付”和“保存、存”后面要紧跟格式才算：“交付 HTML 文件”“交付为 HTML”“交付物是 Word”“保存成网页”，或前面写了“以 HTML 文件交付”。
+ * 格式后面接“的”，说的是另一个文件（“原来交付为 HTML 的那份”），不算
+ */
+const DELIVER = '(?:交付(?:物)?\\s*(?:[为成是：:]|一[个份篇])?|(?:保存|存)[为成])(?=\\s*' + FORMAT + '(?!\\w)(?!\\s*的))' +
+  '|(?<=(?:用|以|按)\\s*' + FORMAT + '\\s*(?:格式|文件|文档)?\\s*)交付';
+/** 交付动作 */
+const ACTION = new RegExp(
+  '(?:给我(?=\\s*(?:一份|一个)?\\s*html?\\b)|生成|创建|制作|' + DELIVER + '|导出|做一?份|做个|做一个|做成(?!了)|写一[个份篇]|另存为|输出|转(?:换)?[成为]|[改换][成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)', 'i');
 /** Excel 多半是输入。“excel 里的数据”“分析 excel 的报告”都不算要交付 */
 const XLSX_INPUT = /^\s*(?:里|中|的|内|数据(?!表)|内容)/;
 
@@ -81,10 +90,7 @@ export function documentOutputs(prompt: string): OutputFormat[] {
       accept(lastFormats(bare[1]), more);
       continue;
     }
-    const action =
-      /(?:给我(?=\s*(?:一份|一个)?\s*html?\b)|生成|创建|制作|交付(?=\s*(?:HTML?|Markdown|PPTX?|Word|DOCX)\b)|导出|做一?份|做个|做一个|做成(?!了)|写一[个份篇]|另存为|输出|转(?:换)?[成为]|[改换][成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
-        clause,
-      );
+    const action = ACTION.exec(clause);
     if (
       !action ||
       NEGATED_LEAD.test(clause.slice(0, action.index))
@@ -104,7 +110,7 @@ export function documentOutputs(prompt: string): OutputFormat[] {
     if (kinds.length === 1 && kinds[0] === 'xlsx' && !more &&
       !/^(?:生成|创建|制作|导出|输出|另存为|做|转|整理[成为])[^，,。；]{0,8}?(?:excel|xlsx|电子表格)/i.test(target)) kinds = [];
     if (!kinds.length) {
-      const lead = clause.slice(0, action.index).match(/(?:用|以|按)\s*(html|markdown|word|pptx?|docx)\s*(?:格式)?\s*$/i)?.[1];
+      const lead = clause.slice(0, action.index).match(/(?:用|以|按)\s*(html|markdown|word|pptx?|docx)\s*(?:格式|文件|文档)?\s*$/i)?.[1];
       if (lead) kinds = [kindOf(lead)];
     }
     accept(kinds, more);

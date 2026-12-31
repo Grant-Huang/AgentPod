@@ -17,11 +17,14 @@ export interface FinalDraft {
 }
 export interface SlidePage { title: string; points: string[] }
 
-const strip = (s: string) => stripCitations(s).replace(/\*\*|`/g, '').replace(/^\s*(?:#{1,6}|>|[-*+]|\d+[.)、])\s*/, '').trim();
+const inline = (s: string) => stripCitations(s).replace(/\*\*|`/g, '').trim();
+/** 再去掉行首的标题、引用和列表标记；“91.63%”“-5”是数值，不是标记 */
+const strip = (s: string) => inline(s).replace(/^(?:#{1,6}|>|[-*+](?!\d)|\d+(?:\.(?!\d)|[)、]))\s*/, '').trim();
 const NUMBERS = /\d+(?:[.,]\d+)*%?/g;
 const FENCE = /^\s*(`{2,}|~{3,})/;
 const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map((c) => strip(c));
+/** 单元格里没有列表和引用，开头的“-、+、>、数字.”都属于数值本身 */
+const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(inline);
 
 /** 正文段落里的 Markdown 表格；代码块里的不算 */
 export function draftTables(paragraphs: string[]): { headers: string[]; rows: string[][] }[] {
