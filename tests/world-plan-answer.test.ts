@@ -141,7 +141,7 @@ describe('主循环：只写计划不执行', () => {
   });
 
   it('缺条件追问、禁止查询和已读后答空不追加调用', async () => {
-    assert.equal((await run('产线上半年产量', [{ text: '请提供产线编号。' }])).bodies.length, 1);
+    assert.equal((await run('产线上旬产量', [{ text: '请提供产线编号。' }])).bodies.length, 1);
     assert.equal((await run('不要查 MES，润色这句：暂无产量数据', [{ text: '暂无产量数据。' }])).bodies.length, 1);
     const r = await run('查询工单 WO-X', [
       { tool: 'world_query', args: {world_id:'mes',operation:'mes.work_order.find',arguments_json:'{"order_number":"WO-X"}'} },
