@@ -203,7 +203,8 @@ export function numbersOutsideSources(output: string, docs: UploadedDocumentCont
     const power = /^10-?\d+/.exec(plain(/^10[⁻−]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+/.exec(m[0])![0]))![0];
     if (!powers.has(power)) found.set(power, m[0].trim());
   }
-  const text = wholeSeconds(output).replace(/\[资料[^\]]*\]/g, '').replace(/^\s*(?:#+\s*)?\d+[.、)]\s*/gm, '');
+  // 行首序号不核对；点号后面紧跟数字的是小数（“91.63% 是……”），要整个核对
+  const text = wholeSeconds(output).replace(/\[资料[^\]]*\]/g, '').replace(/^\s*(?:#+\s*)?\d+(?:\.(?!\d)|[、)])\s*/gm, '');
   for (const m of text.matchAll(NUMBER)) {
     const raw = m[1].replace(/,/g, '');
     const n = Number(raw);
