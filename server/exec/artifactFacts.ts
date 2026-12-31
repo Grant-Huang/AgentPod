@@ -1,6 +1,7 @@
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { fidelityReport, htmlToText, normalizeQuote, numbersOutsideSources, SHORT_SOURCE_CHARS } from './sourceFidelity.ts';
 import { sumParts } from './sourceDoubts.ts';
+import { checkChartScale } from './chartScale.ts';
 
 export interface ArtifactSource {
   prompt: string;
@@ -90,6 +91,38 @@ export function briefFacts(source: ArtifactSource) {
   }
   const remaining = figure?.inputs.reduce((text, part) => text.replace(part, ''), input);
   return { figure, covered: remaining !== undefined && !/\d/.test(remaining), limits: [...new Set(limits)] };
+}
+
+// 限定事实来源时，逐句退回 R18 实稿中的三类说法。每句都能由题面直接否定或题面完全没有提供。
+function strictClaims(input: string, output: string, warnings: string[], figure?: BriefFigure) {
+  // 一次列全，避免模型每轮只改一处
+  const reasons = new Set<string>();
+  const amount = (label: string) => figure?.parts.find(([name]) => name === label)?.[1];
+  const confirmed = amount('已确认合格'), pending = amount('待判');
+  const noPeriod = input.includes('停机') && !/月|日期|单日|今日|今天|当日|本班|昨日|昨天|本周|本日|\d[-/]\d/.test(input);
+  const noPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
+  for (const clause of output.split(/[。；！\n]/)) {
+    // 同批待判只会让合格数不变或增加，加“可能”也不成立
+    if (confirmed !== undefined && pending && !/不会|不能|并非|不可能|是否|班末|复判|撤销|下一批|其他批|[？?]/.test(clause)) {
+      const lower = /待判.*?合格(?:品)?(?:产出|产量|数量?|件数|量)(?:可能|会|将)?(?:低于|少于|不足)(?:当前|目前|现有|已确认的?)?(\d+)(?![\d.%])/.exec(clause);
+      if (lower && +lower[1] <= confirmed) {
+        const reason = '待判结果不会减少已确认合格的' + confirmed + figure!.unit;
+        // “若部分不合格”的情景句同样不成立，但属于推演，只提示读者核对
+        if (!/若|如果|假设/.test(clause)) reasons.add(reason);
+        else if (!warnings.includes(reason)) warnings.push(reason);
+      }
+      // 确认占比的分母含待判；写成 100% 时才是只按已判定计算
+      if (/合格率(?:数据)?(?:仅|只)(?:覆盖|包含|统计|反映|基于)已判/.test(clause) && !clause.includes('100%'))
+        reasons.add('合格率的分母已含待判' + pending + figure!.unit + '，不能说只覆盖已判定部分');
+    }
+    if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|并非|不代表/.test(clause)) continue;
+    const pace = noPace && /(?<!无|不)(?:需|应|将|可|能)按(?:现有|当前|目前)(?:节奏|节拍)(?:即可)?(?:追平|赶上|推进|收尾|完成)(?!吗|与否)/.exec(clause);
+    if (pace) reasons.add('没有依据断言「' + pace[0] + '」，请只保留已知状态');
+    // “当日未上报”沿用文末的核对提示；“本班”凭空指定了班次，直接退回
+    if (noPeriod && /本班停机(?:数据|记录|情况|时长)?(?:尚|仍)?未上报/.test(clause))
+      reasons.add('未提供停机统计日期，请去掉自行添加的日期和时段');
+  }
+  return [...reasons];
 }
 
 // 只对单一口径、同单位的明确数量关系作硬校验。目标值出现在原文中也不能充当实际值。
@@ -289,6 +322,14 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           /^(?:目标|作为目标|设为目标)/.test(text.slice(m.index + m[0].length))) {
         break;
       }
+      // “按期率95%要求按期单不少于190单”是按门槛反推，不是实绩。单量写错时改核对单量。
+      const target = label === '按期率' && facts.find(f => f.label === '达标线按期率' && f.value === +m[1]);
+      const needed = target && /^(?:要求|需要?|对应|意味着)[^，。；\d]{0,8}?(?:不少于|不低于|至少)(\d+)(?:件|单|台|套)/.exec(text.slice(m.index + m[0].length));
+      if (needed) {
+        const minimum = facts.find(f => f.label === '达标需按期')!;
+        if (+needed[1] !== minimum.value) errors.add('按期率' + m[0] + '至少需按期' + minimum.value + minimum.unit);
+        break;
+      }
       // 区分差额和实绩。动词后的数量修饰任务对象时，不是产量。
       if ((label === '按期' || label === '完成') && /(?<!至)[少多差]$/.test(prefix)) break;
       if (label === '完成' &&
@@ -374,6 +415,14 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       if (claim) throw Error('文件事实核对未通过：没有依据断言「' + claim[0] + '」，请只保留已知状态');
     }
   }
+  const figure = briefFacts(source)?.figure;
+  const claimed = strict ? strictClaims(input, output, warnings, figure) : [];
+  if (claimed.length) throw Error('文件事实核对未通过：' + claimed.slice(0, 3).join('；'));
+  // 图形画反与数字写错同样误导读者；超出画布属于版式问题，只提示
+  const chart = figure && checkChartScale(content, figure.parts);
+  if (chart?.reversed.length)
+    throw Error('文件事实核对未通过：图中' + chart.reversed.slice(0, 2).join('，') + '，请按数值比例重画条形长度');
+  if (chart?.clipped.length) warnings.push('图中条形超出画布会被裁切：' + chart.clipped.slice(0, 3).join('、'));
   // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
   if (input.includes('待判') || input.includes('暂缓')) {
     const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|(?<!是否)进度(?:风险[低高]|正常|达标)|(?<!是否)整体风险可控|按计划推进|(?:已完成(?:本阶段|本轮)?试制|(?<!方可|才可|才能)(?:进入|处于)放行|已进入)[^，。；\n]{0,10}(?:阶段|环节|工序|工作)/g);
