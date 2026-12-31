@@ -4,10 +4,22 @@ import { requestedOutputs } from '../src/shared/a2uiPresentation.ts';
 import { briefFacts, type ArtifactSource } from './exec/artifactFacts.ts';
 import { PPTX_ITEM_LIMITS } from './pptxLimits.ts';
 import type { PptxRequest } from './pptxRequest.ts';
+import { handoverBrief } from './handoverBrief.ts';
+
+/** 排好版的正文，字段与 createArtifactFile 的参数同名 */
+export interface BriefContent {
+  content?: string;
+  sectionsJson?: string;
+  slidesJson?: unknown;
+  bar?: { shares: number[]; caption: string };
+}
 
 // 只为提问本身已给足口径的短稿提供此选项。模型仍可用完整正文满足其他要求。
 export function operationsBrief(source: ArtifactSource, format: string, request?: PptxRequest) {
   if (!['markdown', 'docx', 'html', 'pptx'].includes(format) || request?.branded || request?.count || request?.sourcePages.length) return;
+  // 指定“先背景，再决定”的交接纪要另有固定版式，认不全提问时仍走完整正文
+  const handover = format === 'docx' && handoverBrief(source);
+  if (handover) return handover;
   const axes = writingAxes(source.prompt);
   // 固定版式不能承诺用户指定的叙述顺序，声明与执行共用同一判断。
   if (axes.includes('layout') || askedTopics(source.prompt).length ||
@@ -29,8 +41,8 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
   const compact = facts.covered && shortReportPattern(false).test(source.prompt) &&
     !axes.includes('opening');
   return {
-    declaration: { hint, format, compact },
-    render(raw: unknown, title: string) {
+    declaration: { hint, format, compact, handover: false },
+    render(raw: unknown, title: string): BriefContent {
       const field = (name: string) => {
         const value = (raw as Record<string, unknown>)?.[name];
         return typeof value === 'string' ? value.trim() : '';
