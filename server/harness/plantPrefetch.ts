@@ -116,6 +116,12 @@ function byShift(own: ShiftResult[]): Record<string, number> {
   return out;
 }
 
+/** 整段的分班小计：合格、待检、计划都给。只给合格数时，实测模型会自己编各班的计划数 */
+const byShiftFull = (own: ShiftResult[]) => Object.fromEntries([...new Set(own.map((r) => r.read.args.shift))].map((shift) => {
+  const mine = own.filter((r) => r.read.args.shift === shift);
+  return [shift, { shift_count: mine.length, ...addUp(mine) }];
+}));
+
 /** 按月合计 */
 export function monthTotals(read: ShiftResult[]): Row[] {
   return [...new Set(read.flatMap((r) => (r.read.day ? [r.read.day.slice(0, 7)] : [])))].sort().flatMap((month) => {
@@ -143,7 +149,7 @@ export function periodTotals(read: ShiftResult[], spans: DateSpan[]): Row[] {
     const days = eachDay(s).length;
     const covered = new Set(own.map((r) => r.read.day)).size;
     return [{ period: `${s.name}（${s.from} 至 ${s.to}）`, days, days_with_data: covered,
-      ...(total ? { ...total, by_shift: byShift(own) } : { unavailable: '有班次没读成、没有合格数或产品不同，不要给整段合计' }),
+      ...(total ? { shift_count: own.length, ...total, by_shift: byShiftFull(own) } : { unavailable: '有班次没读成、没有合格数或产品不同，不要给整段合计' }),
       ...(total && covered < days ? { partial: `只有 ${covered} 天有数据，不是完整的 ${days} 天，回答时要写明` } : {}) }];
   });
 }
