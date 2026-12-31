@@ -160,6 +160,8 @@ test('Native 普通会话通过原工具反馈纠错，最终只交付修订后�
 // #451 证据提交 d55e74be：13 份原始工具参数、两份原始 PPTX 及验收题，离线回放。
 const evidence = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451.zip', import.meta.url)));
 const tasks = JSON.parse(await evidence.file('tasks.json')!.async('text'));
+// 多一句固定版式认不出的内容，仍由模型写判断和限制（固定版式见 shift-brief.test.ts）
+const openShift = tasks.pptx + '现场已整理。';
 for (const draft of evidence.file(/^(on|off)-.*\.json$/)) {
   test('#451 不误退 ' + draft.name, async () => {
     const args = JSON.parse(await draft.async('text'));
@@ -211,7 +213,7 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
     { format: 'html', prompt: tasks.html.replace('只依据已给事实，', ''), lead: '今日A线停机100分钟', action: '建议补报B线记录', expected: /今日A线停机/ },
     { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
     { format: 'docx', prompt: tasks.docx.replace('本次要求先交代背景，再写决定。', ''), lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
-    { format: 'pptx', prompt: tasks.pptx, lead: '剩余计划量 200 件', action: '建议明确判定时间，先集中判定待判品，根据结果核对合格数量，再由现场决定是否调整投产节奏', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间.*投产节奏/s },
+    { format: 'pptx', prompt: openShift, lead: '剩余计划量 200 件', action: '建议明确判定时间，先集中判定待判品，根据结果核对合格数量，再由现场决定是否调整投产节奏', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间.*投产节奏/s },
   ];
   let current = cases[0];
   const calls: string[] = [];
@@ -433,7 +435,7 @@ for (const file of r3.file(/\.pptx$/)) {
 for (const file of r3.file(/\.json$/)) {
   test('#451 R3 普通会话回放 ' + file.name, async () => {
     const { operationsBrief } = await import('../server/operationsBrief.ts');
-    const factSource = { prompt: tasks.pptx, docs: [] };
+    const factSource = { prompt: openShift, docs: [] };
     const args = JSON.parse(await file.async('text'));
     const conversation: GatewayTurnMessage[] = [], events: StreamEvent[] = [];
     const result = await runCreateArtifactCall({
@@ -638,7 +640,7 @@ test('#451 R9 计划分母不能当成交付实绩，剩余数量不代表未开
 test('#485 指定顺序的交接只向模型索要建议，读者简称不自动获得执行权', async () => {
   const { operationsBrief } = await import('../server/operationsBrief.ts');
   // R22 起改用固定版式（详见 handover-brief.test.ts）；带其他要求时仍不提供 brief
-  assert.equal(operationsBrief({prompt: tasks.docx, docs: []}, 'docx')?.declaration.handover, true);
+  assert.match(operationsBrief({prompt: tasks.docx, docs: []}, 'docx')!.declaration.adviceIntro, /交接纪要/);
   assert.equal(operationsBrief({prompt: tasks.docx + '附责任表格。', docs: []}, 'docx'), undefined);
   for (const verb of ['已推进至', '已进行到'])
     assert.throws(() => check(tasks.docx, '试制' + verb + '放行判定环节。'), /没有依据/);
@@ -702,7 +704,7 @@ test('#485 读者未被授权时可将放行责任人改为待确认，不再误
 
 test('#485 PPTX 续页不得把计划差额写成未开工', async () => {
   const { operationsBrief } = await import('../server/operationsBrief.ts');
-  const factSource = { prompt: tasks.pptx, docs: [] };
+  const factSource = { prompt: openShift, docs: [] };
   const plan = operationsBrief(factSource, 'pptx')!;
   const make = (status: string) => createArtifactFile({ format: 'pptx', title: '班前会', factSource,
     ...plan.render({ lead: '已完成800件', action: '建议优先复核待判品',
@@ -984,6 +986,28 @@ test('R21 责任岗位需有依据，换型时长不能证明停机分类', () =
   assert.throws(() => check(report, '换型25分钟为计划性时间'), /分类依据/);
   check(report, '建议核实换型是否属于计划性停机');
   check(report + '换型属于计划性停机。', '换型25分钟为计划性时间');
+});
+
+test('#485 待判不能写成已判不合格，建议里也不行', () => {
+  // R23 后开发自测漏过的原句
+  for (const text of ['对已判 40 件不合格品做快速分类，确认是否影响剩余 200 件的生产条件', '建议隔离40件不合格品'])
+    assert.throws(() => check(tasks.pptx, text), /尚未判定/, text);
+  for (const text of ['若40件不合格，合格数仍为760件', '待判40件全部不合格时，合格占比仍为95%', '待判40件，不合格数量未知', '不合格品及时隔离'])
+    check(tasks.pptx, text);
+  check(tasks.pptx + '另有不合格品待返工。', '返工5件不合格品');
+});
+
+test('#485 待判件不合格也不会让确认合格占比跌破现值', () => {
+  // R23 后开发自测漏过的原句
+  assert.throws(() => check(tasks.pptx, '若待判件出现不合格，最终合格率跌破 95%'), /仍是95%/);
+  for (const text of ['待判40件判定后，合格率不会低于95%', '若待判未全部合格，合格率低于100%', '待判未定，班末合格率可能低于95%'])
+    check(tasks.pptx, text);
+});
+
+test('#485 完成若干件待判品的质量判定是任务，不当成产量', () => {
+  // R23 后开发自测被误退的原句
+  check(tasks.pptx, '优先完成 40 件待判品的质量判定，确认最终合格率在 95%～100% 区间的具体位置');
+  assert.throws(() => check(tasks.pptx, '优先完成40件'), /应为800件/);
 });
 
 test('R22 读者不自动承担跟踪任务，放行条件不扩大为生产指令', () => {
