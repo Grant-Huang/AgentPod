@@ -207,6 +207,7 @@ it('核对请求带上代码查到的问题、用户意见和段落编号；关�
   assert.match(ask, /\[2\] 采购数量影响库存水位/);
   assert.match(ask, /每条连线各一条/);
   assert.doesNotMatch(ask, /框内说明/);
+  assert.match(ask, /正文说每一处都有的，图里只标在其中一处/);
   assert.match(ask, /连线文字 16/, '改图时要知道字数上限');
   const wrong = flow([link('q', 's', '排产计划约束采购数量')]);
   assert.match(reviewRequest('讲座1', [{ after: 2, raw: wrong }], flowBody, ''), /「质检结果」→「库存水位」附的原句没有提到/);
