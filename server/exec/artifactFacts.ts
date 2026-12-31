@@ -106,6 +106,12 @@ function strictClaims(input: string, output: string, warnings: string[], figure?
   const noPeriod = input.includes('停机') && !/月|日期|单日|今日|今天|当日|本班|昨日|昨天|本周|本日|\d[-/]\d/.test(input);
   const noPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
   for (const clause of output.split(/[。；！\n]/)) {
+    // 题面只给了待判，没有不合格数。放在“建议”豁免之前：建议也会把待判预设成已判不合格
+    const defect = pending && !input.includes('不合格') && clause.split('，').some(part => {
+      const count = /(?<![\d.])(\d+)(?:件|单|台|套)(?:的)?不合格/.exec(part);
+      return count && +count[1] > 0 && !/若|如果|假设|假如|是否|可能|疑似|全部|[？?]/.test(part);
+    });
+    if (defect) reasons.add('没有不合格数量的依据，待判' + pending + figure!.unit + '尚未判定，不能写成不合格');
     // 同批待判只会让合格数不变或增加，加“可能”也不成立
     if (confirmed !== undefined && pending && !/不会|不能|并非|不可能|是否|班末|复判|撤销|下一批|其他批|[？?]/.test(clause)) {
       // 固定已完成批次的分母不变，待判转合格只能使确认占比上升或持平。
