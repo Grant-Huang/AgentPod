@@ -19,8 +19,12 @@ export interface ShiftRead { label: string; day?: string; product?: string; args
 /** 读到的一班；读失败时 data 为空 */
 export interface ShiftResult { read: ShiftRead; data?: Row }
 
-/** 一次最多读几班：一个月、每天三班以内。更长的范围交给模型说明或缩小 */
-const MAX_READS = 96;
+/** 一次最多读几班：一个季度、每天两班以内。更长的范围请用户缩小 */
+const MAX_READS = 190;
+/** 逐班读取最多用多久。来源慢时停下来说明，留出时间给模型回答（工厂任务默认时限 420 秒） */
+const READ_BUDGET_MS = 180_000;
+/** 有数据的天数超过这个数时按月合计：一个季度逐天写要近万词元 */
+const MAX_LISTED_DAYS = 31;
 /** 超过这个数，逐班的回包不进对话，只留按天、整段的合计：一个月逐班写要近两万词元 */
 const MAX_LISTED_READS = 14;
 /** 班次清单最多翻几页；还没翻完就不替模型决定 */
@@ -112,6 +116,15 @@ function byShift(own: ShiftResult[]): Record<string, number> {
   return out;
 }
 
+/** 按月合计 */
+export function monthTotals(read: ShiftResult[]): Row[] {
+  return [...new Set(read.flatMap((r) => (r.read.day ? [r.read.day.slice(0, 7)] : [])))].sort().flatMap((month) => {
+    const own = read.filter((r) => r.read.day?.startsWith(month));
+    const total = addUp(own);
+    return total ? [{ month, days_with_data: new Set(own.map((r) => r.read.day)).size, by_shift: byShift(own), ...total }] : [];
+  });
+}
+
 /** 按天合计 */
 export function dayTotals(read: ShiftResult[]): Row[] {
   return [...new Set(read.map((r) => r.read.day))].filter((d): d is string => !!d).sort().flatMap((date) => {
@@ -185,7 +198,7 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   };
   // 对话里只有清单首页：后面几页读过、或范围太长没读，都要写明，免得模型再翻页或自己估
   if (full !== listResult) annotate({ pages_note: '后面几页班次已由程序读完，不用再翻页' });
-  if (tooMany) annotate({ too_many_shifts: `问到的范围有 ${tooMany} 个班，超过一次能读的 ${MAX_READS} 个，没有读取产量。请让用户缩小到一个月以内，不要估算` });
+  if (tooMany) annotate({ too_many_shifts: `问到的范围有 ${tooMany} 个班，超过一次能读的 ${MAX_READS} 个，没有读取产量。请让用户缩小范围（例如按月或按季度问），不要估算` });
   const asked = spans.length ? { asked_dates: askedDates(ctx.prompt, spans) } : {};
   if (missing.length) {
     // 来源从哪一刻才开始有数据：之前的日子是没有记录，不是没有生产
@@ -196,14 +209,21 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   if (!ops.attainment) return;
   const done: ShiftResult[] = [];
   const brief = reads.length > MAX_FULL_READS || !WANTS_DETAIL.test(ctx.prompt);
+  const started = Date.now();
   for (const read of reads) {
     const { label, args } = read;
     if (ctx.signal?.aborted) return;
+    if (Date.now() - started > READ_BUDGET_MS) {
+      annotate({ ...asked, reading_stopped: `来源较慢，${reads.length} 个班只读了 ${done.length} 个就停了，没有合计。请让用户缩小范围，不要用已读的部分推算` });
+      return;
+    }
     const result = await call('world_query', { world_id, operation: ops.attainment, arguments_json: JSON.stringify(args) });
     const data = result?.ok ? result.data as Row | undefined : undefined;
     done.push({ read, data });
     const finished = done.length === reads.length;
-    const totals = finished ? dayTotals(done) : [];
+    const long = new Set(done.map((r) => r.read.day)).size > MAX_LISTED_DAYS;
+    const totals = finished && !long ? dayTotals(done) : [];
+    const months = finished && long ? monthTotals(done) : [];
     const periods = finished ? periodTotals(done, spans) : [];
     // 班次多或只问产量时只留关键数；来源、水位等说明留在最后一份里
     const shown = brief && result?.ok ? {
@@ -215,7 +235,8 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
     if (finished || !brief) extra.line_scope = `班次清单只登记了 ${args.line} 一条产线。除非用户点名，不要猜其他产线编号，也不要当成全厂合计`;
     if (periods.length) extra.period_totals = periods;
     if (totals.length) extra.day_totals = totals;
-    if (periods.length || totals.length) extra.totals_note = '由程序相加的合格数，待检另列、不计入；还没开始的班不在内。直接引用，不要重算';
+    if (months.length) extra.month_totals = months;
+    if (periods.length || totals.length || months.length) extra.totals_note = '由程序相加的合格数，待检另列、不计入；还没开始的班不在内。直接引用，不要重算';
     const last = run.conversation.at(-1);
     if (last?.role === 'tool' && shown) last.toolResult = { ...extra, ...shown };
     // 读失败的那次留着，让模型知道哪一班没读到
