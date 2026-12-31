@@ -867,3 +867,19 @@ test('R18 快照不可补造统计日或在建议中预设合格率趋势', () =
     check(strict + shift, phrase);
   check(strict + shift + '合格率下降。', '建议复核合格率下降原因');
 });
+
+test('R19 交接纪要不追加阶段、处置决定或执行权限', () => {
+  for (const claim of ['试制阶段基本完成', '转入放行评审', '样品维持现状封存', '复测不合格的，退回试制环节整改'])
+    assert.throws(() => check(tasks.docx, claim), /没有依据|处置决定/);
+  for (const claim of ['建议样品维持现状封存', '待试制阶段基本完成后再交接', '未转入放行评审'])
+    check(tasks.docx, claim);
+  check(tasks.docx + '样品封存。', '样品维持现状封存');
+  assert.throws(() => check(tasks.docx, '|试制件放行|制造运营现场执行|签字后|'), /读者身份/);
+  assert.throws(() => check(tasks.docx, '|放行|待质量主管签字后执行|暂缓|'), /责任人/);
+});
+
+test('R19 合格占计划不能改称合格率，完成量不说明进度符合计划', () => {
+  assert.throws(() => check(tasks.pptx, '合格760件，合格率达计划76%'), /分母/);
+  assert.throws(() => check(tasks.pptx, '按计划进度推进中'), /没有依据/);
+  check(tasks.pptx, '合格占计划76%，建议先核实是否按计划进度推进中');
+});

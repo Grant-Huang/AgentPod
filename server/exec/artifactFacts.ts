@@ -14,7 +14,7 @@ const roundedLike = (value: number, shown: string) =>
   Number(value.toFixed(Math.min(100, shown.split('.')[1]?.length ?? 0)));
 const otherBasis = /(?:目标|要求|计划|预计|上期|未|不|班末)$/;
 // “试制阶段结束”是状态断言；“试制阶段结束后 / 前”“待试制阶段结束”只是在说时点或条件
-const trialEnded = /(?<!(?:待|等|直到|直至)[^，。；]{0,8})试制(?:阶段(?:工作)?|工作)(?:已经?|现已)?(?:结束|完成)(?!后|之后|以后|前|之前|以前|时|吗|与否|条件|标准)/;
+const trialEnded = /(?<!(?:待|等|直到|直至)[^，。；]{0,8})试制(?:阶段(?:工作)?|工作)(?:已经?|现已)?(?:基本)?(?:结束|完成)(?!后|之后|以后|前|之前|以前|时|吗|与否|条件|标准)/;
 // 完整日期或年月。单独的“12-30”可能是编号或区间，不认作日期
 const calendarDate = /(?<!\d)(?:(?:19|20)\d{2}[-_./年]\d{1,2}(?:[-_./月]\d{1,2}[日号]?|月)?|\d{1,2}月(?:\d{1,2}[日号])?)/;
 const lineOf = (s: string) => s.match(/[A-Za-z0-9]+线/g)?.at(-1);
@@ -45,7 +45,9 @@ function checkDenominator(text: string, confirmed: number, actual: number, total
     if (!block.includes('合格率')) continue;
     // 同项只写已完成批次的合格率，却以计划量计算一个或两个端点。
     const claim = block.split('合格率');
-    if (total > actual && /(?:^|[，、]|时)合格率(?:下限|上限)?(?:为|是)计划量的\d+(?:\.\d+)?%/.test(block))
+    const planRate = /(?:^|[，、])合格率达计划(?:量的?)?(\d+(?:\.\d+)?)%/.exec(block);
+    if (total > actual && (planRate && +planRate[1] === roundedLike(confirmed * 100 / total, planRate[1]) ||
+        /(?:^|[，、]|时)合格率(?:下限|上限)?(?:为|是)计划量的\d+(?:\.\d+)?%/.test(block)))
       errors.add('合格率的分母应为已完成' + actual + unit + '，使用计划量时请改称合格占计划');
     if (claim.length === 2 && total > actual && ratios.length && ratios.length <= 2 &&
         !otherBasis.test(claim[0]) && !/已判(?:定)?(?:件|量)?$/.test(claim[0]) &&
@@ -366,7 +368,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
         .replace(new RegExp('(?:生成|导出|制表)(?:日期|时间|于)?' + calendarDate.source, 'g'), '')
         .replace(new RegExp(calendarDate.source + '(?:之?前|生成|导出|制表)', 'g'), '')))))
       throw Error('文件事实核对未通过：未提供停机统计日期，请从标题中去掉日期');
-    const progressClaim = /进度(?:大体|基本|总体)?(?:正常|达标)(?!吗|与否)/;
+    const progressClaim = /(?:进度(?:大体|基本|总体)?(?:正常|达标)|(?<!未|不|待|拟|将)按计划进度推进中)(?!吗|与否)/;
     const unknownPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
     // 建议中的归因也会预设趋势；单个班次快照只能支持核实是否变化。
     const rateChange = /合格率(?:持续|明显)?(?:下滑|下降|上升|回落)/;
@@ -381,8 +383,14 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
         throw Error('文件事实核对未通过：客户要求未注明合同依据，请勿写成合同约定');
       if (missingPeriod && /(?:今日|当日|本班|单日)(?:[A-Za-z0-9]+线)?(?:停机(?:损失|时间)?(?:合计|共)?\d+分钟|最大(?:停机)?损失)/.test(clause))
         throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
-      const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
-        clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得|方可|才可|才能)(?:进入|处于|已?(?:推进|进行)[至到]|(?:^|[，、])在(?:试制)?)放行[^，。；]{0,6}(?:阶段|环节)(?!前|后|时|之前|之后|吗|与否)/);
+      // 暂缓放行并不授权额外处置。建议或明确给出的处置仍可保留。
+      if (input.includes('暂缓放行')) {
+        const disposition = clause.match(/(?<!不|未|无需|禁止|不得|取消)(?:维持现状封存|一律封存|予以封存|退回[^，。；]{0,6}环节整改)/);
+        if (disposition && !input.includes(disposition[0].includes('封存') ? '封存' : '整改'))
+          throw Error('文件事实核对未通过：未提供处置决定，请将额外措施列为建议');
+      }
+      const stage = input.includes('暂缓放行') && !/放行(?:评审|[^，。；]{0,6}(?:阶段|环节))/.test(input) &&
+        clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得|方可|才可|才能)(?:进入|转入|处于|已?(?:推进|进行)[至到]|(?:^|[，、])在(?:试制)?)放行(?:评审(?=$|[，、：])|[^，。；]{0,6}(?:阶段|环节))(?!前|后|时|之前|之后|吗|与否)/);
       const pace = unknownPace &&
         clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
@@ -442,12 +450,14 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       const [task, owner] = row.slice(row.indexOf('|') + 1).split('|').map(s => s.trim());
       if (!task?.replace(/执行(?:与跟踪)?$/, '').endsWith(action) || !owner || /^(?:待定|未定|待确认|[—-]+)$/.test(owner)) return false;
       if (/^待[^，。]{1,16}后执行$/.test(owner)) {
+        if (strict) throw Error('文件事实核对未通过：执行条件不能代替责任人，未指定请写待确认');
         conditionAsOwner = true;
         return false;
       }
-      const assigned = input.split(/[，。；\n]/).some(s => s.includes(owner) && s.includes(action));
+      const role = owner.replace(/执行$/, '') || owner;
+      const assigned = input.split(/[，。；\n]/).some(s => s.includes(role) && s.includes(action) && !s.startsWith('面向'));
       const reader = input.match(/面向([^，。；、]{2,30})/)?.[1];
-      const readerOnly = owner.length >= 2 && (reader?.endsWith(owner) || reader?.startsWith(owner));
+      const readerOnly = role.length >= 2 && (reader?.endsWith(role) || reader?.startsWith(role));
       if (!assigned && strict && readerOnly && !task.includes('建议'))
         throw Error('文件事实核对未通过：读者身份不能代替' + action + '授权，请将未指定的执行人留待确认');
       return !assigned;
