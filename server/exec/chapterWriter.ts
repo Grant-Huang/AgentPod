@@ -883,7 +883,7 @@ export async function writeChapters(p: {
   const readWindow = await resolveContextWindow(stages.cards.endpoint, stages.cards.tier);
   const blockChars = readWindow ? Math.max(2000, Math.min(READ_BLOCK_CHARS, Math.floor((readWindow - 5000) / 0.7))) : READ_BLOCK_CHARS;
   // 要审核或标引用时，资料再少也要提取要点：大纲审核和引用都靠要点定位
-  const blocks = totalChars > 7500 || citing || stages.outline.review || stages.sections.review ? readingBlocks(docs, blockChars) : [];
+  const blocks = totalChars > 7500 || citing || stages.outline.review || stages.sections.review ? readingBlocks(docs, blockChars).filter((b) => !docs[b.doc - 1].userStated) : [];
   const priorReading = { ...recalled, ...checkpoint };
   const saved = !p.exportOnly && !canResumeReading(priorReading, blocks) ? {} : priorReading;
   const state = {
@@ -1125,8 +1125,6 @@ export async function writeChapters(p: {
       const name = '通读资料 ' + (i + 1) + '/' + read.length;
       const prior = evidenceLog.cached.get(i);
       let result = prior ? { cards: prior, misquoted: 0 }
-        // 用户说明的情况已经是逐条核对过的原话，每条就是一条要点，不必再问模型
-        : docs[block.doc - 1].userStated ? { cards: block.text.split('\n').flatMap((x, k) => (x.trim() ? [{ doc: block.doc, line: block.start + k, claim: x, quote: x, caveat: STATED_ABOUT }] : [])), misquoted: 0 }
         : await readBlock(name, '');
       // 大半引文对不上时，剩下的几条撑不起大纲：说明原因重读一次，取核对上的更多的一次
       if (!result || result.misquoted > result.cards.length) {
@@ -1148,6 +1146,11 @@ export async function writeChapters(p: {
     }
     if (firstGap < 0) evidenceLog.save();
     if (firstGap >= 0) throw Error('全文审查未完成，已读 ' + firstGap + '/' + read.length + ' 段，已停止成稿。请重试补读。');
+    // 用户说明的情况已经是逐条核对过的原话，每条就是一条要点，不必问模型；追问里新补充的也在这里加上
+    docs.forEach((d, i) => d.userStated && blocks.length && d.fullText.split('\n').forEach((x, k) => {
+      if (x.trim() && !state.cards.some((c) => c.doc === i + 1 && c.line === k + 1))
+        state.cards.push({ id: Math.max(0, ...state.cards.map((c) => c.id)) + 1, doc: i + 1, line: k + 1, claim: x, quote: x, caveat: STATED_ABOUT });
+    }));
     // 每段最多提 12 条要点，信息密的段落装不下；前后改口又常隔着几段。带着全文各查一遍；与原文存疑检查一样以全文开头，可复用前缀缓存
     const scanner = stages.outline.review;
     if (scanner && state.cards.length && (!state.rescanned || !state.settled) && await canRescan(scanner)) {

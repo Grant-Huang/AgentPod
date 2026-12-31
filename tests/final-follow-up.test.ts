@@ -17,7 +17,7 @@ process.chdir(dir);
 fs.symlinkSync(path.join(origCwd, 'node_modules'), path.join(dir, 'node_modules'));
 process.env.AGENTPOD_TASKS_FILE = '';
 
-const { asksRevision, continuesFinal, exportFormats, loadFinal, refersToFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
+const { asksRevision, confirmsFix, continuesFinal, exportFormats, followsFinal, LEFT_MARK, loadFinal, refersToFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
 const { initAttachmentStore } = await import('../server/attachmentStore.ts');
 const { handleUserMessage, taskManager } = await import('../server/exec/orchestrator.ts');
 const { getStoredArtifact } = await import('../server/artifacts.ts');
@@ -40,7 +40,8 @@ before(async () => {
     asked.push(messages.map((m) => m.content).join('\n'));
     // 编号写成字符串、行号写成范围、标题带“大纲”，都是真实模型的写法
     const chapter = (heading: string, extra = '') => '{"heading":"' + heading + '","focus":"f","claim":"c' + heading + '","because":"b","doc":1,"line":"1-12","cards":[1]' + extra + '}';
-    const content =
+    const clauses = text.includes('"kind":"fact|ask|write"') ? [...text.matchAll(/^\[(\d+)\] (.*)$/gm)] : undefined;
+    const content = clauses ? JSON.stringify({ items: clauses.map(([, n, s]) => ({ n: Number(n), kind: /退了/.test(s) ? 'fact' : 'write' })) }) :
       groundingReply(text) ?? (text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: [{ purpose: '各区域订单', sql: 'SELECT region AS 区域, COUNT(*) AS 订单数 FROM "' + table + '" GROUP BY region' }] })
       : text.includes('压缩成演示页') ? '{"pages":[{"title":"要点","points":["现状有数"]}]}'
       : text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"主线","thread":"","alternatives":[]}'
@@ -53,7 +54,7 @@ before(async () => {
       : text.includes('只列大纲') ? '{"title":"订单报告大纲","outline":[' + (text.includes('加一章案例')
         ? [chapter('现状', ',"reuse":"1"'), chapter('要求', ',"reuse":"2"'), chapter('案例')] : [chapter('现状'), chapter('要求')]).join(',') + ']}'
       : /只写第 \d 章/.test(text) ? (text.includes('只写第 1 章') ? '初稿现状正文' : text.includes('只写第 2 章') ? '初稿要求正文' : '新增案例正文') + '[资料1]。\n\n> 结论：如此[资料1]。'
-      : '普通回答');
+      : text.startsWith('那就这样处理') || text.startsWith('帮我把它弄好') ? '报告已经改好并重新导出，共改 3 处。（后台执行中，你可以继续提问）' : '普通回答');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
   });
@@ -97,6 +98,38 @@ it('识别：只换格式、改内容、接着做、提到文稿；另有话题�
   assert.ok(continuesFinal('再做一份10页的PPT'));
   assert.ok(!continuesFinal('再做一份关于储能的PPT'));
   assert.ok(refersToFinal('第二章讲了什么') && !refersToFinal('各区域销售额是多少'));
+});
+
+it('没改成的修改、确认和追问之后仍接着同一份文稿；换过话题就不接', () => {
+  const chain = [FIRST, '把报告里的 7 件改成 9 件', '仍按我的要求修改', '好的，谢谢'];
+  for (let n = 1; n <= chain.length; n++) assert.ok(followsFinal(FIRST, chain.slice(0, n)), String(n));
+  assert.ok(followsFinal('原提问\n补充：加一章案例', [FIRST, '加一章案例', '第二章讲了什么']));
+  assert.ok(!followsFinal(FIRST, [FIRST, '各区域有多少订单']));
+  assert.ok(!followsFinal(FIRST, [FIRST, '各区域有多少订单', '把报告里的 7 件改成 9 件']));
+  assert.ok(!followsFinal(FIRST, []));
+  // 改完提示别处还有旧数字：说把剩下的也改掉，就接着改
+  const left = '已修改 2 处。' + LEFT_MARK + '，请看是不是同一件事：封面「7」。';
+  for (const x of ['剩下的也改掉', '那几处一起改', '仍按我的要求修改']) assert.ok(confirmsFix(x, left), x);
+  assert.ok(!confirmsFix('其余的不用改', left) && !confirmsFix('剩下的也改掉', '普通回答'));
+});
+
+it('加一章并补充新事实：旧章节照搬，不重新通读，新说明列进资料', async () => {
+  const send = chat();
+  await send(FIRST);
+  const next = await send('加一章案例，东区昨天退了 3 单。');
+  assert.match(next.text(), /初稿现状正文[\s\S]*初稿要求正文[\s\S]*新增案例正文/);
+  assert.ok(!next.calls.some((c) => /只写第 [12] 章/.test(c)), '旧章节不重写');
+  assert.ok(!next.calls.some((c) => c.includes('通读下面这一段原文')), '不重新通读');
+  assert.ok(next.calls.some((c) => c.includes('只列大纲') && c.includes('东区昨天退了 3 单')), '新说明成为要点');
+});
+
+it('没有执行却说改好了、后台执行中：这些话不会到用户面前', async () => {
+  const send = chat();
+  // 经 Direct 和 Native：模型两次都这么说，没有任何文件
+  const fake = await send('帮我把它弄好，改一改');
+  assert.equal(fake.files.length, 0);
+  assert.doesNotMatch(fake.said, /已经改好|重新导出，共/);
+  assert.match(fake.said, /没有生成或修改任何文件/);
 });
 
 it('换格式直接用定稿：不重新取材和写作，可以连续换，隔了别的提问要点明', async () => {

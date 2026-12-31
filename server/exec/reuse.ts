@@ -56,7 +56,7 @@ const CHAPTERS = 'chapters-v1\n';
 
 /**
  * 从旧任务的分章断点里取出可带给新任务的部分。
- * 只在附件完全相同时复用：要点引文和通读进度都是按附件内容定位的。
+ * 只在附件完全相同时复用：要点引文和通读进度都是按附件内容定位的。用户说明的情况可以增加，不能改动。
  * 故意不带 outline，让新任务按追问重新规划；旧大纲和章节放在 previous 里供“原样沿用”。
  */
 export function reusableDraft(
@@ -65,10 +65,13 @@ export function reusableDraft(
 ): string | undefined {
   if (!old?.draft?.startsWith(CHAPTERS)) return;
   // 取得的素材也算资料：重新取过就不能沿用旧要点
-  const all = (c: NonNullable<ChatInput['checkpoint']>): UploadedDocumentContext[] => [...c.docs, ...(c.materials?.docs ?? []), ...(c.stated?.doc ? [c.stated.doc] : [])];
+  const all = (c: NonNullable<ChatInput['checkpoint']>): UploadedDocumentContext[] => [...c.docs, ...(c.materials?.docs ?? [])];
   const before = all(old);
   const docs = all(next);
   if (before.length !== docs.length || before.some((d, i) => d.fullText !== docs[i].fullText)) return;
+  // 用户说明的情况排在资料最后，每行一条：只在后面加了几条时，原来的编号和行号都不变
+  const said = old.stated?.doc?.fullText;
+  if (said && said !== next.stated?.doc?.fullText && !next.stated?.doc?.fullText.startsWith(said + '\n')) return;
   const saved = JSON.parse(old.draft.slice(CHAPTERS.length));
   // 报告第一章最后写：中途被打断时它还是占位，不能当作写完的旧章
   const written = (saved.sections ?? []).flatMap((s: { pending?: boolean }, i: number) => (s.pending ? [] : [i])) as number[];

@@ -120,11 +120,28 @@ export const asksAboutProduct = (prompt: string) =>
 
 /** 因资料与要求相反而没有改动时，回复以它开头；用户随后确认时据此接上 */
 export const HELD_MARK = '这份文稿没有改动';
-/** 看过原文后仍要求修改 */
+/** 改完后，别处还有相同的旧数字没有改时，回复里带上它 */
+export const LEFT_MARK = '下面这些地方还有相同的旧数字或旧文字，没有改';
+const INSIST = /仍按|仍然?要?改|还是(?:要|按|改)|坚持|确认(?:修改|要改|改)|按我(?:说|的)/;
+const REST = /(?:剩下|其余|其他|这些|那些|这几|那几|都|全部?|一起|一并)[^，,。；\n]{0,8}改/;
+/** 看过原文后仍要求修改，或要求把提示过的剩余几处也改掉 */
 export const confirmsFix = (prompt: string, lastReply: string | undefined) =>
-  Boolean(lastReply?.includes(HELD_MARK)) && prompt.length <= 300 && !/[?？]|不改|不用改|别改|不要改/.test(prompt) &&
-  /仍按|仍然?要?改|还是(?:要|按|改)|坚持|确认(?:修改|要改|改)|按我(?:说|的)/.test(prompt);
+  prompt.length <= 300 && !/[?？]|不改|不用改|别改|不要改/.test(prompt) &&
+  ((Boolean(lastReply?.includes(HELD_MARK)) && INSIST.test(prompt)) || (Boolean(lastReply?.includes(LEFT_MARK)) && (INSIST.test(prompt) || REST.test(prompt))));
 
 /** 紧接着上一份文稿、没有另起话题的格式要求：“再做一份 10 页的 PPT” */
 export const continuesFinal = (prompt: string) =>
   prompt.length <= 80 && /^\s*(?:请|帮我|麻烦)*(?:再|另|也|还|换|改|转)/.test(prompt) && formatsIn(prompt).kinds.length > 0 && !/关于|主题|题目|介绍/.test(prompt);
+
+const SMALL_TALK = /^(?:好的?|可以|行|嗯+|收到|明白|知道了|谢谢|多谢|辛苦了?)[，,。.！!~～\s]*(?:谢谢|辛苦了?)?[。.！!~～\s]*$/;
+/**
+ * 从这次提问往回看，是不是一直在说最近交付的那份文稿：直到交付它的那次提问为止，中间每一句都是改它、换格式、确认或问到它。
+ * 只看上一句的话，一次没改成的修改就会让后面的要求都接不上。换过话题的不算
+ */
+export function followsFinal(delivered: string, asked: string[]): boolean {
+  for (const x of asked.map((s) => s.trim()).reverse()) {
+    if (x && delivered.trim().endsWith(x.replace(/^换主线\s*[:：]\s*/, ''))) return true;
+    if (!(asksFix(x) || asksRevision(x) || exportFormats(x).length || refersToFinal(x) || SMALL_TALK.test(x) || (x.length <= 60 && (INSIST.test(x) || REST.test(x))))) return false;
+  }
+  return false;
+}
