@@ -1,0 +1,11 @@
+{
+ "sample": "PPTX-on-r2",
+ "calls": [
+  {
+   "callIndex": 1,
+   "tasteContractInjected": true,
+   "writingProfileInjected": true,
+   "createDeclaration": "compact"
+  }
+ ]
+}

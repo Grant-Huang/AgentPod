@@ -1,0 +1,17 @@
+{
+ "sample": "HTML-on-r1",
+ "calls": [
+  {
+   "callIndex": 1,
+   "tasteContractInjected": true,
+   "writingProfileInjected": true,
+   "createDeclaration": "compact"
+  },
+  {
+   "callIndex": 2,
+   "tasteContractInjected": true,
+   "writingProfileInjected": true,
+   "createDeclaration": "optional"
+  }
+ ]
+}

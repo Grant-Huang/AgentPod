@@ -1,0 +1,17 @@
+{
+ "sample": "PPTX-off-r1",
+ "calls": [
+  {
+   "callIndex": 1,
+   "tasteContractInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "compact"
+  },
+  {
+   "callIndex": 2,
+   "tasteContractInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "optional"
+  }
+ ]
+}

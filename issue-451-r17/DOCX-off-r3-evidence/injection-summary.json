@@ -1,0 +1,23 @@
+{
+ "sample": "DOCX-off-r3",
+ "calls": [
+  {
+   "callIndex": 1,
+   "tasteContractInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "none"
+  },
+  {
+   "callIndex": 2,
+   "tasteContractInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "none"
+  },
+  {
+   "callIndex": 3,
+   "tasteContractInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "none"
+  }
+ ]
+}

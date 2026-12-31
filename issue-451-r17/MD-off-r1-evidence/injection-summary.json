@@ -1,0 +1,11 @@
+{
+ "sample": "MD-off-r1",
+ "calls": [
+  {
+   "callIndex": 1,
+   "tasteContractInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "compact"
+  }
+ ]
+}
