@@ -1,0 +1,14 @@
+{
+ "label": "PPTX-on-r1",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 74277,
+ "sha256": "82893f4e26fa423f4831ce572eb73f0e72ea0b35adb7a84be8d39e7e7954d120",
+ "fileName": "班前会进度简报.pptx",
+ "route": null,
+ "proxyEntries": 0,
+ "serverEntries": 0,
+ "artifactCode": "a32cb0ab4247"
+}

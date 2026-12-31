@@ -1,0 +1,14 @@
+{
+ "label": "HTML-on-r1",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1561,
+ "sha256": "685b7422660836c55cd1de2eb63d03640d40ba799bf7f666324c0675603cb4d1",
+ "fileName": "停机损失简报.html",
+ "route": null,
+ "proxyEntries": 0,
+ "serverEntries": 0,
+ "artifactCode": "9e36b8791711"
+}

@@ -1,0 +1,14 @@
+{
+ "label": "PPTX-off-r3",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 74630,
+ "sha256": "8bf118070ad3a4a7782e07cbc58fa1c5c72bd3acaae0b23f5302905d46d093ae",
+ "fileName": "班前会简报_产量进度与待判风险.pptx",
+ "route": null,
+ "proxyEntries": 0,
+ "serverEntries": 0,
+ "artifactCode": "a870e7b1ccc7"
+}

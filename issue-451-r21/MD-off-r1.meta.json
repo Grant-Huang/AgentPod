@@ -1,0 +1,14 @@
+{
+ "label": "MD-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 624,
+ "sha256": "6ab539c861ae22a7c30ba9160e0c071fa939a4b4079f55ef5f877a005df55c92",
+ "fileName": "交付月报-按期率分析.md",
+ "route": null,
+ "proxyEntries": 0,
+ "serverEntries": 0,
+ "artifactCode": "ac8347eefcd5"
+}

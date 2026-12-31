@@ -1,0 +1,14 @@
+{
+ "label": "PPTX-on-r2",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 80146,
+ "sha256": "f5e2424ca201e930531f1d0851ee5d79cbc0399a6b168ee7f8a39c34e162b97f",
+ "fileName": "班前会简报_产能进度与风险.pptx",
+ "route": null,
+ "proxyEntries": 0,
+ "serverEntries": 0,
+ "artifactCode": "e4202e81939a"
+}

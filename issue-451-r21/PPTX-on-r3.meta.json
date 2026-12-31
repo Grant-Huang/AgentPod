@@ -1,0 +1,14 @@
+{
+ "label": "PPTX-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 75658,
+ "sha256": "a50948de21cff53f39665922ed5ca850fa2106d2711269d2a43481ba8140fc9b",
+ "fileName": "banqianhui-jianbao.pptx",
+ "route": null,
+ "proxyEntries": 0,
+ "serverEntries": 0,
+ "artifactCode": "c163ddb3aac6"
+}

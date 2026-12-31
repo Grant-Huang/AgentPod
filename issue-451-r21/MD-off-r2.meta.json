@@ -1,0 +1,14 @@
+{
+ "label": "MD-off-r2",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 640,
+ "sha256": "8e56a9bfacb8b7d9991cce382e52e5e73c271dd790c631f4dbe7773d3e748dc4",
+ "fileName": "交付月报_按期率_90__未达客户_95__要求.md",
+ "route": null,
+ "proxyEntries": 0,
+ "serverEntries": 0,
+ "artifactCode": "5bf36a44b7bf"
+}
