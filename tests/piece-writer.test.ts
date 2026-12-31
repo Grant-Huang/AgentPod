@@ -909,7 +909,7 @@ it('核对图逐处要依据：说明不了、又去不掉的重画一次，编�
 });
 
 it('核对点错的一格由代码去掉，不重画；一篇一张合格的图都没有时写进未达标', async (t) => {
-  const three = compare('两种方案').replace('"rows":[', '"rows":[{"title":"叫法","cells":["甲方案","说明"]},');
+  const three = compare('两种方案').replace('"rows":[', '"rows":[{"title":"叫法","cells":["叫作","先听"]},');
   const isCheck = (x: string) => x.includes('核对图示与正文');
   const mended = await run(t, (x) => (drawing(x) ? three : isCheck(x) ? figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { verdict: 'no', source: '' } : undefined)) : undefined), undefined, drawPrompt);
   assert.equal(mended.error, undefined);

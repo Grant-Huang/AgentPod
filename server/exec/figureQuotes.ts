@@ -6,7 +6,7 @@
  */
 import { figureType, type FigureSpec, type FigureType } from '../../src/shared/figureLayout.ts';
 import { inChapter, UNSAID } from './figureEvidence.ts';
-import { dropHoles } from './figureRepair.ts';
+import { dropEchoes, dropHoles } from './figureRepair.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 
@@ -20,7 +20,7 @@ export const RETURNS = /回到|返回|回流|反馈|循环|闭环|反复|周而�
 
 /** 只列允许的图型时，说明怎样附原句 */
 export const quoteGuide = (types: FigureType[]) => '只能用上面列出的图型，别的不收。\n' +
-  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文，格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；' +
+  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文，格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；每一行每一列都要有行名、列名以外的内容，有一格正文没说的维度就不要放；' +
   (types.includes('relation') ? 'relation 每条 edges 加 "source"，逐字抄写明这个关系的那句正文，句子里要同时提到起点和终点，label 用句子里的词；每个节点都要有连线，要么每条线都写 label，要么都不写。抄不出原句的连线，说明不该画 relation。' : '') + '原句不改写、不概括，太长的只抄相关的一句。\n';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -93,6 +93,14 @@ export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[]): F
   return spec;
 }
 
+/** 成品里不露出“正文未说明”，也不留只重复行名、列名的列和行；去掉后撑不起来的退回，说清要补什么 */
+export function solidTable(spec: FigureSpec): FigureSpec {
+  const next = dropEchoes(spec);
+  if (Array.isArray(next)) throw new QuoteError('「' + next.join('」「') + '」只是把行名或列名又说了一遍，去掉后撑不起一张表。换成正文写到的、有内容的维度');
+  if ('rows' in next && next.rows.some((r) => r.cells.includes(UNSAID)))
+    throw new QuoteError('表里还有正文没说的格子：' + next.rows.flatMap((r) => r.cells.flatMap((x, i) => (x === UNSAID ? ['「' + r.title + '」×「' + next.columns[i] + '」'] : []))).slice(0, 6).join('、') + '。只留正文逐项都说到的行和列');
+  return next;
+}
 /** 说一个对象作用于另一个对象的句子 */
 const RELATES = /决定|导致|引起|触发|依赖|取决于|约束|推动|支撑|传给|传到|交给|送到|汇总到|汇入|流向|转成|变成/;
 /**

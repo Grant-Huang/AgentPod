@@ -23,6 +23,20 @@ const miscounts = (title: string, was: number, now: number): boolean => was !== 
 const subtitleFor = (spec: FigureSpec, ...changes: [number, number][]): string => (changes.some(([a, b]) => miscounts(spec.subtitle, a, b)) ? '' : spec.subtitle);
 
 type Table = Extract<FigureSpec, { type: 'compare' }>;
+/**
+ * 对照表的图名说“三项研究”时，三说的是行还是列。只有一边原来等于它的，看那一边；
+ * 两边都等于它的，看后面的名词在哪一边的名称里，看不出来按列算：列是比较的对象
+ */
+function tableMiscounts(text: string, spec: Table, rows: number, cols: number): boolean {
+  return [...text.matchAll(COUNTED)].some((m) => {
+    const n = countsIn(m[0] + '个')[0];
+    const [byRow, byCol] = [spec.rows.length === n, spec.columns.length === n];
+    const noun = text.slice(m.index + m[0].length).replace(/^\s*(?:阶段|环节|[大个种类项条步关层点组方篇段])/, '').match(/^[\u4e00-\u9fff]{1,2}/)?.[0] ?? '';
+    const named = (names: string[]) => noun !== '' && names.filter((x) => x.includes(noun) || x.endsWith(noun[0])).length * 2 > names.length;
+    const isRow = byRow && (!byCol || (named(spec.rows.map((r) => r.title)) && !named(spec.columns)));
+    return isRow ? rows !== n : byCol && cols !== n;
+  });
+}
 /** 去掉几行几列，让剩下的表里没有 hole 指的格子，并且留下的格子最多；撑不起两行两列、或图名的数量对不上时返回空 */
 export function dropHoles(spec: Table, hole: (row: number, col: number) => boolean): Table | undefined {
   let best: { rows: number[]; cols: number[] } | undefined;
@@ -30,7 +44,7 @@ export function dropHoles(spec: Table, hole: (row: number, col: number) => boole
   for (let mask = 1; mask < 1 << spec.columns.length; mask++) {
     const cols = spec.columns.flatMap((_, i) => (mask & (1 << i) ? [i] : []));
     const rows = spec.rows.flatMap((_, r) => (cols.some((c) => hole(r, c)) ? [] : [r]));
-    if (rows.length < 2 || cols.length < 2 || miscounts(spec.title, spec.rows.length, rows.length) || miscounts(spec.title, spec.columns.length, cols.length)) continue;
+    if (rows.length < 2 || cols.length < 2 || tableMiscounts(spec.title, spec, rows.length, cols.length)) continue;
     // 图名点到的对象不能去掉
     if (spec.columns.some((x, i) => !cols.includes(i) && spec.title.includes(x)) || spec.rows.some((x, i) => !rows.includes(i) && spec.title.includes(x.title))) continue;
     const size = rows.length * cols.length;
@@ -43,7 +57,22 @@ export function dropHoles(spec: Table, hole: (row: number, col: number) => boole
   const { rows, cols } = best;
   const columns = cols.map((c) => spec.columns[c]);
   return { ...spec, columns, highlight: columns.includes(spec.highlight) ? spec.highlight : '', rows: rows.map((r) => ({ ...spec.rows[r], cells: cols.map((c) => spec.rows[r].cells[c]) })),
-    subtitle: subtitleFor(spec, [spec.rows.length, rows.length], [spec.columns.length, columns.length]) };
+    subtitle: tableMiscounts(spec.subtitle, spec, rows.length, columns.length) ? '' : spec.subtitle };
+}
+/** 格子只是把行名或列名又说了一遍；比名称多说了不少的不算 */
+const echoes = (cell: string, name: string): boolean => {
+  // x 是短的那个；多一个虚字时相邻的字会变，所以逐字比
+  const [x, y] = [normalizeQuote(cell), normalizeQuote(name)].sort((a, b) => a.length - b.length);
+  return x === y || (x.length >= 2 && y.length <= x.length * 1.5 && [...x].filter((c) => y.includes(c)).length >= x.length * 0.9);
+};
+/** 整列都在重复行名、或整行都在重复列名的，等于没有内容，去掉；去掉后撑不起一张表时返回那几列、几行的名称 */
+export function dropEchoes(spec: FigureSpec): FigureSpec | string[] {
+  if (!('rows' in spec)) return spec;
+  const most = (hits: boolean[]) => hits.filter(Boolean).length * 3 >= hits.length * 2;
+  const cols = spec.columns.map((_, c) => most(spec.rows.map((r) => echoes(r.cells[c], r.title))));
+  const rows = spec.rows.map((r) => most(r.cells.map((x, c) => echoes(x, spec.columns[c]))));
+  if (![...cols, ...rows].includes(true)) return spec;
+  return dropHoles(spec, (r, c) => rows[r] || cols[c]) ?? [...spec.columns.filter((_, c) => cols[c]), ...spec.rows.filter((_, r) => rows[r]).map((r) => r.title)];
 }
 /** 同一行各格说的几乎一样，对照不出差别 */
 export const sameCells = (cells: string[]): boolean => cells.every((x, i) => x !== UNSAID && normalizeQuote(x).length >= 4 && cells.slice(i + 1).every((y) => Math.min(sharedIn(x, y), sharedIn(y, x)) >= 0.8));

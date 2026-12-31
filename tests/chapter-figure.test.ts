@@ -357,3 +357,24 @@ it('正文已有同样的表：整张照抄的不收，只取两三个维度提�
   assert.equal(draw(['用途', '功率'], [['输水', '大'], ['输油', '小'], ['输气', '中']]).length, 1);
   assert.throws(() => draw(['用途', '功率', '价格', '噪声'], [['输水', '大', '贵', '高'], ['输油', '小', '便宜', '低'], ['输气', '中', '适中', '中']]), /已经有这张表/);
 });
+
+it('图名的数量说的是列时，去掉有空格子的行不算数量不对；说的是行时不能去', () => {
+  const body = ['论文甲研究提速，用双流办法。', '论文乙研究纠错，用回看办法。', '论文丙研究省电，用裁剪办法，规模较小。'];
+  const table = (title: string, columns: string[], rows: [string, string[]][]) => ({ type: 'compare', title, columns, rows: rows.map(([t, cells]) => ({ title: t, cells, sources: cells.map((_, i) => body[i] ?? '') })) });
+  const draw = (d: any) => parseChapterFigures({ figures: [{ after: 1, diagram: d }] }, body, '', false, [], ['compare'])[0].spec as any;
+  const out = draw(table('三项研究各解决什么', ['论文甲', '论文乙', '论文丙'], [['目标', ['提速', '纠错', '省电']], ['办法', ['双流办法', '回看办法', '裁剪办法']], ['规模', ['正文未说明', '正文未说明', '规模较小']]]));
+  assert.deepEqual(out.rows.map((r: any) => r.title), ['目标', '办法']);
+  assert.doesNotMatch(JSON.stringify(out), /正文未说明/);
+  // 三说的是行：少了一种泵就对不上，也不把空格子露出来
+  const pumps = { type: 'compare', title: '三种泵怎么选', columns: ['用途', '功率', '噪声'], rows: [['甲泵', ['输水', '大', '高']], ['乙泵', ['输油', '小', '低']], ['丙泵', ['正文未说明', '正文未说明', '正文未说明']]].map(([title, cells]) => ({ title, cells })) };
+  assert.throws(() => parseChapterFigures({ figures: [{ after: 1, diagram: pumps }] }, ['甲泵输水，功率大，噪声高。乙泵输油，功率小，噪声低。丙泵停产。'], '', false, [], ['compare']), /正文没说|撑不起/);
+});
+
+it('整列只是重复行名的由代码去掉；去掉后撑不起一张表的退回，要求换有内容的维度', () => {
+  const body = ['主动打断要判断时机，难在时机难定。', '情绪回应要听出语气，难在语气多变。'];
+  const row = (title: string, cells: string[], text: string) => ({ title, cells, sources: cells.map(() => text) });
+  const draw = (columns: string[], a: string[], b: string[]) => parseChapterFigures({ figures: [{ after: 1, diagram: { type: 'compare', title: '新方向难在哪', columns, rows: [row('主动打断', a, body[0]), row('情绪回应', b, body[1])] } }] }, body, '', false, [], ['compare'])[0].spec as any;
+  assert.deepEqual(draw(['做法', '要做什么', '难点'], ['主动打断', '判断时机', '时机难定'], ['情绪的回应', '听出语气', '语气多变']).columns, ['要做什么', '难点']);
+  assert.throws(() => draw(['做法', '难点'], ['主动打断', '时机难定'], ['情绪回应', '语气多变']), /「做法」只是把行名或列名又说了一遍/);
+  assert.equal(draw(['难点', '要做什么'], ['主动打断的时机难定', '判断时机'], ['语气多变', '听出语气']).columns.length, 2, '比行名多说了内容的不算');
+});

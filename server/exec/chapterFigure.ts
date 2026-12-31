@@ -6,7 +6,7 @@
  */
 import type { FigureProblem, Hedge } from './acceptance.ts';
 import { claimReason, EVERY, inChapter, UNSAID, type Claim } from './figureEvidence.ts';
-import { checkQuotes, quoteGuide, QuoteError, RETURNS, USE_COMPARE, wrongType } from './figureQuotes.ts';
+import { checkQuotes, quoteGuide, QuoteError, solidTable, RETURNS, USE_COMPARE, wrongType } from './figureQuotes.ts';
 import { dropHoles, repairFigure, sameCells } from './figureRepair.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
@@ -124,7 +124,7 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       const turned = types ? wrongType(parsed, types) : '';
       if (turned) throw new QuoteError(turned);
       const tidy = settleBlanks(withoutFalseGates(parsed, chapter));
-      const spec = types ? checkQuotes(tidy, raw, [...paragraphs, takeaway]) : tidy;
+      const spec = types ? checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway]) : tidy;
       const poor = missingItems(spec) || falseCycle(spec, raw?.back ?? item?.back, [...paragraphs, takeaway]) || sameStages(spec) || falseFeedback(spec) || tangled(spec) || sameTable(spec, paragraphs, Boolean(types)) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
       if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
