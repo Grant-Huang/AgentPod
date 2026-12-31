@@ -52,7 +52,7 @@ import {
   asksSiteFact,
   findParametersNudge,
   NO_LOOKUP,
-  partialReadNudge,
+  noShiftNudge, partialReadNudge,
   UNREAD_FIGURES_NUDGE,
 } from './world/planAnswer.ts';
 
@@ -182,7 +182,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       if (invented && !run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
         run.planNudged = true;
         run.conversation.push({ role: 'assistant', text: answer, assistantReasoning: modelResp.reasoning });
-        run.conversation.push({ role: 'user', text: run.worldReadOk ? partialReadNudge([...run.unfinishedReads]) : UNREAD_FIGURES_NUDGE });
+        run.conversation.push({ role: 'user', text: run.worldReadOk ? partialReadNudge([...run.unfinishedReads]) : run.noShiftNote ? noShiftNudge(run.noShiftNote) : UNREAD_FIGURES_NUDGE });
         continue;
       }
       // 需要的产线、班次、日期能自己查到，却停下来向用户要：提醒一次去查
@@ -194,7 +194,8 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         run.conversation.push({ role: 'user', text: findParametersNudge(run.parameterSource) });
         continue;
       }
-      if ((missingRead || skipped) && !noLookup && asksAboutWorld(prompt, hasFiles)) {
+      // 代码已查明没有班次可读时，“没有记录”就是正确答案，不算没查（noShiftNote）
+      if ((missingRead || skipped) && !run.noShiftNote && !noLookup && asksAboutWorld(prompt, hasFiles)) {
         if (!run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
           run.planNudged = true;
           run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
