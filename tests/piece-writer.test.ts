@@ -263,14 +263,15 @@ it('中断后接着写：已写完的篇和大纲不重做', async (t) => {
 
 const compare = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, columns: ['甲方案', '说明'], rows: [{ title: '方式', cells: ['先听', '再回答'] }, { title: '延迟', cells: ['较慢', '叫作'] }] } }] });
 
-it('一章画图失败不影响其他章：轻量模型不行就请强模型画，后面各章照样有图', async (t) => {
+it('整篇写作一开始就请强模型画图，不用轻量模型；没画成也由强模型改', async (t) => {
+  let failed = 0;
   const { calls, saved, error, text } = await run(t, (x) => (x.includes('配图，只返回') ? '不是 JSON' : undefined), undefined, prompt + '，要有svg配图', (model, x) =>
-    x.includes('配图，只返回') && model === 'strong' ? compare('两种方案') : undefined);
+    x.includes('配图，只返回') && model === 'strong' ? (/为第 2 章/.test(x) && !failed++ ? '{"figures":[{"after":1,"diagram":{"type":"没有这种"}}]}' : compare('两种方案')) : undefined);
   assert.equal(error, undefined);
   assert.ok(saved.sections.length === 4 && saved.sections.every((s: { figures?: unknown[] }) => s.figures?.length === 1), '四章都有图');
   const asked = calls.filter((c) => c.text.includes('配图，只返回'));
-  assert.ok(asked.length <= 8, '总次数不超过章数的两倍：' + asked.length);
-  assert.deepEqual(asked.filter((c) => c.model === 'light').map((c) => /为第 (\d)/.exec(c.text)![1]), ['1', '1', '2', '2'], '连续两章画不成后不再用轻量模型');
+  assert.deepEqual(asked.map((c) => [c.model, /为第 (\d)/.exec(c.text)![1]].join('')), ['strong1', 'strong2', 'strong2', 'strong3', 'strong4']);
+  assert.match(saved.reviewed.join('\n'), /第 2 章的图由强模型 strong 画成，共 1 张/);
   assert.doesNotMatch(text, /简单步骤图/);
 });
 

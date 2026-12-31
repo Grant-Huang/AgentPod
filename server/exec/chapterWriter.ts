@@ -3033,6 +3033,8 @@ export async function writeChapters(p: {
     /** 画到第几个要画的章 */
     let turn = 0;
     const strongDraw = sectionReviewer && modelKey(sectionReviewer.endpoint) !== modelKey(stages.sections.endpoint) ? sectionReviewer : undefined;
+    /** 整篇写作一开始就请强模型画：轻量模型画的图常有意思走样、填错格子，用词又都在正文里，代码和核对都不易发现 */
+    const strongFirst = Boolean(state.whole && strongDraw);
     /** 核对图：逐处要依据，由代码查依据在不在正文里。没答到、依据找不到的再问一次，仍没有的算没有依据 */
     const checkFigures = async (label: string, stage: Stage, specs: Parameters<typeof figureClaims>[0], texts: string[], takeaway: string, more?: Parameters<typeof figureCheckRequest>[3]): Promise<FigureReview> => {
       const claims = figureClaims(specs);
@@ -3066,7 +3068,7 @@ export async function writeChapters(p: {
       const keep = job?.figure ? (section.figures ?? []).filter((_, k) => k !== job.figure! - 1) : [];
       const again = { note: job?.note, most: keep.length ? 1 : undefined };
       // 连续几章都不成，多半是模型不擅长：后面各章直接请强模型画，没有强模型就只试一次
-      const hard = broken >= MAX_AUDIT_FAILURES;
+      const hard = strongFirst || broken >= MAX_AUDIT_FAILURES;
       // 引用标记不进图；段数不变，图的位置仍对得上
       const texts = section.paragraphs.map(stripCitations);
       const takeaway = stripCitations(section.takeaway);
@@ -3095,7 +3097,7 @@ export async function writeChapters(p: {
       // 强模型只是 JSON 没写完整的，再给它一次
       let brokenJson = false;
       // 直接请强模型的章也要能带着原因改一次
-      const tries = () => light() + (strongDraw && !spare ? (hard ? 2 : 1) : 0) + (brokenJson ? 1 : 0) + (misreads && strongDraw && !hard ? 1 : 0);
+      const tries = () => light() + (strongDraw && !spare ? (strongFirst ? CHAPTER_DRAWS : hard ? 2 : 1) : 0) + (brokenJson ? 1 : 0) + (misreads && strongDraw && !hard ? 1 : 0);
       for (let attempt = 0; attempt < tries() && !figures; attempt++) {
         if (attempt && asked >= turn * CHAPTER_DRAWS && !brokenJson) break;
         // JSON 没写完整补给的一次不占后面各章的次数
@@ -3106,7 +3108,7 @@ export async function writeChapters(p: {
         if (p.remaining() < tokensOf(texts.join('').length) + room + 1500) break;
         figures = await optional(ask(
           strongTurn ? strongDraw : stages.sections,
-          '绘制第 ' + (i + 1) + ' 章图示' + (strongTurn ? '（强模型）' : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
+          '绘制第 ' + (i + 1) + ' 章图示' + (strongTurn ? (strongFirst && attempt ? '（强模型修复）' : '（强模型）') : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
           figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, { ...again, types: offered && avoid ? ['compare'] : offered }),
           room,
           (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep, offered && avoid ? ['compare'] : offered),
@@ -3151,12 +3153,13 @@ export async function writeChapters(p: {
           if (!strongDraw || strongTurn) break;
           attempt = light() - 1;
         }
-        if (!figures && strongTurn && !hard && /JSON/.test(error)) {
+        if (!figures && strongTurn && (strongFirst || !hard) && /JSON/.test(error)) {
           if (brokenJson) break;
           brokenJson = true;
         }
       }
       if (spare && !figures?.length) figures = spare;
+      if (state.whole && figures?.length) state.reviewed.push('第 ' + (i + 1) + ' 章的图由' + (byStrong ? '强模型 ' + strongDraw!.endpoint.modelId : '写作模型 ' + stages.sections.endpoint.modelId) + ' 画成，共 ' + figures.length + ' 张');
       // 强模型画成的不算轻量模型恢复了
       broken = figures && !byStrong ? 0 : misreads ? broken : broken + 1;
       if (figures || job) section.figures = [...keep, ...(figures ?? [])].sort((a, b) => a.after - b.after);
