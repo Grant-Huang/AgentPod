@@ -8,7 +8,6 @@
  "sha256": "e94b7e797d8a37d9488736d12b3eee54262ef5a8d99a4b32cc9cf8cc08ed9cf2",
  "artifactId": "a912aef1-b6b3-4086-8c3a-ddb73e51e260",
  "fileName": "交付月报.md",
- "prompt": "写交付月报。计划交付 200 单，按期 180 单，其余延期。客户按期率要求至少 95%。说明达标情况与建议。面向制造运营现场负责人，生成可下载的 MD 文件。只依据已给事实，建议与事实分开。",
- "savedPath": "/Users/admin/temp/agentpod/r16/samples/MD-off-r3.md",
+ "savedPath": "[local]",
  "sessionFile": "sess_1798665556161_pm1m6.json"
 }

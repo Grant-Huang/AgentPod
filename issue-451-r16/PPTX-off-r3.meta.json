@@ -8,7 +8,6 @@
  "sha256": "e68213df96831c82db8c5447e7cf4846ae9318b302ccf985a555fd9cda9ec2f5",
  "artifactId": "0a2324e4-7395-4a6a-9d5e-59b958bd01ef",
  "fileName": "班前会简报.pptx",
- "prompt": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。面向制造运营现场负责人，生成可下载的 PPTX 文件。只依据已给事实，建议与事实分开。",
- "savedPath": "/Users/admin/temp/agentpod/r16/samples/PPTX-off-r3.pptx",
+ "savedPath": "[local]",
  "sessionFile": "sess_1798665859547_pb6x6.json"
 }

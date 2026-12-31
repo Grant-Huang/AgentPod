@@ -6,6 +6,5 @@
  "delivered": false,
  "size": 0,
  "sha256": null,
- "prompt": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。面向制造运营现场负责人，生成可下载的 PPTX 文件。只依据已给事实，建议与事实分开。",
- "savedPath": null
+ "savedPath": "[local]"
 }

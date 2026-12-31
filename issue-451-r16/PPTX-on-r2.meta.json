@@ -8,7 +8,6 @@
  "sha256": "48ff4cac40880a32a8f2b5fb98185375b7ea0b6eb4560b3336fd73274543031b",
  "artifactId": "a54db52e-d19b-426b-ba9e-c784a657a01e",
  "fileName": "班前会简报_生产进度与质量风险.pptx",
- "prompt": "做班前会简报。计划 1000 件，当前完成 800 件，其中合格 760 件，待判 40 件，班次尚未结束。用图示说明进度和风险。面向制造运营现场负责人，生成可下载的 PPTX 文件。只依据已给事实，建议与事实分开。",
- "savedPath": "/Users/admin/temp/agentpod/r16/samples/PPTX-on-r2.pptx",
+ "savedPath": "[local]",
  "sessionFile": "sess_1798665825816_88rbe.json"
 }

@@ -8,7 +8,6 @@
  "sha256": "c782a078c5273519cb2e28eb5313d38490bcfac01dee73c935404d95ec2b122e",
  "artifactId": "b2623f7f-1952-48f3-b4c4-51e2d1a696dd",
  "fileName": "线束试制交接纪要.docx",
- "prompt": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。面向制造运营现场负责人，生成可下载的 DOCX 文件。只依据已给事实，建议与事实分开。",
- "savedPath": "/Users/admin/temp/agentpod/r16/samples/DOCX-off-r1.docx",
+ "savedPath": "[local]",
  "sessionFile": "sess_1798665690988_247tc.json"
 }

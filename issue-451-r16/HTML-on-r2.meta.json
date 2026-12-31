@@ -8,7 +8,6 @@
  "sha256": "033993540e6df7a8b86ad4a11409ee4d08603b2ee3cdf4919d3e1286b3b6fdbf",
  "artifactId": "f4e682fd-c3f3-400f-84f1-cd74cb90fb1d",
  "fileName": "停机损失简报-A线-B线缺失.html",
- "prompt": "制作停机损失简报。A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟。B 线未上报。用图形突出最大损失。面向制造运营现场负责人，生成可下载的 HTML 文件。只依据已给事实，建议与事实分开。",
- "savedPath": "/Users/admin/temp/agentpod/r16/samples/HTML-on-r2.html",
+ "savedPath": "[local]",
  "sessionFile": "sess_1798665623558_3ffjw.json"
 }

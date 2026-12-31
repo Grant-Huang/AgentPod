@@ -6,6 +6,5 @@
  "delivered": true,
  "size": 10788,
  "sha256": "884ab81bfcc35e951d5bd1c78a3aadf3f38badbb7a1709d9b31b3966023a1897",
- "prompt": "写线束试制交接纪要。本次要求先交代背景，再写决定。端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。面向制造运营现场负责人，生成可下载的 DOCX 文件。只依据已给事实，建议与事实分开。",
- "savedPath": "/Users/admin/temp/agentpod/r16/samples/DOCX-off-r2.docx"
+ "savedPath": "[local]"
 }
