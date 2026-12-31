@@ -92,6 +92,7 @@ export function parseDates(text: string, today: string): DateSpan[] {
     const ranged = gap !== undefined && /^\s*(?:到|至|[~～—–-]+)\s*$/.test(gap);
     // “24、25号”“10到12月”前面还有一个没写单位的数：只认后一个会少算，整句都不认
     const dangling = /\d\s*[、，,和与到至~～—–-]\s*$/.test(text.slice(last?.end ?? 0, start));
+    const cnDangling = /[一二三四五六七八九十]\s*[、，,和与到至~～—–-]\s*$/.test(text.slice(last?.end ?? 0, start));
     if (g.now) {
       // “12月24日至今”“本周到目前”接在前一个日子后面；单独出现才表示今天
       if (last && gap!.trim() === '' && last.from <= today) Object.assign(last, { to: today, end, name: last.to === today ? last.name : `${last.name}至今` });
@@ -138,17 +139,21 @@ export function parseDates(text: string, today: string): DateSpan[] {
       let mm = month - (g.erel2 ? back(g.erel2) : 0);
       if (g.em) {
         mm = count(g.em) ?? 0;
-        if (dangling || mm < 1 || mm > 12) return [];
+        if (dangling || cnDangling || mm < 1 || mm > 12) return [];
         y = g.ey ? +g.ey : g.erel ? year - (g.erel === '去年' ? 1 : 0) : mm > month ? year - 1 : year;
       }
       const lastDay = (n: number) => addDays(iso(Date.UTC(y, n, 1)), -1);
       // 只写“月底”：这个月的最后 3 天还没到，就是上个月底
       if (!g.em && !g.erel2 && addDays(lastDay(mm), -2) > today) mm -= 1;
-      // “月底最后一天”“月底那天”
-      const single = ranged || /^\s*的?(?:最后一天|那一?天|当[天日])/.test(text.slice(end));
-      from = addDays(lastDay(mm), single ? 0 : -2);
+      const after = text.slice(end);
+      // 作为区间的一端（“上个月底至今”“年初到上个月底”）或“月底那天”是最后一天；“月底五天”按说的天数
+      const single = ranged || /^\s*(?:的?(?:那一?天|当[天日])|以来|开始|起(?!来)|至|到)/.test(after);
+      const said = after.match(/^\s*的?(?:最后|后)?的?\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*天/);
+      const n = single ? 1 : said ? count(said[1]) ?? 0 : 3;
+      if (n < 1 || n > 15) return [];
+      from = addDays(lastDay(mm), 1 - n);
       to = single ? from : clip(from, lastDay(mm));
-      name = single ? m[0] : `${m[0]}（按最后 3 天算）`;
+      name = single ? m[0] : `${m[0]}（按最后 ${n} 天算）`;
     } else if (g.cum) {
       const num = (t: string) => count(t) ?? 0;
       const [abs, rel] = [g.cy ?? g.cy2 ?? g.cy3, g.crel ?? g.crel2 ?? g.crel3];
@@ -164,7 +169,7 @@ export function parseDates(text: string, today: string): DateSpan[] {
       let y = year;
       let mm = month - (g.relm2 ? back(g.relm2) : 0);
       if (g.m6) {
-        if (dangling || /[一二三四五六七八九十]\s*[、，,和与到至~～—–-]\s*$/.test(text.slice(last?.end ?? 0, start))) return [];
+        if (dangling || cnDangling) return [];
         mm = count(g.m6) ?? 0;
         if (mm < 1 || mm > 12) return [];
         // 没写年份：取最近已开始的那个月（1 月问“12月”是上一年的）
@@ -228,8 +233,6 @@ export function parseDates(text: string, today: string): DateSpan[] {
     }
     if (ranged) {
       if (to < last!.from) return [];
-      // “上个月底到今天”从最后一天算起
-      if (last!.name.endsWith('（按最后 3 天算）')) Object.assign(last!, { name: last!.name.replace('（按最后 3 天算）', ''), from: last!.to });
       Object.assign(last!, { name: `${last!.name}到${span.name}`, to: span.to, end, week });
     } else spans.push(span);
   }
