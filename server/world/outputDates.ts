@@ -3,8 +3,9 @@
  *
  * 认得：今天、昨天、前天、当班；上周、本周；上周三、周五；12月24日、24号、2026-12-24、12/24、去年12月24日；
  * 上个月、本月、12月、2026年12月（按自然月，当月算到今天）；近 7 天、最近两周、近一个月（含今天往回数，一个月按 30 天）；
+ * 本季度、上季度、四季度、2026年Q3；今年、去年、2025年、年初至今（自然季度、自然年，当期算到今天）；周末、上周末（周六和周日，只写“周末”取最近已开始的）；
  * 以及“A 到 B”“A 以来”“A 至今”。一周从周一算起。没写年份或月份时，日子取离站点日期最近的，月份取最近已开始的。
- * 月底、上旬、周末、季度、“截至某日”等不认，交给模型自己查。
+ * 月底、上旬、前三季度、上半年、年底、“截至某日”等不认，交给模型自己查。
  */
 export interface DateSpan { name: string; from: string; to: string }
 
@@ -30,6 +31,8 @@ const WEEK = '(?:周|星期|礼拜)';
 const DAY_ONLY_TAIL = '(?=\\s*(?:$|[的到至和与、，,~～—–-]|产|达成|一共|总共|共|做|生产|完成|合格|多少|以来|开始|起))';
 /** 后面跟着这些字时说的只是一个月里的某一段 */
 const WHOLE = '(?!\\s*的?(?:底|初|末|中(?!班)|上旬|下旬|前|后|第|同期|头))';
+/** “今年上半年”“今年前三季度”“今年一二季度”“去年同期”说的不是整年 */
+const WHOLE_YEAR = '(?!\\s*的?(?:底|初|末|年|中(?!班)|前|后|第|同期|头|[上下]半|[二三四]|一(?![共个])|\\d|[Qq]\\d|[春夏秋冬暑寒]|国庆|五一|元旦))';
 /** “7”“十四”“两” → 数字；认不出返回 undefined */
 function count(text: string): number | undefined {
   if (/^\d+$/.test(text)) return +text;
@@ -46,8 +49,17 @@ const TOKEN = new RegExp([
   `(?<dd>(?<![\\d第近前去连续月]|(?<![日号])-)(?:(?<relm>上个?月|本月|这个?月)的?)?(?<d5>\\d{1,2})[日号]${DAY_ONLY_TAIL})`,
   // 整月。“上个月底”“上个月前三天”“比上个月同期”说的不是整月，不认
   `(?<mon>(?:(?<ym>(?<!\\d)\\d{4})年|(?<rel3>去年|今年)的?)?(?<![\\d第])(?<m6>\\d{1,2})月(?:份)?(?!\\s*\\d|龄)${WHOLE}|(?<relm2>上+个?月|本月|当月|这个?月)${WHOLE})`,
+  // 季度。“前三季度”“一二季度”“Q2型号”不认
+  `(?<qtr>(?:(?:(?<qy>(?<!\\d)\\d{4})年?|(?<qrel>去年|今年))的?|(?<![前近后\\d一二三四]))第?(?<qn>[一二三四1-4])季度${WHOLE}`
+    + `|(?:(?:(?<qy2>(?<!\\d)\\d{4})年?|(?<qrel2>去年|今年))的?|(?<![A-Za-z0-9_-]))[Qq](?<qn2>[1-4])(?![\\w-]|\\s*(?:型|产品|线|机|系列|级))${WHOLE}`
+    + `|(?<qrel3>上+一?个?|[本这]一?个?|当)季度${WHOLE})`,
+  // 年。“年初”只在“年初至今”“年初以来”里认
+  '(?<ystart>(?:今年?|(?<![去今前明后年\\d]))年初(?=\\s*(?:至|到|以来|起(?!来)|开始)))',
+  `(?<yr>(?:今年|本年|去年|(?<!\\d)(?<yy>\\d{4})年)度?${WHOLE_YEAR})`,
+  // 周末。“本周末班”是本周的末班，不认
+  `(?<wend>(?:(?<rw3>上+一?个?|[本这]一?个?)|(?<![下每个两几次周]))周末(?!班))`,
   // “近 7 天”“过去两周”“最近一个月”
-  '(?<roll>(?<!附)(?:最近|近|过去)的?\\s*(?<rn>\\d{1,2}|[一二两三四五六七八九十]{1,3}|半)\\s*个?(?<ru>天|日|周|星期|礼拜|月)(?![均龄]))',
+  '(?<roll>(?<!附)(?:最近|近|过去)的?\\s*(?<rn>\\d{1,2}|[一二两三四五六七八九十]{1,3}|半)\\s*个?(?<ru>天|日|周|星期|礼拜|月)(?![均龄末]))',
   // “上周一共”“上周五个班”说的是整周
   `(?<wd>(?<rw>上+一?个?|[本这]一?个?)?(?<![下每])${WEEK}(?<w>[一二三四五六日天](?![共直起样个均]|\\s*条)))`,
   `(?<wk>(?<rw2>上+一?个?|[本这]一?个?)${WEEK}(?!末))`,
@@ -73,6 +85,7 @@ export function parseDates(text: string, today: string): DateSpan[] {
     if (g.now) {
       // “12月24日至今”“本周到目前”接在前一个日子后面；单独出现才表示今天
       if (last && gap!.trim() === '' && last.from <= today) Object.assign(last, { to: today, end, name: last.to === today ? last.name : `${last.name}至今` });
+      else if (!last && /[年初底末月季度周]\s*$/.test(text.slice(0, start))) return []; // “去年初至今”：起点没认出
       else if (!last) spans.push({ name: '今天', from: today, to: today, start, end });
       continue;
     }
@@ -81,6 +94,8 @@ export function parseDates(text: string, today: string): DateSpan[] {
     let name = '';
     let week: number | undefined;
     const monday = addDays(today, -weekday(today));
+    /** 正在进行的一段算到今天 */
+    const clip = (a: string | undefined, b: string) => (a && a <= today && b > today ? today : b);
     const back = (rel: string | undefined) => (rel?.match(/上/g) ?? []).length;
     if (g.ymd) from = make(+g.y, +(g.m1 ?? g.m2), +(g.d1 ?? g.d2));
     else if (g.md || g.slash) {
@@ -119,7 +134,32 @@ export function parseDates(text: string, today: string): DateSpan[] {
       }
       from = make(y, mm, 1);
       const end = addDays(iso(Date.UTC(y, mm, 1)), -1);
-      to = from && from <= today && end > today ? today : end;
+      to = clip(from, end);
+      name = m[0];
+    } else if (g.qtr) {
+      if (/[一二三四1-4]\s*[、，,和与到至~～—–-]\s*$/.test(text.slice(last?.end ?? 0, start)) && !g.qrel3) return [];
+      const current = Math.ceil(month / 3);
+      const q = g.qrel3 ? current - back(g.qrel3) : +(g.qn2 ?? ('一二三四'.indexOf(g.qn) + 1 || g.qn));
+      const [abs, rel] = [g.qy ?? g.qy2, g.qrel ?? g.qrel2];
+      // 没写年份：取最近已开始的那个季度
+      const y = g.qrel3 ? year : abs ? +abs : rel ? year - (rel === '去年' ? 1 : 0) : q > current ? year - 1 : year;
+      from = iso(Date.UTC(y, 3 * q - 3, 1));
+      to = clip(from, addDays(iso(Date.UTC(y, 3 * q, 1)), -1));
+      name = m[0];
+    } else if (g.ystart) {
+      from = make(year, 1, 1);
+      name = '年初';
+    } else if (g.yr) {
+      if (g.yy && dangling) return [];
+      const y = g.yy ? +g.yy : g.yr.startsWith('去年') ? year - 1 : year;
+      from = make(y, 1, 1);
+      to = clip(from, make(y, 12, 31)!);
+      name = m[0];
+    } else if (g.wend) {
+      // 只写“周末”：本周六还没到就是上一个周末
+      week = g.rw3 ? back(g.rw3) : weekday(today) >= 5 ? 0 : 1;
+      from = addDays(monday, 5 - 7 * week);
+      to = clip(from, addDays(from, 1));
       name = m[0];
     } else if (g.roll) {
       const n = g.rn === '半' ? (g.ru === '月' ? 0.5 : undefined) : count(g.rn);
@@ -139,6 +179,11 @@ export function parseDates(text: string, today: string): DateSpan[] {
     if (/(?:截至|截止到?|自从?|早于|晚于)\s*$/.test(text.slice(0, start)) && !/^\s*(?:到|至|以来|起)/.test(text.slice(end))) return [];
     if (/^\s*(?:之后|以后|之前|以前|前|后)/.test(text.slice(end))) return [];
     if (/^\s*(?:以来|开始|起(?!来))/.test(text.slice(end)) && from <= today) { span.to = today; span.name += '以来'; }
+    // “今年上周”“本季度的12月”说的是后面那段；“本月周末”是好几个周末，不认
+    if (last && last.from !== last.to && /^\s*的?\s*$/.test(gap!)) {
+      if (from < last.from || to > last.to || g.wend) return [];
+      spans.pop();
+    }
     if (ranged) {
       if (to < last!.from) return [];
       Object.assign(last!, { name: `${last!.name}到${span.name}`, to: span.to, end, week });
@@ -150,7 +195,7 @@ export function parseDates(text: string, today: string): DateSpan[] {
 
 /** 提问里还有认不出的时间范围（“上周和上个月”的上个月） */
 export const hasOtherPeriod = (text: string) =>
-  /上个?月|本月|这个?月|下个?月|\d月|季度|[去今前明全]年|\d{4}年|同期|近\s*[\d一二两三四五六七八九十几]|最近|过去|周末|大前[天日]|下个?(?:周|星期|礼拜)|截[至止]/.test(withoutDates(text));
+  /上个?月|本月|这个?月|下个?月|\d月|季度|[Qq][1-4](?![\w-])|半年|年[初底末]|同比|环比|[去今前明全]年|\d{4}年|同期|近\s*[\d一二两三四五六七八九十几]|最近|过去|周末|大前[天日]|下个?(?:周|星期|礼拜)|截[至止]/.test(withoutDates(text));
 
 /** 去掉认得的日期写法后还剩什么 */
 export const withoutDates = (text: string) => text.replace(TOKEN, '');

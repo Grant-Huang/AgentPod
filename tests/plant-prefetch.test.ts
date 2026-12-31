@@ -8,7 +8,7 @@ import { it } from 'node:test';
 import { claimsGapRecorded } from '../server/harness/finalAnswer.ts';
 import { parseDates } from '../server/world/outputDates.ts';
 import { asksAboutWorld, asksDatedOutput, asksSiteFact, isBareOutputQuestion, outputScope } from '../server/world/planAnswer.ts';
-import { askedDates, dayTotals, periodTotals, shiftsToRead } from '../server/harness/plantPrefetch.ts';
+import { askedDates, dayTotals, monthTotals, periodTotals, shiftsToRead } from '../server/harness/plantPrefetch.ts';
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 const row = (shift: string, local_date: string, status: string, line = 'L1') => ({ line, shift, local_date, status });
@@ -68,9 +68,9 @@ it('点名清单之外的对象、状态不认识或班太多时不预读；同�
   assert.equal(of([a, row('WA-B', '2026-12-26', 'cancelled', 'LINE-A')]), 0);
   const many = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`).flatMap((d) => ['A', 'B', 'C'].map((x) => row(x, d, 'ended', 'LINE-A')));
   assert.equal(of(many, '12月1日到12月20日产量'), 60);
-  const month = Array.from({ length: 27 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`).flatMap((d) => ['A', 'B', 'C', 'D'].map((x) => row(x, d, 'ended', 'LINE-A')));
+  const month = Array.from({ length: 27 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`).flatMap((d) => ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map((x) => row(x, d, 'ended', 'LINE-A')));
   assert.equal(of(month, '本月产量'), 0, '超过上限');
-  assert.equal(shiftsToRead(list(month, null, { registered_shifts: { lines: [{ line: 'LINE-A', previous_shift: null }] } }), '本月产量').tooMany, 108, '要告诉模型为什么没读');
+  assert.equal(shiftsToRead(list(month, null, { registered_shifts: { lines: [{ line: 'LINE-A', previous_shift: null }] } }), '本月产量').tooMany, 216, '要告诉模型为什么没读');
   assert.equal(of(many, '上周产量'), 21);
 });
 
@@ -88,7 +88,7 @@ it('写明提问说的是哪几天：“上周一共”是整周', () => {
   const of = (q: string) => askedDates(q, parseDates(q, '2026-12-27'));
   assert.match(of('上周一共做了多少件'), /上周（2026-12-14 至 2026-12-20，共 7 天）.*不是周一/);
   assert.equal(of('上周一做了多少件'), '提问说的日子是上周一（2026-12-14）');
-  for (const q of ['上周和上个月底的产量', '今天和去年同期的产量', '今天比上个月同期的产量', '昨天和本季度的产量']) assert.match(of(q), /还有别的时间范围没有读/, q);
+  for (const q of ['上周和上个月底的产量', '今天和去年同期的产量', '今天比上个月同期的产量', '昨天和上半年的产量', '本季度同比产量']) assert.match(of(q), /还有别的时间范围没有读/, q);
   for (const q of ['上周的产量', '12月24日到26日的产量', '去年12月24日的产量', '本周至今产量']) assert.doesNotMatch(of(q), /还有别的时间范围/, q);
 });
 
@@ -105,18 +105,29 @@ it('认日期：写法、跨月跨年和区间；说不准的不认', () => {
     ['11月份产量', '2026-11-01~2026-11-30'], ['去年12月产量', '2025-12-01~2025-12-31'], ['2026年2月产量', '2026-02-01~2026-02-28'], ['11月到12月产量', '2026-11-01~2026-12-27'],
     ['近7天产量', '2026-12-21~2026-12-27'], ['最近 7 天产量', '2026-12-21~2026-12-27'], ['过去3日产量', '2026-12-25~2026-12-27'], ['近一周产量', '2026-12-21~2026-12-27'],
     ['最近两周产量', '2026-12-14~2026-12-27'], ['近十四天产量', '2026-12-14~2026-12-27'], ['近一个月产量', '2026-11-28~2026-12-27'], ['近半个月产量', '2026-12-13~2026-12-27'],
+    ['本季度产量', '2026-10-01~2026-12-27'], ['上季度产量', '2026-07-01~2026-09-30'], ['上上个季度产量', '2026-04-01~2026-06-30'], ['四季度产量', '2026-10-01~2026-12-27'],
+    ['第三季度产量', '2026-07-01~2026-09-30'], ['去年Q4产量', '2025-10-01~2025-12-31'], ['2026年3季度产量', '2026-07-01~2026-09-30'], ['Q1到Q3产量', '2026-01-01~2026-09-30'],
+    ['三季度和四季度产量', '2026-07-01~2026-09-30 2026-10-01~2026-12-27'], ['本季度至今产量', '2026-10-01~2026-12-27'],
+    ['今年产量', '2026-01-01~2026-12-27'], ['今年一共做了多少件产量', '2026-01-01~2026-12-27'], ['今年每个月产量', '2026-01-01~2026-12-27'], ['去年产量', '2025-01-01~2025-12-31'],
+    ['2025年产量', '2025-01-01~2025-12-31'], ['年初至今产量', '2026-01-01~2026-12-27'], ['今年以来产量', '2026-01-01~2026-12-27'], ['今年12月产量', '2026-12-01~2026-12-27'], ['今年上周产量', '2026-12-14~2026-12-20'],
+    ['周末产量', '2026-12-26~2026-12-27'], ['这个周末产量', '2026-12-26~2026-12-27'], ['上周末产量', '2026-12-19~2026-12-20'], ['上个周末产量', '2026-12-19~2026-12-20'],
     ['上个月中班产量', '2026-11-01~2026-11-30'], ['当月产量', '2026-12-01~2026-12-27'], ['11月和12月产量', '2026-11-01~2026-11-30 2026-12-01~2026-12-27'],
     ['上周日均产量', '2026-12-14~2026-12-20'],
   ];
   for (const [q, want] of cases) assert.equal(of(q), want, q);
   assert.equal(of('12月30日产量', '2027-01-02'), '2026-12-30', '没写年份取最近的');
   assert.equal(of('30号产量', '2027-01-02'), '2026-12-30');
+  assert.equal(of('周末产量', '2026-12-23'), '2026-12-19~2026-12-20', '周三说的周末是刚过去的那个');
+  assert.equal(of('这周末产量', '2026-12-23'), '2026-12-26~2026-12-27', '还没到');
+  assert.equal(of('周末产量', '2026-12-26'), '2026-12-26', '周日还没到');
+  assert.equal(of('上季度产量', '2027-01-04'), '2026-10-01~2026-12-31', '跨年');
+  assert.equal(of('四季度产量', '2027-01-04'), '2026-10-01~2026-12-31');
   assert.equal(of('上个月产量', '2027-01-04'), '2026-12-01~2026-12-31', '跨年');
   assert.equal(of('12月产量', '2027-01-04'), '2026-12-01~2026-12-31');
   assert.equal(of('上周产量', '2027-01-04'), '2026-12-28~2027-01-03', '周一问上周');
   for (const q of ['截至12月24日的产量', '12月24日之后的产量', '3号线产量', '2月30日产量', '计划达成 12/24 件',
-    '6-08点产量', '这周末产量', '下周三产量', '每周三产量', '24、25号产量', '3到5号产量', 'WO-2026-12-24 产量', '大前天产量',
-    '上个月底产量', '11、12月产量', '10到12月产量', '附近7天产量', '上个月前三天产量', '今年产量', '13月产量', '近几天产量', '最近产量', '近7日均线达成']) assert.equal(of(q), '', q);
+    '6-08点产量', '下周末产量', '每个周末产量', '本周末班产量', '上个月周末产量', '本月周末产量', '近两个周末产量', '去年初至今产量', '上周的周三产量', '前三季度产量', '今年前三季度产量', '一二季度产量', '一、二季度产量', '今年上半年产量', '今年年底产量', '去年同期产量', 'Q2型号产量', '2025、2026年产量', '下周三产量', '每周三产量', '24、25号产量', '3到5号产量', 'WO-2026-12-24 产量', '大前天产量',
+    '上个月底产量', '11、12月产量', '10到12月产量', '附近7天产量', '上个月前三天产量', '13月产量', '近几天产量', '最近产量', '近7日均线达成']) assert.equal(of(q), '', q);
 });
 
 it('合计：按天和整段相加，待检另列；少一班、没有合格数或产品不同就不给', () => {
@@ -131,6 +142,7 @@ it('合计：按天和整段相加，待检另列；少一班、没有合格数�
   const [period] = periodTotals([{ read: read('A', '2026-12-25'), data: data(90) }, { read: read('A'), data: data(110) }], spans);
   assert.equal(period.qualified_quantity, 200);
   assert.deepEqual([period.days, period.days_with_data], [3, 2]);
+  assert.deepEqual(monthTotals([{ read: read('A', '2026-11-30'), data: data(90) }, { read: read('A', '2026-12-01'), data: data(110) }]).map((m) => [m.month, m.days_with_data, m.qualified_quantity]), [['2026-11', 1, 90], ['2026-12', 1, 110]]);
   assert.deepEqual(period.by_shift, { A: 200 }, '分班小计也由代码算');
   assert.match(String(period.partial), /只有 2 天有数据/);
   const [broken] = periodTotals([{ read: read('A', '2026-12-25'), data: data(90) }, { read: read('A') }], spans);
@@ -138,14 +150,14 @@ it('合计：按天和整段相加，待检另列；少一班、没有合格数�
   assert.match(String(broken.unavailable), /不要给整段合计/);
 });
 
-it('按提问定范围：新闻里的日子不算，季度和质量问题不预读；没点名对象的产量提问也算问工厂', () => {
+it('按提问定范围：新闻里的日子不算，上半年和质量问题不预读；没点名对象的产量提问也算问工厂', () => {
   const of = (q: string) => { const s = outputScope(q, '2026-12-27'); return s && [s.spans.map((x) => x.name).join(), s.previous]; };
   assert.deepEqual(of('今天有什么制造业新闻？另外，我们工厂今天到目前做了多少件，上一班达成怎么样'), ['今天', true]);
   assert.deepEqual(of('今天有什么制造业新闻？我们工厂上周做了多少件'), ['上周', false]);
   assert.deepEqual(of('我们工厂昨天和前天的产量'), ['昨天,前天', false]);
   assert.deepEqual(of('今天的制造业新闻和我们工厂今天的产量'), ['今天', false]);
   assert.deepEqual(of('我们工厂上一班达成率是多少？顺便看看半导体新闻'), ['', true]);
-  for (const q of ['今天有什么新闻，我们工厂本季度的产量是多少', '今天有什么新闻？我们工厂今天不良率多少', '我们工厂大前天的产量']) assert.equal(asksDatedOutput(q), false, q);
+  for (const q of ['今天有什么新闻，我们工厂上半年的产量是多少', '今天有什么新闻？我们工厂今天不良率多少', '我们工厂大前天的产量']) assert.equal(asksDatedOutput(q), false, q);
   for (const q of ['上周产量是多少', '12月24日做了多少件？', '昨天和今天各生产了多少件']) assert.equal(isBareOutputQuestion(q), true, q);
   for (const q of ['中国上周汽车产量', '特斯拉上周产量是多少', '我昨天做了多少件', '上周天气怎么样']) assert.equal(isBareOutputQuestion(q), false, q);
 });
@@ -235,6 +247,20 @@ it('主循环：第一次问模型时上一班已读好；直接答全不再提�
     assert.match(month.at(-1), /"period":"上个月（2025-12-01 至 2025-12-31）","days":31,"days_with_data":31,"qualified_quantity":6820/);
     assert.equal(month.length, 4, '列系统、看说明、班次清单首页、最后一班');
     assert.match(month[2], /后面几页班次已由程序读完/);
+    // 上季度有 32 天数据：超过 31 天改按月合计，免得逐天写太长
+    await ask(['已答。'], '我们工厂上季度一共做了多少件？');
+    const quarter = bodies[0].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content).at(-1);
+    assert.match(quarter, /"period":"上季度（2025-10-01 至 2025-12-31）","days":92,"days_with_data":32,"qualified_quantity":7040/);
+    assert.match(quarter, /"month_totals":\[\{"month":"2025-11","days_with_data":1,/);
+    assert.doesNotMatch(quarter, /day_totals/);
+    // 来源太慢：读到一半停下，写明没有合计
+    const now = Date.now;
+    let skew = 0;
+    Date.now = () => now() + (skew += 1_000);
+    try { await ask(['来源较慢，没有合计。'], '我们工厂上季度一共做了多少件？'); } finally { Date.now = now; }
+    const slow = JSON.stringify(bodies[0].messages);
+    assert.match(slow, /来源较慢，64 个班只读了 \d+ 个就停了，没有合计/);
+    assert.doesNotMatch(slow, /period_totals/);
     // 站点日期是 2026-01-15，清单里没有前一天的班：写明没有登记
     await ask(['昨天没有登记班次。'], '我们工厂昨天做了多少件？');
     assert.match(JSON.stringify(bodies[0].messages), /no_shift_to_read[^}]*昨天（2026-01-14，没有登记班次）/);
