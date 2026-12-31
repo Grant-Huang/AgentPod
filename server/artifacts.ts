@@ -350,6 +350,10 @@ export async function createArtifactFile(params: {
       // 正文开头重复的总标题去掉，文档标题已经写过
       if (sections[0]?.heading === params.title) sections.shift();
     }
+    // 结构损坏时不能用一张摘要表替代明确要求按顺序叙述的正文。
+    if (invalidSections && /先[^。]*再/.test(params.factSource?.prompt ?? '') &&
+        sections.length && sections.every(s => s.table && !s.paragraphs?.length && !s.bullets?.length))
+      throw Error('DOCX sectionsJson 无效，不能只用摘要表替代指定顺序的正文，请用 content 提交完整内容');
     // 检查实际送入渲染器的段落、列表和表格，自动标题和时间不能充当正文。
     const distinct = (s: string) => s.trim() && s.trim() !== params.title.trim();
     if (!sections.some(s => s.paragraphs?.some(distinct) || s.bullets?.some(distinct) ||
