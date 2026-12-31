@@ -8,7 +8,7 @@ import { lostHedge } from '../server/exec/figureEvidence.ts';
 import { addHedges, placeHedge, figureRequest, figureSvg, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
-import { allowedTypes } from '../server/exec/figureQuotes.ts';
+import { addSuspects, applyEdges, edgeRequest } from '../server/exec/figureEdges.ts';
 import { countsIn, repairFigure } from '../server/exec/figureRepair.ts';
 import { countMismatches } from '../server/exec/sourceFidelity.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
@@ -339,12 +339,11 @@ it('收图前逐处比对正文原句：对照表对不上的格子去掉所在�
   assert.throws(() => draw(graph([first, second]), ['compare']), /仍画成了 relation/);
   assert.equal(draw(table([...good, row('场合', ['适合闲聊', '适合闲聊聊天'], ['乙方案适合闲聊', '乙方案适合闲聊'])])).rows.length, 2, '原句说的是另一列的对象');
   assert.equal(draw(table([...good, row('用时', ['较高 85', '较低'], [body[0], body[1]])])).rows.length, 2, '数字不在原句里');
-  // 只给允许的图型；默认没有关系图
-  assert.deepEqual(allowedTypes(body.slice(0, 3)), ['compare', 'timeline']);
-  assert.ok(allowedTypes(['甲决定乙。乙触发丙。丙依赖丁。']).includes('relation'));
+  // 只给允许的图型；都给时先判断内容在讲什么
   const ask = (types: any[]) => figureRequest(1, '标题', body, '', [], [], '', { types });
   assert.doesNotMatch(ask(['compare']), /"type":"(?:relation|timeline|cycle|checks)"/);
-  assert.match(ask(['compare', 'timeline']), /"type":"timeline"/);
+  assert.doesNotMatch(ask(['compare']), /选图型前先判断/);
+  assert.match(ask(['compare', 'timeline', 'relation']), /relation：谁影响谁[^]*共 4–7 个节点[^]*选图型前先判断[^]*彼此又没有写明关系的，用 compare/);
 });
 
 it('放到句首会读不通的词不自动补', () => {
@@ -468,4 +467,57 @@ it('副标题的数量或点到的维度和表对不上时去掉，并留下记�
   assert.equal(fit('先听与先想的取舍').subtitle, '先听与先想的取舍');
   const spec = cellTable();
   assert.equal(droppedParts({ ...spec, subtitle: '旧' }, { ...spec, rows: spec.rows.slice(1), subtitle: '' }), '去掉行「做法」，去掉副标题「旧」');
+});
+
+const flowBody = ['质检结果先交给计划员。计划员再调整排产计划。排产计划约束采购数量。', '采购数量影响库存水位。库存水位由仓库每天盘点。'];
+const flow = (edges: any[]) => ({ type: 'relation', title: '四项怎样衔接', zones: [{ id: 'a', title: '前', nodes: [{ id: 'q', title: '质检结果' }, { id: 'p', title: '排产计划' }] }, { id: 'b', title: '后', nodes: [{ id: 'c', title: '采购数量' }, { id: 's', title: '库存水位' }] }], edges });
+const qp = { from: 'q', to: 'p', label: '调整', kind: 'main', source: ['质检结果先交给计划员', '计划员再调整排产计划'] };
+const pc = { from: 'p', to: 'c', label: '约束', kind: 'main', source: '排产计划约束采购数量' };
+const cs = { from: 'c', to: 's', label: '影响', kind: 'main', source: '采购数量影响库存水位' };
+const allTypes: any[] = ['relation', 'timeline', 'compare', 'checks', 'cycle'];
+
+it('关系的两端可以出自相邻两句；隔远的几句不算；少数连线对不上时记下来，不整张退回', () => {
+  const draw = (edges: any[]) => { const suspects = new Map(); const [x] = parseChapterFigures({ figures: [{ after: 1, diagram: flow(edges) }] }, flowBody, '', false, [], allTypes, [], suspects); return { ...x, suspects: [...(suspects.get(x.spec)?.values() ?? [])] as string[] }; };
+  assert.deepEqual(draw([qp, pc, cs]).suspects, []);
+  assert.match(draw([{ ...qp, source: ['质检结果先交给计划员', '排产计划约束采购数量'] }, pc, cs]).suspects[0], /不相邻/);
+  assert.match(draw([qp, pc, { ...cs, source: '' }]).suspects[0], /没有抄出正文原句/);
+  assert.throws(() => draw([qp, { ...pc, source: '' }, { ...cs, source: '' }]), /这次用 compare/);
+  const wide = flow([qp, pc, cs]);
+  wide.zones[0].nodes.push(...['甲', '乙', '丙', '丁', '戊'].map((x) => ({ id: x, title: x + '方' })));
+  assert.throws(() => parseChapterFigures({ figures: [{ after: 1, diagram: wide }] }, flowBody, '', false, [], allTypes), /最多 8 个节点/);
+});
+
+it('阶段图要抄出写明先后的原句', () => {
+  const draw = (basis?: unknown) => parseChapterFigures({ figures: [{ after: 1, diagram: { type: 'timeline', title: '从质检到排产', stages: [{ title: '质检结果' }, { title: '排产计划' }], basis } }] }, flowBody, '', false, [], allTypes)[0].spec;
+  assert.equal((draw(['质检结果先交给计划员', '计划员再调整排产计划']) as any).stages.length, 2);
+  assert.throws(() => draw(), /basis/);
+  assert.throws(() => draw('质检以后才能开始发货'), /basis/);
+});
+
+it('只改点名的连线：别的连线原样；没写明的、连到图外的、方向绕不回去的反馈不收', () => {
+  const spec = parseFigureSpec(flow([{ ...qp, from: 'p', to: 'q' }, pc, cs])) as any;
+  const claim = figureClaims([spec]).find((x) => String(x.at) === 'edge,0')!;
+  const go = (edge: any) => applyEdges(spec, [{ claim, why: '方向反了' }], { edges: [{ id: 1, ...edge }] }, flowBody, '');
+  const ok = go({ ...qp, sources: qp.source });
+  assert.deepEqual([ok.left.length, ok.spec.edges[0].from, ok.spec.edges[0].to], [0, 'q', 'p']);
+  assert.deepEqual(ok.spec.edges.slice(1), spec.edges.slice(1));
+  assert.match(go({ from: '', to: '' }).left[0].why, /没写明/);
+  assert.match(go({ ...qp, to: 'zz', sources: qp.source }).left[0].why, /没有的框/);
+  assert.match(go({ ...pc, sources: [pc.source] }).left[0].why, /重复/);
+  assert.match(go({ ...qp, sources: ['仓库每天给质检结果排名'] }).left[0].why, /没有抄出/);
+  assert.match(edgeRequest(spec, [{ claim, why: '方向反了' }], flowBody, ''), /1\. 连线「排产计划」→「质检结果」，说明「调整」。问题：方向反了/);
+});
+
+it('存疑的连线：核对另抄出合格原句的放行，其余交给逐条修改；少数连线不对不整张退回', () => {
+  const spec = parseFigureSpec(flow([qp, pc, cs]));
+  const claims = figureClaims([spec]);
+  const edge = claims.find((x) => String(x.at) === 'edge,2')!;
+  const review = { checked: true, claims, bad: [], hedged: [], stray: [], hedges: [], minor: '' };
+  const suspects = new Map([[spec, new Map([[2, '没有抄出正文原句']])]]);
+  const add = (quote: string) => addSuspects({ ...review, sources: new Map([[edge.id, quote]]) }, [{ after: 1, spec }], suspects, flowBody);
+  assert.deepEqual(add('采购数量影响库存水位').bad, []);
+  const kept = add('库存水位由仓库每天盘点');
+  assert.deepEqual(kept.bad, [edge]);
+  const out = mendFigures([{ after: 1, spec }], kept, flowBody.join('\n'), true);
+  assert.deepEqual([out.failed, out.pending[0].faults[0].why], [[], '没有抄出正文原句']);
 });

@@ -18,10 +18,15 @@ export class QuoteError extends Error {}
 /** 正文写明结果回到前面的说法 */
 export const RETURNS = /回到|返回|回流|反馈|循环|闭环|反复|周而复始|下一轮|新一轮|再次|重新|迭代|又(?:从|会|进入|开始)/;
 
+/** 先看内容在讲什么，再选图型；判断要有原句作依据 */
+const PICK = '选图型前先判断要画的内容在讲什么：几个对象在同样几个方面有什么不同，用 compare；谁影响谁、谁传给谁、原因怎样一层层变成结果，用 relation；先做什么后做什么、分几个阶段，用 timeline；最后一步的结果又回到开头，用 cycle；一关一关通过才往下走，用 checks。' +
+  '内容讲的是传递、因果、先后或往复时，不要拆成表格；内容本来就是逐项对照的，也不要为了变化硬画别的。\n' +
+  'timeline 和 checks 在 diagram 里另写 "basis"：逐字抄正文里写明这几个阶段先后、或写明不通过就不能往下走的原句，1 到 3 句；抄不出就换图型。\n' +
+  'relation 只画主干：4 到 7 个节点，最多 8 个，每条连线都是正文写明的，不求画全。\n';
 /** 只列允许的图型时，说明怎样附原句 */
-export const quoteGuide = (types: FigureType[]) => '只能用上面列出的图型，别的不收。\n' +
+export const quoteGuide = (types: FigureType[]) => (types.length > 1 ? PICK : '只能用上面列出的图型，别的不收。\n') +
   '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文；一格概括了几句的，这一项写成数组，每句一条，最多 4 句，都要是说这一格的；格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；每一行每一列都要有行名、列名以外的内容，有一格正文没说的维度就不要放；同一行各格说同一件事，每格单独读也完整，不写半句话，不以“这”“它”“又”开头，不把行名、列名换个说法再说一遍；副标题点到的维度都要在表里；' +
-  (types.includes('relation') ? 'relation 每条 edges 加 "source"，逐字抄写明这个关系的那句正文，句子里要同时提到起点和终点，label 用句子里的词；每个节点都要有连线，要么每条线都写 label，要么都不写。抄不出原句的连线，说明不该画 relation。' : '') + '原句不改写、不概括，太长的只抄相关的一句。\n';
+  (types.includes('relation') ? 'relation 每条 edges 加 "source"，逐字抄写明这个关系的那句正文；一句说不全的写成数组，最多 3 句，要相邻，合起来同时提到起点和终点，方向和正文一致，label 用句子里的词；每个节点都要有连线，要么每条线都写 label，要么都不写。抄不出原句的连线，说明不该画 relation。' : '') + '原句不改写、不概括，太长的只抄相关的一句。\n';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 /** 文字里有多少个字出现在原句里；缩写后相邻的字会变，所以不只看连着的两个字 */
@@ -69,8 +74,31 @@ export function cellProblem(cell: string, quotes: string[], row: string, column:
   return normalizeQuote(cell).length < 2 || about(cell, all) ? '' : '和原句的用词对不上';
 }
 
-/** 比对原句。对照表对不上的格子去掉所在的行或列；关系图有一条连线不过就不收 */
-export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[]): FigureSpec {
+/** 几句原句在正文里是不是挨着的：隔远了，合起来就不是在说一件事 */
+function adjacent(quotes: string[], paragraphs: string[]): boolean {
+  if (quotes.length < 2) return true;
+  const all = paragraphs.flatMap((x) => x.split(/[。！？；\n]/)).map(normalizeQuote).filter(Boolean);
+  const at = quotes.map((q) => all.findIndex((x) => x.includes(normalizeQuote(q)) || sharedIn(q, x) >= 0.9)).sort((a, b) => a - b);
+  return at[0] >= 0 && at.every((x, k) => !k || x - at[k - 1] <= 1);
+}
+type Graph = Extract<FigureSpec, { edges: unknown }>;
+/** 一条连线的原句有什么问题；没有问题时为空。连到分区的，提到分区名或里面任何一个节点都算 */
+export function edgeProblem(spec: Graph, index: number, quotes: string[], paragraphs: string[]): string {
+  const e = spec.edges[index];
+  const names = (id: string) => { const zone = spec.zones.find((z) => z.id === id); return zone ? [zone.title, ...zone.nodes.map((n) => n.title)] : spec.zones.flatMap((z) => z.nodes).filter((n) => n.id === id).map((n) => n.title); };
+  const line = '连线「' + names(e.from)[0] + '」→「' + names(e.to)[0] + '」';
+  const all = quotes.join('。');
+  if (!quotes.length || quotes.length > 3 || !quotes.every((x) => inChapter(x, paragraphs))) return line + '没有抄出正文原句';
+  if (!adjacent(quotes, paragraphs)) return line + '的几句原句不相邻，合起来说明不了这个关系';
+  if (![e.from, e.to].every((id) => names(id).some((x) => x && sharedIn(x, all) > 0.5))) return line + '的原句没有同时提到两端';
+  if (e.kind === 'feedback' && !RETURNS.test(all)) return line + '画成了反馈，原句没有说结果回到前面';
+  if (spec.edges.some((x) => x.label) && !e.label && e.kind === 'main') return line + '没有说明，别的线都有，读者看不懂是什么关系';
+  if (e.label && !about(e.label, all)) return line + '的说明「' + e.label + '」不在原句里';
+  return '';
+}
+
+/** 比对原句。对照表对不上的格子去掉所在的行或列；关系图对不上的连线不超过一半时记进 suspects，由核对和逐条修改处理 */
+export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[], suspects?: Map<number, string>): FigureSpec {
   if ('rows' in spec) {
     const sentences = paragraphs.flatMap((x) => x.split(/[。！？；\n]/)).filter(Boolean);
     const names = [...spec.columns, ...spec.rows.map((r) => r.title)];
@@ -87,23 +115,22 @@ export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[]): F
     if (next) return next;
     throw new QuoteError('这几格的原句对不上，去掉后又撑不起一张表：' + bad.flatMap((r, i) => r.flatMap((x, k) => (x ? ['「' + spec.rows[i].title + '」×「' + spec.columns[k] + '」' + spec.rows[i].cells[k] + '（' + x + '）'] : []))).slice(0, 6).join('；') + '。补上这几格的原句；正文确实没说的，换一个逐项都说到的维度');
   }
+  if ('stages' in spec || 'checks' in spec) {
+    const basis = quotesOf(raw?.basis);
+    if (!basis.length || !basis.every((x) => inChapter(x, paragraphs))) throw new QuoteError(figureType(spec) + ' 要在 basis 里逐字抄出正文写明' + ('stages' in spec ? '先后' : '逐关通过') + '的原句。正文没有这样的句子就换图型');
+    return spec;
+  }
   if (!('edges' in spec)) return spec;
   const nodes = spec.zones.flatMap((z) => z.nodes.map((n) => ({ ...n, zone: z.id })));
-  const fail = (why: string) => new QuoteError(why + '。' + USE_COMPARE);
   const alone = nodes.find((n) => !spec.edges.some((e) => [n.id, n.zone].some((id) => e.from === id || e.to === id)));
-  if (alone) throw fail('「' + alone.title + '」没有任何连线');
-  /** 连到分区的，提到分区名或里面任何一个节点都算 */
-  const names = (id: string) => { const zone = spec.zones.find((z) => z.id === id); return zone ? [zone.title, ...zone.nodes.map((n) => n.title)] : nodes.filter((n) => n.id === id).map((n) => n.title); };
-  const some = spec.edges.some((e) => e.label);
-  for (const e of spec.edges) {
-    const line = '连线「' + names(e.from)[0] + '」→「' + names(e.to)[0] + '」';
-    const quote = str((Array.isArray(raw?.edges) ? raw.edges : []).find((x: any) => str(x?.from) === e.from && str(x?.to) === e.to)?.source);
-    if (!quote || !inChapter(quote, paragraphs)) throw fail(line + '没有抄出正文原句');
-    if (![e.from, e.to].every((id) => names(id).some((x) => x && sharedIn(x, quote) > 0.5))) throw fail(line + '的原句没有同时提到两端');
-    if (e.kind === 'feedback' && !RETURNS.test(quote)) throw fail(line + '画成了反馈，原句没有说结果回到前面');
-    if (some && !e.label && e.kind === 'main') throw fail(line + '没有说明，别的线都有，读者看不懂是什么关系');
-    if (e.label && !about(e.label, quote)) throw fail(line + '的说明「' + e.label + '」不在原句里');
-  }
+  if (alone) throw new QuoteError('「' + alone.title + '」没有任何连线。补上正文写明的关系，没有就去掉这个框');
+  const wrong = spec.edges.flatMap((e, i) => {
+    const line = (Array.isArray(raw?.edges) ? raw.edges : []).find((x: any) => str(x?.from) === e.from && str(x?.to) === e.to);
+    const why = edgeProblem(spec, i, quotesOf(line?.source ?? line?.sources), paragraphs);
+    return why ? [[i, why] as const] : [];
+  });
+  if (wrong.length && (!suspects || wrong.length * 2 > spec.edges.length)) throw new QuoteError(wrong.map(([, x]) => x).slice(0, 4).join('；') + '。' + USE_COMPARE);
+  for (const [i, why] of wrong) suspects!.set(i, why);
   return spec;
 }
 
@@ -115,22 +142,8 @@ export function solidTable(spec: FigureSpec): FigureSpec {
     throw new QuoteError('表里还有正文没说的格子：' + next.rows.flatMap((r) => r.cells.flatMap((x, i) => (x === UNSAID ? ['「' + r.title + '」×「' + next.columns[i] + '」'] : []))).slice(0, 6).join('、') + '。只留正文逐项都说到的行和列');
   return next;
 }
-/** 说一个对象作用于另一个对象的句子 */
-const RELATES = /决定|导致|引起|触发|依赖|取决于|约束|推动|支撑|传给|传到|交给|送到|汇总到|汇入|流向|转成|变成/;
-/**
- * 这一章可以画哪几种图：默认只有对照表和阶段图。
- * 正文有三句以上写关系的才给关系图，写明回头的才给循环图，写明逐关通过的才给逐项检查
- */
-export function allowedTypes(paragraphs: string[]): FigureType[] {
-  const sentences = paragraphs.flatMap((x) => x.split(/[。！？；\n]/));
-  const count = (re: RegExp) => sentences.filter((x) => re.test(x)).length;
-  return ['compare', 'timeline',
-    ...(count(RELATES) >= 3 ? ['relation' as const] : []),
-    ...(count(/回到|循环|闭环|周而复始|下一轮|新一轮/) ? ['cycle' as const] : []),
-    ...(count(/不通过|未通过|通过后|逐关|过关|放行|退回/) >= 2 ? ['checks' as const] : [])];
-}
 /** 不在允许范围里的图型不收 */
 export function wrongType(spec: FigureSpec, types: FigureType[]): string {
   const type = figureType(spec);
-  return types.includes(type) ? '' : (types.length > 1 ? '本章正文撑不起 ' : '仍画成了 ') + type + '。' + USE_COMPARE;
+  return types.includes(type) ? '' : '仍画成了 ' + type + '。' + USE_COMPARE;
 }

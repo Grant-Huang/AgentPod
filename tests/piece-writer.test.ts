@@ -968,18 +968,42 @@ it('连线没有依据的图重画时要求改用对照表，格式出错再试�
   assert.equal(saved.sections[0].figures[0].spec.type, 'compare');
 });
 
-it('正文没有逐条写关系却交关系图：不等核对就退回，换图型由代码强制', async (t) => {
+it('关系图多数连线抄不出原句：不等核对就退回，换图型由代码强制', async (t) => {
   const graph = JSON.stringify({ figures: [{ after: 1, diagram: { type: 'relation', title: '两种方案', zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '甲方案' }] }, { id: 'b', title: '后', nodes: [{ id: 'n2', title: '乙方案' }] }], edges: [{ from: 'n1', to: 'n2', label: '', kind: 'main' }] } }] });
   let drawn = 0;
   const { saved, calls, error } = await run(t, (x) => (drawing(x) ? (/为第 1 章/.test(x) && drawn++ < 2 ? graph : compare('两种方案')) : undefined), undefined, drawPrompt);
   assert.equal(error, undefined);
   const asks = calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章'));
-  assert.doesNotMatch(asks[0].text, /"type":"relation"/, '正文没有逐条写关系，不给关系图的格式');
-  assert.match(asks[1].text, /本章正文撑不起 relation/);
+  assert.match(asks[0].text, /"type":"relation"/, '各种图型都给，由模型按内容选');
+  assert.match(asks[1].text, /没有抄出正文原句/);
   assert.doesNotMatch(asks[1].text, /"type":"timeline"/, '要求换对照表后只给对照表的格式');
   assert.match(asks[2].text, /仍画成了 relation/);
   assert.ok(calls.filter((c) => c.text.includes('核对图示与正文')).every((c) => !c.text.includes('连线「')), '不合格的关系图不送去核对');
   assert.equal(saved.sections[0].figures[0].spec.type, 'compare');
+});
+
+it('一篇画到最后一章仍全是对照表：只提醒一次，仍没有就记下原因，不算未达标', async (t) => {
+  const { saved, calls, text, error } = await run(t, (x) => (drawing(x) ? compare('两种方案').replace('{"figures"', '{"none":"本章只是逐项对照","figures"') : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  const nudged = calls.filter((c) => drawing(c.text) && c.text.includes('同一篇前面各章的图都是对照表'));
+  assert.deepEqual(nudged.map((c) => /为第 (\d)/.exec(c.text)![1]), ['2', '4'], '每篇只在最后一章提醒');
+  assert.match(saved.reviewed.join('\n'), /讲座1的图全是对照表：本章只是逐项对照/);
+  assert.doesNotMatch(text, /全是对照表/);
+});
+
+it('一条连线不对时只改这一条，不整张重画，也不换成对照表', async (t) => {
+  const facts = '质检结果决定排产计划。排产计划约束采购数量。';
+  const draft = (x: string) => (x.includes('现在一次写完整个讲座1') ? '## 方案\n' + facts + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。' : undefined);
+  const edge = (from: string, to: string, label: string, source: string) => ({ from, to, label, kind: 'main', source });
+  const graph = JSON.stringify({ figures: [{ after: 1, diagram: { type: 'relation', title: '三项怎样衔接', zones: [{ id: 'a', title: '前', nodes: [{ id: 'q', title: '质检结果' }, { id: 'p', title: '排产计划' }] }, { id: 'b', title: '后', nodes: [{ id: 'c', title: '采购数量' }] }], edges: [edge('q', 'p', '决定', '质检结果决定排产计划'), edge('p', 'c', '约束', '')] } }] });
+  const { saved, calls, error } = await run(t, (x) => draft(x) ?? (drawing(x) ? (/为第 1 章/.test(x) ? graph : compare('两种方案'))
+    : x.includes('只改这几条') ? JSON.stringify({ edges: [{ id: 1, from: 'p', to: 'c', label: '约束', kind: 'main', sources: ['排产计划约束采购数量'] }] })
+      : x.includes('这几处刚改过') ? figureReply(x, [], () => ({ source: '排产计划约束采购数量' }))
+        : x.includes('核对图示与正文') ? figureReply(x) : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  assert.equal(calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章')).length, 1);
+  assert.equal(saved.sections[0].figures[0].spec.edges.length, 2);
+  assert.match(saved.reviewed.join('\n'), /连线「排产计划」→「采购数量」：[^\n]*没有抄出正文原句；改成「/);
 });
 
 it('退回重画时带上一稿，只改点名的地方；要换图型的不带', async (t) => {
@@ -997,7 +1021,7 @@ it('退回重画时带上一稿，只改点名的地方；要换图型的不带'
 it('一格不对时只请模型改这一格，不整张重画，改没改成都写进检查明细；改不成又撑不起表的才重画', async (t) => {
   const isCheck = (x: string) => x.includes('核对图示与正文');
   const wrong = (x: string) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」这一格：较慢') ? { verdict: 'no', source: '' } : undefined));
-  const go = (cells: (x: string) => string, draft: (x: string) => string | undefined = () => undefined) => run(t, (x) => draft(x) ?? (drawing(x) ? compare('两种方案') : x.includes('只改这几格') ? cells(x) : isCheck(x) ? wrong(x) : x.includes('这几格刚改过') ? figureReply(x, [], () => undefined) : undefined), undefined, drawPrompt);
+  const go = (cells: (x: string) => string, draft: (x: string) => string | undefined = () => undefined) => run(t, (x) => draft(x) ?? (drawing(x) ? compare('两种方案') : x.includes('只改这几格') ? cells(x) : isCheck(x) ? wrong(x) : x.includes('这几处刚改过') ? figureReply(x, [], () => undefined) : undefined), undefined, drawPrompt);
   const drawn = (r: { calls: { text: string }[] }) => r.calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章')).length;
   const draft = (x: string) => (x.includes('现在一次写完整个讲座1') ? '## 方案\n甲方案先听完再回答。' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。' : undefined);
   const text = '先听完再回答';
@@ -1006,7 +1030,7 @@ it('一格不对时只请模型改这一格，不整张重画，改没改成都�
   assert.equal(drawn(good), 1, '不整张重画');
   assert.deepEqual(good.saved.sections[0].figures[0].spec.rows.map((r: { cells: string[] }) => r.cells), [['先听', '再回答'], [text, '叫作']]);
   assert.match(good.saved.reviewed.join('\n'), /第 1 章图「两种方案」「延迟」×「甲方案」：正文里没有对应的依据；改成「/);
-  assert.equal(good.calls.filter((c) => c.text.includes('这几格刚改过')).length, 1, '改过的格子只单独核对一次');
+  assert.equal(good.calls.filter((c) => c.text.includes('这几处刚改过')).length, 1, '改过的格子只单独核对一次');
   const bad = await go(() => '{"cells":[{"id":1,"text":"","sources":[]}]}');
   assert.equal(drawn(bad), 3);
   assert.match(bad.saved.reviewed.join('\n'), /「延迟」×「甲方案」：正文里没有对应的依据；没改成（正文没说这一格）/);

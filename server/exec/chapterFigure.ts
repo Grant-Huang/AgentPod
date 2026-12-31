@@ -19,6 +19,8 @@ import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 export const MAX_FIGURES = 2;
 /** 每章图示的输出上限；一张 12 个节点、15 条关系的图约 1200 token，按两张留余量 */
 export const FIGURE_TOKENS = 4200;
+/** 整篇写作的关系图最多几个节点：小图不容易画错，也不绕线 */
+const MAX_NODES = 8;
 /** 逐处附正文原句时多留的输出 */
 export const QUOTE_TOKENS = 1500;
 
@@ -38,13 +40,14 @@ export const FIGURE_GUIDE =
   '正文说有几条就画几条，不要合并或漏掉；超过上限时换一种放得下的图型，或者不画。\n' +
   'title 用一句话写出本章判断，不超过 24 字；各项标题不超过 10 字，说明不超过 20 字，可留空。';
 
-/** 图型说明里只留允许的几种 */
-const guideFor = (types: FigureType[]) => FIGURE_GUIDE.split('\n').filter((x) => { const type = /^- (\w+)：/.exec(x)?.[1]; return !type || types.includes(type as FigureType); }).join('\n');
+/** 图型说明里只留允许的几种；整篇写作的关系图不再当作最后的选择，也画得更小 */
+const guideFor = (types: FigureType[]) => FIGURE_GUIDE.split('\n').filter((x) => { const type = /^- (\w+)：/.exec(x)?.[1]; return !type || types.includes(type as FigureType); }).join('\n')
+  .replace('relation：以上都不合适的分流汇合、层级依赖', 'relation：谁影响谁、谁传给谁、原因一层层变成结果，以及分流汇合、层级依赖').replace('共 5–12 个节点', '共 4–7 个节点');
 
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
 export type DrawnFigure = { chapter: number; spec: FigureSpec };
 
-export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** 重画时用户的意见；most 是还能画几张；types 是这一章允许的图型，给了就要求每处附正文原句；last 是退回的上一稿 */ again: { note?: string; most?: number; types?: FigureType[]; last?: string } = {}): string {
+export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** 重画时用户的意见；most 是还能画几张；types 是这一章允许的图型，给了就要求每处附正文原句；last 是退回的上一稿 */ again: { note?: string; most?: number; types?: FigureType[]; last?: string; /** 本篇前面各章全是对照表，这是最后一章：提醒一次 */ nudge?: boolean } = {}): string {
   const most = again.most ?? MAX_FIGURES;
   return (
     '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
@@ -57,7 +60,8 @@ export function figureRequest(n: number, heading: string, paragraphs: string[], 
       : '') +
     '' + (again.note ? '用户对这一章的图提了意见，必须照做，但意见里的措辞不要写进图里：' + again.note + '\n' : '') +
     (again.types && !again.types.includes('cycle') ? '' : '画 cycle 时，在 diagram 里另写 "back"：逐字抄正文里写明“最后一步回到第一步”的那句原文；抄不出就不要画 cycle。\n') +
-    '原因、动力、结果这类因果，只写正文明说的，不要自己归因。图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
+    (again.nudge ? '同一篇前面各章的图都是对照表。先看本章有没有写明传递、因果、先后或往复的内容，有就画成对应的图型；确实没有的不要硬凑，仍画 compare，并在最外层写 "none"：一句话说明为什么没有。\n' : '') +
+    '原因、动力、结果这类因果，只写正文明说的，不要自己归因。图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。' + (again.types && again.types.length > 1 ? '本章逐项讲了几篇、几种或几个方向，彼此又没有写明关系的，用 compare 按同一组维度对照。' : '本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。') + '缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (error && again.last ? '上一稿：' + again.last + '\n只改上面点名的地方，没点名的标题、行列、格子和原句照抄上一稿；点名的地方改不好，才换维度。\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
@@ -105,7 +109,7 @@ function diagramOf(item: any): unknown {
  * 校验一章的配图。有问题时抛错，让模型带着原因改一次；
  * final 为真（已经改过一次）时尽量保住能用的图：位置不对的放到章末，不合格或多出来的去掉。
  */
-export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false, /** 只重画其中一张时，留下不动的那张 */ kept: PlacedFigure[] = [], /** 给了 types 的，别的图型不收，并逐处比对正文原句 */ types?: FigureType[], /** 代码去掉了哪些行列，写进检查明细 */ notes: string[] = []): PlacedFigure[] {
+export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false, /** 只重画其中一张时，留下不动的那张 */ kept: PlacedFigure[] = [], /** 给了 types 的，别的图型不收，并逐处比对正文原句 */ types?: FigureType[], /** 代码去掉了哪些行列，写进检查明细 */ notes: string[] = [], /** 关系图里原句没过的连线，留给核对和逐条修改 */ suspects?: Map<FigureSpec, Map<number, string>>): PlacedFigure[] {
   const most = MAX_FIGURES - kept.length;
   if (data?.skip === true) return [];
   // 模型偶尔省掉外层，直接给一张图：没有位置信息，放到章末
@@ -124,9 +128,12 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       const parsed = parseChapterFigure(raw, chapter);
       const turned = types ? wrongType(parsed, types) : '';
       if (turned) throw new QuoteError(turned);
+      const nodes = types && 'zones' in parsed ? parsed.zones.reduce((sum, z) => sum + z.nodes.length, 0) : 0;
+      if (nodes > MAX_NODES) throw Error('关系图有 ' + nodes + ' 个节点，太密。只留正文写明的主干，最多 ' + MAX_NODES + ' 个节点');
+      const doubtful = new Map<number, string>();
       const settled = settleBlanks(withoutFalseGates(parsed, chapter));
       const tidy = types ? plainSubtitle('rows' in settled ? { ...settled, rows: settled.rows.map((r) => ({ ...r, cells: r.cells.map(tidyCell) })) } : settled, chapter) : settled;
-      const spec = types ? fitSubtitle(checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway])) : tidy;
+      const spec = types ? fitSubtitle(checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway], suspects && doubtful)) : tidy;
       const poor = missingItems(spec) || falseCycle(spec, raw?.back ?? item?.back, [...paragraphs, takeaway]) || sameStages(spec) || falseFeedback(spec) || tangled(spec) || sameTable(spec, paragraphs, Boolean(types)) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
       if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
@@ -140,6 +147,7 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       if (crowded) errors.push(label + '和另一张图挨在一起，请放到不同的内容后面，或只留一张');
       else {
         placed.push({ after, spec });
+        if (doubtful.size) suspects!.set(spec, doubtful);
         const gone = types ? droppedParts(parsed, spec) : '';
         if (gone) notes.push('「' + spec.title + '」' + gone);
       }
@@ -234,7 +242,7 @@ function sameStages(spec: FigureSpec): string {
   return same ? '有两个阶段都写「' + same + '」，分不清先后。改成各自的名称；本来不是先后阶段的，换图型' : '';
 }
 /** 反馈线要真的绕得回去：从终点沿别的线走不回起点的，多半是拿虚线表示对比或差别 */
-function falseFeedback(spec: FigureSpec): string {
+export function falseFeedback(spec: FigureSpec): string {
   if (!('edges' in spec)) return '';
   const zoneOf = new Map(spec.zones.flatMap((z) => z.nodes.map((n) => [n.id, z.id] as const)));
   const inside = (id: string) => [id, ...(zoneOf.has(id) ? [zoneOf.get(id)!] : [...zoneOf].filter(([, z]) => z === id).map(([n]) => n))];
@@ -300,8 +308,8 @@ export function addDangling(review: FigureReview): FigureReview {
   return { ...review, bad: [...review.bad, ...found], why: new Map([...(review.why ?? []), ...found.map((x) => [x.id, '是半句话，或开头的字不知道指什么'] as const)]), soft: new Set([...(review.soft ?? []), ...found.map((x) => x.id)]) };
 }
 /** 一次核对的结果：claims 是编了号的各处，bad 是没有依据的几处，stray 是没有编号、说整张图的问题 */
-export type FigureReview = { checked: boolean; claims: Claim[]; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string; /** 编号对应的错因 */ why?: Map<number, string>; /** 只是读不通的编号：改不成、去不掉时保留 */ soft?: Set<number> };
-/** 还等着逐格改的一张表 */
+export type FigureReview = { checked: boolean; claims: Claim[]; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string; /** 编号对应的错因 */ why?: Map<number, string>; /** 只是读不通的编号：改不成、去不掉时保留 */ soft?: Set<number>; /** 核对时抄的原句 */ sources?: Map<number, string> };
+/** 还等着逐格改的表，或逐条改的关系图 */
 export type PendingCells = { figure: PlacedFigure; faults: { claim: Claim; why: string }[] };
 /**
  * 按核对结果修图：漏了限定的补字，没有依据的去掉那一处，都不再请模型。
@@ -379,6 +387,16 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
       if (typeof rest !== 'string') {
         const figure = { after, spec: rest };
         pending.push({ figure, faults: cells.map((claim) => ({ claim, why: why.get(claim.id) ?? '正文里没有对应的依据' })) });
+        return [figure];
+      }
+    }
+    // 少数连线不对：先只改这几条
+    const lines = spots.filter((x) => ['edge', 'label'].includes(x.at[0]));
+    if (byCell && 'edges' in base && lines.length && new Set(lines.map((x) => x.at[1])).size * 2 <= base.edges.length) {
+      const rest = repairFigure(base, spots.filter((x) => !lines.includes(x)));
+      if (typeof rest !== 'string') {
+        const figure = { after, spec: rest };
+        pending.push({ figure, faults: lines.map((claim) => ({ claim, why: why.get(claim.id) ?? '正文里没有对应的依据' })) });
         return [figure];
       }
     }
