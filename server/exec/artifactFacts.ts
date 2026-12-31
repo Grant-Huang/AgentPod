@@ -124,6 +124,12 @@ function strictClaims(input: string, output: string, warnings: string[], figure?
         reasons.add('合格率的分母已含待判' + pending + figure!.unit + '，不能说只覆盖已判定部分');
     }
     if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|并非|不代表/.test(clause)) continue;
+    if (figure?.unit === '分钟' && !/计划性|计划内|计划外|非计划/.test(input)) {
+      const category = /(?:为|属于|计入)(?:非?计划性|计划内|计划外)/.exec(clause);
+      if (category && figure.parts.some(([label]) =>
+        clause.slice(0, category.index).replace(/\d+(?:\.\d+)?分钟$/, '').endsWith(label)))
+        reasons.add('未提供停机分类依据，请勿自行区分计划与非计划停机');
+    }
     const pace = noPace && /(?<!无|不)(?:需|应|将|可|能)按(?:现有|当前|目前)(?:节奏|节拍)(?:即可)?(?:追平|赶上|推进|收尾|完成)(?!吗|与否)/.exec(clause);
     if (pace) reasons.add('没有依据断言「' + pace[0] + '」，请只保留已知状态');
     // “当日未上报”沿用文末的核对提示；“本班”凭空指定了班次，直接退回
@@ -305,7 +311,8 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
       .replace(/达标线(?:换算)?按期率$/, '达标线按期率')
       .replace(/(?:达成\d+(?:\.\d+)?%(?:按期率)?需|达标线(?:换算)?按期率\d+(?:\.\d+)?%对应)按期$/, '达标需按期')
       .replace(/(?<=^|[，。；、（(]|至少|目标|要求|%)需按期$/, '达标需按期')
-      .replace(/合格率(?:区间|最低|最高|可能在?)$/, '合格率')
+      .replace(/合格率(?:可能|将|预计)?(?:介于|在|降至|升至)(?=\d+(?:\.\d+)?%[~～—–至-]|$)/, '合格率')
+      .replace(/合格率(?:区间|最低|最高|可能)$/, '合格率')
       // 同一分句内区间的另一端也必须使用相同的分母。不要跨过“占计划”等新指标。
       .replace(/合格率(?:区间)?[为在]?(?:\d+[÷/]\d+[（(])?\d+(?:\.\d+)?%[）)]?(?:[~～—–至-]|到)(?:(?!计划|目标|已判|率)[^，。；、\d]){0,16}$/, '合格率')
       .replace(/合格率[（(](下限|最坏情形)[）)]$/, '合格率下限')
@@ -500,6 +507,14 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     if (input.includes('暂缓' + action) && output.split(/[，。；！？、\n]/)
         .some(s => s.replace(/^[->]*(?:本批次?|当前批次)?/, '') === '已' + action))
       throw Error('文件事实核对未通过：原文要求暂缓' + condition[2] + '，请保留前置条件');
+    const reader = input.match(/面向([^，。；、]{2,30})/)?.[1];
+    const assigned = (role: string, duty = action) => input.split(/[，。；\n]/).some(s =>
+      s.includes(role) && s.includes(duty) && !s.startsWith('面向'));
+    if (strict && reader && input.includes('暂缓' + action) && output.split(/[。；\n]/).some(row => {
+      const duty = row.match(/^(?:责任岗位|责任人|执行人)(.+?)负责(跟进执行|执行|跟进)$/);
+      return duty && duty[1] === reader && !assigned(reader, duty[2]);
+    }))
+      throw Error('文件事实核对未通过：读者身份不能代替执行授权，请核实责任岗位');
     let conditionAsOwner = false;
     if (input.includes('暂缓' + action) && prose.split('\n').some(row => {
       if (!row.trim().startsWith('|')) return false;
@@ -511,12 +526,10 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
         return false;
       }
       const role = owner.replace(/执行$/, '') || owner;
-      const assigned = input.split(/[，。；\n]/).some(s => s.includes(role) && s.includes(action) && !s.startsWith('面向'));
-      const reader = input.match(/面向([^，。；、]{2,30})/)?.[1];
       const readerOnly = role.length >= 2 && (reader?.endsWith(role) || reader?.startsWith(role));
-      if (!assigned && strict && readerOnly && !task.includes('建议'))
+      if (!assigned(role) && strict && readerOnly && !task.includes('建议'))
         throw Error('文件事实核对未通过：读者身份不能代替' + action + '授权，请将未指定的执行人留待确认');
-      return !assigned;
+      return !assigned(role);
     })) warnings.push('请核对' + action + '执行人的授权，前置条件不能代替授权');
     else if (conditionAsOwner) warnings.push('请核对' + action + '责任人栏，执行条件不能代替责任人');
     if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + condition[0].slice(0, 80));
