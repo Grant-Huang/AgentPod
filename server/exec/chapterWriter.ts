@@ -22,6 +22,7 @@ import {
   repairOutcome, sameGap, type Shortfall,
 } from './acceptance.ts';
 import { isReaderGap, parseReader, readerRequest, stillThere, takeSkipped, wantsProcess } from './readerCheck.ts';
+import { dropRepeatedLimits, limitBrief, limitOwner } from './dataLimits.ts';
 import { assignConcepts, assignLists, belongsElsewhere, isArrangement, othersConcepts, inventoryRequest, inventoryText, listLine, parseInventory, unclaimed, type SourceList } from './inventory.ts';
 import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, tidyStructure, voiced, voiceRequest,
 } from './polish.ts';
@@ -1585,7 +1586,7 @@ export async function writeChapters(p: {
       (docs.length ? '只写资料里有依据的事实，资料没有写明是谁说的，不要写成客户或某人的态度和要求；资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲内容，不写“原文指出”“资料给出”“提问者”“回答者”“以修正后的口径为准”这类整理口吻，也不写“见某章末尾”“上一章讲过”这类指引。' +
       (wantsProcess(prompt) ? '' : '不介绍这份稿子或这场讲座本身怎么策划（改名、分场、时长、叙事安排），也不复述当初的讨论怎么进行。') +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
-      '\n' + chapterContractText(draft, i);
+      '\n' + (internal ? limitBrief(draft.outline, i) : '') + chapterContractText(draft, i);
     const writing = ask(
       stage,
       (expandTo ? '扩写第 ' : '撰写第 ') + (i + 1) + ' 章 · ' + c.heading,
@@ -2109,6 +2110,8 @@ export async function writeChapters(p: {
   };
   /** 各章之间共用一份记录，去掉隔开或跨章重复的长句；沿用的旧章和报告第一章的概括不动，也不拿来比 */
   const dropAllRepeats = () => {
+    const limits = internal ? dropRepeatedLimits(current.outline, current.sections, locked) : 0;
+    if (limits) state.reviewed.push('去掉 ' + limits + ' 句各章重复的数据限制说明，由第 ' + (limitOwner(current.outline) + 1) + ' 章集中讲');
     const seen = new Set<string>();
     current.sections.forEach((s, i) => {
       if (locked(i)) return;
