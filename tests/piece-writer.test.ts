@@ -184,6 +184,7 @@ it('字数或必讲项不够就整篇重写一次，后一篇看到重写稿；�
   assert.ok(asked < second && second < check, '先定下两篇，再核对');
   assert.match(good.calls[second].text, /重写一刀说明/, '后一篇看到的是重写稿');
   assert.match(good.calls[check].text, /重写一刀说明/, '核对的是重写稿');
+  assert.match(good.calls[check].text, /错别字、多字漏字、同一样东西前后叫法不一/, '没有单独的校对，错字在这里查');
   assert.ok(good.saved.reviewed.some((x: string) => /讲座1 整篇重写（原稿字数不够，原稿没讲到乙方案）：原稿 \d+ 字，重写稿 \d+ 字.*采用重写稿/.test(x)));
   assert.doesNotMatch(good.text, /未达标/);
   // 章数不对、比原稿短：都不再请求第二遍，保留原稿
