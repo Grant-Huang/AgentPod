@@ -5,11 +5,11 @@ import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.
 import { applyCells, cellRequest } from '../server/exec/figureCells.ts';
 import { danglingCell, droppedParts, fitSubtitle, tidyCell } from '../server/exec/figureRepair.ts';
 import { lostHedge } from '../server/exec/figureEvidence.ts';
-import { addHedges, placeHedge, figureRequest, figureSvg, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
+import { addHedges, placeHedge, figureRequest, figureSvg, withTitle, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
 import { addSuspects, applyEdges, edgeRequest } from '../server/exec/figureEdges.ts';
-import { countsIn, repairFigure } from '../server/exec/figureRepair.ts';
+import { countProblem, countsIn, repairFigure } from '../server/exec/figureRepair.ts';
 import { countMismatches } from '../server/exec/sourceFidelity.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
 
@@ -520,4 +520,50 @@ it('存疑的连线：核对另抄出合格原句的放行，其余交给逐条�
   assert.deepEqual(kept.bad, [edge]);
   const out = mendFigures([{ after: 1, spec }], kept, flowBody.join('\n'), true);
   assert.deepEqual([out.failed, out.pending[0].faults[0].why], [[], '没有抄出正文原句']);
+});
+
+it('删掉空列之后图名的数量也要对得上：以前只在一种删法里查，漏过了“四个层次”只剩三列', () => {
+  const body = ['识别层负责听清输入，判断层负责选出方案，执行层负责动手操作。识别层出错会听错内容，判断层出错会选错方案，执行层出错会做错动作。'];
+  const table = (title: string) => ({ figures: [{ after: 1, diagram: { type: 'compare', title, columns: ['识别层', '判断层', '执行层', '复盘层'], rows: [
+    { title: '负责什么', cells: ['听清输入', '选出方案', '动手操作', '正文未说明'], sources: ['识别层负责听清输入', '判断层负责选出方案', '执行层负责动手操作', ''] },
+    { title: '出错后果', cells: ['听错内容', '选错方案', '做错动作', '正文未说明'], sources: ['识别层出错会听错内容', '判断层出错会选错方案', '执行层出错会做错动作', ''] }] } }] });
+  // 分章写作：退回，由模型改
+  assert.throws(() => parseChapterFigures(table('四个层次各管一段'), body, ''), /四个层次各管一段」说的数量对不上/);
+  // 整篇写作：图留下，标出来单独改图名
+  const [figure] = parseChapterFigures(table('四个层次各管一段'), body, '', false, [], ['compare']);
+  assert.equal((figure.spec as any).columns.length, 3);
+  assert.match(figure.retitle!, /四个层次/);
+  assert.equal(withTitle(figure.spec, { title: '识别判断执行分工' }, body[0]).title, '识别判断执行分工');
+  for (const title of ['', '四个层次分工', '每层都有分工', '完全另外编造新鲜故事']) assert.throws(() => withTitle(figure.spec, { title }, body[0]), title);
+  assert.equal(parseChapterFigures(table('三个层次各管一段'), body, '', false, [], ['compare'])[0].retitle, undefined);
+});
+
+it('图名、副标题的数量：和图里对得上，或正文就这么说；“三级”只认正文的说法', () => {
+  const spec = parseFigureSpec({ type: 'compare', title: '对照', columns: ['甲', '乙', '丙'], rows: [{ title: '一', cells: ['a', 'b', 'c'] }, { title: '二', cells: ['d', 'e', 'f'] }] });
+  assert.equal(countProblem('三种做法的差别', spec, ''), '');
+  assert.match(countProblem('经三级加工', spec, '先由高管加工，再由部门负责人加工。'), /三级加工/);
+  assert.equal(countProblem('经三级加工', spec, '信息要经过三级加工才到一线。'), '');
+  assert.equal(countProblem('五条产线的做法', spec, '五条产线都在用。'), '');
+  assert.match(countProblem('五条产线的做法', spec, '五条建议都在用。'), /五条产线/);
+  const less = { ...spec, columns: ['甲', '乙'] } as typeof spec;
+  assert.match(countProblem('三种做法', less, '共有三种做法。', spec), /之前的数量/);
+});
+
+it('被退的格子把当时抄的原句写进检查明细', () => {
+  const notes: string[] = [];
+  const row = (title: string, cells: string[], sources: string[]) => ({ title, cells, sources });
+  const body = ['甲法先称重再装箱，速度快。乙法先装箱再称重，速度慢。甲法要两个人。乙法要一个人。'];
+  parseChapterFigures({ figures: [{ after: 1, diagram: { type: 'compare', title: '两法对照', columns: ['甲法', '乙法'], rows: [row('顺序', ['先称重再装箱', '先装箱再称重'], ['甲法先称重再装箱', '乙法先装箱再称重']), row('速度', ['速度快', '速度慢'], ['甲法先称重再装箱，速度快', '乙法先装箱再称重，速度慢']), row('人手', ['随便几位都行', '要一个人'], ['甲法人手不限制', '乙法要一个人'])] } }] }, body, '', false, [], ['compare'], notes);
+  assert.match(notes.join('\n'), /「人手」×「甲法」随便几位都行，没收：[^\n]*抄的原句：「甲法人手不限制」/);
+});
+
+it('文稿配图：并排的框能直连就直连，没有名字的分区不画底色和边框；桌面蓝图的画法不变', () => {
+  const spec = (title: string) => parseFigureSpec({ type: 'relation', title: '交接', zones: [{ id: 'a', title, nodes: [{ id: 'x', title: '质检' }] }, { id: 'b', title, beside: true, nodes: [{ id: 'y', title: '排产' }] }], edges: [{ from: 'x', to: 'y', label: '先交结果', kind: 'main' }] });
+  const paths = (svg: string) => [...svg.matchAll(/<path d="(M[^"]*)" fill="none"/g)].map((m) => m[1]);
+  const plain = figureSvg(spec(''), 'a-');
+  assert.match(paths(plain)[0], /^M\S+ (\S+)L\S+ \1$/, '一条水平直线');
+  assert.equal((plain.match(/rx="12"/g) ?? []).length, 0);
+  assert.equal(new Set([...plain.matchAll(/rx="8"[^>]*stroke="(#\w+)"/g)].map((m) => m[1])).size, 1, '框线同一种颜色');
+  assert.equal((figureSvg(spec('组'), 'b-').match(/rx="12"/g) ?? []).length, 2, '有名字的照画');
+  assert.equal((layoutFigure(spec('')).match(/rx="12"/g) ?? []).length, 2, '共用排版不受影响');
 });

@@ -25,7 +25,7 @@ const PICK = '选图型前先判断要画的内容在讲什么：几个对象在
   'relation 只画主干：4 到 7 个节点，最多 8 个，每条连线都是正文写明的，不求画全。\n';
 /** 只列允许的图型时，说明怎样附原句 */
 export const quoteGuide = (types: FigureType[]) => (types.length > 1 ? PICK : '只能用上面列出的图型，别的不收。\n') +
-  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文；一格概括了几句的，这一项写成数组，每句一条，最多 4 句，都要是说这一格的；格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；每一行每一列都要有行名、列名以外的内容，有一格正文没说的维度就不要放；同一行各格说同一件事，每格单独读也完整，不写半句话，不以“这”“它”“又”开头，不把行名、列名换个说法再说一遍；副标题点到的维度都要在表里；' +
+  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文；一格概括了几句的，这一项写成数组，每句一条，最多 4 句，都要是说这一格的；格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；格子要符合列名和行名，“起点”“原因”“条件”这类的只写起点、原因、条件本身，不写整个过程或结果；每一行每一列都要有行名、列名以外的内容，有一格正文没说的维度就不要放；同一行各格说同一件事，每格单独读也完整，不写半句话，不以“这”“它”“又”开头，不把行名、列名换个说法再说一遍；副标题点到的维度都要在表里；' +
   (types.includes('relation') ? 'relation 每条 edges 加 "source"，逐字抄写明这个关系的那句正文；一句说不全的写成数组，最多 3 句，要相邻，合起来同时提到起点和终点，方向和正文一致，label 用句子里的词；每个节点都要有连线，要么每条线都写 label，要么都不写。抄不出原句的连线，说明不该画 relation。' : '') + '原句不改写、不概括，太长的只抄相关的一句。\n';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -50,6 +50,8 @@ const digitsMissing = (cell: string, quote: string) => (cell.match(/\d+(?:\.\d+)
 const MAX_QUOTES = 4;
 /** 一格的原句拆成一句一条：可以是数组，也可以是用句号或省略号连着写的一串 */
 export const quotesOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map(str).flatMap((x) => x.split(/[。！？；\n]|…+|\.{3,}/)).map((x) => x.trim()).filter((x) => normalizeQuote(x));
+/** 检查明细里附上模型当时抄的原句，便于判断是不是误拦 */
+export const quotedAs = (quotes: string[]): string => (quotes.length ? '；抄的原句：' + quotes.map((x) => '「' + x.slice(0, 80) + '」').join('') : '；没有抄原句');
 /** 这一格的原句。行列可能对调过，名称列也可能被去掉，所以按名称找 */
 function sourceOf(raw: any, row: string, column: string): string[] {
   const names: string[] = (Array.isArray(raw?.columns) ? raw.columns : []).map(str);
@@ -98,7 +100,7 @@ export function edgeProblem(spec: Graph, index: number, quotes: string[], paragr
 }
 
 /** 比对原句。对照表对不上的格子去掉所在的行或列；关系图对不上的连线不超过一半时记进 suspects，由核对和逐条修改处理 */
-export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[], suspects?: Map<number, string>): FigureSpec {
+export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[], suspects?: Map<number, string>, /** 被退的格子、连线连同当时抄的原句，写进检查明细 */ notes: string[] = []): FigureSpec {
   if ('rows' in spec) {
     const sentences = paragraphs.flatMap((x) => x.split(/[。！？；\n]/)).filter(Boolean);
     const names = [...spec.columns, ...spec.rows.map((r) => r.title)];
@@ -111,7 +113,8 @@ export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[], su
       return sentences.some((x) => sharedIn(cell, x) >= 0.7 && !digitsMissing(cell, x) && !otherObject(x, r.title, spec.columns[i], names)) ? '' : why;
     }));
     if (!bad.some((r) => r.some(Boolean))) return spec;
-    const next = dropHoles(spec, (r, c) => bad[r][c] !== '');
+    bad.forEach((r, i) => r.forEach((why, k) => { if (why) notes.push('「' + spec.title + '」「' + spec.rows[i].title + '」×「' + spec.columns[k] + '」' + spec.rows[i].cells[k] + '，没收：' + why + quotedAs(sourceOf(raw, spec.rows[i].title, spec.columns[k]))); }));
+    const next = dropHoles(spec, (r, c) => bad[r][c] !== '', true);
     if (next) return next;
     throw new QuoteError('这几格的原句对不上，去掉后又撑不起一张表：' + bad.flatMap((r, i) => r.flatMap((x, k) => (x ? ['「' + spec.rows[i].title + '」×「' + spec.columns[k] + '」' + spec.rows[i].cells[k] + '（' + x + '）'] : []))).slice(0, 6).join('；') + '。补上这几格的原句；正文确实没说的，换一个逐项都说到的维度');
   }
@@ -126,7 +129,9 @@ export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[], su
   if (alone) throw new QuoteError('「' + alone.title + '」没有任何连线。补上正文写明的关系，没有就去掉这个框');
   const wrong = spec.edges.flatMap((e, i) => {
     const line = (Array.isArray(raw?.edges) ? raw.edges : []).find((x: any) => str(x?.from) === e.from && str(x?.to) === e.to);
-    const why = edgeProblem(spec, i, quotesOf(line?.source ?? line?.sources), paragraphs);
+    const quotes = quotesOf(line?.source ?? line?.sources);
+    const why = edgeProblem(spec, i, quotes, paragraphs);
+    if (why) notes.push('「' + spec.title + '」' + why + quotedAs(quotes));
     return why ? [[i, why] as const] : [];
   });
   if (wrong.length && (!suspects || wrong.length * 2 > spec.edges.length)) throw new QuoteError(wrong.map(([, x]) => x).slice(0, 4).join('；') + '。' + USE_COMPARE);
@@ -136,7 +141,7 @@ export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[], su
 
 /** 成品里不露出“正文未说明”，也不留只重复行名、列名的列和行；去掉后撑不起来的退回，说清要补什么 */
 export function solidTable(spec: FigureSpec): FigureSpec {
-  const next = dropEchoes(spec);
+  const next = dropEchoes(spec, true);
   if (Array.isArray(next)) throw new QuoteError('「' + next.join('」「') + '」只是把行名或列名又说了一遍，去掉后撑不起一张表。换成正文写到的、有内容的维度');
   if ('rows' in next && next.rows.some((r) => r.cells.includes(UNSAID)))
     throw new QuoteError('表里还有正文没说的格子：' + next.rows.flatMap((r) => r.cells.flatMap((x, i) => (x === UNSAID ? ['「' + r.title + '」×「' + next.columns[i] + '」'] : []))).slice(0, 6).join('、') + '。只留正文逐项都说到的行和列');

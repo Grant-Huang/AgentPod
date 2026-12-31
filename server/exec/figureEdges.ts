@@ -8,7 +8,7 @@ import type { FigureSpec } from '../../src/shared/figureLayout.ts';
 import { falseFeedback, figureTalk, parseChapterFigure, tangled, type FigureReview, type PlacedFigure } from './chapterFigure.ts';
 import type { CellFault } from './figureCells.ts';
 import { figureClaims, type Claim } from './figureEvidence.ts';
-import { edgeProblem, quotesOf } from './figureQuotes.ts';
+import { edgeProblem, quotedAs, quotesOf } from './figureQuotes.ts';
 
 type Graph = Extract<FigureSpec, { edges: unknown }>;
 const titles = (spec: Graph) => new Map(spec.zones.flatMap((z) => [[z.id, z.title] as const, ...z.nodes.map((n) => [n.id, n.title] as const)]));
@@ -48,7 +48,7 @@ export function applyEdges(spec: Graph, faults: CellFault[], data: any, paragrap
     const answer = data.edges.find((x: any) => Number(x?.id) === i + 1);
     const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
     const quotes = quotesOf(answer?.sources);
-    const fail = (why: string) => { left.push({ claim: fault.claim, why }); };
+    const fail = (why: string) => { left.push({ claim: fault.claim, why: why + (quotes.length ? quotedAs(quotes) : '') }); };
     const [from, to] = [text(answer?.from), text(answer?.to)];
     if (!from || !to) return fail('正文没写明这个关系');
     if (from === to || ![from, to].every((x) => titles(spec).has(x))) return fail('连到了图里没有的框');

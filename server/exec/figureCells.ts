@@ -7,7 +7,7 @@
 import type { FigureSpec } from '../../src/shared/figureLayout.ts';
 import { figureTalk, parseChapterFigure, placeHedge } from './chapterFigure.ts';
 import { figureClaims, lostHedge, type Claim } from './figureEvidence.ts';
-import { cellProblem, quotesOf } from './figureQuotes.ts';
+import { cellProblem, quotedAs, quotesOf } from './figureQuotes.ts';
 import { danglingCell, tidyCell } from './figureRepair.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 
@@ -41,7 +41,7 @@ export function applyCells(spec: Table, faults: CellFault[], data: any, paragrap
     let text = tidyCell(typeof answer?.text === 'string' ? answer.text.trim() : '');
     const lost = text && lostHedge(text, quotes.join('……'), own);
     if (lost) text = placeHedge(text, lost.word, [lost.clause]) || text;
-    const fail = (why: string) => { left.push({ claim: fault.claim, why }); };
+    const fail = (why: string) => { left.push({ claim: fault.claim, why: why + (text ? '；改的是「' + text + '」' + quotedAs(quotes) : '') }); };
     if (!text) return fail('正文没说这一格');
     if (normalizeQuote(text) === normalizeQuote(fault.claim.value)) return fail('没有改动');
     if (danglingCell(text)) return fail('改后仍是半句话或指代不清');

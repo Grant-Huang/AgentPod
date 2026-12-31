@@ -7,7 +7,7 @@
 import type { FigureProblem, Hedge } from './acceptance.ts';
 import { claimReason, EVERY, inChapter, UNSAID, type Claim } from './figureEvidence.ts';
 import { checkQuotes, quoteGuide, QuoteError, solidTable, RETURNS, USE_COMPARE, wrongType } from './figureQuotes.ts';
-import { danglingCell, droppedParts, dropHoles, fitSubtitle, repairFigure, sameCells, tidyCell } from './figureRepair.ts';
+import { countProblem, danglingCell, droppedParts, dropHoles, fitSubtitle, repairFigure, sameCells, tidyCell, titleFits } from './figureRepair.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 import { voiced } from './polish.ts';
@@ -15,7 +15,7 @@ import { BODY, diagramCrossings, FONT, visualLength, SIZE, widest, wrap } from '
 import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec, type FigureType } from '../../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 
-/** 每章最多几张图 */
+/** 每章最多几张图；整篇写作按篇画时是每篇 */
 export const MAX_FIGURES = 2;
 /** 每章图示的输出上限；一张 12 个节点、15 条关系的图约 1200 token，按两张留余量 */
 export const FIGURE_TOKENS = 4200;
@@ -25,7 +25,7 @@ const MAX_NODES = 8;
 export const QUOTE_TOKENS = 1500;
 
 /** 一张图及其位置：放在本章第 after 段之后（从 1 数）；0 表示放在正文之前作导读 */
-export interface PlacedFigure { after: number; spec: FigureSpec }
+export interface PlacedFigure { after: number; spec: FigureSpec; /** 图名的数量对不上，等着单独改图名；改完就去掉，不存盘 */ retitle?: string }
 
 /** 选图型和填内容的规则；分章写作与 Pi 讲稿共用 */
 export const FIGURE_GUIDE =
@@ -47,11 +47,15 @@ const guideFor = (types: FigureType[]) => FIGURE_GUIDE.split('\n').filter((x) =>
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
 export type DrawnFigure = { chapter: number; spec: FigureSpec };
 
-export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** 重画时用户的意见；most 是还能画几张；types 是这一章允许的图型，给了就要求每处附正文原句；last 是退回的上一稿 */ again: { note?: string; most?: number; types?: FigureType[]; last?: string; /** 本篇前面各章全是对照表，这是最后一章：提醒一次 */ nudge?: boolean } = {}): string {
+export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** 重画时用户的意见；most 是还能画几张；types 是这一章允许的图型，给了就要求每处附正文原句；last 是退回的上一稿 */ again: { note?: string; most?: number; types?: FigureType[]; last?: string; /** 整篇一次规划：篇名，以及各章从第几段开始（从 0 数）、叫什么 */ piece?: { name: string; starts: { at: number; heading: string }[] } } = {}): string {
   const most = again.most ?? MAX_FIGURES;
-  return (
-    '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
-    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，' + (most === 1 ? '只画 1 张。' : '全章 1–' + most + ' 张。用户要求每章配图，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。') +
+  const piece = again.piece;
+  const rules = (
+    (piece
+      ? '为' + piece.name + '配图，只返回单个 JSON 对象，不写坐标：{"plan":[{"what":"要画什么","quote":"讲这个内容的正文原句","type":"图型","why":"为什么用图比看文字清楚、为什么是这种图型"}],"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
+        '先通读整篇，挑出读者只看文字最难看清的 1–2 处写进 plan，再照 plan 逐处画，plan 和 figures 一一对应。整篇至少画 1 张，最多 ' + most + ' 张；一处就够时只画 1 张，不要为了凑数画第二张，也不必每章都有图。'
+      : '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
+        '先通读本章，找出读者只看文字难以看清的地方，在那里配图，' + (most === 1 ? '只画 1 张。' : '全章 1–' + most + ' 张，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。')) +
     'after 是正文里方括号中的段落编号，图会紧跟在那一段后面：选图所解释的内容刚讲完的那一段，不要一律放到章末；概括全章的图可以写 0，放在正文之前作导读。每张图只画它附近那部分内容。\n' +
     (again.types ? guideFor(again.types) + '\n' + quoteGuide(again.types) : FIGURE_GUIDE + '\n') +
     (drawn.length
@@ -60,12 +64,15 @@ export function figureRequest(n: number, heading: string, paragraphs: string[], 
       : '') +
     '' + (again.note ? '用户对这一章的图提了意见，必须照做，但意见里的措辞不要写进图里：' + again.note + '\n' : '') +
     (again.types && !again.types.includes('cycle') ? '' : '画 cycle 时，在 diagram 里另写 "back"：逐字抄正文里写明“最后一步回到第一步”的那句原文；抄不出就不要画 cycle。\n') +
-    (again.nudge ? '同一篇前面各章的图都是对照表。先看本章有没有写明传递、因果、先后或往复的内容，有就画成对应的图型；确实没有的不要硬凑，仍画 compare，并在最外层写 "none"：一句话说明为什么没有。\n' : '') +
-    '原因、动力、结果这类因果，只写正文明说的，不要自己归因。图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。' + (again.types && again.types.length > 1 ? '本章逐项讲了几篇、几种或几个方向，彼此又没有写明关系的，用 compare 按同一组维度对照。' : '本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。') + '缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
+    '原因、动力、结果这类因果，只写正文明说的，不要自己归因。图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。' + (again.types && again.types.length > 1 ? '本章逐项讲了几篇、几种或几个方向，彼此又没有写明关系的，用 compare 按同一组维度对照。' : '本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。') + '图名和副标题里说几个、几层、几级的，要和图里画出来的数量一致，并且正文就是这么说的。缩写后意思要与正文一致，不要写成相反的意思。' + (piece ? '' : '实在没有可画的内容才返回 {"figures":[]}。') + '\n'
+  );
+  // 规则里说的“本章”，按篇画时指整篇
+  return (
+    (piece ? rules.replaceAll('本章', '本篇') : rules) +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (error && again.last ? '上一稿：' + again.last + '\n只改上面点名的地方，没点名的标题、行列、格子和原句照抄上一稿；点名的地方改不好，才换维度。\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
-    '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
+    (piece ? '全篇正文（段落连续编号）\n' : '本章正文\n') + paragraphs.map((x, i) => (piece?.starts.find((s) => s.at === i) ? '—— ' + piece.starts.find((s) => s.at === i)!.heading + ' ——\n' : '') + '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
   );
 }
 
@@ -109,7 +116,7 @@ function diagramOf(item: any): unknown {
  * 校验一章的配图。有问题时抛错，让模型带着原因改一次；
  * final 为真（已经改过一次）时尽量保住能用的图：位置不对的放到章末，不合格或多出来的去掉。
  */
-export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false, /** 只重画其中一张时，留下不动的那张 */ kept: PlacedFigure[] = [], /** 给了 types 的，别的图型不收，并逐处比对正文原句 */ types?: FigureType[], /** 代码去掉了哪些行列，写进检查明细 */ notes: string[] = [], /** 关系图里原句没过的连线，留给核对和逐条修改 */ suspects?: Map<FigureSpec, Map<number, string>>): PlacedFigure[] {
+export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false, /** 只重画其中一张时，留下不动的那张 */ kept: PlacedFigure[] = [], /** 给了 types 的，别的图型不收，并逐处比对正文原句 */ types?: FigureType[], /** 代码去掉了哪些行列，写进检查明细 */ notes: string[] = [], /** 关系图里原句没过的连线，留给核对和逐条修改 */ suspects?: Map<FigureSpec, Map<number, string>>, /** 按篇画：至少要有一张；有一张合格就用它，别的不合格也不整批退回 */ piece = false): PlacedFigure[] {
   const most = MAX_FIGURES - kept.length;
   if (data?.skip === true) return [];
   // 模型偶尔省掉外层，直接给一张图：没有位置信息，放到章末
@@ -118,23 +125,27 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
   const errors: string[] = [];
   const placed: PlacedFigure[] = [];
   let unquoted = 0;
+  if (piece && !items.length) throw Error('整篇至少要画 1 张图。挑一处最值得画的内容');
   // 多给了几张时取前面合格的，不整批退回
-  if (items.length > most) errors.push((kept.length ? '这次只画 ' : '一章最多 ') + most + ' 张图，现在是 ' + items.length + ' 张');
+  if (items.length > most) errors.push((kept.length ? '这次只画 ' : piece ? '整篇最多 ' : '一章最多 ') + most + ' 张图，现在是 ' + items.length + ' 张');
   items.forEach((item, i) => {
     if (placed.length >= most) return;
     const label = '第 ' + (i + 1) + ' 张图：';
     try {
       const raw: any = diagramOf(item);
-      const parsed = parseChapterFigure(raw, chapter);
+      const parsed = parseChapterFigure(raw, chapter, Boolean(types));
       const turned = types ? wrongType(parsed, types) : '';
       if (turned) throw new QuoteError(turned);
       const nodes = types && 'zones' in parsed ? parsed.zones.reduce((sum, z) => sum + z.nodes.length, 0) : 0;
       if (nodes > MAX_NODES) throw Error('关系图有 ' + nodes + ' 个节点，太密。只留正文写明的主干，最多 ' + MAX_NODES + ' 个节点');
       const doubtful = new Map<number, string>();
-      const settled = settleBlanks(withoutFalseGates(parsed, chapter));
+      const settled = settleBlanks(withoutFalseGates(parsed, chapter), Boolean(types));
       const tidy = types ? plainSubtitle('rows' in settled ? { ...settled, rows: settled.rows.map((r) => ({ ...r, cells: r.cells.map(tidyCell) })) } : settled, chapter) : settled;
-      const spec = types ? fitSubtitle(checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway], suspects && doubtful)) : tidy;
-      const poor = missingItems(spec) || falseCycle(spec, raw?.back ?? item?.back, [...paragraphs, takeaway]) || sameStages(spec) || falseFeedback(spec) || tangled(spec) || sameTable(spec, paragraphs, Boolean(types)) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
+      const checked = types ? fitSubtitle(checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway], suspects && doubtful, notes)) : tidy;
+      // 副标题可有可无，数量站不住就去掉；图名留到核对之后单独改
+      const spec = types && countProblem(checked.subtitle, checked, chapter, parsed) ? { ...checked, subtitle: '' } : checked;
+      const retitle = types ? countProblem(spec.title, spec, chapter, parsed) : '';
+      const poor = (retitle ? '' : missingItems(spec)) || falseCycle(spec, raw?.back ?? item?.back, [...paragraphs, takeaway]) || sameStages(spec) || falseFeedback(spec) || tangled(spec) || sameTable(spec, paragraphs, Boolean(types)) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
       if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
       const digits = typeof item.after === 'string' ? /^\s*\[?\s*(\d+)\s*\]?\s*$/.exec(item.after)?.[1] : undefined;
@@ -146,7 +157,7 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       const crowded = [...kept, ...placed].some((x) => paragraphs.slice(Math.min(x.after, after), Math.max(x.after, after)).every(bareHeading));
       if (crowded) errors.push(label + '和另一张图挨在一起，请放到不同的内容后面，或只留一张');
       else {
-        placed.push({ after, spec });
+        placed.push({ after, spec, ...(retitle ? { retitle } : {}) });
         if (doubtful.size) suspects!.set(spec, doubtful);
         const gone = types ? droppedParts(parsed, spec) : '';
         if (gone) notes.push('「' + spec.title + '」' + gone);
@@ -160,7 +171,8 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
     }
   });
   // 只是原句对不上的，另一张合格的照用
-  const spared = placed.length > 0 && ((items.length > most && placed.length === most) || errors.length === unquoted);
+  const spared = placed.length > 0 && (piece || (items.length > most && placed.length === most) || errors.length === unquoted);
+  if (piece && placed.length && errors.length) notes.push('不合格的不放：' + errors.join('；').slice(0, 600));
   if (errors.length && !spared && !(final && placed.length)) throw Error(errors.join('\n'));
   return placed.sort((a, b) => a.after - b.after);
 }
@@ -188,7 +200,7 @@ export function tangled(spec: FigureSpec): string {
     return out.length >= 5 && out.some((x) => [...next(x)].some((to) => out.filter((y) => next(y).has(to)).length >= 5));
   });
   if (hub) return '一个起点分到五项以上、再汇到一处，连线会绕行交叉。改用 compare：各项写成 rows，每项的特点、前提写成 columns';
-  const crossings = diagramCrossings(spec);
+  const crossings = diagramCrossings({ ...spec, tidy: true });
   return crossings > 2 ? '连线有 ' + crossings + ' 处交叉，看不清。减少关系，或改用 compare' : '';
 }
 /** 模型表示“正文没说”的各种写法；“无”“没有”可能就是真内容，不算 */
@@ -197,7 +209,7 @@ const BLANK = /^(?:(?:正文|原文|资料|文中)(?:中|里)?(?:未|没有?|无
  * 对照表里正文没说的格子写“正文未说明”，不逼模型填满。空了一半以上的行、空了一半的列没有对照价值，去掉；
  * 去掉后不足两行两列的退回。副标题说“每个都有”而表里有空的，去掉副标题
  */
-function settleBlanks(spec: FigureSpec): FigureSpec {
+function settleBlanks(spec: FigureSpec, /** 图名的数量随后另外改 */ retitle = false): FigureSpec {
   if (!('rows' in spec)) return spec;
   let rows = spec.rows.map((r) => ({ ...r, cells: r.cells.map((c) => (BLANK.test(c.trim()) ? UNSAID : c)) }));
   // 各格说的一样的行对照不出差别，能去就去
@@ -205,7 +217,7 @@ function settleBlanks(spec: FigureSpec): FigureSpec {
   const empty = (r: number, c: number) => rows[r].cells[c] === UNSAID;
   if (!rows.some((r, i) => same[i] || r.cells.includes(UNSAID))) return spec;
   // 去掉有空格子的行或列后仍留得下一半以上内容的，成品里就不出现“正文未说明”
-  const whole = dropHoles({ ...spec, rows }, (r, c) => same[r] || empty(r, c)) ?? dropHoles({ ...spec, rows }, empty);
+  const whole = dropHoles({ ...spec, rows }, (r, c) => same[r] || empty(r, c), retitle) ?? dropHoles({ ...spec, rows }, empty, retitle);
   if (whole && whole.rows.length * whole.columns.length * 2 >= rows.length * spec.columns.length) return whole;
   if (!rows.some((r) => r.cells.includes(UNSAID))) return spec;
   // 先去掉几乎全空的行，免得它把各列都拖成空的
@@ -216,7 +228,10 @@ function settleBlanks(spec: FigureSpec): FigureSpec {
   rows = rows.map((r) => ({ ...r, cells: r.cells.filter((_, i) => keep[i]) }));
   const partial = rows.some((r) => r.cells.includes(UNSAID));
   if (partial && EVERY.test(spec.title)) throw Error('图名说「' + spec.title + '」，表里却有正文没说的格子。去掉没说全的那一列或那一行，或改图名');
-  return { ...spec, columns, rows, highlight: columns.includes(spec.highlight) ? spec.highlight : '', subtitle: partial && EVERY.test(spec.subtitle) ? '' : spec.subtitle };
+  const next = { ...spec, columns, rows, highlight: columns.includes(spec.highlight) ? spec.highlight : '', subtitle: partial && EVERY.test(spec.subtitle) ? '' : spec.subtitle };
+  // 上面两种取法都因为图名的数量没用成的，走到这里去掉几行几列，同样要对得上（实测：删成三列，图名仍写“四个层次”）
+  if (!retitle && !titleFits(spec, next)) throw Error('去掉正文没说的行列后，图名「' + spec.title + '」说的数量对不上。补上正文写明的内容，或改图名');
+  return next;
 }
 /** 循环图要抄出正文里“最后一步回到第一步”的原句，由代码核对；找不到的多半是并列的几种情形 */
 function falseCycle(spec: FigureSpec, back: unknown, paragraphs: string[]): string {
@@ -275,9 +290,9 @@ export function addHedges(figures: PlacedFigure[], hedges: Hedge[], chapter: str
     let hits = 0;
     const swap = (v: unknown, key = ''): unknown => typeof v === 'string' ? (v === old && !/^(?:id|type|from|to|kind)$/.test(key) ? (hits++, next) : v)
       : Array.isArray(v) ? v.map((x) => swap(x, key)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x, k)])) : v;
-    const changed = out.map((x) => ({ after: x.after, spec: swap(x.spec) }));
+    const changed = out.map((x) => ({ ...x, spec: swap(x.spec) }));
     if (hits !== 1) return true;
-    try { out = changed.map((x) => ({ after: x.after, spec: parseChapterFigure(x.spec, chapter) })); return false; } catch { return true; }
+    try { out = changed.map((x) => ({ ...x, spec: parseNamed(x.spec, chapter, x.retitle) })); return false; } catch { return true; }
   });
   return { figures: out, failed };
 }
@@ -315,7 +330,7 @@ export type PendingCells = { figure: PlacedFigure; faults: { claim: Claim; why: 
  * 按核对结果修图：漏了限定的补字，没有依据的去掉那一处，都不再请模型。
  * 修不成的放进 failed，由调用方决定要不要重画；没被点到的图原样留下
  */
-export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapter: string, /** 只有少数格子不对的表先不删行列，交给调用方逐格改 */ byCell = false): { pending: PendingCells[]; figures: PlacedFigure[]; failed: string[]; notes: string[]; /** 说漏了限定、但对不上是哪一处的，请用户看一眼 */ doubts: string[] } {
+export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapter: string, /** 只有少数格子不对的表先不删行列，交给调用方逐格改 */ byCell = false, /** 去掉几项后图名数量对不上的，先标出来，由调用方单独改图名 */ retitle = byCell): { pending: PendingCells[]; figures: PlacedFigure[]; failed: string[]; notes: string[]; /** 说漏了限定、但对不上是哪一处的，请用户看一眼 */ doubts: string[] } {
   const notes: string[] = [];
   const pending: PendingCells[] = [];
   const why = new Map(review.why);
@@ -370,14 +385,15 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
     const hits = figures.flatMap((y, i) => (quoted(x.text).some((q) => figureTexts(y.spec).some((t) => t.includes(q))) ? [i] : []));
     return !hits.length || hits.includes(k);
   };
-  const kept = all.flatMap(({ after, spec }, k): PlacedFigure[] => {
+  const kept = all.flatMap((drawn, k): PlacedFigure[] => {
+    const { after, spec } = drawn;
     const own = stray.filter((x) => about(x, k));
     // 只说副标题的，去掉副标题就行
     const minor = own.filter((x) => /^[^，。；]{0,6}副标题/.test(x.text));
     const fatal = own.filter((x) => !minor.includes(x));
     const spots = bad.filter((x) => x.figure === k);
     if (fatal.length) { failed.push(fatal.map((x) => x.text).join('；')); return []; }
-    if (!spots.length && !minor.length) return [{ after, spec }];
+    if (!spots.length && !minor.length) return [drawn];
     const base = minor.length ? { ...spec, subtitle: '' } : spec;
     const said = [...spots.map((x) => x.text), ...minor.map((x) => x.text)].join('；');
     // 少数格子不对：先只改这几格。超过一半的整张重画更省事
@@ -400,18 +416,20 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
         return [figure];
       }
     }
-    let next = repairFigure(base, spots);
+    let next = repairFigure(base, spots, retitle);
     const hard = spots.filter((x) => !review.soft?.has(x.id));
     if (typeof next === 'string' && hard.length < spots.length) {
       // 只是读不通的格子去不掉就保留，不因此作废
-      next = hard.length ? repairFigure(base, hard) : base;
+      next = hard.length ? repairFigure(base, hard, retitle) : base;
       if (typeof next !== 'string') notes.push('读着不够清楚，去掉后撑不起一张表，仍保留：' + spots.filter((x) => !hard.includes(x)).map((x) => x.text).join('；'));
-      if (!hard.length && !minor.length) return [{ after, spec }];
+      if (!hard.length && !minor.length) return [drawn];
     }
     try {
       if (typeof next === 'string') throw Error(next);
       next = fitSubtitle(next);
-      const done = { after, spec: parseChapterFigure(next, chapter) };
+      if (retitle && countProblem(next.subtitle, next, chapter, spec)) next = { ...next, subtitle: '' };
+      const miscount = retitle ? countProblem(next.title, next, chapter, spec) || drawn.retitle : '';
+      const done: PlacedFigure = { after, spec: parseNamed(next, chapter, miscount), ...(miscount ? { retitle: miscount } : {}) };
       notes.push('去掉不对的内容：' + said + (droppedParts(spec, next) ? '（' + droppedParts(spec, next) + '）' : ''));
       return [done];
     } catch (e) {
@@ -462,15 +480,34 @@ function missingItems(spec: FigureSpec): string {
 
 const NUMBER = /\d+(?:[.,]\d+)*%?/g;
 
+/** 图名等着另外改的，先不查图名说的条目数 */
+const parseNamed = (spec: unknown, chapter: string, retitle?: string): FigureSpec => parseChapterFigure(spec, chapter, Boolean(retitle));
+/** 只改图名：图里别的内容都不动 */
+export const titleRequest = (spec: FigureSpec, why: string): string =>
+  '这张图的内容已经定了，只有图名里的数量不对：' + why + '。只改图名，返回单个 JSON 对象 {"title":""}。照图里现在的内容写成一句判断，不超过 24 字，不写“几个”“几层”“几级”这类数量，也不写“每个”“都”“全部”，不补充图里没有的内容。\n图\n' + JSON.stringify(spec);
+/** 换上新图名；还带着数量、说得太满或不合规则的不收 */
+export function withTitle(spec: FigureSpec, data: any, chapter: string): FigureSpec {
+  const title = typeof data?.title === 'string' ? data.title.trim() : '';
+  if (!title) throw Error('没有写 title');
+  const next = { ...spec, title };
+  const wrong = countProblem(title, next, chapter) || (EVERY.test(title) ? '图名不要写“每个”“都”“全部”' : '') || figureTalk(next, chapter);
+  if (wrong) throw Error(wrong);
+  // 图名里的字要出自图里或正文，不借改名带进新说法
+  const known = normalizeQuote(figureTexts({ ...next, title: '' }).join('') + chapter);
+  const strange = [...new Set(normalizeQuote(title))].filter((c) => !known.includes(c));
+  if (strange.length * 3 > new Set(normalizeQuote(title)).size) throw Error('图名用了图里和正文都没有的说法');
+  return parseChapterFigure(next, chapter);
+}
+
 /** 校验模型给的图；图里出现正文没有的数字时拒绝，不让图带进编造的数据 */
-export function parseChapterFigure(data: unknown, chapter: string): FigureSpec {
+export function parseChapterFigure(data: unknown, chapter: string, /** 图名随后另外改 */ renaming = false): FigureSpec {
   const spec = parseFigureSpec(data);
   const words = figureTexts(spec);
   const known = new Set(chapter.match(NUMBER) ?? []);
   // 一位数多是序号或层级编号，不当作数据核对
   const invented = [...new Set(words.flatMap((w) => w.match(NUMBER) ?? []))].filter((x) => x.length > 1 && !known.has(x));
   if (invented.length) throw Error('图里的数字在本章正文中找不到：' + invented.slice(0, 6).join('、'));
-  const missing = missingItems(spec);
+  const missing = renaming ? '' : missingItems(spec);
   if (missing) throw Error(missing);
   if ('edges' in spec && !spec.edges.length) throw Error('图里没有任何关系（edges 为空）');
   return spec;
@@ -481,7 +518,7 @@ export function parseChapterFigure(data: unknown, chapter: string): FigureSpec {
  * 图宽写成正文字号的倍数（em）：字号始终是正文的固定比例，不随图宽或屏幕缩放，各图一致。窄屏放不下时由外层横向滚动。
  */
 export function figureSvg(spec: FigureSpec, idPrefix: string): string {
-  return fixedSize(sanitizeSvg(layoutFigure(spec), { idPrefix }).svg);
+  return fixedSize(sanitizeSvg(layoutFigure('edges' in spec ? { ...spec, tidy: true } : spec), { idPrefix }).svg);
 }
 const fixedSize = (svg: string): string => svg.replace(/max-width:(\d+)px;/, (_, w) => {
   const em = Math.round(Number(w) / BODY * 1000) / 1000 + 'em;';

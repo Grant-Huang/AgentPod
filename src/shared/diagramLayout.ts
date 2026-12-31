@@ -27,7 +27,7 @@ export interface DiagramView {
   /** 归一化后与当前 spec.edges 一一对应，可安全序列化后重读。 */
   focusEdges: number[];
 }
-export interface DiagramSpec { views?: DiagramView[]; title: string; subtitle: string; zones: ZoneSpec[]; edges: EdgeSpec[] }
+export interface DiagramSpec { views?: DiagramView[]; title: string; subtitle: string; zones: ZoneSpec[]; edges: EdgeSpec[]; /** 文稿配图用：并排的框能直连就直连，没有名字的分区不画底色和边框。桌面蓝图等不传，画法不变 */ tidy?: boolean }
 
 // ─────────────────────────── 尺寸与配色 ───────────────────────────
 
@@ -73,6 +73,8 @@ const PALETTE = [
   { fill: '#f5f3ff', stroke: '#8b5cf6', text: '#5b21b6' },
   { fill: '#f0fdfa', stroke: '#0d9488', text: '#115e59' },
 ];
+
+const PLAIN = { fill: '#f8fafc', stroke: '#64748b', text: '#334155' };
 
 const KINDS: Record<DiagramEdgeKind, { name: string; color: string; width: number; dash: string }> = {
   main: { name: '主路径', color: '#475569', width: 2, dash: '' },
@@ -542,13 +544,25 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
   const fillCells = (): void => bands.forEach((band) => band.zones.forEach((zi, k) => spec.zones[zi].nodes.forEach((n, j) =>
     cell.set(n.id, { zone: zi, row: pairs?.get(n.id) ?? Math.floor(j / band.cols[k]), col: j % band.cols[k] }))));
   const directPairs = new Set<string>();
+  /** 并排的两个分区里，左边一行的最后一个框正对右边同一行的第一个框，中间没有分区标题挡着 */
+  const facing = (a: { zone: number; row: number; col: number }, b: { zone: number; row: number; col: number }): boolean => {
+    const band = bands.find((x) => x.zones.includes(a.zone) && x.zones.includes(b.zone));
+    if (!band) return false;
+    const [l, r] = band.zones.indexOf(a.zone) < band.zones.indexOf(b.zone) ? [a, b] : [b, a];
+    if (band.zones.indexOf(r.zone) - band.zones.indexOf(l.zone) !== 1 || r.col !== 0) return false;
+    const last = Math.min(band.cols[band.zones.indexOf(l.zone)], spec.zones[l.zone].nodes.length - l.row * band.cols[band.zones.indexOf(l.zone)]) - 1;
+    return l.col === last && (!spec.zones[r.zone].title || r.row > 0);
+  };
   const isDirect = (e: EdgeSpec): boolean => {
     const a = cell.get(e.from);
     const b = cell.get(e.to);
     // 成对排时节点之间的线都连着同一行的左右两列
     if (pairs) return Boolean(a && b);
-    if (!a || !b || a.zone !== b.zone || a.row !== b.row || Math.abs(a.col - b.col) !== 1) return false;
-    if (e.label && labelWidth(e.label) + 40 > MAX_GAP_X) return false;
+    if (!a || !b || a.row !== b.row) return false;
+    if (a.zone !== b.zone ? !(spec.tidy && e.kind !== 'feedback' && facing(a, b)) : Math.abs(a.col - b.col) !== 1) return false;
+    // 一排不超过三个框时地方够，间隙可以为长一点的说明加宽
+    const roomy = spec.tidy && bands.some((x) => x.zones.includes(a.zone) && x.cols.reduce((n, c) => n + c, 0) <= 3);
+    if (e.label && labelWidth(e.label) + 40 > (roomy ? MAX_GAP_X * 2 : MAX_GAP_X)) return false;
     // 同一间隙只放一条，其余改走通道，避免叠在一起
     const key = [e.from, e.to].sort().join('\n');
     if (directPairs.has(key)) return false;
@@ -556,7 +570,10 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     return true;
   };
   let direct: boolean[] = [];
-  const gapNow = (): number => spec.edges.reduce((g, e, i) => (direct[i] && e.label ? Math.max(g, labelWidth(e.label) + 40) : g), MIN_GAP_X);
+  const gapNow = (): number => spec.edges.reduce((g, e, i) => (direct[i] && e.label && !across(e) ? Math.max(g, labelWidth(e.label) + 40) : g), MIN_GAP_X);
+  /** 连着并排两个分区的直线：文字放在分区之间，由分区间距让位 */
+  const across = (e: EdgeSpec): boolean => !pairs && cell.get(e.from)?.zone !== cell.get(e.to)?.zone;
+  const acrossNow = (): number => spec.edges.reduce((g, e, i) => (direct[i] && e.label && across(e) ? Math.max(g, labelWidth(e.label) + 40 - ZONE_PAD * 2) : g), ZONE_GAP);
   let gapX = MIN_GAP_X;
   /** 并排分区的间距；成对排时连线文字放在这里 */
   let zoneGap = ZONE_GAP;
@@ -570,7 +587,7 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     directPairs.clear();
     direct = spec.edges.map(isDirect);
     gapX = gapNow();
-    zoneGap = pairs ? Math.max(ZONE_GAP, gapX) : ZONE_GAP;
+    zoneGap = pairs ? Math.max(ZONE_GAP, gapX) : acrossNow();
     const rooms = bands.map((b) => (limit - fixed(b)) / b.cols.reduce((x, y) => x + y, 0));
     room = Math.min(...rooms);
     if (room >= nodeMin || pairs) break;
@@ -988,8 +1005,12 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
   for (const l of titleLines) { ty += 22; out.push(text(width / 2, ty, l, SIZE.title, '#0f172a', middle + bold)); ty += 6; }
   for (const l of subtitleLines) { ty += 18; out.push(text(width / 2, ty, l, 15, '#475569', middle)); ty += 4; }
 
+  /** 没有名字的分区分色没有含义，一律用中性色 */
+  const colorOf = (zone: number) => (spec.tidy && !spec.zones[zone].title ? PLAIN : PALETTE[zone % PALETTE.length]);
   for (const z of zones) {
-    const c = PALETTE[z.zone % PALETTE.length];
+    const c = colorOf(z.zone);
+    // 连线直接连到分区的，框要留着，否则线的一头是空的
+    if (c === PLAIN && !spec.edges.some((e) => e.from === z.id || e.to === z.id)) continue;
     out.push(focus => `<rect x="${f(z.x0)}" y="${f(z.y0)}" width="${f(z.x1 - z.x0)}" height="${f(z.y1 - z.y0)}" rx="12" fill="${c.fill}" stroke="${c.stroke}" ${focus?.nodes.has(z.id) ? 'stroke-width="3"' : 'stroke-opacity="0.45"'}/>`);
   }
 
@@ -1027,7 +1048,7 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
     z.titleLines.forEach((l, i) => out.push(text(z.x0 + ZONE_PAD, cy + i * 20 + 15, l, 15, c.text, bold)));
   }
   for (const n of nodes) {
-    const c = PALETTE[n.zone % PALETTE.length];
+    const c = colorOf(n.zone);
     out.push(focus => {
       const selected = focus?.nodes.has(n.id);
       const box = `<rect x="${f(n.x0)}" y="${f(n.y0)}" width="${f(nodeW)}" height="${f(n.y1 - n.y0)}" rx="8" fill="#ffffff" stroke="${selected ? '#1d4ed8' : c.stroke}" stroke-width="${selected ? 3 : 1.5}"/>`;

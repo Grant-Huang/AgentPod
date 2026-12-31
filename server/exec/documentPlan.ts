@@ -380,7 +380,7 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
   const audit = plan.audit ? { tokens: Math.round(plan.audit * (rescan ? 5 : 3.5)) + (rescan ? 245_000 : 185_000) + 100_000 + plan.maxChapters * 73_000, ms: (rescan ? 1_800_000 : 1_500_000) + plan.maxChapters * 210_000 } : { tokens: 0, ms: 0 };
   // 读者验收另通读成稿至多两次
   // 交付前验收：通读成稿至多三次，补写并核对的章节算进每章的份额
-  // 每章另配图（至多两张，一次请求）：带本章正文输入，含重试、核对和逐格修改；实测整份平均每章 1.1～1.5 万
+  // 每章另配图（至多两张，一次请求）：带本章正文输入，含重试、核对和逐格修改；整篇写作改为每篇一次请求，按章留的上限仍够用
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
   const slides = plan.slides ? plan.maxChapters : 0;
@@ -407,9 +407,9 @@ export function estimateWriting(
   // 原文写作 DAG：全文通读、必讲清单、原文存疑检查、全文核对、关系、大纲审核与依据核对各带一次长输入，每章逐句核对一次
   const audit = plan.audit ? plan.audit * 2.8 + (plan.audit > SHORT_SOURCE_CHARS ? plan.audit * 1.4 + 22_000 : 0) + 16_000 + plan.words * 2.6 + chapters * perRequest(9000) : 0;
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 9_000 + chapters * 1200 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
-  // 整篇写作（pieceWriter.ts）：动笔前带四遍全文；每篇写、核对各带一遍，约半数要整篇重写；成稿另作后面各篇和核对的输入
+  // 整篇写作（pieceWriter.ts）：动笔前带四遍全文；每篇写、核对各带一遍，约半数要整篇重写；成稿另作后面各篇和核对的输入；配图每篇约 1.6～2.8 万，按上限算（推算，未实测）
   const whole = plan.pieces && plan.audit && !plan.gather
-    ? docChars * 0.7 * (4 + plan.pieces.count * 2.5) + plan.words * 1.3 * (2 + plan.pieces.count / 2) + 12_000 + output + (plan.visual ? chapters * 13_000 + plan.words * 0.7 : 0) : 0;
+    ? docChars * 0.7 * (4 + plan.pieces.count * 2.5) + plan.words * 1.3 * (2 + plan.pieces.count / 2) + 12_000 + output + (plan.visual ? plan.pieces.count * 28_000 : 0) : 0;
   const tokens = whole || perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
