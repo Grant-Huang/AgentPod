@@ -1,0 +1,14 @@
+{
+ "label": "PPTX-on-r1",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 74184,
+ "sha256": "c0f18906231c922f482ee8708e2ab32f8833b9aa0496fc33439446cb3b9091c0",
+ "artifactId": "b8f890a7-9f7b-4328-bb62-b2ccf525a8d1",
+ "fileName": "班前会简报_产能进度与质量风险.pptx",
+ "route": null,
+ "proxyEntries": 2,
+ "serverEntries": 0
+}

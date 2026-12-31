@@ -1,0 +1,14 @@
+{
+ "label": "HTML-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1551,
+ "sha256": "9ec76dc405e7248e8562e8f9d0ba529c38a7c003bb9b95fd08581f33c02df9e8",
+ "artifactId": "6baefd74-6fa3-4e71-9fd9-7761d19bc541",
+ "fileName": "downtime_loss_brief.html",
+ "route": null,
+ "proxyEntries": 2,
+ "serverEntries": 0
+}

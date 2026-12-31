@@ -1,0 +1,14 @@
+{
+ "label": "HTML-on-r1",
+ "on": true,
+ "elapsed": 54,
+ "done": true,
+ "delivered": false,
+ "size": 0,
+ "sha256": null,
+ "artifactId": null,
+ "fileName": null,
+ "route": null,
+ "proxyEntries": 8,
+ "serverEntries": 0
+}

@@ -1,0 +1,14 @@
+{
+ "label": "DOCX-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 10581,
+ "sha256": "c27a041036d32961a089a3ebe7d78e8631a721f93e95abd70658e46e00e9c077",
+ "artifactId": "79ea7aa4-97a5-442b-bd39-2d751d757b21",
+ "fileName": "线束试制交接纪要.docx",
+ "route": null,
+ "proxyEntries": 6,
+ "serverEntries": 0
+}

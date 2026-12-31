@@ -1,0 +1,14 @@
+{
+ "label": "PPTX-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 75549,
+ "sha256": "c1e8b6672698b63c0e1fce2eb13b1b79a6d5433a4b99a7a4d5a5899d2c1e561a",
+ "artifactId": "accb3dde-5f5c-498c-a6af-d8551ce25777",
+ "fileName": "班前会简报_进度与风险.pptx",
+ "route": null,
+ "proxyEntries": 2,
+ "serverEntries": 0
+}

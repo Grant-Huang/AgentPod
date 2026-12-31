@@ -1,0 +1,14 @@
+{
+ "label": "DOCX-off-r3",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": false,
+ "size": 0,
+ "sha256": null,
+ "artifactId": null,
+ "fileName": null,
+ "route": null,
+ "proxyEntries": 8,
+ "serverEntries": 0
+}
