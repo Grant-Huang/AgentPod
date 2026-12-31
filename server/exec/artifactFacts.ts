@@ -349,7 +349,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   // 仅在用户明确限定事实来源时退回确定语气的额外结论。建议、疑问和条件句保留人工复核。
   const strict = /(?:只|仅)(?:依据|根据)(?:已给|已知|所给|提供的|上述)(?:事实|信息|数据)/.test(input);
   if (strict) {
-    const missingPeriod = input.includes('停机') && !/月|日期|今日|今天|当日|本班|昨日|昨天|本周|本日|\d[-/]\d/.test(input);
+    const missingPeriod = input.includes('停机') && !/月|日期|单日|今日|今天|当日|本班|昨日|昨天|本周|本日|\d[-/]\d/.test(input);
     const deliveryReport = input.includes('按期率') && input.includes('月报');
     // 标题与下载名会独立展示。完整生成日期不作为月报口径。
     const period = /(?<!\d)(?:(?:19|20)\d{2}(?:年|[-_.](?:1[0-2]|0?[1-9])(?!\d|[-_.]\d))|(?:1[0-2]|0?[1-9])月)/;
@@ -368,11 +368,18 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       throw Error('文件事实核对未通过：未提供停机统计日期，请从标题中去掉日期');
     const progressClaim = /进度(?:大体|基本|总体)?(?:正常|达标)(?!吗|与否)/;
     const unknownPace = input.includes('未结束') && !/节拍|节奏|剩余时间/.test(input);
+    // 建议中的归因也会预设趋势；单个班次快照只能支持核实是否变化。
+    const rateChange = /合格率(?:持续|明显)?(?:下滑|下降|上升|回落)/;
+    const rateCause = new RegExp(rateChange.source + '的?(?:原因|根因)');
+    const snapshot = input.includes('待判') && !rateChange.test(input) && !/同比|环比|上期|上班次|昨日/.test(input);
     for (const clause of output.split(/[。；！\n]/)) {
+      if (snapshot && rateCause.test(clause)
+        && !/若|如果|是否|假设|可能|无法|不能|未见|并无|不代表|[?？]/.test(clause))
+        throw Error('文件事实核对未通过：没有合格率变化依据，请先核实趋势再分析原因');
       if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|并非|不代表|不足以|不等于/.test(clause)) continue;
       if (deliveryReport && !input.includes('合同') && /合同(?:要求|约定|规定)/.test(clause))
         throw Error('文件事实核对未通过：客户要求未注明合同依据，请勿写成合同约定');
-      if (missingPeriod && /(?:今日|当日|本班)(?:[A-Za-z0-9]+线)?(?:停机(?:损失|时间)?(?:合计|共)?\d+分钟|最大(?:停机)?损失)/.test(clause))
+      if (missingPeriod && /(?:今日|当日|本班|单日)(?:[A-Za-z0-9]+线)?(?:停机(?:损失|时间)?(?:合计|共)?\d+分钟|最大(?:停机)?损失)/.test(clause))
         throw Error('文件事实核对未通过：未提供停机统计日期，请去掉自行添加的日期和时段');
       const stage = input.includes('暂缓放行') && !/放行[^，。；]{0,6}(?:阶段|环节)/.test(input) &&
         clause.match(/(?<!未|不|待|拟|将|计划|准备|禁止|不得|方可|才可|才能)(?:进入|处于|已?(?:推进|进行)[至到]|(?:^|[，、])在(?:试制)?)放行[^，。；]{0,6}(?:阶段|环节)(?!前|后|时|之前|之后|吗|与否)/);

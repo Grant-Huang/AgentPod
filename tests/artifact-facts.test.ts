@@ -856,3 +856,14 @@ test('R17 结构损坏不能仅交摘要表，多余闭括号恢复后仍须审�
   assert.equal((await run('已推进至放行评审环节。'+handover)).emittedArtifact,false);
   assert.equal((await run(handover)).emittedArtifact,true);
 });
+
+test('R18 快照不可补造统计日或在建议中预设合格率趋势', () => {
+  const strict = '只依据已给事实。';
+  assert.throws(() => check(strict + loss, 'A 线单日停机 100 分钟'), /停机统计日期/);
+  check(strict + '单日数据。' + loss, 'A线单日停机100分钟');
+  for (const phrase of ['复核合格率下滑原因（建议）', '建议分析合格率下降的根因'])
+    assert.throws(() => check(strict + shift, phrase), /变化依据/);
+  for (const phrase of ['建议核实合格率是否下降', '若合格率下降，分析合格率下降原因', '建议优先判定待判品'])
+    check(strict + shift, phrase);
+  check(strict + shift + '合格率下降。', '建议复核合格率下降原因');
+});
