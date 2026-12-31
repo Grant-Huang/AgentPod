@@ -20,6 +20,7 @@ import { HELD_MARK, LEFT_MARK } from './finalDraft.ts';
 import { modelObject } from './modelOutput.ts';
 import { isPage, MAX_PAGE_LISTING, PAGE, pageNotes, pageProblem, pageUnits, readPage, type Page } from './pageEdit.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
+import { CORRECTION_RULES, CORRECTION_SHAPE, correctStated, parseCorrections, type StatedChange } from './statedFacts.ts';
 
 const CHAPTERS = 'chapters-v1\n';
 /** 不知道模型窗口时，资料全文最多带这么多字符 */
@@ -29,6 +30,8 @@ const MAX_EDITS = 60;
 /** 图里表示结构的字段：不是显示文字，改了会断开连线或换掉图型 */
 const STRUCTURE_KEYS = new Set(['type', 'id', 'from', 'to', 'kind', 'beside', 'layout']);
 
+/** 通读要点里与更正有关的部分 */
+type Notes = { gist?: string; relations?: string[]; cards?: { id: number; doc: number; line: number; claim: string; quote: string }[] };
 type Section = { paragraphs: string[]; flow?: string[]; takeaway: string; figures?: PlacedFigure[]; slides?: unknown[] };
 type Chapters = { title: string; outline: { heading: string }[]; sections: Section[]; storyline?: { thesis?: string } };
 /** 分章文稿的定稿，或其他流程生成的单个 HTML */
@@ -43,7 +46,9 @@ export interface Unit { id: string; chapter: number; where: string; figure: bool
   /** 改成 next 有什么问题；没有问题返回空串 */
   check?: (next: string) => string }
 export interface Applied { where: string; old: string; new: string }
-export interface Fact { fact: string; quote: string; value: string; reason: string; draftOk: boolean; agrees: boolean }
+export interface Fact { fact: string; quote: string; value: string; reason: string; /** 用户明说要改成什么 */ request: string; draftOk: boolean; agrees: boolean;
+  /** 依据是用户自己先前的说明，不是系统或文件记录 */
+  stated?: boolean }
 
 /** 列出定稿里全部可改的文字：正文、结论、步骤、图里的字和演示页，保证同一处事实能一起改 */
 export function editableUnits(d: Saved): Unit[] {
@@ -155,6 +160,19 @@ export function leftovers(draft: Saved, applied: Applied[]): { unit: Unit; old: 
     .map((unit) => ({ unit, old })));
 }
 
+/** 旧说法每次出现时的前后文字；只写一个数字，用户看不出说的是哪件事 */
+export function around(text: string, old: string): string[] {
+  const out: string[] = [];
+  for (let i = text.indexOf(old); i >= 0; i = text.indexOf(old, i + old.length)) {
+    const end = i + old.length;
+    // “1100”里的“100”不是同一个数
+    if (/^\d/.test(old) && (/[\d.]/.test(text[i - 1] ?? '') || /^(?:\d|\.\d)/.test(text.slice(end)))) continue;
+    const from = Math.max(0, i - 14), to = Math.min(text.length, end + 10);
+    out.push((from ? '…' : '') + text.slice(from, to).replace(/\s+/g, ' ').trim() + (to < text.length ? '…' : ''));
+  }
+  return out;
+}
+
 /** 要求里的新数字与定论是否对得上（“把 25 更正为 15”里的 25 是文稿现有的，不算）；有一边没有数字时返回空，听模型的判断 */
 function consistent(request: string, draft: string, value: string, quote: string): boolean | undefined {
   const current = new Set(numbersIn(draft));
@@ -187,12 +205,27 @@ export function provenFacts(data: unknown, docs: UploadedDocumentContext[]): Fac
     const [doc, position] = at(quote);
     // 后面只有“好的、会后改一下”这类应答时不算改口：定论带数字的，更晚的一处也要带数字才算
     const concrete = (q: string) => /\d|[一二三四五六七八九十百]{2}/.test(q);
-    const later = quotes.some((q) => {
+    // 系统数据是表格，行的先后不代表时间，不存在“更晚的改口”
+    const later = !docs[doc]?.data && quotes.some((q) => {
       const [d, k] = at(q);
       return d === doc && k > position && (!concrete(quote) || concrete(q));
     });
-    return doc < 0 || later ? [] : [{ fact: text(x?.fact, 80), quote, value: text(x?.value, 120), reason: text(x?.reason, 200), draftOk: x?.draftOk === true, agrees: consistent(text(x?.request, 120), text(x?.draft, 300), text(x?.value, 120), quote) ?? x?.agrees !== false }];
+    return doc < 0 || later ? [] : [{ fact: text(x?.fact, 80), quote, value: text(x?.value, 120), reason: text(x?.reason, 200), request: text(x?.request, 120), draftOk: x?.draftOk === true, agrees: consistent(text(x?.request, 120), text(x?.draft, 300), text(x?.value, 120), quote) ?? x?.agrees !== false, ...(docs[doc].userStated ? { stated: true } : {}) }];
   });
+}
+
+/** 说明更正后，据它提取的要点一起更新；提到旧数字的主线和关系作废，之后加章节时不会又用上旧说法 */
+function correctNotes(d: Notes, doc: number, changes: StatedChange[]): void {
+  for (const c of changes) {
+    const kept = new Set(numbersIn(c.to));
+    const gone = numbersIn(c.from).filter((n) => !kept.has(n));
+    if (gone.some((n) => numbersIn(d.gist ?? '').includes(n))) delete d.gist;
+    for (const card of d.cards ?? []) {
+      if (card.doc !== doc || card.line !== c.line) continue;
+      card.claim = card.quote = c.to;
+      d.relations = d.relations?.filter((x) => !x.includes('[' + card.id + ']'));
+    }
+  }
 }
 
 const VERIFY = [
@@ -220,7 +253,7 @@ const EDIT_SHAPE = '只返回单个 JSON 对象：{"edits":[{"id":"位置编号"
 
 export type EditOutcome =
   /** draft 为改好的定稿断点；note 是写给用户的改动清单 */
-  | { kind: 'edited'; draft: string; note: string }
+  | { kind: 'edited'; draft: string; note: string; /** 用户更正了自己先前说明的情况 */ corrected?: StatedChange[] }
   /** 没有改动：资料与要求相反，或没找到要改的地方 */
   | { kind: 'held'; message: string; suggestion?: string };
 
@@ -237,7 +270,8 @@ export async function editFinal(p: {
   signal?: AbortSignal;
   record: (usage: TokenUsage | undefined, endpoint: ModelEndpointConfig, tier: 'lightweight' | 'escalation') => void;
 }): Promise<EditOutcome> {
-  const { settings, docs, emit, signal } = p;
+  const { settings, emit, signal } = p;
+  let docs = p.docs;
   const page = isPage(p.draft) ? readPage(p.draft) : undefined;
   const saved: Saved = page ?? (JSON.parse(p.draft.slice(CHAPTERS.length)) as Chapters);
   const units = editableUnits(saved);
@@ -248,7 +282,7 @@ export async function editFinal(p: {
   let partial = false;
 
   /** 核实要读懂前后文，用强推理模型；它不可用时退回写作模型。withSource 时带上资料，放不下就带相关片段 */
-  const ask = async (label: string, system: string, request: string, withSource = false) => {
+  const ask = async (label: string, system: string, request: string, withSource = false, withDraft = true) => {
     const models = [{ endpoint: settings.escalation, tier: 'escalation' as const }, { endpoint: p.endpoint, tier: 'lightweight' as const }]
       .filter((x) => x.endpoint?.modelId?.trim());
     for (const [k, { endpoint, tier }] of models.entries()) {
@@ -266,7 +300,7 @@ export async function editFinal(p: {
       try {
         const r = await invokeGatewayModel({
           endpoint, tier, signal, timeouts: settings.timeouts, allowTools: false, jsonMode: true, maxOutputTokens: OUTPUT_TOKENS, systemInstruction: system,
-          messages: [{ role: 'user', text: source + '最近的对话\n' + (talk || '（无）') + '\n\n文稿（方括号里是位置编号，编号后面是该位置的文字）\n' + listing +
+          messages: [{ role: 'user', text: source + '最近的对话\n' + (talk || '（无）') + (withDraft ? '\n\n文稿（方括号里是位置编号，编号后面是该位置的文字）\n' + listing : '') +
             '\n\n用户这次的要求\n' + p.prompt + '\n\n' + request }],
         });
         p.record(r.usage, endpoint, tier);
@@ -286,13 +320,38 @@ export async function editFinal(p: {
   if (page && listing.length > MAX_PAGE_LISTING) return hold('这个网页的文字和脚本太多，没法逐处核对着改。请直接在源文件里替换，或要求重新生成。');
   const editRules = page ? EDIT + '\n' + EDIT_PAGE : EDIT;
 
+  // 更正的是自己先前说过的情况时，用户说了算：先把那条说明改过来，再核对其余的。
+  // 不单独判断的话，核实会拿用户的旧话来反对他的更正，同一句要求有时改、有时不改
+  const at = docs.findIndex((d) => d.userStated);
+  let corrected: StatedChange[] = [];
+  if (at >= 0 && !page) {
+    // 确认时这次只说“仍按我的要求修改”，数字在前几轮用户的话里
+    const asked = [...(p.confirmed ? p.history.slice(-8).filter((h) => h.role === 'user').map((h) => h.content) : []), p.prompt].join('\n');
+    try {
+      corrected = parseCorrections(await ask('核对是否更正先前的说明', CORRECTION_RULES,
+        '用户先前说明的情况\n' + docs[at].fullText.split('\n').map((x, i) => (i + 1) + '. ' + x).join('\n') + '\n\n' + CORRECTION_SHAPE, false, false), docs[at], asked);
+    } catch {
+      throwIfAborted(signal);
+    }
+    if (corrected.length) {
+      const doc = correctStated({ prompt: '', doc: docs[at] }, corrected).doc!;
+      docs = docs.map((d, i) => (i === at ? doc : d));
+    }
+  }
+  const correction = corrected.length ? '用户更正了自己先前说明的情况，以更正后的为准，资料已经更新：\n' + corrected.map((c) => '- 原来「' + c.from + '」，现在「' + c.to + '」').join('\n') : '';
+
   // 第一步：只核实。用户已经看过原文仍要改时不再拦
   let facts: Fact[] = [];
   if (docs.length && !p.confirmed) {
-    facts = provenFacts((await ask('对照资料核实', VERIFY, VERIFY_SHAPE, true)).facts, docs);
+    facts = provenFacts((await ask('对照资料核实', VERIFY, (correction ? correction + '\n这几条不用再核对，只核对要求里的其他修改；没有其他修改就返回空数组。\n\n' : '') + VERIFY_SHAPE, true)).facts, docs);
     const quoted = (list: Fact[]) => list.map((x) => '- ' + (x.fact ? x.fact + '：' : '') + '原文是「' + x.quote + '」' + (x.value ? '，应为 ' + x.value.replace(/[。.]+$/, '') : '') + '。' + x.reason).join('\n');
-    const against = facts.filter((x) => !x.agrees);
-    if (against.length) return hold('资料里的说法与这次要求的修改不一致，先请你核对。\n\n' + quoted(against) + '\n\n确认要改的话，回复“' + FORCE + '”。', FORCE);
+    // 已经认定的更正，不再拿用户的旧话或系统数据去反对：报告里两种说法本来就都写着。没认定的照旧拦下，由用户确认
+    const settled = (x: Fact) => (corrected.length > 0 && x.stated) || corrected.some((c) => numbersIn(x.request).some((n) => numbersIn(c.to).includes(n) && !numbersIn(c.from).includes(n)));
+    const against = facts.filter((x) => !x.agrees && !settled(x));
+    if (corrected.length) facts = facts.filter((x) => !settled(x));
+    if (against.length) return hold('资料里的说法与这次要求的修改不一致，先请你核对。\n\n' + quoted(against) +
+      (corrected.length ? '\n\n你对自己先前说明的更正没有问题，这次也还没有改：' + corrected.map((c) => '「' + c.to + '」').join('、') + '。只改这一处的话，请单独再说一遍。' : '') +
+      '\n\n确认' + (corrected.length ? '全部' : '') + '要改的话，回复“' + FORCE + '”。', FORCE);
     // 没写明改成什么（“把受影响的数据更正一下”）时，依据只能是资料：文稿已经与资料一致就不用改
     if (facts.length && facts.every((x) => x.draftOk) && !/[\d“”"「『]|改[成为]|换成|替换/.test(p.prompt))
       return hold('对照资料核实后，文稿现在的写法与资料一致，没有需要更正的地方。\n\n' + quoted(facts) + '\n\n如果仍要改，请写明把哪个数字或哪句话改成什么。');
@@ -300,6 +359,7 @@ export async function editFinal(p: {
 
   // 第二步：列出修改，由代码替换；有没对上的或漏改的，再补一次
   const basis = [
+    correction && correction + '\n文稿里引用这几条说明的地方，连同标题、结论、图和演示页都要改，仍写明是用户说明的；系统或文件记录里相同的数字是另一件事，不改。',
     p.confirmed ? '用户已经看过资料原文，仍要求修改：按对话里用户的要求照做。' : '',
     facts.length ? '核实结论（已对照资料原文）\n' + facts.map((x) => '- ' + x.fact + '：应为 ' + x.value + '；文稿现在的写法' + (x.draftOk ? '是对的，不要改' : '与此不符，要改') + '；依据「' + x.quote + '」').join('\n') : '',
     EDIT_SHAPE,
@@ -325,6 +385,7 @@ export async function editFinal(p: {
     }
   }
   const { draft, applied, problems, mismatched } = result;
+  if (corrected.length && 'sections' in draft) correctNotes(draft as Notes, at + 1, corrected);
   // 图和正文各说各的，比不改更糟：不交付
   if (mismatched && page) return hold(problems.at(-1) + '，所以没有导出。请写明每处要改成什么，或换用能力更强的模型再试。');
   if (mismatched) return hold('改完后图和正文对不上，所以没有导出。' + problems.slice(0, 3).join('；') + '。请写明每处要改成什么，或换用能力更强的模型再试。');
@@ -333,10 +394,11 @@ export async function editFinal(p: {
     return hold('没有找到可以直接替换的内容。' + (why ? why.replace(/[。.]+$/, '') + '。' : '') + '请写明要把哪句话或哪个数字改成什么；' + (page ? '要改样式、版面或功能，请说“重新生成页面”并写上要求。' : '要重写整章请直接说“重写第几章”。'));
   }
   const short = (x: string) => (x.length > 60 ? x.slice(0, 60) + '…' : x);
-  const left = [...new Set(leftovers(draft, applied).map((x) => x.unit.where + '「' + x.old.slice(0, 40) + '」'))];
+  const left = [...new Set(leftovers(draft, applied).flatMap((x) => around(dataOf(x.unit), x.old).map((s) => x.unit.where + '「' + s + '」')))];
   const notes = [
+    corrected.length ? '这是你自己先前说明的情况，已按更正更新，之后重写也用新的说法：' + corrected.map((c) => '「' + short(c.to) + '」').join('、') : '',
     problems.length ? '没有改成功，请核对：' + problems.slice(0, 5).join('；') : '',
-    left.length ? LEFT_MARK + '，请看是不是同一件事：' + left.slice(0, 6).join('、') : '',
+    left.length ? LEFT_MARK + '，请看是不是同一件事：' + left.slice(0, 8).join('、') + (left.length > 8 ? '等 ' + left.length + ' 处' : '') : '',
     ...(page ? pageNotes(page, applied) : []),
     !docs.length ? '没有找到可以对照的原文档，这次按你的要求修改，没有核实' : '',
     docs.length && p.confirmed ? '这次按你的要求修改，没有再与资料核对；之前提示过的不一致仍然存在' : '',
@@ -344,6 +406,7 @@ export async function editFinal(p: {
   ].filter(Boolean);
   return {
     kind: 'edited',
+    ...(corrected.length ? { corrected } : {}),
     draft: (page ? PAGE : CHAPTERS) + JSON.stringify(draft),
     note: '已在《' + draft.title + '》上直接修改 ' + applied.length + ' 处，其余内容没有动：\n\n' +
       applied.slice(0, 20).map((x) => '- ' + x.where + '：「' + short(x.old) + '」→「' + short(x.new) + '」').join('\n') +
