@@ -394,10 +394,34 @@ function pairedRows(spec: DiagramSpec): Placement | undefined {
 }
 
 /**
+ * 整张图就是一条从头连到尾的直链时，按先后排成一列；不是直链、不到三个框的返回 undefined。
+ * 分区都没有名字的合成一个；有名字的保留，但链条来回穿过同一个分区的排不成一列，也返回 undefined
+ */
+function straightChain(spec: DiagramSpec): DiagramSpec | undefined {
+  const { zones, edges } = spec;
+  const nodes = new Map(zones.flatMap((z) => z.nodes.map((n) => [n.id, n] as const)));
+  if (nodes.size < 3 || edges.length !== nodes.size - 1 || edges.some((e) => e.kind === 'feedback' || !nodes.has(e.from) || !nodes.has(e.to))) return undefined;
+  const next = new Map(edges.map((e) => [e.from, e.to] as const));
+  const ends = new Set(edges.map((e) => e.to));
+  if (next.size !== edges.length || ends.size !== edges.length) return undefined;
+  const order: string[] = [];
+  for (let id = [...nodes.keys()].find((x) => !ends.has(x)); id; id = next.get(id)) order.push(id);
+  if (order.length !== nodes.size) return undefined;
+  if (zones.every((z) => !z.title)) return { ...spec, zones: [{ ...zones[0], beside: false, nodes: order.map((id) => nodes.get(id) as NodeSpec) }] };
+  const at = (n: NodeSpec): number => order.indexOf(n.id);
+  const sorted = zones.map((z) => ({ ...z, beside: false, nodes: [...z.nodes].sort((a, b) => at(a) - at(b)) })).sort((a, b) => at(a.nodes[0]) - at(b.nodes[0]));
+  return sorted.flatMap((z) => z.nodes).every((n, i) => at(n) === i) ? { ...spec, zones: sorted } : undefined;
+}
+
+/**
  * 在几种摆法里取交叉最少的；一样少时保留原来的摆法。交叉按最终走线计算。
  * 关系一条也不删：关系本身避不开的交叉照样画出来。
  */
 function leastCrossings(spec: DiagramSpec): Drawing {
+  // 文稿配图：三个框以上的一条直链一律竖排直连，不看模型怎么分区
+  const line = spec.tidy && straightChain(spec);
+  const upright = line && draw({ spec: line, maxCols: 1 });
+  if (upright && upright.canvas <= CANVAS_W && !upright.crossings && !upright.detours) return upright;
   // 分区要折行的一一对应，即使不交叉也要绕远路，直接成对排
   const paired = pairedRows(spec);
   const pairedDrawing = paired && draw(paired);

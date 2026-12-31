@@ -151,7 +151,7 @@ it('关系图：正文定稿后逐章绘制并自动排版进 HTML，同页多�
   assert.doesNotMatch(run.text, /简单步骤图|未能生成图示/);
 });
 it('画图的 JSON 没写完整补一次；数字正文里没有的不放、不重画，由代码画步骤图并说明；模型说不画时不算失败', async () => {
-  const run = await runChapters(chapterReplies, undefined, ['{"figures":[{"after":1', figure('甲图'), figure('乙图', '占 80%')]);
+  const run = await runChapters(chapterReplies, undefined, ['{"figures":[{"after":1', figure('甲图'), figure('乙图占 80%')]);
   assert.equal(run.drawings.length, 3);
   assert.match(run.html, /甲图/);
   // 画不成的那章也有 SVG：由代码画步骤图

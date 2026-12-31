@@ -4,7 +4,7 @@ import { it } from 'node:test';
 import { danglingCell, tidyCell, countProblem } from '../server/exec/figureRepair.ts';
 import { lostHedge, UNSAID } from '../server/exec/figureEvidence.ts';
 import { figureRequest, figureSvg, parseChapterFigures, stepsHtml } from '../server/exec/chapterFigure.ts';
-import { crowded, longTexts, parseShorter, parseVerdicts, reviewRequest, settleFigure, takeDrafts, withShorter, type FigureVerdict } from '../server/exec/figureReview.ts';
+import { crowded, longTexts, parseShorter, parseVerdicts, plainRaw, reviewRequest, settleFigure, takeDrafts, withShorter, type FigureVerdict } from '../server/exec/figureReview.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { countMismatches } from '../server/exec/sourceFidelity.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
@@ -206,6 +206,7 @@ it('核对请求带上代码查到的问题、用户意见和段落编号；关�
   assert.match(ask, /用户对图的意见，没照做的要改：线不要绕/);
   assert.match(ask, /\[2\] 采购数量影响库存水位/);
   assert.match(ask, /每条连线各一条/);
+  assert.doesNotMatch(ask, /框内说明/);
   assert.match(ask, /连线文字 16/, '改图时要知道字数上限');
   const wrong = flow([link('q', 's', '排产计划约束采购数量')]);
   assert.match(reviewRequest('讲座1', [{ after: 2, raw: wrong }], flowBody, ''), /「质检结果」→「库存水位」附的原句没有提到/);
@@ -306,4 +307,45 @@ it('标签超长只删字缩短，其余不动；换字、丢了否定或限定�
   assert.equal(next.edges[2].label, '影响库存水位');
   assert.equal(raw.edges[2].label, text, '原图不动');
   assert.ok(settleFigure({ after: 1, raw: next }, verdict(), flowBody, '').figure);
+});
+
+it('关系图的框只留名称；连线文字要照抄原句连同限定，抄不全只留线，落下否定的去掉；没有依据的可选线按普通线画', () => {
+  const body = ['质检结果可以调整排产计划。排产计划约束采购数量。', '采购数量不影响库存水位。'];
+  const raw = flow([{ ...link('q', 'p', '质检结果可以调整排产计划'), label: '调整' }, { ...link('p', 'c', '排产计划约束采购数量'), label: '约束', kind: 'optional' }, { ...link('c', 's', '采购数量不影响库存水位'), label: '不影响' }]);
+  (raw.zones[0].nodes[0] as any).detail = '每天出一次';
+  assert.equal(takeDrafts({ figures: [{ after: 1, diagram: raw }] }, 1, body)[0].raw.zones[0].nodes[0].detail, undefined);
+  const go = (edges: any[]) => settleFigure({ after: 1, raw: { ...raw, edges } }, verdict({ links: edges }), body, '');
+  const done = go(raw.edges);
+  const spec = done.figure!.spec as any;
+  assert.deepEqual(spec.edges.map((e: any) => [e.label, e.kind]), [['', 'main'], ['约束', 'main'], ['不影响', 'main']]);
+  assert.equal(spec.zones[0].nodes[0].detail, '');
+  assert.match(done.notes.join('\n'), /不写文字：「调整」[^]*按普通线画/);
+  assert.match(done.notes.join('\n'), /的依据：前者影响后者/);
+  assert.deepEqual((go([{ ...raw.edges[0], label: '可以调整' }, ...raw.edges.slice(1)]).figure!.spec as any).edges[0].label, '可以调整');
+  const reversed = go([...raw.edges.slice(0, 2), { ...raw.edges[2], label: '影响' }]);
+  assert.match(reversed.notes.join('\n'), /落下了原句里的否定/);
+  assert.match(reversed.why, /没有任何连线/);
+});
+
+it('阶段图去掉实验数字，工艺参数照留；时间先后颠倒的不放', () => {
+  const body = ['论文甲在 2024 年提出，在测试任务中延迟降到 200 毫秒。论文乙在 2025 年发表。', '保温 30 秒后出炉。'];
+  const stages = (times: string[]) => ({ type: 'timeline', title: '两篇的先后', stages: times.map((time, i) => ({ title: '论文' + '甲乙丙'[i], time, points: i ? ['保温 30 秒'] : ['延迟降到 200 毫秒', '先提出'] })) });
+  assert.deepEqual(plainRaw(stages(['2024', '2025']), body).stages.map((x: any) => x.points), [['先提出'], ['保温 30 秒']]);
+  const go = (times: string[]) => settleFigure({ after: 1, raw: stages(times) }, verdict({ links: [] }), [...body, '2026 年 3 月、2025 年 5 月、2025–2026'], '').why;
+  assert.equal(go(['2024', '2025']), '');
+  assert.equal(go(['2025', '2025–2026']), '');
+  assert.equal(go(['第一周', '第二周']), '');
+  assert.match(go(['2025', '2024']), /先后颠倒/);
+  assert.match(go(['2024', '2025–2026', '2025']), /先后颠倒/);
+  assert.match(go(['2025年5月', '2025年3月']), /先后颠倒/);
+});
+
+it('文稿配图：一条直链不管怎么分区都竖排直连；名字留着；有分叉的不受影响', () => {
+  const chain = (title: string, extra: any[] = []) => parseFigureSpec({ type: 'relation', title: '两次转换', zones: [['a', 'b'], ['c'], ['d', 'e']].map((ids, z) => ({ id: 'z' + z, title: title && title + z, beside: z === 1, nodes: ids.map((id) => ({ id, title: '环节' + id })) })),
+    edges: [...['ab', 'bc', 'cd', 'de'].map((x) => ({ from: x[0], to: x[1], label: '转换成', kind: 'main' })), ...extra] });
+  const paths = (svg: string) => [...svg.matchAll(/<path d="(M[^"]*)" fill="none"/g)].map((m) => m[1]).slice(0, 4);
+  const upright = (x: string) => new Set([...x.matchAll(/([\d.]+) [\d.]+/g)].map((m) => m[1])).size === 1;
+  for (const title of ['', '组']) assert.ok(paths(figureSvg(chain(title), 'k-')).every(upright), title);
+  assert.match(figureSvg(chain('组'), 'k-'), /组1/);
+  assert.ok(figureSvg(chain('', [{ from: 'a', to: 'e', label: '', kind: 'main' }]), 'k-'));
 });
