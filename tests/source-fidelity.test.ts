@@ -3,7 +3,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
-  countMismatches, fidelityReport, promptRounds, readBlocks, unquoteUnverified, unverifiedQuotes, READ_BLOCK_CHARS,
+  countMismatches, fidelityReport, promptRounds, readBlocks, unquoteUnverified, unsourcedNumbers, unverifiedQuotes, READ_BLOCK_CHARS,
 } from '../server/exec/sourceFidelity.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 
@@ -106,4 +106,10 @@ it('长资料先通读提取要点，漏掉的提问轮次补进大纲，假引�
   assert.match(text, /已分段通读附件/);
   assert.match(text, /1 处引号内容不是原文原句，已去掉引号按转述处理：第 1 章「这是一句原文里完全不存在的引文内容」/);
   assert.doesNotMatch(text, /原文中找不到这些引文/);
+});
+
+it('行首的小数和百分比整个核对，不当成序号截断；真正的序号仍不核对', () => {
+  const docs = [doc('合格率 91.63%，返工 12 件，共 1234 件')];
+  assert.deepEqual(unsourcedNumbers('91.63% 是整体合格率。\n\n### 91.63% 怎么来的\n\n12. 返工 12 件\n\n37、共 1234 件\n\n38.共 1234 件', docs), []);
+  assert.deepEqual(unsourcedNumbers('91.64% 是整体合格率。', docs), ['91.64% 是整体合格率']);
 });
