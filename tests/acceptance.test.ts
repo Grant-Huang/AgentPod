@@ -372,6 +372,12 @@ it('改写留下的重复段落、同名或空小标题、跳号由代码修好'
   assert.deepEqual(s.paragraphs, ['### 一、甲方案\n' + long, '### 二、乙方案\n边听边想。', '#### 1. 做法\n后台思考。', '#### 2. 效果\n延迟低。']);
   const fine = { paragraphs: ['### 一、甲\n内容。', '### 二、乙\n内容。', '```\n### 三\n```'], takeaway: '' };
   assert.equal(tidyStructure(fine), 0);
+  // 标题以小数或多级编号开头时，点号前的数字不是小节编号，原样保留；真正的编号照常接着排
+  const decimals = { paragraphs: ['### 87.79% 是怎么算的\n内容甲。', '### 87.79% 只覆盖终检\n内容乙。', '### **3.5** 小时停机\n内容丙。', '#### 1.1 起点\n内容丁。', '#### 1.2 经过\n内容戊。'], takeaway: '' };
+  assert.equal(tidyStructure(decimals), 0);
+  const mixed = { paragraphs: ['### 1. 起点\n内容甲。', '### 2.5 倍的差距\n内容乙。', '### 3．经过\n内容丙。', '### 4.结尾\n内容丁。'], takeaway: '' };
+  tidyStructure(mixed);
+  assert.deepEqual(mixed.paragraphs.map((x) => x.split('\n')[0]), ['### 1. 起点', '### 2.5 倍的差距', '### 2．经过', '### 3.结尾']);
   const only = { paragraphs: ['### 只有标题'], takeaway: '' };
   tidyStructure(only);
   assert.deepEqual(only.paragraphs, ['### 只有标题'], '不删空');
