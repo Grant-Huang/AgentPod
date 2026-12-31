@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { EvidenceItem, EvidenceManifest } from '../../src/shared/evidenceManifest.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+import { STATED_ABOUT } from './citations.ts';
 
 /** 对象按键名排序，避免来源换了字段顺序就被当成数据变了 */
 function canonical(value: unknown): unknown {
@@ -44,6 +45,7 @@ function itemOf(d: UploadedDocumentContext): EvidenceItem {
     const trace = d.data.trace ?? { source: d.data.about, times: ['读取 ' + d.uploadedAt], checks: [], digest: digestOf(d.fullText) };
     return { ...base, kind: d.data.kind, ...trace, ...(d.data.kind === 'world' && !trace.pack ? { preparedBy: 'client' as const } : {}) };
   }
+  if (d.userStated) return { ...base, kind: 'prompt', source: STATED_ABOUT, times: [], checks: [], digest: digestOf(d.fullText) };
   return { ...base, kind: 'attachment', source: '用户上传', times: ['上传 ' + d.uploadedAt], checks: [], digest: digestOf(d.fullText) };
 }
 
@@ -59,8 +61,9 @@ export function buildManifest(p: {
     const ref = (p.cited?.indexOf(d) ?? -1) + 1;
     return { ...itemOf(d), ...(ref ? { ref } : {}) };
   });
-  if (p.prompt) {
-    items.push({ id: 'prompt', kind: 'prompt', title: '写作要求里的内容', source: '用户提供，未核对', times: [], checks: [], digest: digestOf(p.prompt) });
+  // 单独列出了提问里说明的情况，就不再笼统记一项
+  if (p.prompt && !p.docs.some((d) => d.userStated)) {
+    items.push({ id: 'prompt', kind: 'prompt', title: '写作要求里的内容', source: STATED_ABOUT, times: [], checks: [], digest: digestOf(p.prompt) });
   }
   return { items, citing: p.citing, status: p.cited ? 'delivered' : 'drafting' };
 }

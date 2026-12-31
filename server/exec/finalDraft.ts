@@ -12,6 +12,7 @@ import { figureTexts } from '../../src/shared/figureLayout.ts';
 import type { PlacedFigure } from './chapterFigure.ts';
 import { FILE_FORMAT, formatsIn, type FileFormat } from './documentPlan.ts';
 import type { ChatInput } from './runner.ts';
+import type { StatedFacts } from './statedFacts.ts';
 
 export interface FinalDraft {
   id: string;
@@ -19,7 +20,7 @@ export interface FinalDraft {
   chapters: number;
   /** 实际处理的完整提问，修改内容时在它后面接上新要求 */
   prompt: string;
-  checkpoint: { docs: UploadedDocumentContext[]; materials?: NonNullable<ChatInput['checkpoint']>['materials']; draft: string };
+  checkpoint: { docs: UploadedDocumentContext[]; materials?: NonNullable<ChatInput['checkpoint']>['materials']; stated?: StatedFacts; draft: string };
 }
 
 /** 会话里最近一次交付、可以沿用的文稿 */
@@ -44,7 +45,7 @@ export function saveFinal(input: ChatInput, id: string = randomUUID()): string |
   const saved = JSON.parse(c.draft.slice(CHAPTERS.length));
   if (!saved.plan || !saved.title || !saved.outline?.length || saved.sections?.length !== saved.outline.length) return;
   const final: FinalDraft = { id, title: saved.title, chapters: saved.outline.length, prompt: cache.get(id)?.prompt ?? input.finalPrompt ?? input.prompt,
-    checkpoint: { docs: c.docs, materials: c.materials, draft: c.draft } };
+    checkpoint: { docs: c.docs, materials: c.materials, stated: c.stated, draft: c.draft } };
   cache.delete(id);
   cache.set(id, final);
   if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!);

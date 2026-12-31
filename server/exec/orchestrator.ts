@@ -185,13 +185,13 @@ function followFinal(p: HandleMessageParams): FinalFollowUp {
     return { ...plain, final, exportAs, editing: true,
       input: { checkpoint: { ...final.checkpoint }, exportAs, editFinal: { confirmed }, finalId: id, finalPrompt: final.prompt } };
   }
-  const { docs, materials } = final.checkpoint;
+  const { docs, materials, stated } = final.checkpoint;
   if ((next || refersToFinal(p.prompt)) && asksRevision(p.prompt)) {
     const merged = final.prompt + '\n' + FOLLOW_UP_MARK + p.prompt;
     const same = JSON.stringify(docs.map((d) => d.docId)) === JSON.stringify(p.docIds ?? []);
     if (same && writingPlan(merged, docs, p.workbookId ? 1 : 0, p.settings.maxSteps)) {
       // 定稿已经交付，素材不按时间作废；要求“再搜、最新”时才重新取材
-      const kept = { docs, materials: reusableMaterials(materials, merged, 0) };
+      const kept = { docs, materials: reusableMaterials(materials, merged, 0), stated };
       return { prompt: merged, final, input: { checkpoint: { ...kept, draft: reusableDraft(final.checkpoint, kept) } } };
     }
   }
