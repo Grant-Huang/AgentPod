@@ -1011,9 +1011,9 @@ it('动笔前三件事合成一次通读；有一件不可用只补那一件', a
   assert.equal(count(part.calls, '检查资料本身'), 1);
 });
 
-it('软预算和硬上限按篇数、篇幅、资料量算：四讲、约 2 万 Token 附件为 40 万和 60 万', () => {
+it('软预算和硬上限按篇数、篇幅、资料量算：四讲、约 2 万 Token 附件为 40 万和 80 万', () => {
   const four = { source: 21_000, words: 20_000, pieces: 4, visual: true };
-  assert.deepEqual(pieceBudget(four), { soft: 400_000, hard: 600_000 });
+  assert.deepEqual(pieceBudget(four), { soft: 400_000, hard: 800_000 });
   for (const less of [{ pieces: 2, words: 10_000 }, { source: 5_000 }, { visual: false }, { words: 8_000 }]) assert.ok(pieceBudget({ ...four, ...less }).soft < 400_000);
   assert.equal(spendKind('撰写讲座1'), '写正文');
   assert.equal(spendKind('通读资料：存疑、必讲清单和分工'), '读资料和定大纲');
@@ -1021,16 +1021,17 @@ it('软预算和硬上限按篇数、篇幅、资料量算：四讲、约 2 万 
   assert.equal(spendKind('核对讲座1图示'), '画图');
 });
 
-it('预计超软预算时停可选步骤：每讲只画一张、不单独校对，正文、核对和每讲一张图照做；交付说明写用量和原因', async (t) => {
+it('预计超软预算时停可选步骤：每讲只画一张，正文、核对、错字校对和每讲一张图照做；交付说明写用量和原因', async (t) => {
   t.after(() => { usageOf = () => 20; });
   usageOf = (x) => (x.includes('现在一次写完') ? 45_000 : 100);
   const { calls, text, saved, error } = await run(t, (x) => (drawing(x) ? compare('两种方案') : undefined), undefined, drawPrompt);
   assert.equal(error, undefined);
-  assert.equal(count(calls, '校对下面的成稿'), 0);
+  assert.equal(count(calls, '校对下面的成稿'), 2);
   assert.equal(count(calls, '以下是待核对的成稿'), 2);
   assert.deepEqual(saved.sections.map((s: any) => s.figures.length), [1, 0, 1, 0]);
   assert.match(text, /本次用量约 9(?:\.\d)? 万 Token（写正文 9 万/);
-  assert.match(text, /为控制用量没有做：[^\n]*错字校对[^\n]*讲座1的第二张图/);
+  assert.match(text, /为控制用量没有做：[^\n]*讲座1的第二张图/);
+  assert.doesNotMatch(text, /没有做：[^\n]*错字/);
   assert.equal(pieceBudget({ source: 1000, words: 4000, pieces: 2, visual: true }).hard > 90_000, true);
 });
 

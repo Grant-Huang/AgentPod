@@ -41,7 +41,7 @@ import { type Leeway, applyFinalCheck, BLOCK, checkHints, foreignWords, freshSen
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
 import { cutAll, dropArrangements, limited, looksBack, sweep, type Guard } from './finalSweep.ts';
 import { doubtCautions, doubtNotes, honestHeading, lostPhrases, parseSourceDoubts, sourceDoubtRequest, sourceDoubtTask, usesLost, type SourceDoubt } from './sourceDoubts.ts';
-import { forecast, isExtra, mustLeft, pieceBudget, spendKind, spendNote, type PieceSize } from './pieceBudget.ts';
+import { isExtra, mustLeft, pieceBudget, spendKind, spendNote, type PieceSize } from './pieceBudget.ts';
 import { STATED_RULES } from './statedFacts.ts';
 import { onlyAddsChapter } from './finalDraft.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
@@ -1901,7 +1901,7 @@ export async function writeChapters(p: {
   const canDraw = !p.editNote && Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
   /** 还没做的必做步骤加上这一步，会不会超过软预算；会就不做可选步骤 */
   const affordable = (cost: number, figuresDone = 0) => !limits || !size || spent + cost + mustLeft(size, {
-    write: groups.length - state.drafted.length, check: groups.length - state.checked.length, figures: canDraw ? groups.length - figuresDone : 0,
+    write: groups.length - state.drafted.length, check: groups.length - state.checked.length, proof: groups.length - state.proofed.length, figures: canDraw ? groups.length - figuresDone : 0,
   }) <= limits.soft;
   /** 为控制用量没做的可选步骤 */
   const skipped = new Set<string>();
@@ -2347,7 +2347,6 @@ export async function writeChapters(p: {
       const own = all.filter((i) => !only || only.includes(i));
       if (!own.length || state.proofed.includes(g) || auditStopped) continue;
       const label = plan.pieces!.name + (g + 1);
-      if (!only && limits && size && !affordable(forecast(size).proof / size.pieces)) { skipped.add(label + '的单独错字校对（请通读一遍）'); continue; }
       const typos = await optional(ask(sectionReviewer!, '校对错字：' + label, proofRequest(current.sections, own), 2000, (o) => parseProof(o, own), () => null as Typo[] | null), null);
       audited(typos !== null);
       if (!typos) { alertUser(label, '没有做成最后的错字校对，请自行通读'); continue; }

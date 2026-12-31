@@ -309,7 +309,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSION_SECRET` | 可选，会话签名密钥（至少 32 字符）；不设则自动生成并保存 | 环境变量 |
 | `AGENTPOD_TRUST_PROXY` / `AGENTPOD_COOKIE_SECURE` | 位于反向代理或隧道之后时设置：受信任的代理范围 / 设为 `1` 强制 Cookie 加 `Secure`。两者都要求先配登录 | 环境变量 |
 | `AGENTPOD_TIMEZONE` | 注入提示词的当前日期所用时区（IANA 名称，默认服务器本地时区） | 环境变量 |
-| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒，可能查外部系统的任务 420 秒；分章长文按章数自动放宽；按篇要求字数的整篇写作另按篇数、篇幅和资料量算软预算与硬上限，如四讲、约 2 万 Token 附件为 40 万与 60 万；显式设置后以设置值为准） | 环境变量 |
+| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒，可能查外部系统的任务 420 秒；分章长文按章数自动放宽；按篇要求字数的整篇写作另按篇数、篇幅和资料量算软预算与硬上限，如四讲、约 2 万 Token 附件约 40 万与 80 万；显式设置后以设置值为准） | 环境变量 |
 | `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
 | `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |
 | `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；只有心跳、没有内容时最多等到上限的 3 倍；设为 `0` 不限 | 环境变量 |
