@@ -103,6 +103,7 @@ export class NativeRunner implements AgentRunner {
       }
     };
 
+    const startedAt = Date.now();
     const initialTokens = ctx.task.tokens - (ctx.input.attemptStartTokens ?? 0);
     try {
       await this.session({
@@ -114,6 +115,7 @@ export class NativeRunner implements AgentRunner {
         publicDocIds: ctx.input.videoDocId ? [ctx.input.videoDocId] : ctx.input.siteDocIds,
         feedback: ctx.task.budget ? budgetFeedback(ctx) : undefined,
         get tokenLimit() { return ctx.task.budget ? ctx.task.budget.maxTokens - initialTokens : undefined; },
+        get deadlineAt() { return ctx.task.budget ? startedAt + ctx.task.budget.timeoutMs : undefined; },
         checkpoint: ctx.input.checkpoint,
         exportAs: ctx.input.exportAs,
         editFinal: ctx.input.editFinal,

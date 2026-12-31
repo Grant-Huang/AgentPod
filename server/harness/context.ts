@@ -20,6 +20,8 @@ import type { SmallModelRoutingResult } from './route.ts';
 export interface HarnessParams {
   suggestFollowUps?: boolean;
   tokenLimit?: number;
+  /** 任务总超时的时刻（毫秒时间戳）；回答写好后的核对要在这之前收尾 */
+  deadlineAt?: number;
   feedback?: (progress?: string) => string;
   checkpoint?: import('../exec/runner.ts').ChatInput['checkpoint'];
   /** 追问合并重做时旧任务的产出摘要 */

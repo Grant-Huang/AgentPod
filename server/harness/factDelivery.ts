@@ -3,7 +3,7 @@ import { deliveryReviewer, UNSOURCED } from '../exec/factReview.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 
-export function createReviewer(ctx: HarnessContext, run: HarnessRun) {
+export function createReviewer(ctx: HarnessContext, run: HarnessRun, answer = false) {
   const reviewer = deliveryReviewer({
     prompt: ctx.prompt, docs: ctx.docs, settings: ctx.settings, signal: ctx.signal,
     emit(event) {
@@ -11,13 +11,15 @@ export function createReviewer(ctx: HarnessContext, run: HarnessRun) {
       ctx.emit(event);
     },
     remaining: () => (ctx.params.tokenLimit ?? 80000) - run.totalUsage.totalTokens,
+    // 留 10 秒收尾。写好的回答不能因为没核对完就整份作废
+    deadline: () => (answer && ctx.params.deadlineAt ? ctx.params.deadlineAt - 10_000 : undefined),
     record: (usage, endpoint, tier) => run.recordUsage(endpoint, tier, usage),
   }, { endpoint: run.activeEndpoint, tier: run.activeTier });
   return reviewer;
 }
 
 export function reviewDelivery(ctx: HarnessContext, run: HarnessRun, file = false) {
-  const reviewer = createReviewer(ctx, run);
+  const reviewer = createReviewer(ctx, run, !file);
   if (!file) return Object.assign(async (text: string) => tidyAnswer(await reviewer.review(text), reviewer.unchecked), {prepare: reviewer.reviewMany});
   // 核验服务不可用时集中提示，不能把状态文字写进数值单元格或页面布局。
   let warned = false;
