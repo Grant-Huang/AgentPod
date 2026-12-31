@@ -198,8 +198,8 @@ function falseFeedback(spec: FigureSpec): string {
     for (const id of seen) for (const e of ahead) if (inside(e.from).includes(id)) inside(e.to).forEach((x) => seen.add(x));
     return inside(to).some((x) => seen.has(x));
   };
-  const wrong = spec.edges.filter((e) => e.kind === 'feedback' && !reaches(e.to, e.from));
-  return wrong.length ? '反馈线「' + wrong.map((e) => e.label || e.from + '→' + e.to).join('」「') + '」没有回到前面的环节。反馈只表示结果回流；对比、差别用 compare 画' : '';
+  const wrong = spec.edges.filter((e) => e.kind === 'feedback' && (/不同|相反|区别|差[别异距]|对比|而非|不是/.test(e.label) || !reaches(e.to, e.from)));
+  return wrong.length ? '反馈线「' + wrong.map((e) => e.label || e.from + '→' + e.to).join('」「') + '」不是结果回到前面的环节。反馈只表示结果回流；对比、差别用 compare 画' : '';
 }
 /** 对照表里两行说的是同一件事 */
 function twinRows(spec: FigureSpec): string {

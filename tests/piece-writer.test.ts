@@ -2,7 +2,7 @@
 import { reviewTalk } from '../server/exec/factCheck.ts';
 import { figureObject } from '../server/exec/modelOutput.ts';
 import { applyMends } from '../server/exec/polish.ts';
-import { cutSentence, withoutArrangement, wrongRows } from '../server/exec/finalSweep.ts';
+import { cutSentence, dropArrangements, withoutArrangement, wrongRows } from '../server/exec/finalSweep.ts';
 import { applyFinalCheck, checkHints, foreignWords, parseFinalCheck, relocate } from '../server/exec/finalCheck.ts';
 import { applyHeadings, lacksHeadings, MAX_PARAGRAPH, parseHeadings, splitLong, tidyStars } from '../server/exec/readable.ts';
 import assert from 'node:assert/strict';
@@ -854,10 +854,9 @@ it('删句：表格行、引出列表的句子、后一句接着说的都不删�
   assert.match(cut('下面几种办法都可以试试看：\n- 甲办法', '下面几种办法都可以试试看：'), /引出/);
   assert.match(cut('| 甲 | 编造的内容写在表里 |\n|---|---|\n| 乙 | 编造的内容写在表里面 |', '乙 编造的内容写在表里面'), /表格/);
   assert.match(cutSentence(s('正文。', '唯一的一句结论放在这里。'), '唯一的一句结论放在这里。') as string, /唯一的结论/);
-  assert.equal(withoutArrangement('虽然机制也很重要，但这里暂不展开。'), '');
   assert.equal(withoutArrangement('虽然训练机制同样重要而且复杂，但这里暂不展开。'), '训练机制同样重要而且复杂。');
   for (const x of ['模型不展开推理过程时回答更快。', '上下文里会给出线索。', '把任务分成三个部分来做。', '进入下一阶段前先检查。', '以上文字都要核对。']) assert.equal(withoutArrangement(x), x);
-  for (const x of ['具体做法不在此展开。', '这需要另行展开。', '前一章讲的是原因。', '后文会回答。', '用于讲座说明的例子。']) assert.equal(withoutArrangement(x), '', x);
+  for (const x of ['具体做法不在此展开。', '这需要另行展开。', '后文会回答。', '用于讲座说明的例子。']) assert.equal(withoutArrangement(x), '', x);
 });
 
 it('第几行与表格对照：说对的不动，表里没有的整句删；没有表格的不管', () => {
@@ -869,4 +868,22 @@ it('第几行与表格对照：说对的不动，表里没有的整句删；没�
   assert.deepEqual(go('前五行讲的是输入。'), ['']);
   assert.deepEqual(go('前两行讲的是输入。'), []);
   assert.deepEqual(wrongRows({ paragraphs: ['代码的最后一行「丙法」要删。'], takeaway: '' }), []);
+});
+
+it('去掉谈安排的话之后每句仍完整：能去定语的只去定语，会留下残句的整句保留', () => {
+  for (const [x, y] of [
+    ['必须注明，用于讲座说明的简化计算模型，并非实测规律。', '必须注明，简化计算模型，并非实测规律。'],
+    ['前文讨论的六种误差都会出现。', '六种误差都会出现。'],
+    ['上一节讨论的关系丢失，在这里同样存在。', '关系丢失，在这里同样存在。'],
+    ['前一章的五个方向，最终都汇聚到这一点上。', '五个方向，最终都汇聚到这一点上。'],
+    ['决定系统表现好坏的，正是下一部分要展开的调度问题。', '决定系统表现好坏的，正是调度问题。'],
+    ['具体机制属于另一个话题，本文只点出它的存在。', ''], ['具体机制在此不展开，这里只需知道它存在。', ''], ['这里只需知道它存在。', ''], ['本文只点出它的存在，具体做法不在此展开。', ''], ['这正是后文要回答的问题。', ''],
+  ]) assert.equal(withoutArrangement(x), y, x);
+  // 去掉就只剩半句，或会丢掉内容和限定的，原样保留
+  for (const x of ['真正决定系统表现好坏的，这是下一部分的内容。', '知识沉淀不仅是为了防止遗忘，这正是第一部分那个问题的答案。', '知识沉淀不仅仅是为了防止遗忘，后文会讲。', '不同方向的研究用了很多办法，后文会讲，最终都汇聚到这一点上。']) assert.equal(withoutArrangement(x), undefined, x);
+  assert.equal(withoutArrangement('这是一个简化的计算模型，不代表实测结果，这里暂不展开。'), '这是一个简化的计算模型，不代表实测结果。', '限定留着');
+  const kept = [{ paragraphs: ['先说背景。真正决定系统表现好坏的，这是下一部分的内容。'], takeaway: '要点。' }];
+  const before = JSON.stringify(kept);
+  assert.equal(dropArrangements(kept, [0], () => '').kept.length, 1);
+  assert.equal(JSON.stringify(kept), before);
 });

@@ -39,7 +39,7 @@ import { concernLines, type Concern } from './deliveryNotes.ts';
 import { alike, copiedPassages, relisted, reassignLists, repeatedInside, type Owned } from './overlap.ts';
 import { type Leeway, applyFinalCheck, BLOCK, checkHints, foreignWords, freshSentences, parseReview, type Review, finalCheckRequest, freshRequest, parseFresh, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
-import { cutAll, dropArrangements, sweep, type Guard } from './finalSweep.ts';
+import { cutAll, dropArrangements, limited, looksBack, sweep, type Guard } from './finalSweep.ts';
 import { doubtCautions, doubtNotes, honestHeading, lostPhrases, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
 import { STATED_RULES } from './statedFacts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
@@ -2081,6 +2081,8 @@ export async function writeChapters(p: {
     const quoted = [...x.why.matchAll(/「([^」]{8,})」/g)].map((m) => m[1]);
     const asked = x.bad?.includes('整段') ? own : (x.bad ?? quoted).filter((y) => own.some((z) => normalizeQuote(z).includes(normalizeQuote(y)) || normalizeQuote(y).includes(normalizeQuote(z))));
     if (!asked.length) return true;
+    // 口吻问题不值得丢掉必要的限定
+    if (x.type === 'voice' && asked.some(limited)) { x.reason += '；句子里有必要的限定，没有删'; return true; }
     const result = cutAll(asked.map((text) => ({ chapter: x.chapter, text, why: fixNote(x) })), current.sections, guard);
     if (result.cut.length) state.reviewed.push('改写稿不能用，删掉第 ' + (x.chapter + 1) + ' 章：' + result.cut.map((y) => '「' + y.text.slice(0, 60) + '」').join('、') + '（' + x.why + '）');
     if (result.kept.length) x.reason += '；没有删：' + result.kept.map((y) => y.why).join('、');
@@ -2303,7 +2305,10 @@ export async function writeChapters(p: {
     const swept = sweep(current.sections, current.sections.flatMap((_, i) => (mine(i) ? [i] : [])), owned(), guard, Boolean(talkName));
     if (swept.cut.length || swept.split) state.reviewed.push('最后一遍检查删改 ' + swept.cut.length + ' 处，拆开 ' + swept.split + ' 段' + (swept.cut.length ? '：' + swept.cut.map((x) => '第 ' + (x.chapter + 1) + ' 章「' + x.text.slice(0, 40) + '」' + x.why).join('；') : ''));
     // 重复没能删的，下面按段落统一写
-    for (const x of swept.kept.filter((y) => ARRANGE.test(y.text))) addUnmet({ chapter: x.chapter, text: '「' + x.text.slice(0, 80) + '」在谈章节安排，没能删掉：' + x.why });
+    for (const x of swept.kept.filter((y) => ARRANGE.test(y.text))) {
+      if (looksBack(x.text)) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: '这句话提到了别的章节，请看一眼：「' + x.text.slice(0, 80) + '」' });
+      else addUnmet({ chapter: x.chapter, text: '「' + x.text.slice(0, 80) + '」在谈章节安排，没能删掉：' + x.why });
+    }
     // 每次收尾都重算：返修可能把清单改派到别的章，也可能已经补全
     const lack = '」可能仍缺：';
     state.unmet = state.unmet.filter((x) => !x.text.includes(lack));

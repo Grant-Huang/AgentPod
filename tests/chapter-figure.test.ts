@@ -128,8 +128,12 @@ it('空格子先退回，最后一次由代码去掉那一行；阶段图的假�
   assert.deepEqual((ok.spec as { stages: { gate: string }[] }).stages.map((s) => s.gate), ['整理完成后才能评审', '', ''], '写效果的、最后一个阶段的都去掉');
   assert.throws(() => place(stages(['口头', '早期', ''], ['文字', '早期', '']), text), /都写「早期」/);
   const flow = (edges: [string, string, string][]) => ({ type: 'relation', title: '关系', zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '收集' }, { id: 'n2', title: '整理' }] }, { id: 'b', title: '后', nodes: [{ id: 'n3', title: '评审' }] }], edges: edges.map(([from, to, kind]) => ({ from, to, label: '', kind })) });
-  assert.throws(() => place(flow([['n1', 'n2', 'main'], ['n3', 'n1', 'feedback']]), text), /没有回到前面的环节/);
-  assert.equal(place(flow([['n1', 'n2', 'main'], ['n2', 'n3', 'main'], ['n3', 'n2', 'feedback']]), text).length, 1);
+  assert.throws(() => place(flow([['n1', 'n2', 'main'], ['n3', 'n1', 'feedback']]), text), /不是结果回到前面的环节/);
+  const loop: [string, string, string][] = [['n1', 'n2', 'main'], ['n2', 'n3', 'main'], ['n3', 'n2', 'feedback']];
+  assert.equal(place(flow(loop), text).length, 1);
+  const contrast = flow(loop);
+  contrast.edges[2].label = '机制完全不同';
+  assert.throws(() => place(contrast, text), /不是结果回到前面的环节/, '绕得回去但说的是差别');
 });
 
 it('英文行名不从单词中间断开，短括号不拆成两行', () => {

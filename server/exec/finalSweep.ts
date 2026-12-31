@@ -80,20 +80,49 @@ export function cutAll(items: Swept[], sections: Section[], guard: Guard): { cut
   return { cut, kept };
 }
 
-/** 去掉“暂不展开”“后文再说”这样的分句后剩下的话；剩下的不成句时返回空 */
-export function withoutArrangement(sentence: string): string {
-  const end = /[。！？!?][”’」』）)]*$/.exec(sentence)?.[0] ?? '';
-  const parts = sentence.slice(0, sentence.length - end.length).replace(/（[^（）]*）/g, (x) => (ARRANGE.test(x) ? '' : x)).split(/(?<=[，,；;])/);
+const PLACE = '(?:前文|(?<!以)上文|后文|(?<!上)下文|(?:上|下|前|后)一个?(?:章|讲|节|部分)|(?:前|后|下|上)面?(?:几|[二两三四五])(?:章|讲|节|个部分)|第[一二三四五六七八九十]+(?:章|讲|部分))';
+/** 只是名词前面的定语：“前文讨论的六种误差”“用于讲座说明的模型”，去掉定语，内容一字不动 */
+const MODIFIER = new RegExp('(?:' + PLACE + '(?:中|里)?(?:会|将|要|所|再|还|已经|已|曾)*(?:讨论|讲|提|介绍|说|展开|分析|回答|解释|列出|列|述|给出|谈)?(?:过|到|清)?的|用于(?:这[场个次])?(?:讲座|演讲稿?|本讲|课程)(?:的)?(?:说明|讲解|展示)的)(?!(?:内容|问题|话题|主题|重点|任务|部分|事|例子)?(?:[，,。；;！!？?]|是|$))(?=[\\p{Script=Han}「“A-Za-z])', 'gu');
+/** 必要的限定：连着谈安排的话也不能跟着删 */
+const LIMIT = /并非|不是|简化|仅(?:为|是|供)|只是|不代表|不等于|近似|假设|推测|可能|未必|\d/;
+/** 成对的说法缺了一半就不成句 */
+const PAIR = /不仅|不只|不但|不是|既(?!然)|虽然|尽管|与其|一方面|如果|因为|由于|只要|只有|无论|除了|当[^，]*时/;
+const ALL_ARRANGE = new RegExp(ARRANGE.source, 'g');
+/** 去掉谈安排的词之后几乎不剩内容，也没有带着限定 */
+const empty = (s: string) => !LIMIT.test(s) && normalizeQuote(s.replace(ALL_ARRANGE, '')).length <= 8;
+
+/**
+ * 去掉一句里谈章节安排的话。先只去掉定语；再看能不能去掉只谈安排的分句，剩下的必须仍是完整的句子；
+ * 整句都只在谈安排的返回空，表示可以整句删。没有把握的返回 undefined，原句保留：宁可留一句谈安排的话，也不留残句
+ */
+export function withoutArrangement(sentence: string): string | undefined {
+  const s = sentence.replace(MODIFIER, '').replace(/（[^（）]*）/g, (x) => (ARRANGE.test(x) && empty(x) ? '' : x));
+  if (!ARRANGE.test(s)) return s;
+  const end = /[。！？!?][”’」』）)]*$/.exec(s)?.[0] ?? '';
+  const parts = s.slice(0, s.length - end.length).split(/(?<=[，,；;])/);
   const talk = parts.map((x) => ARRANGE.test(x));
-  if (!talk.includes(true)) return parts.join('') + end;
+  if (parts.every((x) => empty(x)) && normalizeQuote(s.replace(ALL_ARRANGE, '')).length <= 12) return '';
+  // 谈安排的分句里还有别的内容，去掉就丢了
+  if (parts.some((x, i) => talk[i] && !empty(x))) return undefined;
+  const first = talk.indexOf(true);
+  // 只去掉句首或句末连着的几个分句，夹在中间的不动
+  const tail = talk.slice(first).every(Boolean);
+  const head = !tail && talk.slice(0, talk.lastIndexOf(true) + 1).every(Boolean);
+  if (!tail && !head) return undefined;
   let rest = parts.filter((_, i) => !talk[i]).join('').replace(/[，,；;]\s*$/, '').trim();
-  // 另一半去掉了，“虽然”“但”就没有着落
-  rest = talk[0] ? rest.replace(LINK, '') : rest.replace(/^((?:[-*+]|\d+[.、)])?\s*)(?:虽然|尽管)/, '$1');
+  // “虽然甲很重要，但这里不展开”：两半的连接词一起去掉
+  rest = tail ? rest.replace(/^((?:[-*+]|\d+[.、)])?\s*)(?:虽然|尽管)/, '$1') : rest.replace(LINK, '');
   const core = normalizeQuote(rest);
-  return core.length < 10 || /^(?:关于|对于|至于|如果|因为|由于|如何|怎么|为什么)/.test(core) ? '' : rest + (end || '');
+  const broken = core.length < 10 || PAIR.test(rest) || /(?:的|是|把|将|和|与|在|对|——|[：:、])$/.test(rest) || /^(?:关于|对于|至于|如何|怎么|为什么)/.test(core) || (head && /^(?:都|也|才|就|却|最终|必须|应当|并|而|是)/.test(core));
+  return broken ? undefined : rest + end;
 }
 
-/** 谈章节安排的话：能只去掉半句的去掉半句，否则整句删 */
+/** 只是回指前面讲过的内容，读得通：提示用户即可，不算未达标 */
+export const looksBack = (s: string) => /前文|上文|(?:上|前)一|前面|第[一二三四五六七八九十]+(?:章|讲|部分)/.test(s);
+/** 带着必要限定的句子，不能因为口吻删掉 */
+export const limited = (s: string) => LIMIT.test(s);
+
+/** 谈章节安排的话：能只去掉几个字的只去掉几个字，整句都在谈安排的才整句删 */
 export function dropArrangements(sections: Section[], chapters: number[], guard: Guard): { cut: Swept[]; kept: Swept[] } {
   const out = { cut: [] as Swept[], kept: [] as Swept[] };
   for (const chapter of chapters) for (const u of sentenceUnits(sections[chapter])) {
@@ -101,7 +130,8 @@ export function dropArrangements(sections: Section[], chapters: number[], guard:
     const item = { chapter, text: u.text, why: '谈章节安排' };
     const short = withoutArrangement(u.text);
     const s = sections[chapter];
-    if (short && short !== u.text) {
+    if (short === undefined) { out.kept.push({ ...item, why: '里面还有别的内容，去掉会留下半句话' }); continue; }
+    if (short) {
       const swap = (p: string) => p.replace(u.text, () => short);
       const next = { paragraphs: s.paragraphs.map(swap), takeaway: swap(s.takeaway) };
       const reason = guard(chapter, next);
