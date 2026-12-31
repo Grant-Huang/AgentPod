@@ -163,7 +163,7 @@ export const countFigures = (text: string) => figures(text).length;
 
 export const UNREAD_FIGURES_NUDGE =
   '你还没有读到外部系统的业务数据，却给出了具体数值，这些数值没有依据。请现在调用 world_list，再用 world_query 读取所需数据后回答；' +
-  '必填参数（产线、班次、日期）先从班次等列表查询里取。确实读不到就直说读不到，不要给出任何估计或示例数字。';
+  '必填参数（产线、班次、日期）先从班次等列表查询里取。确实读不到就直说读不到，不要给出任何估计或示例数字。用户看不到你刚才的回答，直接写新的回答，不要提到、道歉或更正它。';
 
 /** 代码已查明没有班次可读，模型仍写了数值：不必再查，改按产量未知回答 */
 export const noShiftNudge = (note: string) =>

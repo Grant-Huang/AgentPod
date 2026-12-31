@@ -23,7 +23,7 @@ const NEXT_STEP = /(?:^|[。！!\n])\s*(?:现在|接下来|下面|马上|这就|
 /** 整条回答只是照抄系统的“后台执行中”，或停在“接下来要做什么”，没有结果。要改文稿、出文件的请求由 correctFalseClaims 说明 */
 export const onlyPromises = (text: string, prompt: string) =>
   !asksWork(prompt) && text.length < 200 && (PENDING.test(text) || NEXT_STEP.test(text)) && !/\n\s*[|#>-]/.test(text);
-export const ONLY_PROMISES_NUDGE = '你只说了会去处理，没有给出结果，也没有任何任务在后台执行。已经读到数据就直接写出完整答案，还没读就现在调用工具取数；取不到就说明取不到。';
+export const ONLY_PROMISES_NUDGE = '你只说了会去处理，没有给出结果，也没有任何任务在后台执行。已经读到数据就直接写出完整答案，还没读就现在调用工具取数；取不到就说明取不到。用户看不到你刚才的回答，不要提到它。';
 export const ONLY_PROMISES_REPLY = '这次没有得出结果：模型只说会去处理，没有写出答案，也没有任务在后台执行。请重试，或换用更强的模型。';
 /** 说文件已经改完或生成好；必须点明是文件，保存记忆、更新工作流之类不算 */
 const claimsFile = (text: string) => clauses(text).some((c) => DONE.test(c) && ABOUT_FILE.test(c));

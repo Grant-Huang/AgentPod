@@ -37,6 +37,20 @@ export function inventsPlantFigures(ctx: HarnessContext, run: HarnessRun, text: 
   return unsupportedFigures(text, given);
 }
 
+const TABLE_ROW = /^\s*\|.+\|/m;
+/**
+ * 模型把表格写在带工具调用的那一步，最后只回一句“上表即为最终结果”，用户就看不到表。把那张表补回来。
+ * 只取读到业务数据之后、带工具调用的那一步：没读数据就写的、被提醒退回的，都可能是编的
+ */
+function restoreTable(run: HarnessRun): string {
+  const text = run.finalAnswerText;
+  if (TABLE_ROW.test(text) || !/上表|上面(?:的|这张)?表|以上表格|如上表/.test(text)) return text;
+  const read = run.conversation.findIndex((m) => m.role === 'tool' && m.toolName === 'world_query' && (m.toolResult as { ok?: boolean } | undefined)?.ok);
+  const table = read < 0 ? undefined : run.conversation.slice(read)
+    .filter((m) => m.role === 'assistant' && m.assistantToolCalls?.length && TABLE_ROW.test(m.text ?? '')).at(-1);
+  return table?.text ? `${table.text.trim()}\n\n${text}` : text;
+}
+
 /** 给过模型、可以作为数值依据的内容。不能用整个 conversation：里面有本轮模型自己刚写的数字 */
 function givenFigures(ctx: HarnessContext, run: HarnessRun): string {
   return [ctx.prompt, ...(ctx.params.history ?? []).map((h) => h.content), ctx.params.rollingSummary ?? '',
@@ -292,6 +306,7 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
   }
 
   // 纠正过一次仍然编造：没有任何依据就不显示这些数字；历史、提问或联网结果可能是依据时只加提醒
+  run.finalAnswerText = restoreTable(run);
   if (inventsPlantFigures(ctx, run, run.finalAnswerText)) {
     const maybeGrounded = run.worldReadOk || run.collectedSources.length > 0 || ((countFigures(ctx.prompt) > 0 ||
       (ctx.params.history ?? []).some((h) => countFigures(h.content) > 0)) && !inventsDataSet(run.finalAnswerText, givenFigures(ctx, run)));

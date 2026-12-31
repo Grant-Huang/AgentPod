@@ -73,7 +73,7 @@ after(async () => {
 const PLAN = '要查询工单迟交情况，请先调用 world_list 看有哪些系统，再用 world_query 查询。目前未提供具体的外部系统接入配置。';
 
 /** 脚本化假模型：每次请求按顺序取一个回复；text 回复无工具调用，tool 回复发起一次世界工具调用。用完后重复最后一条文本。 */
-type Reply = { text: string } | { tool: string; args: Record<string, unknown> };
+type Reply = { text: string } | { tool: string; args: Record<string, unknown>; text?: string };
 async function scripted(replies: Reply[]) {
   const bodies: any[] = [];
   const server = http.createServer((req, res) => {
@@ -85,7 +85,7 @@ async function scripted(replies: Reply[]) {
       res.setHeader('content-type', 'application/json');
       const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
       if ('tool' in r) {
-        res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: `call_${bodies.length}`, type: 'function', function: { name: r.tool, arguments: JSON.stringify(r.args) } }] } }], usage }));
+        res.end(JSON.stringify({ choices: [{ message: { content: r.text ?? '', tool_calls: [{ id: `call_${bodies.length}`, type: 'function', function: { name: r.tool, arguments: JSON.stringify(r.args) } }] } }], usage }));
       } else {
         res.end(JSON.stringify({ choices: [{ message: { content: r.text } }], usage }));
       }
@@ -287,6 +287,15 @@ describe('主循环：没读到数据就给出数值', () => {
     assert.ok(!statesPlantRecords('库存周转一般按 12 次算，安全库存留 15%', '怎么定安全库存'));
     assert.ok(inventsDataSet(TABLE, '100 件') && !inventsDataSet('两批合计 770 件', given));
     assert.ok(inventsDataSet('系统记录显示 KD-801 在库 91 件，KD-802 在库 92 件', given) && !inventsDataSet('按上面的数，占比 45.5% 和 54.5%', given));
+  });
+
+  it('表格写在带工具调用的那一步、最后只说“上表”：补回那张表；没读数据就写的表不补', async () => {
+    const early = { ...summary, text: TABLE };
+    const more: Reply = { tool: 'world_list', args: {}, text: '| 工单 | 件数 |\n| --- | --- |\n| KD-801 | 3 |' };
+    const back = await run(LIST, [summary, more, { text: '上表即为最终结果。' }], undefined, talk);
+    assert.match(back.text, /^\| 工单 \| 件数 \|[\s\S]*上表即为最终结果。$/);
+    const made = await run(LIST, [early, { text: '上表即为最终结果。' }], undefined, talk);
+    assert.equal(made.text, '上表即为最终结果。');
   });
 
   it('只照抄“后台执行中”、没有内容：提醒一次，仍不作答就如实说明', async () => {
