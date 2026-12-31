@@ -192,6 +192,16 @@ it('完整任务：同一份定稿交付四种格式，内容和来源编号一�
   assert.equal(wb.getWorksheet('来源')!.getCell('B2').value, '表格查询：各区域订单');
 });
 
+it('Excel 来源表里，用户在提问里说明的情况不标成附件', async () => {
+  const { buildWorkbook } = await import('../server/exec/outputs.ts');
+  const { statedDocument } = await import('../server/exec/statedFacts.ts');
+  const doc = statedDocument(['班长说已经领走 45 套'])!;
+  const upload = { ...doc, docId: 'u', fileName: '记录.txt', userStated: undefined };
+  const draft = { title: '报告', outline: [{ heading: '范围', cards: [] }], cards: [], sections: [{ paragraphs: ['已领走 45 套。'], flow: [], takeaway: '待核对' }] } as never;
+  const sheet = (await open((await buildWorkbook(draft, [doc, upload], [doc, upload])).buffer)).getWorksheet('来源')!;
+  assert.deepEqual(['D2', 'D3'].map((c) => sheet.getCell(c).value), ['用户在提问里说明的情况，未核对', '上传的附件']);
+});
+
 it('演示页提炼失败时改用正文原句并说明，其他格式照常交付', async () => {
   slides = '不是 JSON';
   const r = await run('根据表格写一份深度报告，约2000字，输出 HTML 和 PPT');

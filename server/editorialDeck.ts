@@ -272,6 +272,13 @@ function chips(slide: Slide, tags: string[], theme: Palette, box: Box) {
   }
 }
 
+/** 文字换行后大约要多高（英寸）；全角字按一个字宽算，其余按 0.55 个。宁可高估，低估就会压到下一条 */
+function heightOf(value: string, width: number, size: number) {
+  const em = size / 72;
+  const units = (s: string) => [...s].reduce((n, c) => n + (c > '\u2e7f' || /[“”‘’…—]/.test(c) ? 1 : 0.55), 0);
+  return value.split('\n').reduce((n, s) => n + Math.max(1, Math.ceil((units(s) * em * 1.03) / width)), 0) * em * 1.25;
+}
+
 function list(slide: Slide, values: string[], box: Box, theme: Palette) {
   if (!values.length) return;
   const lanes = values.length > 7 && box.w >= 8 ? columns(box, 2, 0.45) : [box];
@@ -279,10 +286,20 @@ function list(slide: Slide, values: string[], box: Box, theme: Palette) {
   lanes.forEach((lane, n) => {
     const entries = values.slice(n * perLane, (n + 1) * perLane);
     const step = Math.min(0.73, lane.h / entries.length);
+    // 有放不进固定行高的长文字时，按实际行数分配；整列还放不下就逐级缩小字号
+    const width = lane.w - 0.2;
+    let size = 16, heights = entries.map(() => step);
+    if (entries.some((v) => heightOf(v, width, size) > step - 0.05)) {
+      const need = () => entries.map((v) => heightOf(v, width, size) + 0.12);
+      const total = () => heights.reduce((a, b) => a + b, 0);
+      for (heights = need(); total() > lane.h && size > 10; heights = need()) size--;
+      const scale = Math.min(1, lane.h / total());
+      heights = heights.map((h) => h * scale);
+    }
     entries.forEach((value, i) => {
-      const y = lane.y + i * step;
+      const y = lane.y + heights.slice(0, i).reduce((a, b) => a + b, 0);
       rect(slide, { x: lane.x, y: y + 0.14, w: 0.07, h: 0.07 }, theme.accent);
-      mark(slide, value, { x: lane.x + 0.2, y, w: lane.w - 0.2, h: step - 0.05 }, theme.highlight, { valign: 'top', fontSize: 16 });
+      mark(slide, value, { x: lane.x + 0.2, y, w: width, h: heights[i] - 0.05 }, theme.highlight, { valign: 'top', fontSize: size });
     });
   });
 }

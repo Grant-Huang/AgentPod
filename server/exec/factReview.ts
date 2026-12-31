@@ -30,6 +30,10 @@ const clean = (s: string) => stripCitations(s).replace(urls, '').replace(/^\s*([
 const numbers = (s: string): string[] => s.replace(/(\d),(?=\d{3}\b)/g, '$1').match(/[-+−]?\d+(?:\.\d+)?%?/g) ?? [];
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 const maxChecks = 24;
+/** 在资料里找不到依据、已经去掉的说法留下的占位；交付前由 tidyAnswer 或 readingReport 收拢 */
+export const UNSOURCED = '（原文依据不足，暂未核实）';
+/** 问用户要不要、或请用户答复的话，不是对资料的陈述；带数字的仍要核对 */
+const offer = (s: string) => !/\d/.test(s) && /^(?:需要我|要不要我|我可以(?:帮|为|把|再|继续)|请(?:你|您)?(?:告诉|确认|回复|说明|提供))/.test(clean(s).replace(/^\*+/, ''));
 const keyClaim = (s: string) => /\d|资料|https?:|属于|来自|是|包括|继承|导致|必须|禁止|不应|高于|低于|结论|因此|表明|证明|同比|增长|下降|增加|减少|支持|允许|适用|需要|[为有无]|[负正]相关|\b(is|are|has|must|cannot|extends|inherits|includes|causes)\b/i.test(s) || s.length >= 24;
 
 // 涉及两个具名对象的关系不能用只提到其中一个对象的句子证明。
@@ -87,7 +91,7 @@ function numericEvidence(claim: string, anchor: string, matches: number[], candi
 }
 
 // 证据来自本轮冻结的解析正文。模型不能提供新网址、改写原句或自行指定附件路径。
-export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, chapter = false, file = false, checkedSemantic?: (sentence:string)=>string|undefined) {
+export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, chapter = false, checkedSemantic?: (sentence:string)=>string|undefined) {
   const {retired} = documentVersions(docs);
   const blocks = readBlocks(docs, 650);
   const search = documentSearch(blocks.map((b, i) => ({
@@ -96,11 +100,14 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
   const cache = new Map<string, string>();
   const normalized = blocks.map(b => norm(b.text).toLowerCase());
   let corrected = 0, unresolved = 0, calls = 0;
+  // 没能核对的句子原样保留，由交付的地方集中说明；逐句加前缀会让正文和表格没法读
+  const unchecked: string[] = [];
   const unavailable = (s: string) => {
     unresolved++;
-    return chapter || file ? s : '（核验未完成）' + s;
+    unchecked.push(clean(s));
+    return s;
   };
-  const uncertain = () => { unresolved++; return '（原文依据不足，暂未核实）'; };
+  const uncertain = () => { unresolved++; return UNSOURCED; };
   function cite(source: Candidate, quote: string) {
     const doc = docs[source.doc - 1];
     // 修订只使用可重新定位的原句。禁止把模型提供的链接、标签或伪引用带入交付。
@@ -110,6 +117,7 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     return '原文记载“' + quote + '”' + ref;
   }
   async function check(sentence: string) {
+    if (offer(sentence)) return sentence;
     const reviewed = checkedSemantic?.(sentence);
     if (reviewed !== undefined) return reviewed;
     const claim = clean(sentence);
@@ -220,10 +228,10 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     }
     return lines.join('\n');
   }
-  return { review, stats: () => ({ corrected, unresolved, calls }) };
+  return { review, unchecked, stats: () => ({ corrected, unresolved, calls }) };
 }
 
-export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointConfig; tier: Tier }, chapter = false, file = false) {
+export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointConfig; tier: Tier }, chapter = false) {
   const { endpoint, tier } = stage;
   let count = 0;
   const ask = async (text:string, label:string, semantic?:string) => {
@@ -256,10 +264,11 @@ export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointCon
   };
   const semantic = semanticReviewer(p.docs, ask, p.signal, chapter,
     reviewHistory(p.docs,endpoint,tier,batchInstruction,p.prompt));
-  const base = factReviewer(p.docs, ask, p.signal, chapter, file, semantic.get);
+  const base = factReviewer(p.docs, ask, p.signal, chapter, semantic.get);
   return {
     reviewMany: semantic.reviewMany,
     order: semantic.order,
+    unchecked: base.unchecked,
     async review(text:string) {
       await semantic.reviewMany([text]);
       return semantic.owner(await base.review(text));
