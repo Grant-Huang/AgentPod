@@ -5,6 +5,7 @@ import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.
 import { addHedges, figureRequest, figureSvg, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
+import { allowedTypes } from '../server/exec/figureQuotes.ts';
 import { countsIn, repairFigure } from '../server/exec/figureRepair.ts';
 import { countMismatches } from '../server/exec/sourceFidelity.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
@@ -279,12 +280,14 @@ it('同一处漏限定在两栏里各写一遍时只补一次，不退整张；�
   assert.equal(go(parseFigureCheck({ problems: [{ type: 'owner', figure: 1, text: '两列标反了' }] }).wrong).failed.length, 1, '标错对象的仍不能用');
 });
 
-it('只有连线说明没有依据时清空说明、保留连线；主干去掉一半以上、图名说的节点没了都算修不成，重画改用对照表', () => {
+it('次要连线只是说明没有依据时清空说明、保留连线，主干连线算修不成；主干去掉一半以上、图名说的节点没了都算修不成，重画改用对照表', () => {
   const chain = (title: string) => parseFigureSpec({ type: 'relation', title, zones: [{ id: 'a', title: '上', nodes: [{ id: 'n1', title: '董事长' }, { id: 'n2', title: '高管' }] }, { id: 'b', title: '下', nodes: [{ id: 'n3', title: '部门负责人' }, { id: 'n4', title: '执行人员' }] }], edges: [['n1', 'n2'], ['n2', 'n3'], ['n3', 'n4']].map(([from, to]) => ({ from, to, label: '六种误差', kind: 'main' })) }) as any;
   const spec = chain('误差逐级累积');
   const claims = figureClaims([spec]);
   assert.equal(claims.length, 6, '连线和说明分开问');
-  const plain = repairFigure(spec, claims.filter((x) => x.at[0] === 'label')) as any;
+  const side = { ...spec, edges: spec.edges.map((e: any) => ({ ...e, kind: 'support' })) };
+  const plain = repairFigure(side, claims.filter((x) => x.at[0] === 'label')) as any;
+  assert.match(repairFigure(spec, claims.filter((x) => x.at[0] === 'label')) as string, /只剩箭头/, '主干连线没了说明看不懂');
   assert.deepEqual([plain.edges.length, plain.edges.map((e: any) => e.label), plain.zones[0].nodes.length], [3, ['', '', ''], 2]);
   const edges = claims.filter((x) => x.at[0] === 'edge');
   const steady = chain('信息怎样往下走');
@@ -311,9 +314,8 @@ it('漏限定写成别的类别也按补字处理；还说了别的错的不算�
 });
 
 it('收图前逐处比对正文原句：对照表对不上的格子去掉所在行列，关系图有一条不过就不收', () => {
-  const body = ['甲方案先听完再回答，延迟较高。', '乙方案边听边想，延迟较低。', '甲方案适合正式场合；乙方案适合闲聊。', '质检结果决定排产计划，排产计划约束采购数量。'];
-  const quoted = { quotes: true };
-  const draw = (diagram: any, rules: object = quoted) => parseChapterFigures({ figures: [{ after: 1, diagram }] }, body, '', false, [], rules)[0].spec as any;
+  const body = ['甲方案先听完再回答，延迟较高。', '乙方案边听边想，延迟较低。', '甲方案适合正式场合；乙方案适合闲聊。', '质检结果决定排产计划，排产计划约束采购数量。', '别处测得 85 分。'];
+  const draw = (diagram: any, rules: any[] = ['compare', 'timeline', 'relation']) => parseChapterFigures({ figures: [{ after: 1, diagram }] }, body, '', false, [], rules)[0].spec as any;
   const row = (title: string, cells: string[], sources: string[]) => ({ title, cells, sources });
   const table = (rows: unknown[]) => ({ type: 'compare', title: '两种方案对照', columns: ['甲方案', '乙方案'], rows });
   const good = [row('方式', ['先听完再回答', '边听边想'], [body[0], body[1]]), row('延迟', ['较高', '较低'], [body[0], body[1]])];
@@ -331,7 +333,15 @@ it('收图前逐处比对正文原句：对照表对不上的格子去掉所在�
   assert.throws(() => draw(graph([first, { ...second, label: '取代' }])), /不在原句里/);
   assert.throws(() => draw(graph([first, { ...second, kind: 'feedback' }])), /画成了反馈/);
   assert.throws(() => draw(graph([first, second], [{ id: 'x', title: '反馈验证' }])), /没有任何连线/);
-  assert.throws(() => draw(graph([first, second]), { quotes: true, compareOnly: true }), /仍画成了 relation/);
+  assert.throws(() => draw(graph([first, second]), ['compare']), /仍画成了 relation/);
+  assert.equal(draw(table([...good, row('场合', ['适合闲聊', '适合闲聊聊天'], ['乙方案适合闲聊', '乙方案适合闲聊'])])).rows.length, 2, '原句说的是另一列的对象');
+  assert.equal(draw(table([...good, row('用时', ['较高 85', '较低'], [body[0], body[1]])])).rows.length, 2, '数字不在原句里');
+  // 只给允许的图型；默认没有关系图
+  assert.deepEqual(allowedTypes(body.slice(0, 3)), ['compare', 'timeline']);
+  assert.ok(allowedTypes(['甲决定乙。乙触发丙。丙依赖丁。']).includes('relation'));
+  const ask = (types: any[]) => figureRequest(1, '标题', body, '', [], [], '', { types });
+  assert.doesNotMatch(ask(['compare']), /"type":"(?:relation|timeline|cycle|checks)"/);
+  assert.match(ask(['compare', 'timeline']), /"type":"timeline"/);
 });
 
 it('放到句首会读不通的词不自动补', () => {
@@ -339,4 +349,11 @@ it('放到句首会读不通的词不自动补', () => {
   const [claim] = figureClaims([spec]).filter((x) => x.value === '保得住概念');
   const judged = judgeClaims([claim], [{ id: claim.id, source: '如果线性表达保得住概念', verdict: 'hedge', next: '' }], ['如果线性表达保得住概念，也保不住关联。']);
   assert.ok(!judged.hedged.some((x) => x.next.startsWith('如果')));
+});
+
+it('正文已有同样的表：整张照抄的不收，只取两三个维度提炼的可以', () => {
+  const text = ['| 设备 | 用途 | 功率 | 价格 | 噪声 |\n|---|---|---|---|---|\n| 甲泵 | 输水 | 大 | 贵 | 高 |\n| 乙泵 | 输油 | 小 | 便宜 | 低 |\n| 丙泵 | 输气 | 中 | 适中 | 中 |'];
+  const draw = (dims: string[], cells: string[][]) => parseChapterFigures({ figures: [{ after: 1, diagram: { type: 'compare', title: '三种泵', columns: dims, rows: ['甲泵', '乙泵', '丙泵'].map((title, i) => ({ title, cells: cells[i], sources: cells[i].map(() => text[0].split('\n')[i + 2]) })) } }] }, text, '', false, [], ['compare']);
+  assert.equal(draw(['用途', '功率'], [['输水', '大'], ['输油', '小'], ['输气', '中']]).length, 1);
+  assert.throws(() => draw(['用途', '功率', '价格', '噪声'], [['输水', '大', '贵', '高'], ['输油', '小', '便宜', '低'], ['输气', '中', '适中', '中']]), /已经有这张表/);
 });

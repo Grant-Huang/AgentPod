@@ -261,7 +261,7 @@ it('中断后接着写：已写完的篇和大纲不重做', async (t) => {
   assert.match(again.calls.find((c) => c.text.includes('现在一次写完'))!.text, /2\.1 检验（检验怎么看）：要点/, '续写时要点还在');
 });
 
-const compare = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听', '再回答'] }, { title: '延迟', cells: ['较慢', '叫作'] }] } }] });
+const compare = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, columns: ['甲方案', '说明'], rows: [{ title: '方式', cells: ['先听', '再回答'] }, { title: '延迟', cells: ['较慢', '叫作'] }] } }] });
 
 it('一章画图失败不影响其他章：轻量模型不行就请强模型画，后面各章照样有图', async (t) => {
   const { calls, saved, error, text } = await run(t, (x) => (x.includes('配图，只返回') ? '不是 JSON' : undefined), undefined, prompt + '，要有svg配图', (model, x) =>
@@ -967,14 +967,15 @@ it('连线没有依据的图重画时要求改用对照表，格式出错再试�
   assert.equal(saved.sections[0].figures[0].spec.type, 'compare');
 });
 
-it('关系图的连线交不出正文原句：不等核对就退回，换图型由代码强制', async (t) => {
+it('正文没有逐条写关系却交关系图：不等核对就退回，换图型由代码强制', async (t) => {
   const graph = JSON.stringify({ figures: [{ after: 1, diagram: { type: 'relation', title: '两种方案', zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '甲方案' }] }, { id: 'b', title: '后', nodes: [{ id: 'n2', title: '乙方案' }] }], edges: [{ from: 'n1', to: 'n2', label: '', kind: 'main' }] } }] });
   let drawn = 0;
   const { saved, calls, error } = await run(t, (x) => (drawing(x) ? (/为第 1 章/.test(x) && drawn++ < 2 ? graph : compare('两种方案')) : undefined), undefined, drawPrompt);
   assert.equal(error, undefined);
   const asks = calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章'));
-  assert.match(asks[0].text, /默认画 compare 或 timeline/);
-  assert.match(asks[1].text, /没有抄出正文原句/);
+  assert.doesNotMatch(asks[0].text, /"type":"relation"/, '正文没有逐条写关系，不给关系图的格式');
+  assert.match(asks[1].text, /本章正文撑不起 relation/);
+  assert.doesNotMatch(asks[1].text, /"type":"timeline"/, '要求换对照表后只给对照表的格式');
   assert.match(asks[2].text, /仍画成了 relation/);
   assert.ok(calls.filter((c) => c.text.includes('核对图示与正文')).every((c) => !c.text.includes('连线「')), '不合格的关系图不送去核对');
   assert.equal(saved.sections[0].figures[0].spec.type, 'compare');

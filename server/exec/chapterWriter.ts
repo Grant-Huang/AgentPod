@@ -52,7 +52,7 @@ import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, pl
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
 import { claimReason, evidenceRequest, figureClaims, judgeClaims, parseEvidence, type Evidence } from './figureEvidence.ts';
-import { USE_COMPARE } from './figureQuotes.ts';
+import { allowedTypes, USE_COMPARE } from './figureQuotes.ts';
 import { FIGURE_TOKENS, QUOTE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
@@ -3064,7 +3064,7 @@ export async function writeChapters(p: {
       if (state.redraw || state.redrawn ? !job : section.figures) continue;
       turn++;
       const keep = job?.figure ? (section.figures ?? []).filter((_, k) => k !== job.figure! - 1) : [];
-      const again = { note: job?.note, most: keep.length ? 1 : undefined, quotes: Boolean(state.whole) };
+      const again = { note: job?.note, most: keep.length ? 1 : undefined };
       // 连续几章都不成，多半是模型不擅长：后面各章直接请强模型画，没有强模型就只试一次
       const hard = broken >= MAX_AUDIT_FAILURES;
       // 引用标记不进图；段数不变，图的位置仍对得上
@@ -3078,7 +3078,9 @@ export async function writeChapters(p: {
       /** 图意思不对、又修不成的次数 */
       let misreads = 0;
       /** 重画要换图型时，后面每次重试都带上 */
-      // 整篇写作要逐处附正文原句，输出更长
+      // 整篇写作由代码定这一章能画哪几种图
+      const offered = state.whole ? allowedTypes(texts) : undefined;
+      // 逐处附正文原句，输出更长
       const room = FIGURE_TOKENS + (state.whole ? QUOTE_TOKENS : 0);
       let avoid = '';
       let byStrong = false;
@@ -3105,9 +3107,9 @@ export async function writeChapters(p: {
         figures = await optional(ask(
           strongTurn ? strongDraw : stages.sections,
           '绘制第 ' + (i + 1) + ' 章图示' + (strongTurn ? '（强模型）' : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
-          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, again),
+          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, { ...again, types: offered && avoid ? ['compare'] : offered }),
           room,
-          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep, { quotes: Boolean(state.whole), compareOnly: Boolean(state.whole && avoid) }),
+          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep, offered && avoid ? ['compare'] : offered),
           (reason) => { error = reason; return undefined; },
         ), undefined);
         const chapterText = texts.join('\n') + '\n' + takeaway;

@@ -4,7 +4,7 @@
  * 只靠画完之后请模型核对不稳定（实测：同一格这次判为没有依据，下次又放行）。
  * 代码只比对字面：原句在不在正文里、有没有提到连线两端、和格子的用词对不对得上；意思仍由后面的核对判断。
  */
-import { figureType, type FigureSpec } from '../../src/shared/figureLayout.ts';
+import { figureType, type FigureSpec, type FigureType } from '../../src/shared/figureLayout.ts';
 import { inChapter, UNSAID } from './figureEvidence.ts';
 import { dropHoles } from './figureRepair.ts';
 import { sharedIn } from './overlap.ts';
@@ -18,9 +18,10 @@ export class QuoteError extends Error {}
 /** 正文写明结果回到前面的说法 */
 export const RETURNS = /回到|返回|回流|反馈|循环|闭环|反复|周而复始|下一轮|新一轮|再次|重新|迭代|又(?:从|会|进入|开始)/;
 
-export const QUOTE_GUIDE = '默认画 compare 或 timeline；只有正文逐条写明了几个对象之间的关系，才画 relation。\n' +
-  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文，格子尽量用原句里的词，正文没说的格子 sources 留空；' +
-  'relation 每条 edges 加 "source"，逐字抄写明这个关系的那句正文，句子里要同时提到起点和终点，label 用句子里的词；每个节点都要有连线，要么每条线都写 label，要么都不写。抄不出原句的连线，说明不该画 relation。原句不改写、不概括，太长的只抄相关的一句。\n';
+/** 只列允许的图型时，说明怎样附原句 */
+export const quoteGuide = (types: FigureType[]) => '只能用上面列出的图型，别的不收。\n' +
+  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文，格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；' +
+  (types.includes('relation') ? 'relation 每条 edges 加 "source"，逐字抄写明这个关系的那句正文，句子里要同时提到起点和终点，label 用句子里的词；每个节点都要有连线，要么每条线都写 label，要么都不写。抄不出原句的连线，说明不该画 relation。' : '') + '原句不改写、不概括，太长的只抄相关的一句。\n';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 /** 文字里有多少个字出现在原句里；缩写后相邻的字会变，所以不只看连着的两个字 */
@@ -29,6 +30,16 @@ const charsIn = (text: string, quote: string) => {
   return own.length ? own.filter((c) => quote.includes(c)).length / own.length : 0;
 };
 const about = (text: string, quote: string) => sharedIn(text, quote) >= 0.34 || charsIn(text, normalizeQuote(quote)) >= 0.7;
+
+/** 句子点了别的行名或列名，却没提这一格自己的行和列：说的是别的对象。提到其中一个就算，维度名常常不写在句子里 */
+function otherObject(quote: string, row: string, column: string, names: string[]): boolean {
+  const text = normalizeQuote(quote);
+  // 用代词指前文对象的，字面上看不出说的是谁，交给后面的核对
+  if (/它|后者|前者|另一|其他|其余|两者/.test(quote)) return false;
+  if ([row, column].some((x) => text.includes(normalizeQuote(x)) || sharedIn(x, quote) > 0.5)) return false;
+  return names.map(normalizeQuote).some((x) => x.length >= 2 && ![row, column].some((y) => normalizeQuote(y).includes(x)) && text.includes(x));
+}
+const digitsMissing = (cell: string, quote: string) => (cell.match(/\d+(?:\.\d+)?/g) ?? []).some((x) => !(quote.match(/\d+(?:\.\d+)?/g) as string[] | null)?.includes(x));
 
 /** 这一格的原句。行列可能对调过，名称列也可能被去掉，所以按名称找 */
 function sourceOf(raw: any, row: string, column: string): string {
@@ -45,12 +56,17 @@ function sourceOf(raw: any, row: string, column: string): string {
 export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[]): FigureSpec {
   if ('rows' in spec) {
     const sentences = paragraphs.flatMap((x) => x.split(/[。！？；\n]/)).filter(Boolean);
+    const names = [...spec.columns, ...spec.rows.map((r) => r.title)];
     const bad = spec.rows.map((r) => r.cells.map((cell, i) => {
       if (cell === UNSAID) return false;
       const quote = sourceOf(raw, r.title, spec.columns[i]);
-      if (quote && inChapter(quote, paragraphs) && (normalizeQuote(cell).length < 2 || about(cell, quote))) return false;
+      if (quote && inChapter(quote, paragraphs)) {
+        // 原句说的是别的对象，或者格子里的数字不在原句里
+        if (otherObject(quote, r.title, spec.columns[i], names) || digitsMissing(cell, quote)) return true;
+        if (normalizeQuote(cell).length < 2 || about(cell, quote)) return false;
+      }
       // 原句漏抄或抄错，但正文里确实有一句几乎就是这一格的，也算
-      return !sentences.some((x) => sharedIn(cell, x) >= 0.7);
+      return !sentences.some((x) => sharedIn(cell, x) >= 0.7 && !digitsMissing(cell, x) && !otherObject(x, r.title, spec.columns[i], names));
     }));
     if (!bad.some((r) => r.includes(true))) return spec;
     const next = dropHoles(spec, (r, c) => bad[r][c]);
@@ -69,7 +85,7 @@ export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[]): F
     const line = '连线「' + names(e.from)[0] + '」→「' + names(e.to)[0] + '」';
     const quote = str((Array.isArray(raw?.edges) ? raw.edges : []).find((x: any) => str(x?.from) === e.from && str(x?.to) === e.to)?.source);
     if (!quote || !inChapter(quote, paragraphs)) throw fail(line + '没有抄出正文原句');
-    if (![e.from, e.to].every((id) => names(id).some((x) => x && sharedIn(x, quote) >= 0.5))) throw fail(line + '的原句没有同时提到两端');
+    if (![e.from, e.to].every((id) => names(id).some((x) => x && sharedIn(x, quote) > 0.5))) throw fail(line + '的原句没有同时提到两端');
     if (e.kind === 'feedback' && !RETURNS.test(quote)) throw fail(line + '画成了反馈，原句没有说结果回到前面');
     if (some && !e.label && e.kind === 'main') throw fail(line + '没有说明，别的线都有，读者看不懂是什么关系');
     if (e.label && !about(e.label, quote)) throw fail(line + '的说明「' + e.label + '」不在原句里');
@@ -77,7 +93,22 @@ export function checkQuotes(spec: FigureSpec, raw: any, paragraphs: string[]): F
   return spec;
 }
 
-/** 要求换图型之后仍交关系图、阶段图或循环图的不收 */
-export function wrongType(spec: FigureSpec): string {
-  return ['compare', 'checks'].includes(figureType(spec)) ? '' : '仍画成了 ' + figureType(spec) + '。' + USE_COMPARE;
+/** 说一个对象作用于另一个对象的句子 */
+const RELATES = /决定|导致|引起|触发|依赖|取决于|约束|推动|支撑|传给|传到|交给|送到|汇总到|汇入|流向|转成|变成/;
+/**
+ * 这一章可以画哪几种图：默认只有对照表和阶段图。
+ * 正文有三句以上写关系的才给关系图，写明回头的才给循环图，写明逐关通过的才给逐项检查
+ */
+export function allowedTypes(paragraphs: string[]): FigureType[] {
+  const sentences = paragraphs.flatMap((x) => x.split(/[。！？；\n]/));
+  const count = (re: RegExp) => sentences.filter((x) => re.test(x)).length;
+  return ['compare', 'timeline',
+    ...(count(RELATES) >= 3 ? ['relation' as const] : []),
+    ...(count(/回到|循环|闭环|周而复始|下一轮|新一轮/) ? ['cycle' as const] : []),
+    ...(count(/不通过|未通过|通过后|逐关|过关|放行|退回/) >= 2 ? ['checks' as const] : [])];
+}
+/** 不在允许范围里的图型不收 */
+export function wrongType(spec: FigureSpec, types: FigureType[]): string {
+  const type = figureType(spec);
+  return types.includes(type) ? '' : (types.length > 1 ? '本章正文撑不起 ' : '仍画成了 ') + type + '。' + USE_COMPARE;
 }
