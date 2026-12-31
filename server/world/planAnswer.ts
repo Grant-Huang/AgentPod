@@ -103,6 +103,8 @@ const SITE_OBJECT = /[各每哪][条个台张]?(?:产线|生产线|班次|班组
 const GENERIC = /怎么算|怎么计算|如何计算|通常|行业|一般(?:是|为|要|多少|怎么)|假设|假如|举例|示例|样例|模板|演示/;
 /** 公开的宏观、市场话题（“中国目前汽车产能利用率”）：没有点名本厂或具体对象时，不是在问自己工厂 */
 const PUBLIC_TOPIC = /全球|全国|国内|中国|美国|欧洲|日本|市场|产业|过剩|光伏|新能源/;
+/** 问的是算法、行业情况或举例，不是现场事实 */
+export const asksGeneral = (text: string) => GENERIC.test(text) || PUBLIC_TOPIC.test(text);
 export function asksSiteFact(text: string, hasFiles = false): boolean {
   // OEE 等设备指标不在“工厂现场词”里，点名了具体对象或本厂才算
   const equipment = !hasFiles && /\bOEE\b|稼动率|停机(?:时间|时长|率)/i.test(text) && (CODE_OR_DATE.test(text) || PLANT_SPOKEN.test(text));
@@ -118,19 +120,50 @@ const figures = (text: string) => (text.match(FIGURE) ?? []).map((f) => f.replac
 
 /** 回答里有没有给模型的内容（提问、历史、桌面读数等）中不存在的业务数值 */
 export function unsupportedFigures(answer: string, given: string): boolean {
+  return missingFigures(answer, given) > 0;
+}
+/**
+ * 编了一套数据，而不是从已有数字推算出一两个。编造的表里常混着对话中出现过的数，所以按没有依据的个数算，不按比例；
+ * 没有查过却自称来自业务系统的，标准更严
+ */
+export const inventsDataSet = (answer: string, given: string) => missingFigures(answer, given) >= (CREDITS_SYSTEM.test(answer) ? 2 : 4);
+/** 没有依据的数值有几个 */
+function missingFigures(answer: string, given: string): number {
   const known = new Set(figures(given));
   // 表格把单位写在表头时，数字本身不带单位：表格行里两位以上的数字也算
   const cells = (text: string) => text.split('\n').filter((l) => /^\s*[|│]/.test(l))
     .flatMap((l) => l.replace(/\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|[A-Za-z][\w-]*\d[\w-]*/g, '').match(/\d[\d,]*(?:\.\d+)?/g) ?? [])
     .map((n) => n.replace(/,/g, '')).filter((n) => n.length > 1);
   const numbers = new Set(given.replace(/,/g, '').match(/\d+(?:\.\d+)?/g) ?? []);
-  return figures(answer).some((f) => !known.has(f)) || cells(answer).some((n) => !numbers.has(n));
+  const bare = (f: string) => f.match(/^[\d.]+/)?.[0] ?? f;
+  // “400件”和表格里的“400”是同一个数，只算一次
+  return new Set([...figures(answer).filter((f) => !known.has(f)).map(bare), ...cells(answer).filter((n) => !numbers.has(n))]).size;
+}
+
+/** 向用户要业务数据，或说自己手上没有：接了业务系统时应该先去查 */
+export const asksUserForRecords = (answer: string) => PLANT_RECORD.test(answer) &&
+  /(?:没有|缺少|看不到|未(?:提供|载入|附带))[^。；\n]{0,40}(?:数据|记录|查询结果|明细)|请(?:先)?(?:提供|上传|粘贴|导出|发)[^。；\n]{0,40}(?:数据|记录|明细|表)/.test(answer);
+
+/** 自称数据来自业务系统 */
+const CREDITS_SYSTEM = /(?:来源|来自|依据|根据|按照?)[^。\n]{0,24}(?:MES|MOM|ERP|WMS|业务系统|外部系统|系统(?:数据|记录))|(?:MES|MOM|ERP|WMS|系统)(?:数据|记录)?(?:显示|记载)/i;
+const PLANT_RECORD = /批次|工单|在库|库存|发货|已发|用料|产量|完工|产线|设备|停机|合格率|不良/;
+const OBJECT_CODE = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b/g;
+/**
+ * 回答是不是在陈述工厂的实际记录：自称来自业务系统，或者给对话里出现过的编号逐个列出数量。
+ * 提问的说法千变万化（“把每个成品批次的用料列成表”没有任何现场词），只看提问会漏
+ */
+export function statesPlantRecords(answer: string, given: string): boolean {
+  if (!PLANT_RECORD.test(answer)) return false;
+  if (CREDITS_SYSTEM.test(answer)) return true;
+  const known = new Set(given.match(OBJECT_CODE) ?? []);
+  const rows = answer.split('\n').filter((l) => (l.match(OBJECT_CODE) ?? []).some((c) => known.has(c)) && /\d/.test(l.replace(OBJECT_CODE, '')));
+  return rows.length >= 2;
 }
 export const countFigures = (text: string) => figures(text).length;
 
 export const UNREAD_FIGURES_NUDGE =
   '你还没有读到外部系统的业务数据，却给出了具体数值，这些数值没有依据。请现在调用 world_list，再用 world_query 读取所需数据后回答；' +
-  '必填参数（产线、班次、日期）先从班次等列表查询里取。确实读不到就直说读不到，不要给出任何估计或示例数字。';
+  '必填参数（产线、班次、日期）先从班次等列表查询里取。确实读不到就直说读不到，不要给出任何估计或示例数字。用户看不到你刚才的回答，直接写新的回答，不要提到、道歉或更正它。';
 
 /** 代码已查明没有班次可读，模型仍写了数值：不必再查，改按产量未知回答 */
 export const noShiftNudge = (note: string) =>

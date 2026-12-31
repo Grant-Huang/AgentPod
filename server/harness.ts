@@ -6,6 +6,7 @@ import { executeDagWorkflow, matchDagForPrompt } from './dagEngine.ts';
 import { desktopDeviceList } from './desktopDeviceList.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { getWorkbookSession } from './excelToSql.ts';
+import { ONLY_PROMISES_NUDGE, ONLY_PROMISES_REPLY, onlyPromises } from './exec/workClaims.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { checkPages } from './harness/pageCheck.ts';
 import { looksSourced, NEWS_NUDGE, planNews } from './harness/newsEvidence.ts';
@@ -179,6 +180,13 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         (looksLikeSkippedWorldTools(answer) || asksNewsAndPlant(prompt));
       const invented = inventsPlantFigures(ctx, run, answer);
       const noLookup = NO_LOOKUP.test(prompt);
+      if (onlyPromises(answer, prompt) && !run.emittedArtifact && !run.emittedSurface) {
+        if (run.planNudged || run.stepCount >= maxSteps + (run.escalated ? 3 : 0)) { run.finalAnswerText = ONLY_PROMISES_REPLY; break; }
+        run.planNudged = true;
+        run.conversation.push({ role: 'assistant', text: answer, assistantReasoning: modelResp.reasoning });
+        run.conversation.push({ role: 'user', text: ONLY_PROMISES_NUDGE });
+        continue;
+      }
       if (invented && !run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
         run.planNudged = true;
         run.conversation.push({ role: 'assistant', text: answer, assistantReasoning: modelResp.reasoning });

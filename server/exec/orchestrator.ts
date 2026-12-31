@@ -430,6 +430,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
             emit,
             startedAt: t0,
             signal: p.clientSignal,
+            worlds: worldsConfigured && !isolated,
           }));
         } catch {
           // 用户已点“停止”（SSE 已断开）：不降级、不创建任务，直接结束
