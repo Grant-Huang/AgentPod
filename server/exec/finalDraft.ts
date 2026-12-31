@@ -122,12 +122,15 @@ export const asksAboutProduct = (prompt: string) =>
 export const HELD_MARK = '这份文稿没有改动';
 /** 改完后，别处还有相同的旧数字没有改时，回复里带上它 */
 export const LEFT_MARK = '下面这些地方还有相同的旧数字或旧文字，没有改';
+const REFUSE = /[?？]|不改|不用改|别改|不要改/;
 const INSIST = /仍按|仍然?要?改|还是(?:要|按|改)|坚持|确认(?:修改|要改|改)|按我(?:说|的)/;
 const REST = /(?:剩下|其余|其他|这些|那些|这几|那几|都|全部?|一起|一并)[^，,。；\n]{0,8}改/;
-/** 看过原文后仍要求修改，或要求把提示过的剩余几处也改掉 */
+/** 看过原文后仍要求修改：不再与资料核对 */
 export const confirmsFix = (prompt: string, lastReply: string | undefined) =>
-  prompt.length <= 300 && !/[?？]|不改|不用改|别改|不要改/.test(prompt) &&
-  ((Boolean(lastReply?.includes(HELD_MARK)) && INSIST.test(prompt)) || (Boolean(lastReply?.includes(LEFT_MARK)) && (INSIST.test(prompt) || REST.test(prompt))));
+  Boolean(lastReply?.includes(HELD_MARK)) && prompt.length <= 300 && !REFUSE.test(prompt) && INSIST.test(prompt);
+/** 提示过还有几处没改之后，要求接着改。用户没有看过冲突的原文，仍要先与资料核对：对话更早处可能有被拦下的修改 */
+export const continuesFix = (prompt: string, lastReply: string | undefined) =>
+  Boolean(lastReply?.includes(LEFT_MARK)) && prompt.length <= 300 && !REFUSE.test(prompt) && (INSIST.test(prompt) || REST.test(prompt));
 
 /** 紧接着上一份文稿、没有另起话题的格式要求：“再做一份 10 页的 PPT” */
 export const continuesFinal = (prompt: string) =>

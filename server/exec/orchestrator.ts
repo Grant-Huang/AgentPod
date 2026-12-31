@@ -43,7 +43,7 @@ import { analysisSources, asksAnalysis } from './analysisSplit.ts';
 import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
-import { asksAboutProduct, asksFix, asksReview, asksRevision, confirmsFix, continuesFinal, exportFormats, followsFinal, mentionsProduct, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
+import { asksAboutProduct, asksFix, asksReview, asksRevision, confirmsFix, continuesFinal, continuesFix, exportFormats, followsFinal, mentionsProduct, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
 import { changesDesign } from './pageEdit.ts';
 import { reusableDraft } from './reuse.ts';
 import { reusableMaterials } from './materials.ts';
@@ -167,8 +167,9 @@ function followFinal(p: HandleMessageParams): FinalFollowUp {
   const next = followsFinal(latest.prompt, p.history.filter((h) => h.role === 'user' && h.content.trim() !== p.prompt.trim()).map((h) => h.content));
   const formats = !page && (named || next) ? exportFormats(p.prompt) : [];
   // 更正局部：点明了文稿、说到成品里的图，或紧接着交付之后说；看过原文后的确认接着上一次的要求
-  const confirmed = confirmsFix(p.prompt, p.history.filter((h) => h.role === 'assistant').at(-1)?.content);
-  const fixing = confirmed || ((named || next || mentionsProduct(p.prompt)) && asksFix(p.prompt));
+  const lastReply = p.history.filter((h) => h.role === 'assistant').at(-1)?.content;
+  const confirmed = confirmsFix(p.prompt, lastReply);
+  const fixing = confirmed || continuesFix(p.prompt, lastReply) || ((named || next || mentionsProduct(p.prompt)) && asksFix(p.prompt));
   if ((formats.length || fixing) && !final) return { ...plain, expired: true };
   if (!final) return plain;
   if (formats.length) return {

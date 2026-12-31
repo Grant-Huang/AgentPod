@@ -17,7 +17,7 @@ process.chdir(dir);
 fs.symlinkSync(path.join(origCwd, 'node_modules'), path.join(dir, 'node_modules'));
 process.env.AGENTPOD_TASKS_FILE = '';
 
-const { asksRevision, confirmsFix, continuesFinal, exportFormats, followsFinal, LEFT_MARK, loadFinal, refersToFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
+const { asksRevision, confirmsFix, continuesFinal, continuesFix, exportFormats, followsFinal, LEFT_MARK, loadFinal, refersToFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
 const { initAttachmentStore } = await import('../server/attachmentStore.ts');
 const { handleUserMessage, taskManager } = await import('../server/exec/orchestrator.ts');
 const { getStoredArtifact } = await import('../server/artifacts.ts');
@@ -107,10 +107,10 @@ it('没改成的修改、确认和追问之后仍接着同一份文稿；换过�
   assert.ok(!followsFinal(FIRST, [FIRST, '各区域有多少订单']));
   assert.ok(!followsFinal(FIRST, [FIRST, '各区域有多少订单', '把报告里的 7 件改成 9 件']));
   assert.ok(!followsFinal(FIRST, []));
-  // 改完提示别处还有旧数字：说把剩下的也改掉，就接着改
+  // 改完提示别处还有旧数字：说把剩下的也改掉，就接着改；但不算看过冲突原文后的确认，仍要核对
   const left = '已修改 2 处。' + LEFT_MARK + '，请看是不是同一件事：封面「7」。';
-  for (const x of ['剩下的也改掉', '那几处一起改', '仍按我的要求修改']) assert.ok(confirmsFix(x, left), x);
-  assert.ok(!confirmsFix('其余的不用改', left) && !confirmsFix('剩下的也改掉', '普通回答'));
+  for (const x of ['剩下的也改掉', '那几处一起改', '仍按我的要求修改']) assert.ok(continuesFix(x, left) && !confirmsFix(x, left), x);
+  assert.ok(!continuesFix('其余的不用改', left) && !continuesFix('剩下的也改掉', '普通回答'));
 });
 
 it('加一章并补充新事实：旧章节照搬，不重新通读，新说明列进资料', async () => {
