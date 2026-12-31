@@ -635,9 +635,11 @@ test('#451 R9 计划分母不能当成交付实绩，剩余数量不代表未开
   assert.doesNotMatch(check(shift,'剩余200件未完成。').join(), /是否已经开工/);
 });
 
-test('#485 指定顺序的交接不声明 brief，读者简称不自动获得执行权', async () => {
+test('#485 指定顺序的交接只向模型索要建议，读者简称不自动获得执行权', async () => {
   const { operationsBrief } = await import('../server/operationsBrief.ts');
-  assert.equal(operationsBrief({prompt: tasks.docx, docs: []}, 'docx'), undefined);
+  // R22 起改用固定版式（详见 handover-brief.test.ts）；带其他要求时仍不提供 brief
+  assert.equal(operationsBrief({prompt: tasks.docx, docs: []}, 'docx')?.declaration.handover, true);
+  assert.equal(operationsBrief({prompt: tasks.docx + '附责任表格。', docs: []}, 'docx'), undefined);
   for (const verb of ['已推进至', '已进行到'])
     assert.throws(() => check(tasks.docx, '试制' + verb + '放行判定环节。'), /没有依据/);
   for (const text of ['计划进入放行环节', '尚未进入放行阶段', '建议核对是否已进行到放行环节'])
