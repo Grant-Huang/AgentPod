@@ -179,7 +179,7 @@ export const asksOutput = (text: string) => /产量|产出|达成|多少件|几�
 /** 要读的范围：spans 是问到的日子，previous 是上一班 */
 export interface OutputScope { spans: DateSpan[]; previous: boolean }
 
-/** 工厂那一半问的是哪几天、是否问上一班的产量；都认不出时返回 undefined（上旬、年底等交给模型查）。新闻小段里的日子不算 */
+/** 工厂那一半问的是哪几天、是否问上一班的产量；都认不出时返回 undefined（月初、年中等交给模型查）。新闻小段里的日子不算 */
 export function outputScope(prompt: string, today: string): OutputScope | undefined {
   const plant = prompt.split(/[。？！?!；;，,\n]/).filter((part) => !NEWS.test(part)).join('，');
   // 新闻和工厂写在同一小段里拆不开时，看整句
