@@ -4,6 +4,9 @@
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 
+/** 用户在提问里说明的情况，标签和文末来源都这样写 */
+export const STATED_ABOUT = '用户提供，未核对';
+
 const GROUP = /[ \t]*[[【（(]\s*资料\s*\d+(?:\s*(?:[、,，;；]|和|与)\s*(?:资料\s*)?\d+)*\s*[\]】）)]/g;
 const MARK = /\[资料(\d+)\]/g;
 
@@ -54,6 +57,7 @@ export function docLabel(docs: UploadedDocumentContext[], i: number): string {
   const about = d.web ? [d.web.domain, d.web.publishedDate ? '发布 ' + d.web.publishedDate : '发布时间未知'].filter(Boolean).join('，') : '';
   // 企业内部素材的时间和范围写在正文开头几行；节选可能带不到，所以称呼里也带上
   if (d.data) return '资料 ' + (i + 1) + ' ' + d.fileName + '（' + d.data.about + '）';
+  if (d.userStated) return '资料 ' + (i + 1) + ' ' + d.fileName + '（' + STATED_ABOUT + '）';
   return '资料 ' + (i + 1) + ' ' + d.fileName + (about ? '（网页，' + about + '）' : '');
 }
 
@@ -75,7 +79,7 @@ export function citationIndex(docs: UploadedDocumentContext[]) {
 const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const about = (d: UploadedDocumentContext) => d.web
   ? [d.web.domain, d.web.publishedDate ? '发布 ' + d.web.publishedDate : '发布时间未知', '获取 ' + d.uploadedAt.slice(0, 10)].filter(Boolean).join(' · ')
-  : d.data?.about ?? '上传的附件';
+  : d.data?.about ?? (d.userStated ? STATED_ABOUT : '上传的附件');
 
 export function referencesHtml(cited: UploadedDocumentContext[]): string {
   if (!cited.length) return '';

@@ -30,6 +30,7 @@ import {
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
+import { STATED_RULES } from './statedFacts.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
@@ -46,7 +47,7 @@ import {
   dropLineMarks, lineMarks,
 } from './sourceFidelity.ts';
 import {
-  CITATION_RULES, DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, stripCitations,
+  CITATION_RULES, DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, STATED_ABOUT, stripCitations,
 } from './citations.ts';
 import type {
   GatewaySettings, GeneratedArtifact, ModelEndpointConfig,
@@ -384,13 +385,15 @@ function cardList(cards: Card[], limit = 14_000) {
     .join('\n');
 }
 /** 只保留两端都能对应到要点（因而有原文出处）的关系 */
-function relationLines(data: any, cards: Card[]) {
+function relationLines(data: any, cards: Card[], docs: UploadedDocumentContext[]) {
   const at = new Map(cards.map((c) => [c.id, c.line]));
   const byId = new Map(cards.map((c) => [c.id, c]));
   // “修正”会让写作和核对一律以 from 为准：from 在同一份资料里反而更靠前的，是模型把先后说反了，不能用
   const reversed = (r: any) => {
     const from = byId.get(r.from), to = byId.get(r.to);
-    return r.type === '修正' && from && to && from.doc === to.doc && from.line < to.line;
+    return r.type === '修正' && from && to && (
+      // 用户说明的情况没有核对过，不能修正别的资料，也不能被别的资料修正
+      docs[from.doc - 1]?.userStated || docs[to.doc - 1]?.userStated || (from.doc === to.doc && from.line < to.line));
   };
   if (!Array.isArray(data.relations)) throw Error('缺少 relations');
   return data.relations.slice(0, 60).flatMap((r: any) =>
@@ -700,6 +703,7 @@ export async function writeChapters(p: {
     (docs.length ? SOURCE_FIDELITY_RULES + '\n' : '') +
     (citing ? CITATION_RULES : '') +
     (internal ? DATA_RULES : '') +
+    (docs.some((d) => d.userStated) ? STATED_RULES : '') +
     (p.rules ? '用户技能的写作要求（与上文冲突时仍按上文的输出格式）：\n' + p.rules.slice(0, 3000) + '\n' : '') +
     p.context;
   const ask = async <T>(
@@ -1120,7 +1124,10 @@ export async function writeChapters(p: {
       );
       const name = '通读资料 ' + (i + 1) + '/' + read.length;
       const prior = evidenceLog.cached.get(i);
-      let result = prior ? { cards: prior, misquoted: 0 } : await readBlock(name, '');
+      let result = prior ? { cards: prior, misquoted: 0 }
+        // 用户说明的情况已经是逐条核对过的原话，每条就是一条要点，不必再问模型
+        : docs[block.doc - 1].userStated ? { cards: block.text.split('\n').flatMap((x, k) => (x.trim() ? [{ doc: block.doc, line: block.start + k, claim: x, quote: x, caveat: STATED_ABOUT }] : [])), misquoted: 0 }
+        : await readBlock(name, '');
       // 大半引文对不上时，剩下的几条撑不起大纲：说明原因重读一次，取核对上的更多的一次
       if (!result || result.misquoted > result.cards.length) {
         const again = await readBlock(name + '（重试）', '上次多数 quote 在原文里找不到，已作废。这次先找到原句，再一字不差地复制。\n');
@@ -1153,7 +1160,9 @@ export async function writeChapters(p: {
         save();
       }
       if (!state.settled) {
-        const items = await optional(ask(scanner, '查找最终说法', settledRequest(plainSource(), state.cards), 4500, (o) => parseSettled(o, docs, state.cards), () => null as Settled[] | null), null);
+        // 用户在提问里的说法没有核对过，不能当成资料的最终说法，也不会被资料替换：两种说法都要写
+        const filed = docs.filter((d) => !d.userStated);
+        const items = await optional(ask(scanner, '查找最终说法', settledRequest(plainSource(), state.cards), 4500, (o) => parseSettled(o, filed, state.cards.filter((c) => filed[c.doc - 1])), () => null as Settled[] | null), null);
         if (!items) alertUser('审核', '没能查出资料里前后改口的事项，涉及先后变更的说法请核对');
         else if (items.length) state.reviewed.push('查出 ' + items.length + ' 件有最终说法的事：' + items.map((x) => x.subject + '：' + x.final).join('；'));
         state.settled = items ?? [];
@@ -1182,7 +1191,7 @@ export async function writeChapters(p: {
           (state.gist ? '全文主线：' + state.gist + '\n' : '') + cardList(state.cards),
         3000,
         // 中间说法也“修正”过更早的说法，但它自己后来又被替换，留着会被当成现行说法
-        (o) => relationLines(o, state.cards).filter((r) => !isStale(Number(/^\[(\d+)\]\(L\d+\) 修正/.exec(r)?.[1] ?? 0), state.settled ?? [])),
+        (o) => relationLines(o, state.cards, docs).filter((r) => !isStale(Number(/^\[(\d+)\]\(L\d+\) 修正/.exec(r)?.[1] ?? 0), state.settled ?? [])),
         () => [] as string[],
       ), [] as string[]);
       save();
@@ -2479,7 +2488,8 @@ export async function writeChapters(p: {
       [docs.filter((d) => d.data?.kind === 'sql').length, '份表格查询结果'],
       [docs.filter((d) => d.data?.kind === 'world').length, '份业务系统数据'],
       [docs.filter((d) => d.data?.kind === 'knowledge').length, '份知识库条款'],
-      [docs.filter((d) => !d.web && !d.data).length, '份附件'],
+      [docs.filter((d) => !d.web && !d.data && !d.userStated).length, '份附件'],
+      [docs.filter((d) => d.userStated).length, '份提问里说明的情况（未核对）'],
     ].filter(([count]) => count).map(([count, label]) => count + ' ' + label);
     const checks = [
       report,
