@@ -960,3 +960,23 @@ test('R20 复测状态不能证明前序工序完成；同批待判不降低已�
   for (const text of ['待判结果不会让合格率下降', '待判不代表合格率下降', '待判转不合格，已判合格率可能下降', '待判结果影响班末预测，合格率可能下降'])
     check(tasks.pptx, text);
 });
+
+test('R21 续页情景和区间按已完成量核对，保留计划占比和其他时段', () => {
+  for (const s of ['若全部判不合格，合格率将降至76%', '实际合格率将降至76%', '合格率可能介于76%–80%', '合格率介于95%至105%'])
+    assert.throws(() => check(shift, '合格占计划76%\n' + s), /95%|100%/);
+  for (const s of ['合格占计划可能介于76%–80%', '合格率可能介于95%–100%', '班末合格率可能介于76%–80%'])
+    check(shift, s);
+  assert.throws(() => check(shift.replace('760','720').replace('40件','80件'), '合格率将降至72%'), /90%/);
+});
+
+test('R21 责任岗位需有依据，换型时长不能证明停机分类', () => {
+  const source = '只依据已给事实。面向现场主管。' + handover;
+  const duty = '责任岗位：现场主管负责跟进执行';
+  assert.throws(() => check(source, duty), /读者身份/);
+  check(source + '现场主管负责跟进执行。', duty);
+  check(source, '建议由现场主管负责跟进执行');
+  const report = '只依据已给事实。' + loss;
+  assert.throws(() => check(report, '换型25分钟为计划性时间'), /分类依据/);
+  check(report, '建议核实换型是否属于计划性停机');
+  check(report + '换型属于计划性停机。', '换型25分钟为计划性时间');
+});
