@@ -97,6 +97,11 @@ export const asksRevision = (prompt: string) =>
   prompt.length <= 300 && !/[?？]|吗\s*[。]?$|怎么|如何|为什么|建议|不要改|别改|\d\s*万?\s*字/.test(prompt) &&
   new RegExp(EDIT + '[^，,。；\\n]{0,12}' + PART + '|' + PART + '[^，,。；\\n]{0,12}' + EDIT).test(prompt);
 
+/** 只是要加一章，没有要求动别的章节：旧章节由代码固定照搬，不交给大纲模型决定 */
+export const onlyAddsChapter = (prompt: string) =>
+  /(?:增加|新增|加上?|补上?|补充|插入|再写)\s*[一1]?[^，,。；\n]{0,8}章/.test(prompt) &&
+  !/删|去掉|精简|缩|扩写|展开|重写|改|合并|拆|调整|更正|修正|替换|换成|不要加|别加|[?？]|[加增补写]\S{0,3}(?:[两二三四五六七八九十几2-9]|\d{2,})\s*章/.test(prompt);
+
 /** 改动篇章结构或整段重写：要走分章写作，不能逐字替换 */
 const RESTRUCTURE = /(?:增加|加上?|补充|补上|新增|插入|扩写|展开|缩短|精简|压缩|重写|改写|合并|拆成|改短|改长)[^，,。；\n]{0,12}(?:章|讲|节|全文|结论|开头|结尾|案例|部分|内容|报告|文章)|(?:章|讲|节|全文|结论|开头|结尾)[^，,。；\n]{0,8}(?:扩写|展开|缩短|精简|压缩|重写|改写|合并|拆成|改短|改长)/;
 /** 更正、替换一类的说法；“改成、改为”后面要有具体的数字或引号，否则可能是换写法 */
@@ -120,11 +125,31 @@ export const asksAboutProduct = (prompt: string) =>
 
 /** 因资料与要求相反而没有改动时，回复以它开头；用户随后确认时据此接上 */
 export const HELD_MARK = '这份文稿没有改动';
-/** 看过原文后仍要求修改 */
+/** 改完后，别处还有相同的旧数字没有改时，回复里带上它 */
+export const LEFT_MARK = '下面这些地方还有相同的旧数字或旧文字，没有改';
+const REFUSE = /[?？]|不改|不用改|别改|不要改/;
+const INSIST = /仍按|仍然?要?改|还是(?:要|按|改)|坚持|确认(?:修改|要改|改)|按我(?:说|的)/;
+const REST = /(?:剩下|其余|其他|这些|那些|这几|那几|都|全部?|一起|一并)[^，,。；\n]{0,8}改/;
+/** 看过原文后仍要求修改：不再与资料核对 */
 export const confirmsFix = (prompt: string, lastReply: string | undefined) =>
-  Boolean(lastReply?.includes(HELD_MARK)) && prompt.length <= 300 && !/[?？]|不改|不用改|别改|不要改/.test(prompt) &&
-  /仍按|仍然?要?改|还是(?:要|按|改)|坚持|确认(?:修改|要改|改)|按我(?:说|的)/.test(prompt);
+  Boolean(lastReply?.includes(HELD_MARK)) && prompt.length <= 300 && !REFUSE.test(prompt) && INSIST.test(prompt);
+/** 提示过还有几处没改之后，要求接着改。用户没有看过冲突的原文，仍要先与资料核对：对话更早处可能有被拦下的修改 */
+export const continuesFix = (prompt: string, lastReply: string | undefined) =>
+  Boolean(lastReply?.includes(LEFT_MARK)) && prompt.length <= 300 && !REFUSE.test(prompt) && (INSIST.test(prompt) || REST.test(prompt));
 
 /** 紧接着上一份文稿、没有另起话题的格式要求：“再做一份 10 页的 PPT” */
 export const continuesFinal = (prompt: string) =>
   prompt.length <= 80 && /^\s*(?:请|帮我|麻烦)*(?:再|另|也|还|换|改|转)/.test(prompt) && formatsIn(prompt).kinds.length > 0 && !/关于|主题|题目|介绍/.test(prompt);
+
+const SMALL_TALK = /^(?:好的?|可以|行|嗯+|收到|明白|知道了|谢谢|多谢|辛苦了?)[，,。.！!~～\s]*(?:谢谢|辛苦了?)?[。.！!~～\s]*$/;
+/**
+ * 从这次提问往回看，是不是一直在说最近交付的那份文稿：直到交付它的那次提问为止，中间每一句都是改它、换格式、确认或问到它。
+ * 只看上一句的话，一次没改成的修改就会让后面的要求都接不上。换过话题的不算
+ */
+export function followsFinal(delivered: string, asked: string[]): boolean {
+  for (const x of asked.map((s) => s.trim()).reverse()) {
+    if (x && delivered.trim().endsWith(x.replace(/^换主线\s*[:：]\s*/, ''))) return true;
+    if (!(asksFix(x) || asksRevision(x) || exportFormats(x).length || refersToFinal(x) || SMALL_TALK.test(x) || (x.length <= 60 && (INSIST.test(x) || REST.test(x))))) return false;
+  }
+  return false;
+}

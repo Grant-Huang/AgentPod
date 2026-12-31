@@ -10,6 +10,7 @@ import { gatherSmallMaterials, matchWriting, smallStages } from '../exec/small/f
 import { writeChapters as writeSmallChapters } from '../exec/small/chapterWriter.ts';
 import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
 import { gatherStated } from '../exec/statedFacts.ts';
+import { reusableDraft } from '../exec/reuse.ts';
 import { stagesFromDag } from '../exec/sourceDag.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
 import { buildSchemaPrompt } from './prompts.ts';
@@ -127,9 +128,10 @@ export async function runChapterDelivery(
         record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u) });
       if (failed) notes.push('没能识别提问里说明的情况，其中的内容没有单独标明是用户提供的');
       if (checkpoint) {
-        // 说明的情况变了，资料就变了：据旧资料提取的要点和章节不能续用
-        if (stated.doc?.fullText !== before) checkpoint.draft = undefined;
+        const old = { ...checkpoint };
         checkpoint.stated = stated;
+        // 只是多说了几件事：要点续用，大纲按新情况重列，不受影响的章节可以照搬。原来的说法变了才全部作废
+        if (stated.doc?.fullText !== before) checkpoint.draft = reusableDraft(old, checkpoint, true);
       }
       if (stated.doc) sources.push(stated.doc);
     }
