@@ -210,7 +210,10 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
     // 来源从哪一刻才开始有数据：之前的日子是没有记录，不是没有生产
     const start = (listResult?.time_context as { anchor?: { anchor_local?: string } } | undefined)?.anchor?.anchor_local;
     const early = start && spans.some((s) => s.from <= start.slice(0, 10));
-    annotate({ ...asked, no_shift_to_read: `没有可读的班次：${missing.join('、')}。${early ? `来源从 ${start.slice(0, 16).replace('T', ' ')} 才开始有数据，更早的产量未知（来源没有记录）。` : ''}如实说明，不要用其他日期代替` });
+    const note = `没有可读的班次：${missing.join('、')}。${early ? `来源从 ${start.slice(0, 16).replace('T', ' ')} 才开始有数据，更早的产量未知（来源没有记录）。` : ''}`;
+    annotate({ ...asked, no_shift_to_read: `${note}如实说明，不要用其他日期代替` });
+    // 问到的全都没有，才算有了结论；还问了别的时间或上一班时不下结论
+    if (!reads.length && !hasOtherPeriod(ctx.prompt) && !/上一?个?班/.test(ctx.prompt)) run.noShiftNote = note;
   }
   if (!ops.attainment) return;
   const done: ShiftResult[] = [];

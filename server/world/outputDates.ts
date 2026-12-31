@@ -7,7 +7,9 @@
  * 上半年、去年下半年；前三季度、一到三季度、今年前 11 个月；月底、上个月底、11月底（按最后 3 天算，作为区间的一端时算最后一天）；
  * 上旬（1–10 日）、中旬、下旬（21 日到月末）；季度末（最后 3 天）、年底（12 月整月），作为区间的一端时也算最后一天；
  * 以及“A 到 B”“A 以来”“A 至今”。一周从周一算起。没写年份或月份时，日子取离站点日期最近的，月份取最近已开始的。
- * 月初、年中、“截至某日”等不认，交给模型自己查。
+ * 月初、季度初（最前 3 天）、年初（1 月整月）、年中（6 月整月），作为区间的一端时算第一天（年中：起点 7 月 1 日，终点 6 月 30 日）；
+ * “截至某日”“到某日为止”“到某日一共”：没说起点就从当年 1 月 1 日累计，“本月截至 24 日”从月初累计。
+ * “月底前”“某日之后”“本季度下旬”等不认，交给模型自己查。
  */
 export interface DateSpan { name: string; from: string; to: string }
 
@@ -30,7 +32,7 @@ const nearest = (dates: Array<string | undefined>, today: string) =>
 
 const WEEK = '(?:周|星期|礼拜)';
 /** 只写“24号”时，后面要像在说日期，免得把“3号线”“2号机”当成日子 */
-const DAY_ONLY_TAIL = '(?=\\s*(?:$|[的到至和与、，,~～—–-]|产|达成|一共|总共|共|做|生产|完成|合格|多少|以来|开始|起))';
+const DAY_ONLY_TAIL = '(?=\\s*(?:$|[的到至和与、，,~～—–-]|产|达成|一共|总共|总计|累计|为止|共|做|生产|完成|合格|多少|以来|开始|起))';
 /** 中文数字开头：“本月二十四日”“今年十二月二十四日”。“一共”“一个”不算；“本季度十一月”另按月份认 */
 const CN_DIGIT = '(?:[二三四五六七八九十]|一(?![共个]))';
 const CN = `(?!(?:十[一二]?|[一二三四五六七八九])月(?!\\s*(?:\\d|${CN_DIGIT})))${CN_DIGIT}`;
@@ -53,12 +55,12 @@ const TOKEN = new RegExp([
   '(?<slash>(?<![\\w./-])(?<m4>\\d{1,2})[-/](?<d4>\\d{2})(?!\\s*(?:[\\w./%％:：-]|[点时件台套个人班月号])))',
   `(?<dd>(?<![\\d第近前去连续月]|(?<![日号])-)(?:(?<relm>上个?月|本月|这个?月)的?)?(?<d5>\\d{1,2})[日号]${DAY_ONLY_TAIL})`,
   // 月底。“到月底”“下个月底”“每月底”说的是以后或好几次，不认；“月末班”是末班
-  `(?<mend>(?:(?:(?:(?<ey>(?<!\\d)\\d{4})年|(?<erel>去年|今年)的?)?(?<![\\d第一二三四五六七八九十])(?<em>\\d{1,2}|十[一二]?|[一二三四五六七八九])月(?:份)?|(?<erel2>上+个?月|本月|当月|这个?月))(?:的?月)?|(?<![\\d第一二三四五六七八九十上本当这下每个各])月)[底末](?!班))`,
+  `(?<mend>(?:(?:(?:(?<ey>(?<!\\d)\\d{4})年|(?<erel>去年|今年)的?)?(?<![\\d第一二三四五六七八九十])(?<em>\\d{1,2}|十[一二]?|[一二三四五六七八九])月(?:份)?|(?<erel2>上+个?月|本月|当月|这个?月))(?:的?月)?|(?<![\\d第一二三四五六七八九十上本当这下每个各])月)(?<mat>[底末初])(?!班))`,
   // 旬。“下个月上旬”“每月下旬”不认
   `(?<xun>(?:(?:(?:(?<xy>(?<!\\d)\\d{4})年|(?<xrel>去年|今年)的?)?(?<![\\d第一二三四五六七八九十])(?<xm>\\d{1,2}|十[一二]?|[一二三四五六七八九])月(?:份)?|(?<xrel2>上+个?月|本月|当月|这个?月))的?|(?<!月的?|[每各上中下]))(?<xa>[上中下])(?<xb>[中下])?旬(?!\\s*的?(?:末|最后|最初|头|第)))`,
   // 季度末、年底。“每季度末”“每年年底”“下季度末”不认
-  `(?<qend>(?:(?:(?:(?<qey>(?<!\\d)\\d{4})年?|(?<qerel>去年|今年))的?|(?<![前近后\\d一二三四]))第?(?<qen>[一二三四1-4])季度|(?<qerel2>上+一?个?|[本这]一?个?|当)季度|(?<![前近后\\d一二三四每各个下])季度?)的?[底末](?!班))`,
-  `(?<yend>(?:(?:(?<yey>(?<!\\d)\\d{4})年|(?<yerel>去年|今年|本年))的?年?|(?<![去今前明后本每上半\\d]|[每往历]年的?)年)[底末](?!班))`,
+  `(?<qend>(?:(?:(?:(?<qey>(?<!\\d)\\d{4})年?|(?<qerel>去年|今年))的?|(?<![前近后\\d一二三四]))第?(?<qen>[一二三四1-4])季度|(?<qerel2>上+一?个?|[本这]一?个?|当)季度|(?<![前近后\\d一二三四每各个下])季度?)的?(?<qat>[底末初])(?!班))`,
+  `(?<yend>(?:(?:(?<yey>(?<!\\d)\\d{4})年|(?<yerel>去年|今年|本年))的?年?|(?<![去今前明后本每上半\\d]|[每往历]年的?)年)(?<yat>[底末初])(?!班))`,
   // 整月。“上个月底”“上个月前三天”“比上个月同期”说的不是整月，不认
   `(?<mon>(?:(?<ym>(?<!\\d)\\d{4})年|(?<rel3>去年|今年)的?)?(?<![\\d第一二三四五六七八九十])(?<m6>\\d{1,2}|十[一二]?|[一二三四五六七八九])月(?:份)?(?!\\s*\\d|龄)${WHOLE}|(?<relm2>上+个?月|本月|当月|这个?月)${WHOLE})`,
   // 季度。“前三季度”“一二季度”“Q2型号”不认
@@ -69,8 +71,8 @@ const TOKEN = new RegExp([
   `(?<cum>(?:(?<cy>(?<!\\d)\\d{4})年?|(?<crel>去年|今年))?的?(?:前(?<cq>[一二两三四1-4])个?季度|第?(?<![\\dQq前近后一二三四])(?<qa>[一二三四1-4])\\s*(?:到|至|[~～—–-])\\s*第?(?<qb>[一二三四1-4])季度)${WHOLE}`
     + `|(?:(?<cy2>(?<!\\d)\\d{4})年?|(?<crel2>去年|今年))的?前(?<cm>\\d{1,2}|十[一二]?|[一二两三四五六七八九])个月`
     + `|(?:(?<cy3>(?<!\\d)\\d{4})年?|(?<crel3>去年|今年))?的?(?<half>[上下])半年度?(?!\\s*的?(?:底|初|末|前|后|第|最后|同期)))`,
-  // 年。“年初”只在“年初至今”“年初以来”里认
-  '(?<ystart>(?:今年?|(?<![去今前明后年\\d]))年初(?=\\s*(?:至|到|以来|起(?!来)|开始)))',
+  // “今年中”多半是“今年之内”，“一年中”“年中无休”也不是六月
+  `(?<ymid>(?:(?<my>(?<!\\d)\\d{4})年?|(?<mrel>去年|今年|本年)的?|(?<![去今前明后本每上半一两几全整这\\d]|[每往历]年的?))年中(?!班|无|间))`,
   `(?<yr>(?:今年|本年|去年|(?<!\\d)(?<yy>\\d{4})年)度?${WHOLE_YEAR})`,
   // 周末。“本周末班”是本周的末班，不认
   `(?<wend>(?:(?<rw3>上+一?个?|[本这]一?个?)|(?<![下每个两几次]|[每下]周))周末(?!班))`,
@@ -80,17 +82,17 @@ const TOKEN = new RegExp([
   `(?<wd>(?<rw>上+一?个?|[本这]一?个?)?(?<![下每])${WEEK}(?<w>[一二三四五六日天](?![共直起样个均]|\\s*条)))`,
   `(?<wk>(?<rw2>上+一?个?|[本这]一?个?)${WEEK}(?!末))`,
   '(?<today>今[天日]|当班|这[一个]*班)', '(?<yday>昨[天日晚])', '(?<yday2>(?<!大)前[天日](?!气))',
-  '(?<now>至今|到?目前(?:为止)?|到?现在(?:为止)?)',
+  '(?<now>至今(?![年天日])|到?目前(?:为止)?|到?现在(?:为止)?)',
 ].join('|'), 'g');
 
 /**
- * 认不出，或写法说的不是确定的某几天（“截至 12 月 24 日”“24 日之后”）时返回空。
+ * 认不出，或写法说的不是确定的某几天（“24 日之后”“月底前”）时返回空。
  */
 export function parseDates(text: string, today: string): DateSpan[] {
   // “今年各月下旬”“上个月每周三”只要其中一部分，不能给整段合计
   if (/[每各]个?(?:周末|(?:月|季度?|年|周|星期|礼拜)的?[年月]?(?:[上中下]{1,2}旬|[底末初]|[二三四五六天]|一(?!共)|日(?!均)))/.test(text)) return [];
   const [year, month] = today.split('-').map(Number);
-  const spans: Array<DateSpan & { start: number; end: number; week?: number }> = [];
+  const spans: Array<DateSpan & { start: number; end: number; week?: number; asOf?: boolean }> = [];
   for (const m of text.matchAll(TOKEN)) {
     const g = m.groups!;
     const start = m.index;
@@ -101,6 +103,13 @@ export function parseDates(text: string, today: string): DateSpan[] {
     // “24、25号”“10到12月”前面还有一个没写单位的数：只认后一个会少算，整句都不认
     const dangling = /\d\s*[、，,和与到至~～—–-]\s*$/.test(text.slice(last?.end ?? 0, start));
     const cnDangling = /[一二三四五六七八九十]\s*[、，,和与到至~～—–-]\s*$/.test(text.slice(last?.end ?? 0, start));
+    // “截至昨天”“到昨天为止”“到上个月底一共”：从头累计到这一天
+    const before = text.slice(0, start);
+    const cumulative = /截[至止]到?\s*$/.test(before) || (/(?:到|至)\s*$/.test(before) && !ranged && /^\s*(?:为止|一共|总共|总计|共|累计)/.test(text.slice(end)));
+    if (g.now && cumulative && /截/.test(before.slice(-3)) && !last && !/今[天日]|当班|本班|这个?班/.test(text)) {
+      spans.push({ name: `截至${m[0]}（从 ${year}-01-01 累计）`, from: `${year}-01-01`, to: today, start, end, asOf: true });
+      continue;
+    }
     if (g.now) {
       // “12月24日至今”“本周到目前”接在前一个日子后面；单独出现才表示今天
       if (last && gap!.trim() === '' && last.from <= today) Object.assign(last, { to: today, end, name: last.to === today ? last.name : `${last.name}至今` });
@@ -143,21 +152,23 @@ export function parseDates(text: string, today: string): DateSpan[] {
       name = m[0];
     } else if (g.mend || g.qend || g.yend) {
       // “到月底”“离年底”没有起点，说的是以后
-      if (/(?:到|至|离|距离?)\s*$/.test(text.slice(0, start)) && !ranged) return [];
+      if (/(?:到|至|离|距离?)\s*$/.test(before) && !ranged && !cumulative) return [];
       const after = text.slice(end);
       // 作为区间的一端（“上个月底至今”“年初到上个月底”）或“月底那天”是最后一天；“月底五天”按说的天数
-      const openStart = /^\s*(?:以来|开始|起(?!来)|至|到)/.test(after);
-      const single = ranged || openStart || /^\s*的?(?:那一?天|当[天日])/.test(after);
-      const said = after.match(/^\s*的?(?:最后|后)?的?\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*天/);
+      const openStart = /^\s*(?:以来|开始|起(?!来)|至|到|截[至止])/.test(after);
+      const head = (g.mat ?? g.qat ?? g.yat) === '初';
+      const single = ranged || cumulative || openStart || /^\s*的?(?:那一?天|当[天日])/.test(after);
+      const said = after.match(/^\s*的?(?:最后|后|头|前)?的?\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*天/);
       const days = single ? 1 : said ? count(said[1]) ?? 0 : g.yend ? 31 : 3;
       // “年底最后一周”说的是更短的一段
-      if (days < 1 || days > 31 || (!said && /^\s*的?最后(?!一?个?月)/.test(after))) return [];
+      if (days < 1 || days > 31 || (!said && /^\s*的?(?:最后|第|头|前)(?!一?个?月)/.test(after))) return [];
       const lastDay = (y: number, n: number) => addDays(iso(Date.UTC(y, n, 1)), -1);
       // 只写“月底”“季度末”“年底”：区间里跟着起点走，否则取最近已开始的那个
       const step = g.mend ? 1 : g.qend ? 3 : 12;
       const endOf = (y: number, n: number) => lastDay(y, Math.ceil(n / step) * step);
       const recent = (y: number, n: number) => {
         const d = endOf(y, n);
+        if (head) return d;
         // “月底五天”是否已到，仍按最后 3 天判断：27 日问的是上个月底
         return addDays(d, 1 - (g.yend ? days : Math.min(days, 3))) > today ? endOf(y, n - step) : d;
       };
@@ -174,13 +185,23 @@ export function parseDates(text: string, today: string): DateSpan[] {
       } else if (g.yend && (g.yey || g.yerel)) {
         if (g.yey && dangling) return [];
         close = lastDay(g.yey ? +g.yey : year - (g.yerel === '去年' ? 1 : 0), 12);
-      } else if (ranged && (last!.name !== '年初' || g.yend)) {
+      } else if (ranged && (!/年初$/.test(last!.name) || g.yend)) {
         const [y, n] = last!.to.split('-').map(Number);
-        close = endOf(y, n);
+        // “11月20日到月初”的月初是下个月的
+        close = endOf(y, head ? n + step : n);
       } else close = recent(year, month);
-      from = addDays(close, 1 - days);
-      to = single ? from : clip(from, close);
-      name = single ? m[0] : g.yend && !said ? `${m[0]}（按 12 月算）` : `${m[0]}（按最后 ${days} 天算）`;
+      // “到月底一共”问的是以后
+      if (cumulative && !(g.em || g.erel2 || g.qen || g.qerel2 || g.yey || g.yerel)) return [];
+      const [cy, cm] = close.split('-').map(Number);
+      from = head ? iso(Date.UTC(cy, cm - step, 1)) : addDays(close, 1 - days);
+      to = single ? from : clip(from, addDays(from, days - 1));
+      name = single ? m[0] : g.yend && !said ? `${m[0]}（按 ${head ? 1 : 12} 月算）` : `${m[0]}（按最${head ? '前' : '后'} ${days} 天算）`;
+    } else if (g.ymid) {
+      const y = g.my ? +g.my : g.mrel ? year - (g.mrel === '去年' ? 1 : 0) : ranged ? +last!.to.slice(0, 4) : month < 6 ? year - 1 : year;
+      const openStart = /^\s*(?:以来|开始|起(?!来)|至|到|截[至止])/.test(text.slice(end));
+      from = openStart ? `${y}-07-01` : ranged || cumulative ? `${y}-06-30` : `${y}-06-01`;
+      to = openStart ? from : clip(from, `${y}-06-30`);
+      name = openStart || ranged || cumulative ? m[0] : `${m[0]}（按 6 月算）`;
     } else if (g.xun) {
       let y = year;
       let mm = month - back(g.xrel2);
@@ -235,9 +256,6 @@ export function parseDates(text: string, today: string): DateSpan[] {
       from = iso(Date.UTC(y, 3 * q - 3, 1));
       to = clip(from, addDays(iso(Date.UTC(y, 3 * q, 1)), -1));
       name = m[0];
-    } else if (g.ystart) {
-      from = make(year, 1, 1);
-      name = '年初';
     } else if (g.yr) {
       if (g.yy && dangling) return [];
       const y = g.yy ? +g.yy : g.yr.startsWith('去年') ? year - 1 : year;
@@ -264,16 +282,33 @@ export function parseDates(text: string, today: string): DateSpan[] {
     if (!from) return [];
     to ??= from;
     const span = { name: name || from, from, to, start, end, week };
-    // “截至某日”“某日之后”不是确定的几天；“某日以来”算到今天
-    if (/(?:截至|截止到?|自从?|早于|晚于)\s*$/.test(text.slice(0, start)) && !/^\s*(?:到|至|以来|起)/.test(text.slice(end))) return [];
+    // “自某日”“某日之后”不是确定的几天；“某日以来”算到今天
+    if (/(?:(?<!截)自从?|早于|晚于)\s*$/.test(before) && !/^\s*(?:到|至|以来|起)/.test(text.slice(end))) return [];
     // “前年三季度”“明年上半年”：只认得后半截会算错年份
     if (/[前明后]年的?\s*$/.test(text.slice(0, start))) return [];
     // “今年不算12月”“周末以外”：要的正好不是这几天
     if (/(?:除了?|不含|不算|不包括|不包含|扣除|去掉|排除)\s*$/.test(text.slice(0, start)) || /^\s*(?:以外|之外|除外|外(?=的|产|，|,|$))/.test(text.slice(end))) return [];
-    if (/^\s*(?:之后|以后|之前|以前|前|后)/.test(text.slice(end))) return [];
+    // “月底前”不是确定的几天；“月初前三天”是
+    if (/^\s*(?:之后|以后|之前|以前|前|后)/.test(text.slice(end)) && !(/初（按最前/.test(name) && /^\s*前\s*[\d一二两三四五六七八九十]+\s*天/.test(text.slice(end)))) return [];
     if (/^\s*(?:以来|开始|起(?!来))/.test(text.slice(end)) && from <= today) { span.to = today; span.name += '以来'; }
+    // “12月24日截止”没说从哪天起
+    if (!last && /^\s*截止?(?=的|产|一共|，|,|\s*$)/.test(text.slice(end))) return [];
+    if (cumulative) {
+      // 还没到的日子没有累计；“截至24日上午”“截至24日早班”只算到半天
+      if (to > today || /^\s*(?:的?(?:上午|中午|下午|早上|凌晨|[早中晚夜白]班)|\d+\s*[点时:：])/.test(text.slice(end))) return [];
+      const label = `截至${name || to}`;
+      // “本月截至24日”从月初累计；“12月20日截至24日”同理
+      if (last?.asOf) return []; // “截至24日和26日”是两个累计，交给模型
+      if (last && /^\s*(?:起|以来|开始)?(?:的产量|产量)?[，,]?\s*(?:截[至止]到?|到|至)\s*$/.test(gap!)) {
+        // “上周截至周三”的周三不在上周里：说不准
+        if (to < last.from || (to > last.to && last.from !== last.to)) return [];
+        Object.assign(last, { name: `${last.name.replace(/以来$/, '')}${label}`, to, end, week });
+      } else spans.push({ name: `${label}（从 ${to.slice(0, 4)}-01-01 累计）`, from: `${to.slice(0, 4)}-01-01`, to, start, end, week, asOf: true });
+      continue;
+    }
     // “今年上周”“本季度的12月”说的是后面那段；“本月周末”是好几个周末，不认
-    if (last && last.from !== last.to && /^\s*的?\s*$/.test(gap!)) {
+    if (last?.asOf && /^\s*[和与、跟]\s*$/.test(gap!)) return [];
+    if (last && !last.asOf && last.from !== last.to && /^\s*的?\s*$/.test(gap!)) {
       if (from < last.from || to > last.to || (g.wend && eachDay(last).length > 7) || ((g.mend || g.xun) && eachDay(last).length > 31) || (g.qend && eachDay(last).length > 92)) return [];
       spans.pop();
     }
@@ -282,13 +317,20 @@ export function parseDates(text: string, today: string): DateSpan[] {
       Object.assign(last!, { name: `${last!.name}到${span.name}`, to: span.to, end, week });
     } else spans.push(span);
   }
+  // “截至昨天，本月做了多少”从月初累计；“截至昨天，上周做了多少”问的只是上周
+  const [cut, main] = spans;
+  if (spans.length > 2 && spans.some((s) => s.asOf)) return [];
+  if (spans.length === 2 && cut.asOf && !main.asOf && main.from < main.to) {
+    spans.shift();
+    if (main.from <= cut.to && cut.to < main.to) Object.assign(main, { name: `${main.name}${cut.name.replace(/（从.*/, '')}`, to: cut.to });
+  }
   // 同一段说两遍只留一次
   return spans.filter((s, i) => spans.findIndex((o) => o.from === s.from && o.to === s.to) === i).map(({ name, from, to }) => ({ name, from, to }));
 }
 
 /** 提问里还有认不出的时间范围（“上周和上个月”的上个月） */
 export const hasOtherPeriod = (text: string) =>
-  /上个?月|本月|这个?月|下个?月|\d月|季度|[Qq][1-4](?![\w-])|半年|半月|年[初底末]|旬|同比|环比|[去今前明全]年|\d{4}年|同期|近\s*[\d一二两三四五六七八九十几]|最近|过去|周末|大前[天日]|下个?(?:周|星期|礼拜)|截[至止]/.test(withoutDates(text).replace(/[各每]个?(?:季度|月)|全年/g, ''));
+  /上个?月|本月|这个?月|下个?月|\d月|季度|[Qq][1-4](?![\w-])|半年|半月|年[初底末]|旬|同比|环比|[去今前明全]年|\d{4}年|同期|近\s*[\d一二两三四五六七八九十几]|最近|过去|周末|大前[天日]|下个?(?:周|星期|礼拜)/.test(withoutDates(text).replace(/[各每]个?(?:季度|月)|全年/g, ''));
 
 /** 去掉认得的日期写法后还剩什么 */
 export const withoutDates = (text: string) => text.replace(TOKEN, '');

@@ -87,6 +87,8 @@ export class HarnessRun {
   worldReadAttempted = false;
   /** 至少一次业务读取成功：之后回答里的数值才可能有依据 */
   worldReadOk = false;
+  /** 代码已查明问到的日子都没有可读的班次：写明是哪几天、为什么。此时回答里不该有产量 */
+  noShiftNote = '';
   /** 卡片指出能取到必填参数的查询：有它就不必向用户要产线、班次这些值 */
   parameterSource = '';
   /** 新闻已由代码检索成功（同时问新闻和工厂，或模型没有检索就作答） */
