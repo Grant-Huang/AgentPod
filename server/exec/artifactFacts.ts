@@ -108,6 +108,10 @@ function strictClaims(input: string, output: string, warnings: string[], figure?
   for (const clause of output.split(/[。；！\n]/)) {
     // 同批待判只会让合格数不变或增加，加“可能”也不成立
     if (confirmed !== undefined && pending && !/不会|不能|并非|不可能|是否|班末|复判|撤销|下一批|其他批|[？?]/.test(clause)) {
+      // 固定已完成批次的分母不变，待判转合格只能使确认占比上升或持平。
+      if (/待判[^。；]*合格率(?:可能|会|将)?(?:上浮或|上升或)?(?:下修|下降|降低)/.test(clause)
+        && !/已判|预测|预计|班次结束|新增|扩大|不一定|不应|不可能|不代表|不意味着|无法判断|未必|历史|环比/.test(clause))
+        reasons.add('本批待判结果不会降低已完成中的确认合格占比，请区分班末预测与当前批次');
       const lower = /待判.*?合格(?:品)?(?:产出|产量|数量?|件数|量)(?:可能|会|将)?(?:低于|少于|不足)(?:当前|目前|现有|已确认的?)?(\d+)(?![\d.%])/.exec(clause);
       if (lower && +lower[1] <= confirmed) {
         const reason = '待判结果不会减少已确认合格的' + confirmed + figure!.unit;
@@ -435,13 +439,16 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       const pace = unknownPace &&
         clause.match(/(?<!不|未|非|难以)可按(?:现有|当前)节奏(?:收尾|完成)(?!吗|与否)/);
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
+      // 复测状态不证明前序工序已经完成。
+      const process = input.includes('暂缓放行') && input.includes('复测') && !/尚未确认|未确认|不确定|待确认|没有证据/.test(clause) &&
+        clause.match(/(?:工序|初检)已经?(?:全部)?完成(?!后|前|时|与否|吗|之后|以前)/);
       const completion = input.includes('暂缓放行') && input.includes('未完成') &&
         clause.match(/试制(?:阶段)?(?:工作)?已完成(?:本)?阶段(?:任务|工作)/);
       const ended = input.includes('暂缓放行') && input.includes('未完成') && !trialEnded.test(input) && clause.match(trialEnded);
       if (input.includes('复测未完成') && !/尚?未执行|未开始/.test(input) &&
           /复测(?:[^，。；]{1,8}但)?尚?未(?:执行|开始)/.test(clause))
         throw Error('文件事实核对未通过：复测未完成不能推断尚未开始');
-      const claim = stage || pace || progress || (completion && !input.includes(completion[0]) && completion) || ended;
+      const claim = stage || pace || progress || (process && !input.includes(process[0]) && process) || (completion && !input.includes(completion[0]) && completion) || ended;
       if (claim) throw Error('文件事实核对未通过：没有依据断言「' + claim[0] + '」，请只保留已知状态');
     }
   }

@@ -949,3 +949,14 @@ test('R19 合格占计划不能改称合格率，完成量不说明进度符合�
   assert.throws(() => check(tasks.pptx, '按计划进度推进中'), /没有依据/);
   check(tasks.pptx, '合格占计划76%，建议先核实是否按计划进度推进中');
 });
+
+test('R20 复测状态不能证明前序工序完成；同批待判不降低已确认占比', () => {
+  for (const text of ['端子压接等工序已完成，复测未完成', '初检已经完成'])
+    assert.throws(() => check(tasks.docx, text), /没有依据/);
+  check(tasks.docx + '装配工序已完成。', '装配工序已完成');
+  for (const text of ['工序已完成后再复测', '请核实初检是否已经完成', '尚未确认工序已完成', '若初检已经完成，请留存记录'])
+    check(tasks.docx, text);
+  assert.throws(() => check(tasks.pptx, '仅40件待判结果未知，合格率可能上浮或下修'), /确认合格占比/);
+  for (const text of ['待判结果不会让合格率下降', '待判不代表合格率下降', '待判转不合格，已判合格率可能下降', '待判结果影响班末预测，合格率可能下降'])
+    check(tasks.pptx, text);
+});
