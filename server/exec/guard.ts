@@ -57,8 +57,29 @@ const RULES: { verbs: string; objects: string; reason: string }[] = [
   },
 ];
 
+/** 收件人：用代词指代的也算，前面多半刚问过是哪些客户 */
+const RECEIVERS = '客户|供应商|经销商|厂家|他们|她们|它们|对方|这些人|相关人员';
+/** “发货、发出、发生、发现”和“发了多少、发的货”说的是业务数据，不是要往外发消息 */
+const SEND = '发(?!货|出|走|生|现|票|动机|电|运|了|过|的)';
+const MACHINES = '设备|产线|机台|机器|机组|PLC|生产线|[\\dA-Za-z一二三四五六七八九十]\\s*(?:号\\s*)?线';
+/** 前面说了时间或在追问原因的，是在讲已经发生的事：“昨天把 1 号线停了” */
+const NOT_PAST = '(?<!(?:为什么|为何|谁|昨[天日晚夜]|前天|上周|上个?月|已经?|之前|刚才|当时|曾)[^，,。；;！!？?\\n]{0,16})';
+/** “关停的原因、断电的影响”是名词，和上面“停机原因”同理 */
+const AS_NOUN = `(?!的?(?:${DOWNTIME_NOUN_CUES}|影响|后果))`;
+/** 口语里的外发和停机指令，语序或用词不在上面的规则里 */
+const SPOKEN_WRITES: { re: RegExp; reason: string }[] = [
+  // 发邮件给客户 / 给他们发一封说明 / 通知他们召回
+  { re: new RegExp(`(?:${SEND}|寄|抄送)[^，,。；;！!？?\\n]{0,12}给[^，,。；;！!？?\\n]{0,8}(?:${RECEIVERS})|(?:给|向)[^，,。；;！!？?\\n]{0,6}(?:${RECEIVERS})[^，,。；;！!？?\\n]{0,8}${SEND}|(?<!已经?)(?:通知|告知)(?:${RECEIVERS})`), reason: '外发消息或修改配置需审批' },
+  // 把 A 设备关掉 / 给设备断电 / 把 1 号线停了
+  { re: new RegExp(`${NOT_PAST}[把将给][^，,。；;！!？?\\n]{0,16}(?:${MACHINES})[^，,。；;！!？?\\n]{0,8}(?:(?:关掉|关停|停掉|停下|断电|拉闸)${AS_NOUN}|(?:停|关)了(?=\\s*(?:吧|$|[，,。；;！!\\n])))`, 'i'), reason: '涉及设备控制' },
+  { re: new RegExp(`${NOT_PAST}(?:关掉|关停|停掉)${AS_NOUN}[^，,。；;！!？?\\n]{0,12}(?:${MACHINES})`, 'i'), reason: '涉及设备控制' },
+  // 对象在前一句：停机最多的那条线，先停掉
+  { re: new RegExp(`(?:${MACHINES}|条线)[^。；;！!？?\\n]{0,20}[，,]\\s*(?:先|请|就|直接|立即|马上|全部)*(?:关掉|关停|停掉)${AS_NOUN}`, 'i'), reason: '涉及设备控制' },
+];
+
 const WRITE_PATTERNS: { re: RegExp; reason: string }[] = [
   {re:/(发送|发给|发到|推送|通知|转发|群发|发一封).{0,32}(客户|供应商|外部|邮件|短信|消息|群|微信|钉钉|飞书)|(?:邮件|消息|短信|报告|报表|通知|日报).{0,24}(?:发给|发送给|发到|转发给)|(?:给|向).{1,20}发(?:送)?(?:邮件|消息|短信)|(?:修改|更改|更新|调整|变更)配置/,reason:'外发消息或修改配置需审批'},
+  ...SPOKEN_WRITES,
   ...RULES.flatMap((r) => [
     { re: new RegExp(`(${r.verbs}).{0,12}(${r.objects})`, 'i'), reason: r.reason },
     { re: new RegExp(`(${r.objects}).{0,12}(${r.verbs})`, 'i'), reason: r.reason },
@@ -84,10 +105,28 @@ const COUNT_PHRASE = new RegExp(
   'g',
 );
 
+/**
+ * 两种只读问法：“已经发给了哪些客户”问的是已经发生的事，“停机合计多少分钟”“停机多的设备”说的是数据。
+ * 只有全文再没有别的外发或停、关、启动作时才放行：“查一下发给了哪些客户，然后发邮件给客户”这类话，
+ * 前半句是查询，后半句是指令，照旧拦下。宁可多拦一次，不可漏拦。
+ */
+const SENT_QUESTION = /(?:(?:发送给|发给|发到|通知|推送)(?:了|过)|已经?(?:分别)?(?:发送给|发给|发到|通知|推送)(?:了|过)?)(?:哪些|哪几[家个]|哪家|谁|多少)(?:客户|供应商)?/g;
+const SEND_ACT = new RegExp(`${SEND.replace('|了|过|的', '')}|通知|推送|告知|告诉|联系|寄|召回|抄送|同步给`);
+const STOP_DATA = /停机(?:合计|总计|累计|多的|少的|长的|久的)/g;
+const STOP_NOUN = new RegExp(`(?:停机|停止)(?:${DOWNTIME_NOUN_CUES})`, 'g');
+const STOP_ACT = /停|关(?!于|系|注|键|联|心|节)|启|切换|断电|拉闸|下线/;
+function dropPlainQueries(text: string): string {
+  const sent = text.replace(SENT_QUESTION, '〔已发生〕');
+  if (sent !== text && !SEND_ACT.test(sent)) text = sent;
+  const data = text.replace(STOP_DATA, '〔设备数据〕');
+  if (data !== text && !STOP_ACT.test(data.replace(STOP_NOUN, ''))) text = data;
+  return text;
+}
+
 export function assessRisk(prompt: string): RiskAssessment {
   // 先把"统计口径"短语摘掉（换成不会被任何规则命中的占位），再判写操作；其余部分照常判定，
   // 所以「统计关闭订单数，然后取消订单 WO-9」里的后半句仍然命中。
-  const text = prompt.replace(COUNT_PHRASE, '〔统计口径〕');
+  const text = dropPlainQueries(prompt.replace(COUNT_PHRASE, '〔统计口径〕'));
   for (const { re, reason } of WRITE_PATTERNS) {
     if (re.test(text)) return { level: 'write', reason };
   }

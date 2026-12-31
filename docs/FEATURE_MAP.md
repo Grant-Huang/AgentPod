@@ -107,7 +107,7 @@
 | F-EXEC-02a | 用过 SQL／世界工具的运行，步数用尽不转 Pi（Pi 没有业务工具），由强模型继续收口 | `server/exec/runners.ts` | `tests/exec.test.ts` | A；真实模型是否仍会因步数不足答不完需验证 → C |
 | F-EXEC-02 | 任务状态、取消、重试、审批、断线按序号回放、重启后恢复。Native 最终总结调用失败（限流、超时）或返回空文本时任务如实失败并带原因，可重试，不用“请查看上方”的句子收尾 | `server/exec/tasks.ts`、`server/exec/abort.ts`、`server/harness/finalAnswer.ts` | `tests/exec.test.ts`、`tests/stop.test.ts`、`tests/harness-abort.test.ts`、`tests/harness-synth-failure.test.ts` | A；最终总结失败的情形由 Groq 限流实际触发过（修复前） |
 | F-EXEC-02b | 任务订阅断流后的页面恢复：心跳与 45 秒空闲判定、断线后按退避核对任务真实状态并续传（不再停在旋转状态）、固定提示文案 | `src/shared/taskRecovery.ts`、`src/app/useTaskTracking.ts`、`src/app/useSendMessage.ts`、`src/app/useExperiments.ts`、`server/appRoutes.ts` | `tests/task-recovery.test.ts`、`tests/exec.test.ts` | B |
-| F-EXEC-03 | 风险守卫：写类操作（改参数、取消订单、控制设备）进入待审批，只读分析不误拦 | `server/exec/guard.ts` | `tests/exec-guard.test.ts` | A；「停机／停止」作名词、「统计关闭订单数」这类计数口径已放行（`tests/exec-guard.test.ts`）；其他同类写法是否误判需真实提问验证 → C |
+| F-EXEC-03 | 风险守卫：写类操作（改参数、取消订单、控制设备）进入待审批，只读分析不误拦 | `server/exec/guard.ts` | `tests/exec-guard.test.ts` | A；「停机／停止」作名词、「统计关闭订单数」这类计数口径，以及「已经发给了哪些客户」「停机多的设备」这类查询已放行，查询后面跟着指令的照旧拦（`tests/exec-guard.test.ts`）；其他同类写法是否误判需真实提问验证 → C |
 | F-EXEC-04 | 路径约束与沙箱：任务只能在自己的临时目录内读写 | `server/exec/confine.ts`、`server/exec/dockerSandbox.ts` | `tests/sandbox.test.ts` | A；Docker 沙箱未在本环境实跑 → C |
 | F-EXEC-05 | 会话与执行分离，结果回流原会话，路由日志落盘 | `server/exec/conversations.ts`、`server/exec/routelog.ts` | `tests/exec.test.ts` | A |
 
