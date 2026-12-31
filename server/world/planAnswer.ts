@@ -140,6 +140,10 @@ function missingFigures(answer: string, given: string): number {
   return new Set([...figures(answer).filter((f) => !known.has(f)).map(bare), ...cells(answer).filter((n) => !numbers.has(n))]).size;
 }
 
+/** 向用户要业务数据，或说自己手上没有：接了业务系统时应该先去查 */
+export const asksUserForRecords = (answer: string) => PLANT_RECORD.test(answer) &&
+  /(?:没有|缺少|看不到|未(?:提供|载入|附带))[^。；\n]{0,40}(?:数据|记录|查询结果|明细)|请(?:先)?(?:提供|上传|粘贴|导出|发)[^。；\n]{0,40}(?:数据|记录|明细|表)/.test(answer);
+
 /** 自称数据来自业务系统 */
 const CREDITS_SYSTEM = /(?:来源|来自|依据|根据|按照?)[^。\n]{0,24}(?:MES|MOM|ERP|WMS|业务系统|外部系统|系统(?:数据|记录))|(?:MES|MOM|ERP|WMS|系统)(?:数据|记录)?(?:显示|记载)/i;
 const PLANT_RECORD = /批次|工单|在库|库存|发货|已发|用料|产量|完工|产线|设备|停机|合格率|不良/;

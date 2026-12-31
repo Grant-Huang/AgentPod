@@ -294,6 +294,8 @@ describe('主循环：没读到数据就给出数值', () => {
     const again = await run(LIST, [{ text: echo }, { text: echo }], undefined, talk);
     assert.equal(again.bodies.length, 2);
     assert.match(again.text, /这次没有得出结果/);
+    const stopped = await run(LIST, [summary, { text: '数据都已读到。现在把两个成品合并成一张表。' }, { text: '工单汇总共 3 件。' }], undefined, talk);
+    assert.equal(stopped.text, '工单汇总共 3 件。', '读到了数据却停在“现在来整理”，也要补完');
     const good = await run(LIST, [{ text: echo }, summary, { text: '工单汇总共 3 件。' }], undefined, talk);
     assert.equal(good.text, '工单汇总共 3 件。');
   });

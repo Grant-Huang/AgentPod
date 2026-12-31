@@ -95,7 +95,7 @@ describe('Direct 提示：明确告知看不到表 / 文档内容', () => {
   });
 
   it('快速回答写出没有依据的工厂数值：接了业务系统就转给能查数的一层，没接照旧', async () => {
-    const reply = '根据 MES 记录，KD-801 在库 140 件，KD-802 在库 160 件。';
+    let reply = '根据 MES 记录，KD-801 在库 140 件，KD-802 在库 160 件。';
     const server = http.createServer((req, res) => {
       req.resume().on('end', () => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ choices: [{ message: { content: reply } }] })); });
     });
@@ -107,6 +107,9 @@ describe('Direct 提示：明确告知看不到表 / 文档内容', () => {
       assert.equal((await ask('这几个成品还剩多少', true)).target, 'native');
       assert.equal((await ask('这几个成品还剩多少', false)).target, 'complete');
       assert.equal((await ask('KD-801 在库 140 件，KD-802 在库 160 件，换个说法', true)).target, 'complete');
+      reply = '我手上没有这几个批次的查询结果，请提供导出的数据。';
+      assert.equal((await ask('这几个成品还剩多少', true)).target, 'native', '能查就不该向用户要');
+      assert.equal((await ask('这几个成品还剩多少', false)).target, 'complete');
     } finally { server.close(); }
   });
 
