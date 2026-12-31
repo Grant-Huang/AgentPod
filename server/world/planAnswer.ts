@@ -11,6 +11,7 @@
  *   3. 仍不调用，就在回答前如实标注"没有执行查询"，不当作外部系统的实际数据。
  * 不升级到强模型：格式/纪律问题不靠加预算解决。
  */
+import { parseDates, withoutDates, type DateSpan } from './outputDates.ts';
 
 /**
  * 提问本身是否在问外部系统的数据。工具暴露（selectToolsForWorkflow）与这里的"计划式回答"识别共用这一条，
@@ -44,6 +45,8 @@ const CONCEPT = /^(?!.*(?:今|昨|前)[天日]|.*[本上这]个?[周月班]|.*�
 
 /** hasFiles：本轮已有上传的表格或文档，指标词多半在问附件 */
 export function asksAboutPlantEntities(text: string, hasFiles = false): boolean {
+  // 只有日子和产量、没点名对象（“12月24日做了多少件”）：实测不算进来会被快速通道直接编出件数
+  if (!hasFiles && isBareOutputQuestion(text)) return true;
   // 要翻译、润色的文字已给在提问里：只有同时出现现场词和具体对象才算在问现场，口语说法和指标词不算
   if (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text) && !(PLANT_TERMS.test(text) && CONCRETE_ENTITY.test(text))) return false;
   // “为什么上一班产量没达成”问的是具体班次，不是概念解释
@@ -105,7 +108,7 @@ export function asksSiteFact(text: string, hasFiles = false): boolean {
   const equipment = !hasFiles && /\bOEE\b|稼动率|停机(?:时间|时长|率)/i.test(text) && (CODE_OR_DATE.test(text) || PLANT_SPOKEN.test(text));
   if ((!equipment && !asksAboutWorld(text, hasFiles)) || GENERIC.test(text) || (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text))) return false;
   if (NEWS.test(text) && !asksNewsAndPlant(text)) return false;
-  if (SITE_OBJECT.test(text) || PLANT_SPOKEN.test(text) || CODE_OR_DATE.test(text)) return true;
+  if (SITE_OBJECT.test(text) || PLANT_SPOKEN.test(text) || CODE_OR_DATE.test(text) || isBareOutputQuestion(text)) return true;
   return SITE_TIME.test(text) && !PUBLIC_TOPIC.test(text);
 }
 
@@ -172,3 +175,24 @@ export const outsidePart = (text: string) => clauses(text).filter((c) => !asksSi
 
 /** 问的是产量或计划达成 */
 export const asksOutput = (text: string) => /产量|产出|达成|多少件|几件/.test(text) && !/不良|报废|返工|质量/.test(text);
+
+/** 要读的范围：spans 是问到的日子，previous 是上一班 */
+export interface OutputScope { spans: DateSpan[]; previous: boolean }
+
+/** 工厂那一半问的是哪几天、是否问上一班的产量；都认不出时返回 undefined（上个月、近 7 天等交给模型查）。新闻小段里的日子不算 */
+export function outputScope(prompt: string, today: string): OutputScope | undefined {
+  const plant = prompt.split(/[。？！?!；;，,\n]/).filter((part) => !NEWS.test(part)).join('，');
+  // 新闻和工厂写在同一小段里拆不开时，看整句
+  const text = asksOutput(plant) ? plant : prompt;
+  if (!asksOutput(text)) return undefined;
+  const spans = parseDates(text, today);
+  const previous = /上一?个?班/.test(text);
+  return spans.length || previous ? { spans, previous } : undefined;
+}
+
+/** 有没有认得的日子或上一班。读到来源的站点日期之前只能判断写法，具体是哪天之后再算 */
+export const asksDatedOutput = (prompt: string) => !!outputScope(prompt, '2000-01-15');
+
+/** 整句只有日子和“产量、做了多少件”，没点名任何对象（“上周产量是多少”）：连着外部系统时就是在问自己工厂 */
+export const isBareOutputQuestion = (prompt: string) => asksDatedOutput(prompt) &&
+  !withoutDates(prompt).replace(/上一?个?班|请问|请|帮我|麻烦|查一下|查询|查|看一下|看看|告诉我|一共|总共|合计|分别|各自|各|生产|完成|合格|做|产量|产出|计划|达成率|达成|情况|多少件|几件|多少|怎么样|如何|是|了|的|有|和|与|到|至|吗|呢|[\s、，,。？?！!~～—–-]/g, '');
