@@ -61,7 +61,8 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
       }
       const action = field('action');
       if (!lead || !action) throw Error('brief 需要 lead 和 action，或改用完整正文');
-      const limitation = undated ? field('limit').replace(/本月(?=交付数据|按期率)/g, '') : field('limit');
+      const rawLimit = field('limit').replace(/^仅补充影响判断的已知限制\s*[:：]\s*/, '');
+      const limitation = undated ? rawLimit.replace(/本月(?=交付数据|按期率)/g, '') : rawLimit;
       const given = [lead, limitation, action].join('。').replace(/\s/g, '');
       const limit = [limitation.replace(/。$/, ''), ...limits.filter(s => !given.includes(s.replace(/\s/g, '')))].filter(Boolean).join('。');
       const detail = figure?.detail && !given.includes(figure.detail.replace(/\s/g, '')) ? figure.detail : '';

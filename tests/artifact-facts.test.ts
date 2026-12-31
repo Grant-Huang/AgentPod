@@ -668,14 +668,17 @@ test('#485 普通会话退回虚构停机时段，修订保留建议日期且仅
     stepCount: conversation.length + 1, conversation, emit: e => events.push(e), params: {},
     output: 'html', outputs: ['html'], factSource, pptxRequest: undefined, brief: operationsBrief(factSource, 'html'),
     call: { id: 'loss', name: 'create_artifact', args: { format: 'html', title: '停机简报',
-      brief: { lead, action: '建议今日优先排查设备故障', limit: 'B线未上报' } } },
+      brief: { lead, action: '建议今日优先排查设备故障', limit: '仅补充影响判断的已知限制：B线未上报，未核实原因' } } },
   });
   assert.equal((await run('A线今日停机合计100分钟')).emittedArtifact, false);
   assert.match(JSON.stringify(conversation[0].toolResult), /统计日期/);
   assert.ok((await run('A线停机合计100分钟')).emittedArtifact);
   const cards = events.filter(e => e.type === 'artifact');
   assert.equal(cards.length, 1);
-  assert.match(getStoredArtifact(cards[0].artifact.artifactId)!.buffer.toString(), /建议今日优先排查/);
+  const html = getStoredArtifact(cards[0].artifact.artifactId)!.buffer.toString();
+  assert.match(html, /建议今日优先排查/);
+  assert.match(html, /未核实原因/);
+  assert.doesNotMatch(html, /仅补充影响判断/);
 });
 
 test('#485 月报不把客户要求推成合同，建议期限保留', async () => {
@@ -994,4 +997,18 @@ test('R22 读者不自动承担跟踪任务，放行条件不扩大为生产指�
   check(source + '现场不得投产。', '现场不得投产。');
   assert.throws(() => check(tasks.pptx, '待判40件结果未定，合格率存在上下浮动空间'), /确认合格占比/);
   check(tasks.pptx, '待判结果未知，班末合格率可能上下波动');
+});
+
+test('R23 续页判断沿用完成量分母，建议也不能预设不合格', () => {
+  const strict = '只依据已给事实。';
+  for (const line of ['若全部不合格，最终合格率将从当前口径的95%（合格占已完成）降至76%（合格占计划1000件）', '整体进度约76%', '进度整体可控', '剩余200件可控'])
+    assert.throws(() => check(strict + shift, line), /95%|80%|没有依据/);
+  check(strict + shift, '整体进度约80%，合格占计划76%。无法判断剩余200件可控与否。');
+  assert.throws(() => check(strict + handover, '建议留存本次端子拉力不合格样品及复测原始数据'), /预设/);
+  check(strict + handover, '建议若复测发现不合格，留存不合格样品');
+  check(delivery, '同时评估按期率95%达标的产能与排程缺口');
+  assert.throws(() => check(delivery, '评估按期率96%达标的产能缺口'), /90%/);
+  assert.throws(() => check(strict + loss, '仅A线当班三项停机上报数据'), /时段/);
+  assert.throws(() => check(strict + loss, '全厂损失被低估'), /偏差方向/);
+  check(strict + loss, '无法判断全厂损失被低估与否');
 });
