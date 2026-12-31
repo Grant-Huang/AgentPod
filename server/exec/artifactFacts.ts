@@ -45,6 +45,8 @@ function checkDenominator(text: string, confirmed: number, actual: number, total
     if (!block.includes('合格率')) continue;
     // 同项只写已完成批次的合格率，却以计划量计算一个或两个端点。
     const claim = block.split('合格率');
+    if (total > actual && /(?:^|[，、]|时)合格率(?:下限|上限)?(?:为|是)计划量的\d+(?:\.\d+)?%/.test(block))
+      errors.add('合格率的分母应为已完成' + actual + unit + '，使用计划量时请改称合格占计划');
     if (claim.length === 2 && total > actual && ratios.length && ratios.length <= 2 &&
         !otherBasis.test(claim[0]) && !/已判(?:定)?(?:件|量)?$/.test(claim[0]) &&
         !/[，、]|计划/.test(claim[1]) &&
@@ -140,9 +142,9 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
           errors.add('按期率低于目标，尚未达标');
       }
     }
-    const notStarted = /尚?未(?:开始|开工|生产)|待生?产(?!出)/;
+    const notStarted = /尚?未(?:开始|开工|生产|执行)|待生?产(?!出)/;
     if (done[1] === '完成' && actual < total && !notStarted.test(source)) {
-      const unstarted = new RegExp('^-?剩余(?:计划量)?' + (total - actual) + unit + '(?:' + notStarted.source + ')$');
+      const unstarted = new RegExp('^-?剩余(?:计划量?)?' + (total - actual) + unit + '(?:计划量?)?(?:' + notStarted.source + ')$');
       if (text.split(/[，。；！\n]/).some(part => unstarted.test(part))) {
         const reason = '剩余计划量只表示未完成，无法判断是否已经开工';
         if (strict) errors.add(reason);

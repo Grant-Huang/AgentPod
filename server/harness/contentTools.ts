@@ -184,6 +184,13 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
     }, attempt);
     let content = typeof call.args.content === 'string' ? call.args.content : undefined;
     let sectionsJson = typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined;
+    // 仅容忍数组后多出的一个闭括号。完整解析后仍走原有审核与事实核对。
+    if (format === 'docx' && sectionsJson && /\]\s*}\s*$/.test(sectionsJson)) {
+      const candidate = sectionsJson.trimEnd().slice(0, -1);
+      try {
+        if (Array.isArray(JSON.parse(candidate))) sectionsJson = candidate;
+      } catch { /* 保留原参，由渲染器报告结构错误 */ }
+    }
     let slidesJson: unknown = pptxToolInput(call.args);
     if (ctx.review) {
       // Collect only visible fields so a slide or HTML document shares the same batch budget.

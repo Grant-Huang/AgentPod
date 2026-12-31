@@ -836,3 +836,23 @@ test('R16 单独要求 PPTX 时不能登记 Markdown 替代件，多格式请求
   assert.equal((await run(true)).emittedArtifact, true);
   assert.match(events.find(e => e.type === 'artifact')!.artifact.fileName, /\.md$/);
 });
+
+test('R17 剩余计划不表示未开工，计划占比不能作合格率下限', () => {
+  const source = '只依据已给事实。' + shift;
+  for (const text of ['剩余计划200件尚未开工。', '剩余200件计划尚未执行；'])
+    assert.throws(() => check(source, text), /开工/);
+  assert.throws(() => check(source, '全部不合格时合格率下限为计划量的76%'), /合格占计划/);
+  assert.doesNotThrow(() => check(source, '合格占计划76%，剩余计划200件尚未完成。'));
+});
+
+test('R17 结构损坏不能仅交摘要表，多余闭括号恢复后仍须审核', async () => {
+  const factSource = {prompt:'先交代背景，再写决定。只依据已给事实。' + handover, docs:[]};
+  await assert.rejects(createArtifactFile({format:'docx',title:'交接',factSource,sectionsJson:'[{}],bad',
+    content:'|事项|内容|\n|---|---|\n|状态|暂缓放行|'}), /摘要表/);
+  const run = (text:string) => runCreateArtifactCall({
+    stepCount:1, conversation:[], emit:()=>{}, params:{}, output:'word', outputs:['word'], factSource, pptxRequest:undefined,
+    call:{id:'word',name:'create_artifact',args:{format:'docx', title:'交接',sectionsJson:JSON.stringify([{paragraphs:[text]}])+'}'}},
+  });
+  assert.equal((await run('已推进至放行评审环节。'+handover)).emittedArtifact,false);
+  assert.equal((await run(handover)).emittedArtifact,true);
+});
