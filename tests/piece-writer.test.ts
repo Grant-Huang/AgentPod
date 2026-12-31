@@ -261,7 +261,7 @@ it('中断后接着写：已写完的篇和大纲不重做', async (t) => {
   assert.match(again.calls.find((c) => c.text.includes('现在一次写完'))!.text, /2\.1 检验（检验怎么看）：要点/, '续写时要点还在');
 });
 
-const compare = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听完', '边听边想'] }, { title: '延迟', cells: ['较高', '藏在后台'] }] } }] });
+const compare = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听', '再回答'] }, { title: '延迟', cells: ['较慢', '叫作'] }] } }] });
 
 it('一章画图失败不影响其他章：轻量模型不行就请强模型画，后面各章照样有图', async (t) => {
   const { calls, saved, error, text } = await run(t, (x) => (x.includes('配图，只返回') ? '不是 JSON' : undefined), undefined, prompt + '，要有svg配图', (model, x) =>
@@ -746,7 +746,7 @@ it('前面几章一直画不成，后面的章仍有自己的重试机会；抄�
 it('核对只说丢了限定时直接补字，不重画；强模型的 JSON 没写完整再给一次', async (t) => {
   const fact = '甲方案理论上能更快回答。';
   const draft = (x: string) => (x.includes('现在一次写完整个讲座1') ? '## 方案\n' + fact + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。' : undefined);
-  const quick = compare('两种方案').replace('先听完', '能更快回答');
+  const quick = compare('两种方案').replace('先听', '能更快回答');
   const a = await run(t, (x) => draft(x) ?? (drawing(x) ? (/为第 1 章/.test(x) ? quick : compare('两种方案')) : x.includes('核对图示与正文') && x.includes('能更快回答"') ? '{"problems":[{"type":"certainty","text":"丢了理论上","old":"能更快回答","new":"理论上能更快回答"}]}' : undefined), undefined, drawPrompt);
   assert.equal(a.error, undefined);
   assert.equal(a.calls.filter((c) => /为第 1 章[^]*配图，只返回/.test(c.text)).length, 1);
@@ -898,7 +898,7 @@ it('核对图逐处要依据：说明不了、又去不掉的重画一次，编�
   const misfit = await go((x) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { verdict: 'no' } : undefined)));
   assert.equal(misfit.error, undefined);
   assert.equal(misfit.saved.sections[0].figures[0].spec.title, '改对的图');
-  assert.match(first(misfit)[1].text, /没有对应的依据：「延迟」×「甲方案」这一格：较高/);
+  assert.match(first(misfit)[1].text, /没有对应的依据：「延迟」×「甲方案」这一格：较慢/);
   assert.equal(count(misfit.calls, '为图示的这几处补上正文依据'), 0, '每处都答了，不必补问');
   const fake = await go((x) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { source: '甲方案的延迟是各方案里最高的一种' } : undefined)));
   assert.equal(count(fake.calls, '为图示的这几处补上正文依据'), 1);
@@ -909,7 +909,7 @@ it('核对图逐处要依据：说明不了、又去不掉的重画一次，编�
 });
 
 it('核对点错的一格由代码去掉，不重画；一篇一张合格的图都没有时写进未达标', async (t) => {
-  const three = compare('两种方案').replace('"rows":[', '"rows":[{"title":"叫法","cells":["甲方案","乙方案"]},');
+  const three = compare('两种方案').replace('"rows":[', '"rows":[{"title":"叫法","cells":["甲方案","说明"]},');
   const isCheck = (x: string) => x.includes('核对图示与正文');
   const mended = await run(t, (x) => (drawing(x) ? three : isCheck(x) ? figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { verdict: 'no', source: '' } : undefined)) : undefined), undefined, drawPrompt);
   assert.equal(mended.error, undefined);
@@ -964,5 +964,18 @@ it('连线没有依据的图重画时要求改用对照表，格式出错再试�
   assert.equal(error, undefined);
   const asks = calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章'));
   assert.deepEqual(asks.map((c) => c.text.includes('这次用 compare')), [false, true, true]);
+  assert.equal(saved.sections[0].figures[0].spec.type, 'compare');
+});
+
+it('关系图的连线交不出正文原句：不等核对就退回，换图型由代码强制', async (t) => {
+  const graph = JSON.stringify({ figures: [{ after: 1, diagram: { type: 'relation', title: '两种方案', zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '甲方案' }] }, { id: 'b', title: '后', nodes: [{ id: 'n2', title: '乙方案' }] }], edges: [{ from: 'n1', to: 'n2', label: '', kind: 'main' }] } }] });
+  let drawn = 0;
+  const { saved, calls, error } = await run(t, (x) => (drawing(x) ? (/为第 1 章/.test(x) && drawn++ < 2 ? graph : compare('两种方案')) : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  const asks = calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章'));
+  assert.match(asks[0].text, /默认画 compare 或 timeline/);
+  assert.match(asks[1].text, /没有抄出正文原句/);
+  assert.match(asks[2].text, /仍画成了 relation/);
+  assert.ok(calls.filter((c) => c.text.includes('核对图示与正文')).every((c) => !c.text.includes('连线「')), '不合格的关系图不送去核对');
   assert.equal(saved.sections[0].figures[0].spec.type, 'compare');
 });

@@ -108,5 +108,6 @@ export function repairFigure(spec: FigureSpec, bad: Claim[]): FigureSpec | strin
   const ids = base.zones.flatMap((z) => z.nodes.map((n) => n.id));
   // 说明没有依据的只清空说明，连线留着
   const edges = base.edges.map((e, i) => (hit('label', i) ? { ...e, label: '' } : e));
+  if (at('label').length && edges.some((e) => e.label)) return '有的连线说明没有依据，去掉后只剩箭头，看不出是什么关系';
   return dropEdges({ ...base, edges, zones: base.zones.map((z) => ({ ...z, nodes: z.nodes.map((n) => (hit('detail', ids.indexOf(n.id)) ? { ...n, detail: '' } : n)) })) }, at('edge').map((x) => x.at[1] as number));
 }

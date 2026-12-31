@@ -50,7 +50,8 @@ import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, pl
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
 import { claimReason, evidenceRequest, figureClaims, judgeClaims, parseEvidence, type Evidence } from './figureEvidence.ts';
-import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, USE_COMPARE, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
+import { USE_COMPARE } from './figureQuotes.ts';
+import { FIGURE_TOKENS, QUOTE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
   SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -3023,7 +3024,7 @@ export async function writeChapters(p: {
       if (state.redraw || state.redrawn ? !job : section.figures) continue;
       turn++;
       const keep = job?.figure ? (section.figures ?? []).filter((_, k) => k !== job.figure! - 1) : [];
-      const again = { note: job?.note, most: keep.length ? 1 : undefined };
+      const again = { note: job?.note, most: keep.length ? 1 : undefined, quotes: Boolean(state.whole) };
       // 连续几章都不成，多半是模型不擅长：后面各章直接请强模型画，没有强模型就只试一次
       const hard = broken >= MAX_AUDIT_FAILURES;
       // 引用标记不进图；段数不变，图的位置仍对得上
@@ -3037,6 +3038,8 @@ export async function writeChapters(p: {
       /** 图意思不对、又修不成的次数 */
       let misreads = 0;
       /** 重画要换图型时，后面每次重试都带上 */
+      // 整篇写作要逐处附正文原句，输出更长
+      const room = FIGURE_TOKENS + (state.whole ? QUOTE_TOKENS : 0);
       let avoid = '';
       let byStrong = false;
       // 本章负责的各份清单各成一组；同一份分给几章时只画本章那几项
@@ -3058,13 +3061,13 @@ export async function writeChapters(p: {
         const strongTurn = strongDraw && attempt >= light();
         byStrong = Boolean(strongTurn);
         // 剩余额度不够时直接用步骤图示，不为画图耗尽预算
-        if (p.remaining() < tokensOf(texts.join('').length) + FIGURE_TOKENS + 1500) break;
+        if (p.remaining() < tokensOf(texts.join('').length) + room + 1500) break;
         figures = await optional(ask(
           strongTurn ? strongDraw : stages.sections,
           '绘制第 ' + (i + 1) + ' 章图示' + (strongTurn ? '（强模型）' : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
           figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, again),
-          FIGURE_TOKENS,
-          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep),
+          room,
+          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep, { quotes: Boolean(state.whole), compareOnly: Boolean(state.whole && avoid) }),
           (reason) => { error = reason; return undefined; },
         ), undefined);
         const chapterText = texts.join('\n') + '\n' + takeaway;
@@ -3079,7 +3082,7 @@ export async function writeChapters(p: {
             misreads++;
             const wrong = mended.failed.join('；');
             error = '图与正文不一致：' + wrong;
-            if (wrong.includes(USE_COMPARE)) avoid = USE_COMPARE;
+            if (error.includes(USE_COMPARE)) avoid = USE_COMPARE;
             // 还有合格的图就用它；修不成的只重画一次，再画多半又带进新错
             const again = !mended.figures.length && !spare && misreads < 2;
             state.reviewed.push('第 ' + (i + 1) + ' 章图示与正文不一致，' + (mended.figures.length ? '只留合格的 ' + mended.figures.length + ' 张' : spare ? '沿用前一张' : again ? '重画一次' : '不采用') + '：' + wrong);
@@ -3093,14 +3096,14 @@ export async function writeChapters(p: {
           }
           figures = mended.figures;
         }
-        const repeated = figures && attempt === 0 && !job ? repeatedFigure(figures, drawn) : '';
+        const repeated = figures && attempt === 0 && !job && !state.whole ? repeatedFigure(figures, drawn) : '';
         if (repeated) {
           spare = figures;
           figures = undefined;
           error = repeated;
         }
         // 连线交叉，或强模型写不完整的，再画关系图多半还不行
-        if (!figures && (/交叉|绕行/.test(error) || (strongTurn && /JSON/.test(error)))) avoid = USE_COMPARE;
+        if (!figures && (error.includes(USE_COMPARE) || /交叉|绕行/.test(error) || (strongTurn && /JSON/.test(error)))) avoid = USE_COMPARE;
         // 没有校验意见说明是调用本身失败，重试同样的请求没有意义，直接换强模型
         if (!figures && !error) {
           if (!strongDraw || strongTurn) break;

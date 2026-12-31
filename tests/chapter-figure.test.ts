@@ -309,3 +309,34 @@ it('漏限定写成别的类别也按补字处理；还说了别的错的不算�
   assert.deepEqual(cut.zones[0].nodes.map((n: any) => n.title), ['收集', '整理'], '抽查没有线也没有说明，不留空框');
   assert.match(repairFigure(graph('误差逐级累积'), last(graph('误差逐级累积'))) as string, /逐级传下去/);
 });
+
+it('收图前逐处比对正文原句：对照表对不上的格子去掉所在行列，关系图有一条不过就不收', () => {
+  const body = ['甲方案先听完再回答，延迟较高。', '乙方案边听边想，延迟较低。', '甲方案适合正式场合；乙方案适合闲聊。', '质检结果决定排产计划，排产计划约束采购数量。'];
+  const quoted = { quotes: true };
+  const draw = (diagram: any, rules: object = quoted) => parseChapterFigures({ figures: [{ after: 1, diagram }] }, body, '', false, [], rules)[0].spec as any;
+  const row = (title: string, cells: string[], sources: string[]) => ({ title, cells, sources });
+  const table = (rows: unknown[]) => ({ type: 'compare', title: '两种方案对照', columns: ['甲方案', '乙方案'], rows });
+  const good = [row('方式', ['先听完再回答', '边听边想'], [body[0], body[1]]), row('延迟', ['较高', '较低'], [body[0], body[1]])];
+  assert.equal(draw(table(good)).rows.length, 2);
+  assert.equal(draw(table([...good, row('现状', ['成熟常用', '适合闲聊'], [body[2], body[2]])])).rows.length, 2, '原句里没有这一格的意思');
+  assert.equal(draw(table([...good, row('场合', ['适合正式场合', '适合闲聊'], ['', ''])])).rows.length, 3, '漏抄原句但正文确有其句的留下');
+  assert.throws(() => draw(table([good[0], row('现状', ['成熟常用', '刚刚起步'], [body[2], '编的一句原文'])])), /原句对不上[^]*成熟常用/);
+  const graph = (edges: any[], extra: any[] = []) => ({ type: 'relation', title: '三项怎样衔接', zones: [{ id: 'a', title: '前', nodes: [{ id: 'q', title: '质检结果' }, { id: 'p', title: '排产计划' }] }, { id: 'b', title: '后', nodes: [{ id: 'c', title: '采购数量' }, ...extra] }], edges });
+  const first = { from: 'q', to: 'p', label: '决定', kind: 'main', source: '质检结果决定排产计划' };
+  const second = { from: 'p', to: 'c', label: '约束', kind: 'main', source: '排产计划约束采购数量' };
+  assert.equal(draw(graph([first, second])).edges.length, 2);
+  assert.throws(() => draw(graph([first, { ...second, source: '' }])), /没有抄出正文原句[^]*这次用 compare/);
+  assert.throws(() => draw(graph([first, { ...second, source: '质检结果决定排产计划' }])), /没有同时提到两端/);
+  assert.throws(() => draw(graph([first, { ...second, label: '' }])), /没有说明/);
+  assert.throws(() => draw(graph([first, { ...second, label: '取代' }])), /不在原句里/);
+  assert.throws(() => draw(graph([first, { ...second, kind: 'feedback' }])), /画成了反馈/);
+  assert.throws(() => draw(graph([first, second], [{ id: 'x', title: '反馈验证' }])), /没有任何连线/);
+  assert.throws(() => draw(graph([first, second]), { quotes: true, compareOnly: true }), /仍画成了 relation/);
+});
+
+it('放到句首会读不通的词不自动补', () => {
+  const spec = parseFigureSpec({ type: 'compare', title: '对照', columns: ['甲', '乙'], rows: [{ title: '一', cells: ['保得住概念', '保不住关联'] }, { title: '二', cells: ['快', '慢'] }] }) as any;
+  const [claim] = figureClaims([spec]).filter((x) => x.value === '保得住概念');
+  const judged = judgeClaims([claim], [{ id: claim.id, source: '如果线性表达保得住概念', verdict: 'hedge', next: '' }], ['如果线性表达保得住概念，也保不住关联。']);
+  assert.ok(!judged.hedged.some((x) => x.next.startsWith('如果')));
+});
