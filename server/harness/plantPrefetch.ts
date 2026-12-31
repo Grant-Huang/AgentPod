@@ -45,7 +45,7 @@ function ranges(dates: string[]): string {
  * 从班次清单回包里定出要读的班，以及没有班可读的日子。同一班只读一次，多个身份都写上；还没开始的班不读。
  * 多条产线、清单不全、状态不明，或提问点名了清单之外的对象（别的产线、工单）时返回空，交给模型处理。
  */
-export function shiftsToRead(result: Row | undefined, prompt: string): { reads: ShiftRead[]; missing: string[]; spans: DateSpan[] } {
+export function shiftsToRead(result: Row | undefined, prompt: string): { reads: ShiftRead[]; missing: string[]; spans: DateSpan[]; tooMany?: number } {
   const none = { reads: [], missing: [], spans: [] };
   const marks = result?.registered_shifts as { lines?: Array<{ line: string; previous_shift: Row | null }> } | undefined;
   const data = result?.data as Row | undefined;
@@ -84,7 +84,7 @@ export function shiftsToRead(result: Row | undefined, prompt: string): { reads: 
     return [{ label: `${roles.join('；')}（${date} ${r.shift}）`, ...(day ? { day: date } : {}), product: String(r.product ?? ''),
       args: { line, shift: String(r.shift), local_date: date } }];
   });
-  if (reads.length > MAX_READS) return none;
+  if (reads.length > MAX_READS) return { ...none, tooMany: reads.length };
   const why = (date: string) => (date > today ? `还没到，来源的站点日期是 ${today}` : wanted.some((r) => r.local_date === date) ? '班次还没开始' : '没有登记班次');
   const missing = scope.spans.flatMap((s) => {
     const byReason = new Map<string, string[]>();
@@ -178,17 +178,20 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
     full = { ...full, data: { ...data, items: [...data.items, ...more.items], next_offset: more.next_offset } };
   }
   restore();
-  const { reads, missing, spans } = shiftsToRead(full, ctx.prompt);
-  const annotate = (extra: Row, result: Row | undefined) => {
+  const { reads, missing, spans, tooMany } = shiftsToRead(full, ctx.prompt);
+  const annotate = (extra: Row) => {
     const last = run.conversation.at(-1);
-    if (last?.role === 'tool' && result) last.toolResult = { ...extra, ...result };
+    if (last?.role === 'tool') last.toolResult = { ...extra, ...(last.toolResult as Row) };
   };
+  // 对话里只有清单首页：后面几页读过、或范围太长没读，都要写明，免得模型再翻页或自己估
+  if (full !== listResult) annotate({ pages_note: '后面几页班次已由程序读完，不用再翻页' });
+  if (tooMany) annotate({ too_many_shifts: `问到的范围有 ${tooMany} 个班，超过一次能读的 ${MAX_READS} 个，没有读取产量。请让用户缩小到一个月以内，不要估算` });
   const asked = spans.length ? { asked_dates: askedDates(ctx.prompt, spans) } : {};
   if (missing.length) {
     // 来源从哪一刻才开始有数据：之前的日子是没有记录，不是没有生产
     const start = (listResult?.time_context as { anchor?: { anchor_local?: string } } | undefined)?.anchor?.anchor_local;
     const early = start && spans.some((s) => s.from <= start.slice(0, 10));
-    annotate({ ...asked, no_shift_to_read: `没有可读的班次：${missing.join('、')}。${early ? `来源从 ${start.slice(0, 16).replace('T', ' ')} 才开始有数据，更早是没有记录，不是产量为零。` : ''}如实说明，不要用其他日期代替` }, listResult);
+    annotate({ ...asked, no_shift_to_read: `没有可读的班次：${missing.join('、')}。${early ? `来源从 ${start.slice(0, 16).replace('T', ' ')} 才开始有数据，更早是没有记录，不是产量为零。` : ''}如实说明，不要用其他日期代替` });
   }
   if (!ops.attainment) return;
   const done: ShiftResult[] = [];

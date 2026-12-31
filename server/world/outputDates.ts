@@ -29,7 +29,7 @@ const WEEK = '(?:周|星期|礼拜)';
 /** 只写“24号”时，后面要像在说日期，免得把“3号线”“2号机”当成日子 */
 const DAY_ONLY_TAIL = '(?=\\s*(?:$|[的到至和与、，,~～—–-]|产|达成|一共|总共|共|做|生产|完成|合格|多少|以来|开始|起))';
 /** 后面跟着这些字时说的只是一个月里的某一段 */
-const WHOLE = '(?!\\s*的?(?:底|初|末|中|上旬|下旬|前|后|第|同期|头))';
+const WHOLE = '(?!\\s*的?(?:底|初|末|中(?!班)|上旬|下旬|前|后|第|同期|头))';
 /** “7”“十四”“两” → 数字；认不出返回 undefined */
 function count(text: string): number | undefined {
   if (/^\d+$/.test(text)) return +text;
@@ -45,9 +45,9 @@ const TOKEN = new RegExp([
   '(?<slash>(?<![\\w./-])(?<m4>\\d{1,2})[-/](?<d4>\\d{2})(?!\\s*(?:[\\w./%％:：-]|[点时件台套个人班月号])))',
   `(?<dd>(?<![\\d第近前去连续月]|(?<![日号])-)(?:(?<relm>上个?月|本月|这个?月)的?)?(?<d5>\\d{1,2})[日号]${DAY_ONLY_TAIL})`,
   // 整月。“上个月底”“上个月前三天”“比上个月同期”说的不是整月，不认
-  `(?<mon>(?:(?<ym>(?<!\\d)\\d{4})年|(?<rel3>去年|今年)的?)?(?<!\\d)(?<m6>\\d{1,2})月(?:份)?(?!\\s*\\d|龄)${WHOLE}|(?<relm2>上+个?月|本月|这个?月)${WHOLE})`,
+  `(?<mon>(?:(?<ym>(?<!\\d)\\d{4})年|(?<rel3>去年|今年)的?)?(?<![\\d第])(?<m6>\\d{1,2})月(?:份)?(?!\\s*\\d|龄)${WHOLE}|(?<relm2>上+个?月|本月|当月|这个?月)${WHOLE})`,
   // “近 7 天”“过去两周”“最近一个月”
-  '(?<roll>(?:最近|近|过去)的?\\s*(?<rn>\\d{1,2}|[一二两三四五六七八九十]{1,3}|半)\\s*个?(?<ru>天|日|周|星期|礼拜|月)(?![均龄]))',
+  '(?<roll>(?<!附)(?:最近|近|过去)的?\\s*(?<rn>\\d{1,2}|[一二两三四五六七八九十]{1,3}|半)\\s*个?(?<ru>天|日|周|星期|礼拜|月)(?![均龄]))',
   // “上周一共”“上周五个班”说的是整周
   `(?<wd>(?<rw>上+一?个?|[本这]一?个?)?(?<![下每])${WEEK}(?<w>[一二三四五六日天](?![共直起样个均]|\\s*条)))`,
   `(?<wk>(?<rw2>上+一?个?|[本这]一?个?)${WEEK}(?!末))`,
@@ -68,6 +68,8 @@ export function parseDates(text: string, today: string): DateSpan[] {
     const last = spans.at(-1);
     const gap = last ? text.slice(last.end, start) : undefined;
     const ranged = gap !== undefined && /^\s*(?:到|至|[~～—–-]+)\s*$/.test(gap);
+    // “24、25号”“10到12月”前面还有一个没写单位的数：只认后一个会少算，整句都不认
+    const dangling = /\d\s*[、，,和与到至~～—–-]\s*$/.test(text.slice(last?.end ?? 0, start));
     if (g.now) {
       // “12月24日至今”“本周到目前”接在前一个日子后面；单独出现才表示今天
       if (last && gap!.trim() === '' && last.from <= today) Object.assign(last, { to: today, end, name: last.to === today ? last.name : `${last.name}至今` });
@@ -87,8 +89,7 @@ export function parseDates(text: string, today: string): DateSpan[] {
       from = g.rel ? make(year - (g.rel === '去年' ? 1 : 0), mm, dd) : nearest([year - 1, year, year + 1].map((y) => make(y, mm, dd)), today);
     } else if (g.dd) {
       const day = +g.d5;
-      // “24、25号”“3到5号”前面还有一个没写“号”的日子：只认后一个会少算，整句都不认
-      if (/\d\s*(?:[、，,和与到至~～—–-])\s*$/.test(text.slice(last?.end ?? 0, start))) return [];
+      if (dangling) return [];
       // “12月24日到26日”的 26 日跟着前一个日子的年月
       const base = last && /^\s*(?:到|至|和|与|、|[~～—–-]+)\s*$/.test(gap!) ? last.to.split('-').map(Number) : undefined;
       if (g.relm) from = make(year, month - (g.relm.startsWith('上') ? 1 : 0), day);
@@ -110,6 +111,7 @@ export function parseDates(text: string, today: string): DateSpan[] {
       let y = year;
       let mm = month - (g.relm2 ? back(g.relm2) : 0);
       if (g.m6) {
+        if (dangling) return [];
         mm = +g.m6;
         if (mm < 1 || mm > 12) return [];
         // 没写年份：取最近已开始的那个月（1 月问“12月”是上一年的）
@@ -148,7 +150,7 @@ export function parseDates(text: string, today: string): DateSpan[] {
 
 /** 提问里还有认不出的时间范围（“上周和上个月”的上个月） */
 export const hasOtherPeriod = (text: string) =>
-  /上个?月|本月|这个?月|下个?月|\d月|季度|[去今前明全]年|同期|近\s*[\d一二两三四五六七八九十几]|最近|过去|周末|大前[天日]|下个?(?:周|星期|礼拜)|截[至止]/.test(withoutDates(text));
+  /上个?月|本月|这个?月|下个?月|\d月|季度|[去今前明全]年|\d{4}年|同期|近\s*[\d一二两三四五六七八九十几]|最近|过去|周末|大前[天日]|下个?(?:周|星期|礼拜)|截[至止]/.test(withoutDates(text));
 
 /** 去掉认得的日期写法后还剩什么 */
 export const withoutDates = (text: string) => text.replace(TOKEN, '');
