@@ -55,6 +55,8 @@ let failAt = '';
 /** 模型写出的直接回答，以及对它的核对 */
 let answer = '';
 let answerCheck = '';
+/** 提问里含有这段文字的分句，假模型判为事实；'坏' 表示返回不合格的内容 */
+let stated = '';
 let endpoint: (id: string) => ModelEndpointConfig;
 const listen = (s: Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as { port: number }).port)));
 const readBody = async (req: AsyncIterable<unknown>) => { let raw = ''; for await (const c of req) raw += c; return JSON.parse(raw); };
@@ -84,6 +86,8 @@ before(async () => {
     const line = text.split('\n').find((l) => l.startsWith('来源：'))?.slice(0, 50) ?? '网页正文一句';
     send({ content:
       text.includes('把提问拆成一个个小问题') ? answer : text.includes('下面几句是对提问的直接回答') ? answerCheck : groundingReply(text) ?? (text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: (text.includes('执行失败') ? sql.slice(-1) : sql).map((q, i) => ({ purpose: '汇总' + i, sql: q })) })
+      : text.includes('已拆成编号的分句') ? (stated === '坏' ? '不是 JSON'
+        : JSON.stringify({ items: [...text.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => ({ n: Number(m[1]), kind: m[2].includes(stated) ? 'fact' : 'write' })) }))
       : text.includes('{"queries"') ? '{"queries":["行业停机水平"]}'
       : text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"先治停机","thread":"","alternatives":[]}'
       : text.includes('通读以上全文') ? '{"gist":"先治停机"}'
@@ -116,7 +120,7 @@ after(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 beforeEach(() => {
-  calls = []; searches = []; failAt = ''; answer = '{"answer":[],"cannot":"没有停机数据"}'; answerCheck = '{}';
+  calls = []; searches = []; failAt = ''; answer = '{"answer":[],"cannot":"没有停机数据"}'; answerCheck = '{}'; stated = '无';
   sql = ['SELECT COUNT(*) AS 条数 FROM "' + table + '"'];
   saveRules([rule('R1')]);
 });
@@ -334,4 +338,32 @@ it('资料行号只清理引用内或同行紧随的标记，保留下行产线�
   assert.equal(normalizeCitations('甲{资料1 L3、L5}，乙｛资料2 L4｝。', 2), '甲[资料1]，乙[资料2]。');
   assert.equal(normalizeCitations('{资料1}L3，2024 年\n{[资料2]}\nL3 产线', 2), '[资料1]，2024 年\n[资料2]\nL3 产线');
   assert.equal(normalizeCitations('甲{资料9}L5乙{[资料8]}L7。', 2), '甲乙。');
+});
+
+it('提问里说明的情况单独列为一份资料：能引用、能核对，写明用户提供；没有说明时不多问模型', async () => {
+  stated = '换了主轴';
+  const r = await run('从MES读取停机记录，写一份报告，html格式，约2000字。A线上周换了主轴，停机多久？');
+  assert.equal(r.task.state, 'completed', r.task.error);
+  // 原话由代码直接列成要点，不经模型转述；大纲能看到
+  assert.ok(!r.readings().some((x) => x.includes('提问里说明的情况')));
+  const outline = calls.find((c) => c.text.includes('只列大纲'))!.text;
+  assert.match(outline, /A线上周换了主轴（限定：用户提供，未核对）/);
+  // 写作规则随系统指令下发，文末来源写明没有核对过
+  assert.ok(calls.some((c) => c.system.includes('据用户说明')));
+  assert.match(r.file, /提问里说明的情况 · 用户提供，未核对/);
+  assert.match(r.said, /1 份提问里说明的情况（未核对）/);
+  const manifest = r.events.flatMap((e) => (e.type === 'evidence_manifest' ? [e.manifest] : [])).at(-1)!;
+  assert.deepEqual(manifest.items.filter((x) => x.kind === 'prompt').map((x) => [x.title, x.ref]), [['提问里说明的情况', 3]]);
+
+  calls = [];
+  const plain = await run('从MES读取停机记录，写一份报告，html格式，约2000字');
+  assert.equal(plain.task.state, 'completed', plain.task.error);
+  assert.ok(!calls.some((c) => c.text.includes('已拆成编号的分句') || c.system.includes('据用户说明')));
+});
+
+it('提问里说明的情况没能识别时照常写完，并在交付说明里写明', async () => {
+  stated = '坏';
+  const r = await run('从MES读取停机记录，写一份报告，html格式，约2000字。A线上周换了主轴。');
+  assert.equal(r.task.state, 'completed', r.task.error);
+  assert.match(r.said, /没能识别提问里说明的情况/);
 });

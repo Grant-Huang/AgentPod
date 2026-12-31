@@ -30,6 +30,9 @@ import {
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
+import { STATED_RULES } from './statedFacts.ts';
+import { onlyAddsChapter } from './finalDraft.ts';
+import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
@@ -46,7 +49,7 @@ import {
   dropLineMarks, lineMarks,
 } from './sourceFidelity.ts';
 import {
-  CITATION_RULES, DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, stripCitations,
+  CITATION_RULES, DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, STATED_ABOUT, stripCitations,
 } from './citations.ts';
 import type {
   GatewaySettings, GeneratedArtifact, ModelEndpointConfig,
@@ -68,7 +71,9 @@ type Card = { id: number; doc: number; line: number; claim: string; quote: strin
  */
 type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[]; /** 写作时没用的要点和理由 */ skipped?: string; figures?: PlacedFigure[]; slides?: SlidePage[]; pending?: boolean; /** flow 是并列的各项，不是先后步骤 */ parallel?: boolean };
 /** 追问合并重做时的上一版：大纲、已写完的章节、其中已审核过的章节下标 */
-type Previous = { outline: Chapter[]; sections: Body[]; reviewed?: number[] };
+type Previous = { title?: string; /** 上一版各章都写完了 */ complete?: boolean; outline: Chapter[]; sections: Body[]; reviewed?: number[] };
+/** 审核记录里的标记：这一版只加了一章 */
+const ADDED_NOTE = '按追问新增 1 章';
 type Draft = OutlineContract & { title: string; outline: Chapter[]; sections: Body[]; cards: Card[] };
 /** 一个写作步骤用哪个模型、附加什么要求、是否审核 */
 export type Stage = {
@@ -254,7 +259,7 @@ function requireCards(draft: Draft, cards: Card[], whole = false): Draft {
   return { ...draft, outline: items, cards };
 }
 const chapterRange = (plan: Plan) => '必须是 ' + plan.minChapters + ' 到 ' + plan.maxChapters + ' 章';
-/** saved：从断点恢复。撤掉没有依据的章节后，章数和字数都可能低于计划，不能再按计划校验和折算 */
+/** saved：从断点恢复。撤掉没有依据的章节后，章数和字数都可能低于计划，按追问加章后又可能超出，不能再按计划校验和折算 */
 function outline(data: any, plan: Plan, saved = false): Draft {
   // 只让模型列大纲时，它会把标题也写成“某某报告大纲”
   const title = text(data.title).replace(/(\S{2,})大纲$/, '$1');
@@ -278,7 +283,7 @@ function outline(data: any, plan: Plan, saved = false): Draft {
   const wrong = [
     !title && '缺少 title',
     items.length < (saved ? 1 : plan.minChapters) && '只有 ' + items.length + ' 章，' + chapterRange(plan),
-    items.length > plan.maxChapters && '有 ' + items.length + ' 章，' + chapterRange(plan) + '，请合并内容相近的章节，不要丢掉要点',
+    !saved && items.length > plan.maxChapters && '有 ' + items.length + ' 章，' + chapterRange(plan) + '，请合并内容相近的章节，不要丢掉要点',
     headings.some((h) => !h) && '有章节缺少 heading',
     ...new Set(headings.filter((h, i) => h && headings.indexOf(h) !== i).map((h) => '章名「' + h + '」重复')),
   ].filter(Boolean);
@@ -384,13 +389,15 @@ function cardList(cards: Card[], limit = 14_000) {
     .join('\n');
 }
 /** 只保留两端都能对应到要点（因而有原文出处）的关系 */
-function relationLines(data: any, cards: Card[]) {
+function relationLines(data: any, cards: Card[], docs: UploadedDocumentContext[]) {
   const at = new Map(cards.map((c) => [c.id, c.line]));
   const byId = new Map(cards.map((c) => [c.id, c]));
   // “修正”会让写作和核对一律以 from 为准：from 在同一份资料里反而更靠前的，是模型把先后说反了，不能用
   const reversed = (r: any) => {
     const from = byId.get(r.from), to = byId.get(r.to);
-    return r.type === '修正' && from && to && from.doc === to.doc && from.line < to.line;
+    return r.type === '修正' && from && to && (
+      // 用户说明的情况没有核对过，不能修正别的资料，也不能被别的资料修正
+      docs[from.doc - 1]?.userStated || docs[to.doc - 1]?.userStated || (from.doc === to.doc && from.line < to.line));
   };
   if (!Array.isArray(data.relations)) throw Error('缺少 relations');
   return data.relations.slice(0, 60).flatMap((r: any) =>
@@ -700,6 +707,7 @@ export async function writeChapters(p: {
     (docs.length ? SOURCE_FIDELITY_RULES + '\n' : '') +
     (citing ? CITATION_RULES : '') +
     (internal ? DATA_RULES : '') +
+    (docs.some((d) => d.userStated) ? STATED_RULES : '') +
     (p.rules ? '用户技能的写作要求（与上文冲突时仍按上文的输出格式）：\n' + p.rules.slice(0, 3000) + '\n' : '') +
     p.context;
   const ask = async <T>(
@@ -879,7 +887,7 @@ export async function writeChapters(p: {
   const readWindow = await resolveContextWindow(stages.cards.endpoint, stages.cards.tier);
   const blockChars = readWindow ? Math.max(2000, Math.min(READ_BLOCK_CHARS, Math.floor((readWindow - 5000) / 0.7))) : READ_BLOCK_CHARS;
   // 要审核或标引用时，资料再少也要提取要点：大纲审核和引用都靠要点定位
-  const blocks = totalChars > 7500 || citing || stages.outline.review || stages.sections.review ? readingBlocks(docs, blockChars) : [];
+  const blocks = totalChars > 7500 || citing || stages.outline.review || stages.sections.review ? readingBlocks(docs, blockChars).filter((b) => !docs[b.doc - 1].userStated) : [];
   const priorReading = { ...recalled, ...checkpoint };
   const saved = !p.exportOnly && !canResumeReading(priorReading, blocks) ? {} : priorReading;
   const state = {
@@ -1120,7 +1128,8 @@ export async function writeChapters(p: {
       );
       const name = '通读资料 ' + (i + 1) + '/' + read.length;
       const prior = evidenceLog.cached.get(i);
-      let result = prior ? { cards: prior, misquoted: 0 } : await readBlock(name, '');
+      let result = prior ? { cards: prior, misquoted: 0 }
+        : await readBlock(name, '');
       // 大半引文对不上时，剩下的几条撑不起大纲：说明原因重读一次，取核对上的更多的一次
       if (!result || result.misquoted > result.cards.length) {
         const again = await readBlock(name + '（重试）', '上次多数 quote 在原文里找不到，已作废。这次先找到原句，再一字不差地复制。\n');
@@ -1141,6 +1150,11 @@ export async function writeChapters(p: {
     }
     if (firstGap < 0) evidenceLog.save();
     if (firstGap >= 0) throw Error('全文审查未完成，已读 ' + firstGap + '/' + read.length + ' 段，已停止成稿。请重试补读。');
+    // 用户说明的情况已经是逐条核对过的原话，每条就是一条要点，不必问模型；追问里新补充的也在这里加上
+    docs.forEach((d, i) => d.userStated && blocks.length && d.fullText.split('\n').forEach((x, k) => {
+      if (x.trim() && !state.cards.some((c) => c.doc === i + 1 && c.line === k + 1))
+        state.cards.push({ id: Math.max(0, ...state.cards.map((c) => c.id)) + 1, doc: i + 1, line: k + 1, claim: x, quote: x, caveat: STATED_ABOUT });
+    }));
     // 每段最多提 12 条要点，信息密的段落装不下；前后改口又常隔着几段。带着全文各查一遍；与原文存疑检查一样以全文开头，可复用前缀缓存
     const scanner = stages.outline.review;
     if (scanner && state.cards.length && (!state.rescanned || !state.settled) && await canRescan(scanner)) {
@@ -1153,7 +1167,9 @@ export async function writeChapters(p: {
         save();
       }
       if (!state.settled) {
-        const items = await optional(ask(scanner, '查找最终说法', settledRequest(plainSource(), state.cards), 4500, (o) => parseSettled(o, docs, state.cards), () => null as Settled[] | null), null);
+        // 用户在提问里的说法没有核对过，不能当成资料的最终说法，也不会被资料替换：两种说法都要写
+        const filed = docs.filter((d) => !d.userStated);
+        const items = await optional(ask(scanner, '查找最终说法', settledRequest(plainSource(), state.cards), 4500, (o) => parseSettled(o, filed, state.cards.filter((c) => filed[c.doc - 1])), () => null as Settled[] | null), null);
         if (!items) alertUser('审核', '没能查出资料里前后改口的事项，涉及先后变更的说法请核对');
         else if (items.length) state.reviewed.push('查出 ' + items.length + ' 件有最终说法的事：' + items.map((x) => x.subject + '：' + x.final).join('；'));
         state.settled = items ?? [];
@@ -1182,7 +1198,7 @@ export async function writeChapters(p: {
           (state.gist ? '全文主线：' + state.gist + '\n' : '') + cardList(state.cards),
         3000,
         // 中间说法也“修正”过更早的说法，但它自己后来又被替换，留着会被当成现行说法
-        (o) => relationLines(o, state.cards).filter((r) => !isStale(Number(/^\[(\d+)\]\(L\d+\) 修正/.exec(r)?.[1] ?? 0), state.settled ?? [])),
+        (o) => relationLines(o, state.cards, docs).filter((r) => !isStale(Number(/^\[(\d+)\]\(L\d+\) 修正/.exec(r)?.[1] ?? 0), state.settled ?? [])),
         () => [] as string[],
       ), [] as string[]);
       save();
@@ -1296,7 +1312,39 @@ export async function writeChapters(p: {
         // 没有通读要点时（短材料）仍可用本地分章计划；有要点却没挂上，写出来就会脱离原文
         return cards.length ? undefined : localOutline(plan, docs, prompt);
       });
-    draft =
+    /**
+     * 追问只是要加一章：模型只规划新的一章，旧章节由代码全部照搬。
+     * 让模型重列整份大纲时，它常常只给一两章标“沿用”，其余重写，还会丢掉整章。规划不成时仍按下面的办法重列
+     */
+    const planAdded = async (from: Previous, asked: string): Promise<Draft | undefined> => {
+      const kept = from.sections.map((_, i) => ({ ...from.outline[i], cards: from.outline[i].cards.filter((id) => cards.some((c) => c.id === id)), keep: i }));
+      const one: Plan = { ...plan, minChapters: 1, maxChapters: 1, words: Math.min(plan.chapterWords, Math.round(plan.words / kept.length)), topics: undefined };
+      const next = await ask<Draft | undefined>(stages.outline, '规划新增的一章',
+        '返回单个 JSON 对象。只列大纲，不写正文。用户要求在写好的文稿里加一章，原有章节全部照搬，只规划新加的这一章，outline 里只放这一章，不重复旧章已经讲过的内容。这次的要求：' + asked + '\n旧章节\n' +
+          from.sections.map((s, i) => '旧章 ' + (i + 1) + ' ' + from.outline[i].heading + '｜结论：' + s.takeaway).join('\n') + '\n' + contractRequest(plan.structure) +
+          '用 cards 列出这一章要用的要点编号，旧章用过的也可以引用；约 ' + one.words + ' 字。\n' + overview +
+          '结构 {"title":"标题","outline":[{"heading":"章名，不带序号","focus":"本章要回答的问题","claim":"","because":"","avoid":"","ask":"","gain":"","must":[],"defines":[],"words":' + one.words + ',"doc":1,"line":1,"cards":[1,2]}]}。\n' + cardList(cards),
+        2500, (o) => {
+          const d = requireCards(outline(o, one), cards);
+          if (kept.some((c) => c.heading === d.outline[0].heading)) throw Error('章名「' + d.outline[0].heading + '」与旧章重复');
+          return d;
+        }, () => undefined);
+      if (!next) return;
+      const { keep: _keep, ...chapter } = next.outline[0];
+      const used = new Set(kept.flatMap((c) => c.cards));
+      state.reviewed.push(ADDED_NOTE + '，原有 ' + kept.length + ' 章照搬');
+      return {
+        ...next, title: from.title || next.title, hooks: [], ...(plan.topics ? { topics: plan.topics } : {}),
+        // 新章引用旧章用过的要点不算重复，不能被“一条要点只归一章”拿走
+        shared: chapter.cards.filter((id) => used.has(id)), outline: [...kept, chapter],
+        lengthReason: '按追问新增了一章，原有章节照搬',
+      };
+    };
+    const asked = prompt.slice(prompt.lastIndexOf(FOLLOW_UP_MARK) + FOLLOW_UP_MARK.length);
+    // 按篇组织的长稿要决定新章属于哪一篇，仍由大纲模型统一安排
+    const added = old?.complete && cards.length && !plan.pieces && prompt.includes(FOLLOW_UP_MARK) && onlyAddsChapter(asked)
+      ? await optional(planAdded(old, asked), undefined) : undefined;
+    draft = added ??
       (await planOutline('规划创作大纲', planRequest)) ??
       (await planOutline('规划创作大纲（重试）', planRequest + '\n上次输出不可用：' + unusable + '。请重新输出完整的 JSON 对象，字符串里引用文字用「」，不要用英文双引号。'));
     if (!draft) {
@@ -1319,9 +1367,10 @@ export async function writeChapters(p: {
         first;
     };
     // 审核①：对照主线、关系和原段落检查大纲，不通过改一次
-    const reviewer = stages.outline.review;
+    // 只加一章时不审整份大纲：审核意见会让模型重列旧章节。新章的依据在下面照常核对
+    const reviewer = added ? undefined : stages.outline.review;
     // 代码能判定的结构问题与审核意见合在一起改，只多改一次
-    const structure = cards.length ? [...contractProblems(draft, plan.pieces),
+    const structure = cards.length && !added ? [...contractProblems(draft, plan.pieces),
       ...draft.outline.flatMap((c, i) => { const name = usesLost([c.heading, c.focus, c.claim, ...(c.must ?? [])].join('\n'), lost); return name ? ['第 ' + (i + 1) + ' 章用到「' + name + '」，资料里没有它的内容，请换成资料里讲清楚的内容'] : []; }),
       ...unclaimed(state.inventory ?? [], draft.outline).map((x) => '这份必讲清单没有一章负责，请安排到合适的章并在 lists 里写上编号：' + listLine(x)), ...(totalChars <= SHORT_SOURCE_CHARS ? unusedProblem(draft, cards) : [])] : [];
     let opinions: string[] = [];
@@ -1357,7 +1406,7 @@ export async function writeChapters(p: {
       state.reviewed.push([opinions.length ? '大纲审核提出 ' + opinions.length + ' 条意见' : '', structure.length ? '代码检查出大纲 ' + structure.length + ' 处结构问题' : ''].filter(Boolean).join('、') + '，' + outcome);
     }
     // 有整轮提问没被任何章节用到时，让模型改一次大纲；改不好就保留原大纲并在交付说明里写明
-    const missed = uncoveredRounds(draft, docs);
+    const missed = added ? [] : uncoveredRounds(draft, docs);
     if (missed.length) {
       draft = await revise('补齐大纲覆盖', '原大纲漏掉了这些提问，请补进章节：' +
         missed.map((r) => '第 ' + r.start + '-' + r.end + ' 行「' + r.question + '」').join('；'));
@@ -2479,7 +2528,8 @@ export async function writeChapters(p: {
       [docs.filter((d) => d.data?.kind === 'sql').length, '份表格查询结果'],
       [docs.filter((d) => d.data?.kind === 'world').length, '份业务系统数据'],
       [docs.filter((d) => d.data?.kind === 'knowledge').length, '份知识库条款'],
-      [docs.filter((d) => !d.web && !d.data).length, '份附件'],
+      [docs.filter((d) => !d.web && !d.data && !d.userStated).length, '份附件'],
+      [docs.filter((d) => d.userStated).length, '份提问里说明的情况（未核对）'],
     ].filter(([count]) => count).map(([count, label]) => count + ' ' + label);
     const checks = [
       report,
@@ -2523,7 +2573,7 @@ export async function writeChapters(p: {
       type: 'text_delta',
       delta:
         (unmet.length ? '**未达标**：补写后仍有 ' + unmet.length + ' 处不合格，请处理后再使用。\n' + unmet.map((x) => '- ' + x).join('\n') + '\n\n' : '') +
-        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (made.length ? '同一份定稿另有 ' + made.join('、') + ' 版。' : '') + outputNotes.map((x) => x + '。').join('') + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : strange.length ? '已按附件整理，但部分数字在附件里找不到出处，使用前请核对。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
+        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (made.length ? '同一份定稿另有 ' + made.join('、') + ' 版。' : '') + outputNotes.map((x) => x + '。').join('') + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' + (state.reviewed.some((x) => x.startsWith(ADDED_NOTE)) ? '这些章节一字未改，其中的概括和统计不含新增内容；需要一起更新的，请说明改哪一章。' : '') : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : strange.length ? '已按附件整理，但部分数字在附件里找不到出处，使用前请核对。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
         lengthNote(plan, draft, draft.sections.map((s) => stripCitations(s.paragraphs.join('\n\n')))) +
         (written.length ? written.map((x) => x.label + '约 ' + x.words + ' 字').join('、') + '。' : '') +
         (missing.length ? '第 ' + missing.join('、') + ' 章未能生成图示，仅有正文。' : '') +

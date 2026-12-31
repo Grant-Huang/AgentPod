@@ -304,6 +304,7 @@ export class TaskManager {
     // 追问合并重做：新任务仍是分章写作时，带上旧任务的通读要点与章节
     if (input.checkpoint && p.reuse && p.tier === 'native') {
       input.checkpoint.materials = reusableMaterials(p.reuse.materials, input.prompt);
+      input.checkpoint.stated = p.reuse.stated;
       const draft = reusableDraft(p.reuse, input.checkpoint);
       if (draft) input.checkpoint.draft = draft;
     }

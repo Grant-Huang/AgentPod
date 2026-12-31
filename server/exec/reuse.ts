@@ -56,12 +56,14 @@ const CHAPTERS = 'chapters-v1\n';
 
 /**
  * 从旧任务的分章断点里取出可带给新任务的部分。
- * 只在附件完全相同时复用：要点引文和通读进度都是按附件内容定位的。
+ * 只在附件完全相同时复用：要点引文和通读进度都是按附件内容定位的。用户说明的情况可以增加，不能改动。
  * 故意不带 outline，让新任务按追问重新规划；旧大纲和章节放在 previous 里供“原样沿用”。
  */
 export function reusableDraft(
   old: ChatInput['checkpoint'],
   next: NonNullable<ChatInput['checkpoint']>,
+  /** 同一次任务里因为补充了说明再取一次，不是又来了一条追问 */
+  sameTask = false,
 ): string | undefined {
   if (!old?.draft?.startsWith(CHAPTERS)) return;
   // 取得的素材也算资料：重新取过就不能沿用旧要点
@@ -69,16 +71,22 @@ export function reusableDraft(
   const before = all(old);
   const docs = all(next);
   if (before.length !== docs.length || before.some((d, i) => d.fullText !== docs[i].fullText)) return;
+  // 用户说明的情况排在资料最后，每行一条：只在后面加了几条时，原来的编号和行号都不变
+  const said = old.stated?.doc?.fullText;
+  if (said && said !== next.stated?.doc?.fullText && !next.stated?.doc?.fullText.startsWith(said + '\n')) return;
   const saved = JSON.parse(old.draft.slice(CHAPTERS.length));
   // 报告第一章最后写：中途被打断时它还是占位，不能当作写完的旧章
   const written = (saved.sections ?? []).flatMap((s: { pending?: boolean }, i: number) => (s.pending ? [] : [i])) as number[];
   const previous = written.length
     ? {
+        title: saved.title,
+        // 各章都写完了，才能在后面直接加一章；没写完的要重新列大纲，否则会漏掉没写的章
+        complete: written.length === saved.outline.length,
         outline: written.map((i) => saved.outline[i]),
         sections: written.map((i) => saved.sections[i]),
         reviewed: written.flatMap((i, k) => (saved.reviewed?.includes('s' + i) ? [k] : [])),
       }
-    : saved.previous; // 上一次合并后还没来得及写章节：继续沿用更早那一版
+    : saved.previous && { ...saved.previous, complete: sameTask && saved.previous.complete }; // 上一次合并后还没来得及写章节：继续沿用更早那一版，那次的要求也还没做，不能只加这次的一章
   const { gist, cards, readDone, layout, failedBlocks, relations } = saved;
   return CHAPTERS + JSON.stringify({ gist, cards, readDone, layout, failedBlocks, relations, previous });
 }

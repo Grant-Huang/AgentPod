@@ -6,6 +6,7 @@ import { pptxToolInput } from '../server/pptxRequest.ts';
 import { parseInlineSvgsArg } from '../server/svgSanitize.ts';
 import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
 import { checkArtifactFacts } from '../server/exec/artifactFacts.ts';
+import { checkChartScale } from '../server/exec/chartScale.ts';
 import { runCreateArtifactCall } from '../server/harness/contentTools.ts';
 import type { GatewayTurnMessage } from '../server/gateway.ts';
 import type { StreamEvent } from '../src/shared/types.ts';
@@ -722,6 +723,71 @@ test('#485 R11 核对统计时段、试制状态与待判分母，保留建议�
   await assert.rejects(report('交付月报-2025-03'), /统计年月/);
   await report('交付月报-2025-03', '统计范围2025年3月。');
   await report('交付月报-生成于2025-03-31');
+});
+
+test('#485 R18 待判不会减少已确认合格量，确认占比的分母含待判', () => {
+  // 每组第一条是 R18 PPTX-off-r3 的原句
+  for (const text of ['40 件待判品尚未判定，可能使实际合格产出低于当前 760 件', '待判40件可能导致合格数量少于760件'])
+    assert.throws(() => check(tasks.pptx, text), /不会减少已确认合格的760件/, text);
+  // 同一稿的多处问题一次列全
+  assert.throws(() => check(tasks.pptx, '剩余200件需按现有节奏追平\n待判40件可能使实际合格产出低于760件\n合格率数据仅覆盖已判定部分'), /追平.*760件.*分母/);
+  // 带“若”的推演只提示（#451 on-18、on-19 的原句）
+  assert.match(check(tasks.pptx, '待判若部分不合格，合格产量将低于 760 件，缺口扩大').join(), /不会减少已确认合格/);
+  assert.throws(() => check(tasks.pptx, '合格率数据仅覆盖已判定部分'), /分母已含待判40件/);
+  for (const text of ['剩余 200 件需按现有节奏追平', '剩余200件可按当前节拍完成'])
+    assert.throws(() => check(tasks.pptx, text), /没有依据断言/, text);
+  for (const text of ['待判40件不会使合格产出低于760件', '待判40件，合格产出低于计划1000件', '合格率仅覆盖已判定部分时为100%',
+    '无法判断能否按现有节奏完成', '建议确认剩余200件是否需按现有节奏追平'])
+    assert.doesNotThrow(() => check(tasks.pptx, text), text);
+  assert.doesNotThrow(() => check(tasks.pptx + '现有节奏每小时100件。', '剩余200件需按现有节奏追平'));
+});
+
+test('#485 R18 缺报说明不能自带班次，补报建议和有据时段保留', () => {
+  // 第一条是 R18 HTML-on-r3 修订后仍残留的原句
+  for (const text of ['B 线本班停机数据未上报', 'B线本班停机未上报'])
+    assert.throws(() => check(tasks.html, text), /统计日期/, text);
+  // 历史实稿里的“当日未上报”只提示，不退回
+  assert.match(check(tasks.html, 'B 线当日停机数据未上报').join(), /停机统计时段/);
+  for (const text of ['B线停机数据未上报', '建议要求B线今日补报停机数据', '要求B线今日补报停机数据'])
+    assert.doesNotThrow(() => check(tasks.html, text), text);
+  assert.doesNotThrow(() => check(tasks.html + '统计范围为本班。', 'B线本班停机数据未上报'));
+});
+
+test('#485 R18 按门槛反推按期单量不误当实绩，单量写错仍退回', () => {
+  // 第一条是 R18 对照样本被误退的原句
+  for (const text of ['在总量 200 单不变的前提下，按期率 95% 要求按期单不少于 190 单', '按期率95%对应至少190单'])
+    assert.doesNotThrow(() => check(delivery, text), text);
+  assert.throws(() => check(delivery, '按期率95%要求按期单不少于180单'), /至少需按期190单/);
+  for (const text of ['按期率95%', '按期率95%，至少190单', '按期率92%要求按期单不少于190单'])
+    assert.throws(() => check(delivery, text), /按期率应为90%/, text);
+});
+
+test('#485 R18 手绘条形不能把大数画短，底槽、等比图和读不准的坐标不误判', async () => {
+  const parts: [string, number][] = [['换型', 25], ['待料', 15], ['设备故障', 60]];
+  const draw = (body: string, open = '<svg viewBox="0 0 960 380">') => open + body + '</svg>';
+  const seg = (x: number, w: number, label: string, y = 196) =>
+    `<rect x="${x}" y="${y}" width="${w}" height="48"/><text x="${x + w / 2}" y="${y + 29}">${label}</text>`;
+  // R18 HTML-off-r2 第二条图的原始坐标：60 分钟比 25 分钟短
+  const wrong = draw(seg(120, 324, '换型 25') + seg(446, 194, '待料 15') + seg(642, 274, '设备故障 60'));
+  assert.deepEqual(checkChartScale(wrong, parts).reversed, ['设备故障（60）画得比换型（25）短']);
+  const right = seg(120, 540, '设备故障 60') + seg(662, 225, '换型 25');
+  assert.deepEqual(checkChartScale(draw(right), parts), { reversed: [], clipped: [] });
+  // 同一稿的第一条图：比例正确，但待料伸出 960 宽的画布
+  assert.deepEqual(checkChartScale(draw(right + seg(889, 135, '待料 15')), parts), { reversed: [], clipped: ['待料'] });
+  // R18 HTML-on-r3 的画法：左端对齐，浅色底槽等宽，标签在条外
+  const row = (y: number, w: number, label: string) =>
+    `<text x="40" y="${y + 20}">${label}</text><rect x="150" y="${y}" width="720" height="36"/><rect x="150" y="${y}" width="${w}" height="36"/>`;
+  assert.deepEqual(checkChartScale(draw(row(72, 432, '设备故障') + row(142, 180, '换型') + row(212, 108, '待料')), parts).reversed, []);
+  assert.equal(checkChartScale(draw(row(72, 100, '设备故障') + row(142, 180, '换型')), parts).reversed.length, 1);
+  // 坐标系被变换、标签不唯一或用百分比宽度时不下结论
+  assert.deepEqual(checkChartScale(draw('<g transform="scale(2)">' + wrong.slice(27, -6) + '</g>'), parts).reversed, []);
+  assert.deepEqual(checkChartScale(draw(seg(120, 324, '换型＋待料') + seg(446, 194, '设备故障')), parts).reversed, []);
+  assert.deepEqual(checkChartScale(draw(wrong.replace(/width="\d+"/g, 'width="30%"')), parts).reversed, []);
+
+  const create = (svg: string) => createArtifactFile({ format: 'html', title: '停机损失简报', content: '<h1>A线停机合计100分钟</h1><p>B线未上报</p><!--svg:bar-->',
+    svgs: parseInlineSvgsArg([{ id: 'bar', content: svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ') }]), factSource: { prompt: tasks.html, docs: [] } });
+  await assert.rejects(create(wrong), /设备故障（60）画得比换型（25）短/);
+  assert.match((await create(draw(right + seg(889, 135, '待料 15')))).warnings?.join() ?? '', /超出画布会被裁切：待料/);
 });
 
 test('#485 R11 放行前提不等于已进入放行环节，后续独立断言仍核对', () => {

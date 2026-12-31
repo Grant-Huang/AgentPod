@@ -14,6 +14,7 @@ import { documentOutput } from '../exec/documentPlan.ts';
 import { modelObject } from '../exec/modelOutput.ts';
 import { isSvgDesignRequest } from '../exec/router.ts';
 import { invokeGatewayModel } from '../gateway.ts';
+import { asksDatedOutput, asksSiteFact } from '../world/planAnswer.ts';
 
 export interface SmallModelRoutingResult {
   workflow: IntentKind;
@@ -279,6 +280,12 @@ export function shouldBypassSmallModelRouter(
       matchedSkillIds: ['excel-sql-analytics'],
       reason: `直达 Excel SQL 分析（${tables.length} 张表）`,
     };
+  }
+
+  // 6.5 问自己工厂某几天或上一班的产量：实测小模型会分到“历史会话总结”，跳过查外部系统的预读
+  if (tables.length === 0 && docs.length === 0 && asksSiteFact(prompt) && asksDatedOutput(prompt)
+    && !/(创建|生成|导出|ppt|word|html|markdown|总结|历史会话)/i.test(lower)) {
+    return { workflow: 'general_qa', matchedSkillIds: [], reason: '直达工厂产量问答' };
   }
 
   // 7. Plain general chat with no tables & no docs & no news/artifact keywords

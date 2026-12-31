@@ -9,6 +9,8 @@ import { CONTINUE, heldMessage, withoutContinue } from '../exec/heldMaterials.ts
 import { gatherSmallMaterials, matchWriting, smallStages } from '../exec/small/flow.ts';
 import { writeChapters as writeSmallChapters } from '../exec/small/chapterWriter.ts';
 import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
+import { gatherStated } from '../exec/statedFacts.ts';
+import { reusableDraft } from '../exec/reuse.ts';
 import { stagesFromDag } from '../exec/sourceDag.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
 import { buildSchemaPrompt } from './prompts.ts';
@@ -32,7 +34,7 @@ export async function exportFinalDraft(
   // 含业务系统数据的定稿不落盘，重启后重试会走到这里
   if (!checkpoint?.draft) throw new Error('上一份定稿已失效，请重新发送原来的写作要求');
   const [format, ...extras] = exportAs;
-  const sourceDocs = [...docs, ...(checkpoint.materials?.docs ?? [])];
+  const sourceDocs = [...docs, ...(checkpoint.materials?.docs ?? []), ...(checkpoint.stated?.doc ? [checkpoint.stated.doc] : [])];
   let draft = checkpoint.draft;
   let editNote: string | undefined;
   if (params.editFinal) {
@@ -117,10 +119,26 @@ export async function runChapterDelivery(
         checkpoint.materials = materials.docs.length ? materials : undefined;
       }
     }
+    // 提问里顺带说明的情况单独列为一份资料；没有别的资料时整篇都按提问写，不需要区分
+    const sources = [...docs, ...(materials?.docs ?? [])];
+    const notes = [...(materials?.notes ?? [])];
+    if (sources.length && !small) {
+      const before = checkpoint?.stated?.doc?.fullText;
+      const { stated, failed } = await gatherStated({ prompt: asked, previous: checkpoint?.stated, endpoint: settings.lightweight, settings, emit, signal,
+        record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u) });
+      if (failed) notes.push('没能识别提问里说明的情况，其中的内容没有单独标明是用户提供的');
+      if (checkpoint) {
+        const old = { ...checkpoint };
+        checkpoint.stated = stated;
+        // 只是多说了几件事：要点续用，大纲按新情况重列，不受影响的章节可以照搬。原来的说法变了才全部作废
+        if (stated.doc?.fullText !== before) checkpoint.draft = reusableDraft(old, checkpoint, true);
+      }
+      if (stated.doc) sources.push(stated.doc);
+    }
     const steps = await (small ? writeSmallChapters : writeChapters)({
       cacheEvidence: enterpriseAssets !== 'none',
       isolated: enterpriseAssets === 'none',
-      plan, prompt: asked, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
+      plan, prompt: asked, docs: sources, sourceNotes: notes, settings, endpoint: run.baseEndpoint, emit, signal,
       stages: source && (small ? smallStages : stagesFromDag)(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
       context: [ctx.reading?.slice(0, 1800), params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
