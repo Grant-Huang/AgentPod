@@ -17,7 +17,7 @@ process.chdir(dir);
 fs.symlinkSync(path.join(origCwd, 'node_modules'), path.join(dir, 'node_modules'));
 process.env.AGENTPOD_TASKS_FILE = '';
 
-const { asksRevision, confirmsFix, continuesFinal, continuesFix, exportFormats, followsFinal, LEFT_MARK, loadFinal, onlyAddsChapter, refersToFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
+const { asksInFinal, asksRevision, confirmsFix, continuesFinal, continuesFix, exportFormats, followsFinal, LEFT_MARK, loadFinal, onlyAddsChapter, refersToFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
 const { reusableDraft } = await import('../server/exec/reuse.ts');
 const { initAttachmentStore } = await import('../server/attachmentStore.ts');
 const { handleUserMessage, taskManager } = await import('../server/exec/orchestrator.ts');
@@ -99,6 +99,16 @@ it('识别：只换格式、改内容、接着做、提到文稿；另有话题�
   assert.ok(continuesFinal('再做一份10页的PPT'));
   assert.ok(!continuesFinal('再做一份关于储能的PPT'));
   assert.ok(refersToFinal('第二章讲了什么') && !refersToFinal('各区域销售额是多少'));
+});
+
+it('只说“报告里”也指刚交付的那份；说的是别的报告、写新报告或贴来的内容不算', () => {
+  const title = '批次 T-9 影响范围报告';
+  for (const yes of ['把报告里每个批次的在库件数列成一张表，直接在这里回答', '报告里 T-31 用了多少件', '报告中的结论是什么', '报告说先隔离多少', '请按报告的数据算一下占比', '根据报告，哪些客户要通知？',
+    '影响范围报告里有几个批次', '为什么文章里说要先盘点', '你写的报告提到几家客户', '报告结论是什么', '报告有没有写风险', '《批次 T-9 影响范围报告》里有几个批次'])
+    assert.ok(asksInFinal(yes, title), yes);
+  for (const no of ['上个月的质量报告里写了什么', '供应商的检测报告中合格率是多少', '写一份周报，报告里要有产量', '各批次在库多少', '报告怎么写才好', '今天要报告几次', '审计报告的格式是什么', '看下面的内容，报告里 ' + '长'.repeat(400)])
+    assert.ok(!asksInFinal(no, title), no);
+  assert.ok(followsFinal(FIRST, [FIRST, '报告里现状有几单']), '问完报告内容仍接着同一份');
 });
 
 it('没改成的修改、确认和追问之后仍接着同一份文稿；换过话题就不接', () => {
@@ -184,6 +194,9 @@ it('问到文稿内容时带上定稿全文；换主线接回原提问；不使�
   const send = chat();
   await send(FIRST);
   assert.ok((await send('第二章讲了什么')).calls.some((c) => c.includes('初稿要求正文')));
+  // 没说“刚才的”，中间还换过话题：仍要把报告给模型，不能让它凭空写数字
+  await send('各区域有多少订单');
+  assert.ok((await send('把报告里各章的要点列成一张表，直接在这里回答')).calls.some((c) => c.includes('初稿要求正文')));
   await send('再给我一份 markdown');
   const isolated = await send('再给我一份 PPT', { enterpriseAssets: 'none' });
   assert.equal(isolated.files.some((f) => f.title === '订单报告'), false);
@@ -213,6 +226,10 @@ it('定稿存盘后重启可用；含业务系统数据的不存盘，失效时�
     const gone = await send('再给我一份 PPT');
     assert.equal(gone.files.length, 0);
     assert.match(gone.said, /定稿已经失效/);
+    const lost = await send('报告里现状有几单');
+    assert.match(lost.said, /定稿已经失效/);
+    assert.doesNotMatch((await send('上面那台设备停了多久')).said, /定稿已经失效/, '没提到报告的照常回答');
+    assert.equal(lost.calls.length, 0, '报告不在了就如实说，不让模型猜');
   } finally {
     taskManager.latestFinal = original;
   }

@@ -43,7 +43,7 @@ import { analysisSources, asksAnalysis } from './analysisSplit.ts';
 import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
-import { asksAboutProduct, asksFix, asksReview, asksRevision, confirmsFix, continuesFinal, continuesFix, exportFormats, followsFinal, mentionsProduct, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
+import { asksAboutProduct, asksInFinal, asksFix, asksReview, asksRevision, confirmsFix, continuesFinal, continuesFix, exportFormats, followsFinal, mentionsProduct, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
 import { changesDesign } from './pageEdit.ts';
 import { reusableDraft } from './reuse.ts';
 import { reusableMaterials } from './materials.ts';
@@ -170,7 +170,9 @@ function followFinal(p: HandleMessageParams): FinalFollowUp {
   const lastReply = p.history.filter((h) => h.role === 'assistant').at(-1)?.content;
   const confirmed = confirmsFix(p.prompt, lastReply);
   const fixing = confirmed || continuesFix(p.prompt, lastReply) || ((named || next || mentionsProduct(p.prompt)) && asksFix(p.prompt));
-  if ((formats.length || fixing) && !final) return { ...plain, expired: true };
+  // 问的是报告内容：带了附件时可能说的是附件，按普通提问处理
+  const asksContent = !page && !(p.docIds ?? []).length && ((refersToFinal(p.prompt) && /报告|讲稿|文章|文稿|定稿|第\s*[\d一二两三四五六七八九十]+\s*章/.test(p.prompt)) || asksInFinal(p.prompt, latest.prompt));
+  if ((formats.length || fixing || asksContent) && !final) return { ...plain, expired: true };
   if (!final) return plain;
   if (formats.length) return {
     ...plain, final, exportAs: formats, input: { checkpoint: { ...final.checkpoint }, exportAs: formats, finalId: id, finalPrompt: final.prompt },
@@ -197,7 +199,7 @@ function followFinal(p: HandleMessageParams): FinalFollowUp {
     }
   }
   // 追问审核时带上当时的审核记录，模型才不必猜
-  if (refersToFinal(p.prompt) || asksAboutProduct(p.prompt) || (next && continuesFinal(p.prompt)))
+  if (refersToFinal(p.prompt) || asksInFinal(p.prompt, final.title) || asksAboutProduct(p.prompt) || (next && continuesFinal(p.prompt)))
     return { ...plain, final, docId: createManualDocumentContext(final.title + '（定稿）', finalText(final, asksReview(p.prompt))).docId, input: { finalId: id } };
   return plain;
 }
@@ -229,7 +231,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     }
 
     if (onFinal.expired) {
-      emit({ type: 'text_delta', delta: '上一份定稿已经失效，没法直接换格式或修改。含业务系统数据的定稿和沙箱里生成的较大文件不存盘，服务重启后就没有了。请重新发送原来的写作要求，并写上需要的格式。' });
+      emit({ type: 'text_delta', delta: '上一份定稿已经失效，没法直接换格式、修改或回答其中的内容。含业务系统数据的定稿和沙箱里生成的较大文件不存盘，服务重启后就没有了。请重新发送原来的写作要求，并写上需要的格式。' });
       emit(doneEvent(p.settings, undefined, 0));
       return;
     }

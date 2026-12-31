@@ -17,6 +17,8 @@ type Source = UploadedDocumentContext;
 type Options = {
   prompt?:string; writingSystem?: string; docs: Source[]; settings: GatewaySettings; signal?: AbortSignal;
   emit: (event: StreamEvent) => void; remaining: () => number;
+  /** 到这个时刻（毫秒时间戳）就不再核对，剩下的按“没能核对”处理 */
+  deadline?: () => number | undefined;
   record: (usage: TokenUsage | undefined, endpoint: ModelEndpointConfig, tier: Tier) => void;
 };
 type Ask = (prompt: string, label: string) => Promise<string>;
@@ -30,6 +32,10 @@ const clean = (s: string) => stripCitations(s).replace(urls, '').replace(/^\s*([
 const numbers = (s: string): string[] => s.replace(/(\d),(?=\d{3}\b)/g, '$1').match(/[-+−]?\d+(?:\.\d+)?%?/g) ?? [];
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 const maxChecks = 24;
+/** 在资料里找不到依据、已经去掉的说法留下的占位；交付前由 tidyAnswer 或 readingReport 收拢 */
+export const UNSOURCED = '（原文依据不足，暂未核实）';
+/** 问用户要不要、或请用户答复的话，不是对资料的陈述；带数字的仍要核对 */
+const offer = (s: string) => !/\d/.test(s) && /^(?:需要我|要不要我|我可以(?:帮|为|把|再|继续)|请(?:你|您)?(?:告诉|确认|回复|说明|提供))/.test(clean(s).replace(/^\*+/, ''));
 const keyClaim = (s: string) => /\d|资料|https?:|属于|来自|是|包括|继承|导致|必须|禁止|不应|高于|低于|结论|因此|表明|证明|同比|增长|下降|增加|减少|支持|允许|适用|需要|[为有无]|[负正]相关|\b(is|are|has|must|cannot|extends|inherits|includes|causes)\b/i.test(s) || s.length >= 24;
 
 // 涉及两个具名对象的关系不能用只提到其中一个对象的句子证明。
@@ -87,7 +93,7 @@ function numericEvidence(claim: string, anchor: string, matches: number[], candi
 }
 
 // 证据来自本轮冻结的解析正文。模型不能提供新网址、改写原句或自行指定附件路径。
-export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, chapter = false, file = false, checkedSemantic?: (sentence:string)=>string|undefined) {
+export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, chapter = false, checkedSemantic?: (sentence:string)=>string|undefined) {
   const {retired} = documentVersions(docs);
   const blocks = readBlocks(docs, 650);
   const search = documentSearch(blocks.map((b, i) => ({
@@ -96,11 +102,14 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
   const cache = new Map<string, string>();
   const normalized = blocks.map(b => norm(b.text).toLowerCase());
   let corrected = 0, unresolved = 0, calls = 0;
+  // 没能核对的句子原样保留，由交付的地方集中说明；逐句加前缀会让正文和表格没法读
+  const unchecked: string[] = [];
   const unavailable = (s: string) => {
     unresolved++;
-    return chapter || file ? s : '（核验未完成）' + s;
+    unchecked.push(clean(s));
+    return s;
   };
-  const uncertain = () => { unresolved++; return '（原文依据不足，暂未核实）'; };
+  const uncertain = () => { unresolved++; return UNSOURCED; };
   function cite(source: Candidate, quote: string) {
     const doc = docs[source.doc - 1];
     // 修订只使用可重新定位的原句。禁止把模型提供的链接、标签或伪引用带入交付。
@@ -109,7 +118,14 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     const ref = chapter && docs.some(d => d.web) ? '[资料' + source.doc + ']' : '（' + (doc.web?.url ?? doc.fileName) + '）';
     return '原文记载“' + quote + '”' + ref;
   }
-  async function check(sentence: string) {
+  const everything = docs.map((d) => d.fullText).join('\n');
+  const codesIn = (s: string) => s.match(/[A-Za-z]+[-_]?\d[\w-]*/g) ?? [];
+  const plain = (s: string) => s.replace(/[A-Za-z]+[-_]?\d[\w-]*/g, ' ');
+  const known = { codes: new Set(codesIn(everything)), numbers: new Set(numbers(plain(everything)).map((n) => n.replace(/^[-+−]/, ''))) };
+  /** 一行表格汇集了好几处的数，资料里往往没有哪一句同时写着；编号和数字都出现过的，只算没能核对 */
+  const pieced = (s: string) => codesIn(s).every((c) => known.codes.has(c)) && numbers(plain(s)).every((n) => known.numbers.has(n.replace(/^[-+−]/, '')));
+  async function check(sentence: string, row = false) {
+    if (offer(sentence)) return sentence;
     const reviewed = checkedSemantic?.(sentence);
     if (reviewed !== undefined) return reviewed;
     const claim = clean(sentence);
@@ -121,7 +137,7 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     if (calls >= maxChecks) return invalidSource ? uncertain() : unavailable(sentence);
     const allowed = (id:number) => !retired.has(blocks[id-1].doc) || historical(claim);
     const find = (q: string) => search(q).filter(hit=>allowed(hit.id)).slice(0, 5).map(hit => hit.id);
-    const anchor = numericAnchor(claim);
+    const anchor = row ? '' : numericAnchor(claim);
     const matches = anchor ? normalized.flatMap((text, i) =>
       allowed(i+1) && text.includes(anchor.toLowerCase()) ? [i + 1] : []) : [];
     let ids = [...new Set([...matches.slice(0, 1), ...find(claim)])];
@@ -129,6 +145,8 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
     if (!ids.length) ids = find(claim.replace(/[-+−]?\d+(?:[.,]\d+)*%?/g, ' '));
     if (!ids.length && blocks.length <= 3) ids = blocks.map((_, i) => i + 1);
     let conflict = invalidSource;
+    // 没有发现矛盾的表格行，不因为找不到一句能证明整行的原文就去掉
+    const unproven = () => (row && !conflict && pieced(claim) ? unavailable(sentence) : uncertain());
     for (let pass = 0; pass < 2; pass++) {
       throwIfAborted(signal);
       const candidates = ids.filter(allowed).slice(0, pass ? 3 : 2).map(id => {
@@ -174,16 +192,16 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
       const relevant = !numbers(claim).length || amounts.length > 0;
       if (!['conflict','supported','unknown'].includes(result.verdict)) return conflict ? uncertain() : unavailable(sentence);
       if (valid && result.verdict === 'supported' && exact && sameSource && !conflict) return sentence;
-      if (valid && (result.verdict === 'conflict' || (result.verdict === 'supported' && (!exact || !sameSource)))) conflict = true;
+      if (valid && (result.verdict === 'conflict' || (result.verdict === 'supported' && (!sameSource || (!exact && !row))))) conflict = true;
       if (pass) {
-        if (!source || !valid || !relevant || !conflict || !['conflict','supported'].includes(result.verdict)) return uncertain();
+        if (!source || !valid || !relevant || !conflict || !['conflict','supported'].includes(result.verdict)) return unproven();
         return cite(source, quote);
       }
       const term = typeof result.search === 'string' ? result.search.trim().slice(0, 100) : '';
       const supplement = find(term || claim.replace(/\d+(?:\.\d+)?/g, ' '));
       ids = [...new Set([...matches.slice(0, 3), ...(source ? [source.id] : []), ...supplement, ...ids])];
     }
-    return uncertain();
+    return unproven();
   }
   async function review(text: string) {
     const lines = text.split('\n');
@@ -205,7 +223,7 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
       for (const sentence of segments) {
         throwIfAborted(signal);
         if (!cache.has(sentence)) {
-          cache.set(sentence, await check(sentence));
+          cache.set(sentence, await check(sentence, unit.row));
         }
         const checked = cache.get(sentence)!;
         revised.push(checked === sentence ? checked : sentence.slice(0, sentence.length - sentence.trimStart().length) + checked);
@@ -214,20 +232,27 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
       let replacement = revised.join('');
       if (replacement !== unit.text && unit.row) {
         const cells = unit.text.split('|');
-        replacement = '| ' + replacement.replaceAll('|', '／') + ' |' + '  |'.repeat(Math.max(0, cells.length - 3));
+        // 行首说的是哪个对象，留着才看得出被换掉的是谁；行首本身是数值或没见过的编号时不留
+        const key = cells[1]?.trim() ?? '';
+        const keep = cells.length > 3 && key && !numbers(plain(key)).length && codesIn(key).every((c) => known.codes.has(c));
+        replacement = '| ' + (keep ? key + ' | ' : '') + replacement.replaceAll('|', '／').trim() + ' |' + '  |'.repeat(Math.max(0, cells.length - (keep ? 4 : 3)));
       }
       lines[unit.line] = line.slice(0, unit.start) + replacement + line.slice(unit.end);
     }
     return lines.join('\n');
   }
-  return { review, stats: () => ({ corrected, unresolved, calls }) };
+  return { review, unchecked, stats: () => ({ corrected, unresolved, calls }) };
 }
 
-export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointConfig; tier: Tier }, chapter = false, file = false) {
+export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointConfig; tier: Tier }, chapter = false) {
   const { endpoint, tier } = stage;
   let count = 0;
   const ask = async (text:string, label:string, semantic?:string) => {
     if (count >= maxChecks) throw Error('已达到交付核验调用上限');
+    const left = (p.deadline?.() ?? Infinity) - Date.now();
+    if (left <= 0) throw Error('核验时间不足');
+    // 用计时器值上限兜底：setTimeout 超过 2^31-1 毫秒会立即触发
+    const signal = Number.isFinite(left) ? AbortSignal.any([...(p.signal ? [p.signal] : []), AbortSignal.timeout(Math.min(left, 2 ** 31 - 1))]) : p.signal;
     const systemInstruction = semantic ?? p.writingSystem ?? instruction;
     if (!semantic && p.writingSystem) text = instruction + '\n' + text;
     // Reasoning tokens share the provider's output allowance with the JSON verdicts.
@@ -239,7 +264,7 @@ export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointCon
     const start = Date.now();
     p.emit({ type: 'step', traceId, phase: 'model', modelId: endpoint.modelId, status: label, step: count, maxSteps: maxChecks });
     try {
-      const r = await invokeGatewayModel({ endpoint, tier, signal: p.signal, timeouts: p.settings.timeouts,
+      const r = await invokeGatewayModel({ endpoint, tier, signal, timeouts: p.settings.timeouts,
         allowTools: false, jsonMode: true, systemInstruction, messages: [{ role: 'user', text }], maxOutputTokens: output });
       p.record(r.usage, endpoint, tier);
       if (semantic && r.finishReason === 'length') {
@@ -255,11 +280,13 @@ export function deliveryReviewer(p: Options, stage: { endpoint: ModelEndpointCon
     }
   };
   const semantic = semanticReviewer(p.docs, ask, p.signal, chapter,
-    reviewHistory(p.docs,endpoint,tier,batchInstruction,p.prompt));
-  const base = factReviewer(p.docs, ask, p.signal, chapter, file, semantic.get);
+    reviewHistory(p.docs,endpoint,tier,batchInstruction,p.prompt),
+    () => Date.now() >= (p.deadline?.() ?? Infinity));
+  const base = factReviewer(p.docs, ask, p.signal, chapter, semantic.get);
   return {
     reviewMany: semantic.reviewMany,
     order: semantic.order,
+    unchecked: base.unchecked,
     async review(text:string) {
       await semantic.reviewMany([text]);
       return semantic.owner(await base.review(text));
