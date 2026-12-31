@@ -109,7 +109,7 @@ function strictClaims(input: string, output: string, warnings: string[], figure?
     // 同批待判只会让合格数不变或增加，加“可能”也不成立
     if (confirmed !== undefined && pending && !/不会|不能|并非|不可能|是否|班末|复判|撤销|下一批|其他批|[？?]/.test(clause)) {
       // 固定已完成批次的分母不变，待判转合格只能使确认占比上升或持平。
-      if (/待判[^。；]*合格率(?:可能|会|将)?(?:上浮或|上升或)?(?:下修|下降|降低)/.test(clause)
+      if (/待判[^。；]*合格率(?:可能|会|将)?(?:上浮或|上升或)?(?:下修|下降|降低|(?:存在)?上下(?:浮动|波动))/.test(clause)
         && !/已判|预测|预计|班次结束|新增|扩大|不一定|不应|不可能|不代表|不意味着|无法判断|未必|历史|环比/.test(clause))
         reasons.add('本批待判结果不会降低已完成中的确认合格占比，请区分班末预测与当前批次');
       const lower = /待判.*?合格(?:品)?(?:产出|产量|数量?|件数|量)(?:可能|会|将)?(?:低于|少于|不足)(?:当前|目前|现有|已确认的?)?(\d+)(?![\d.%])/.exec(clause);
@@ -438,6 +438,8 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       // 暂缓放行并不授权额外处置。建议或明确给出的处置仍可保留。
       if (input.includes('暂缓放行')) {
         const disposition = clause.match(/(?<!不|未|无需|禁止|不得|取消)(?:维持现状封存|一律封存|予以封存|退回[^，。；]{0,6}环节整改)/);
+        if ([...clause.matchAll(/不得(投产|流转)/g)].some(([, act]) => !input.includes(act)))
+          throw Error('文件事实核对未通过：暂缓放行不能自动扩大为禁止投产或流转');
         if (disposition && !input.includes(disposition[0].includes('封存') ? '封存' : '整改'))
           throw Error('文件事实核对未通过：未提供处置决定，请将额外措施列为建议');
       }
@@ -448,7 +450,7 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       const progress = unknownPace && !progressClaim.test(input) && clause.match(progressClaim);
       // 复测状态不证明前序工序已经完成。
       const process = input.includes('暂缓放行') && input.includes('复测') && !/尚未确认|未确认|不确定|待确认|没有证据/.test(clause) &&
-        clause.match(/(?:工序|初检)已经?(?:全部)?完成(?!后|前|时|与否|吗|之后|以前)/);
+        clause.match(/(?:(?:工序|初检)已经?(?:全部)?完成|完成首轮[^，。；]{0,12}检验)(?!后|前|时|与否|吗|之后|以前)/);
       const completion = input.includes('暂缓放行') && input.includes('未完成') &&
         clause.match(/试制(?:阶段)?(?:工作)?已完成(?:本)?阶段(?:任务|工作)/);
       const ended = input.includes('暂缓放行') && input.includes('未完成') && !trialEnded.test(input) && clause.match(trialEnded);
@@ -510,9 +512,20 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
     const reader = input.match(/面向([^，。；、]{2,30})/)?.[1];
     const assigned = (role: string, duty = action) => input.split(/[，。；\n]/).some(s =>
       s.includes(role) && s.includes(duty) && !s.startsWith('面向'));
-    if (strict && reader && input.includes('暂缓' + action) && output.split(/[。；\n]/).some(row => {
-      const duty = row.match(/^(?:责任岗位|责任人|执行人)(.+?)负责(跟进执行|执行|跟进)$/);
-      return duty && duty[1] === reader && !assigned(reader, duty[2]);
+    const rows = output.split(/[。；\n]/).filter(Boolean);
+    if (strict && reader && input.includes('暂缓' + action) && rows.some((row, index) => {
+      if (/建议|待确认|是否|无需|不负责/.test(row)) return false;
+      // 区分读者、正文指派和面向读者的整节执行要求。
+      const section = /(?:面向|对)([^，。；]{2,30})的执行要求$/.exec(row);
+      if (section && reader.endsWith(section[1]) && !assigned(section[1], '执行要求')) {
+        for (const item of rows.slice(index + 1)) {
+          if (/^[一二三四五六七八九十]+、|建议|待确认/.test(item)) break;
+          const task = /^(?:[-•]|\d+[.)、])?(跟踪|安排|核验|执行)/.exec(item);
+          if (task && !assigned(section[1], task[1]) && !input.includes(item)) return true;
+        }
+      }
+      const duty = /(?:责任岗位|责任人|执行人|责任落实)(.+?)(?:负责)?(跟进执行|执行|跟进|跟踪)/.exec(row);
+      return duty && reader.endsWith(duty[1]) && !assigned(duty[1], duty[2]);
     }))
       throw Error('文件事实核对未通过：读者身份不能代替执行授权，请核实责任岗位');
     let conditionAsOwner = false;
