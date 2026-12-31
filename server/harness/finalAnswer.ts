@@ -20,7 +20,7 @@ import type { HarnessContext, HarnessParams } from './context.ts';
 import { cleanCitations, dropUnsourced, looksSourced, noNewsReply, OFFLINE_NEWS_NOTICE, PARTIAL_NEWS_NOTICE } from './newsEvidence.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
-import { asksSiteFact, countFigures, NO_LOOKUP, partialReadNotice, UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures } from '../world/planAnswer.ts';
+import { asksSiteFact, countFigures, NO_LOOKUP, noShiftReply, partialReadNotice, UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures } from '../world/planAnswer.ts';
 
 /**
  * 问的是自己工厂的现场数据，这一轮却一次都没读成功，回答里还出现了来路不明的业务数值：判为编造。
@@ -290,7 +290,12 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
   if (inventsPlantFigures(ctx, run, run.finalAnswerText)) {
     const maybeGrounded = run.worldReadOk || run.collectedSources.length > 0 || countFigures(ctx.prompt) > 0 ||
       (ctx.params.history ?? []).some((h) => countFigures(h.content) > 0);
-    run.finalAnswerText = maybeGrounded ? `${run.worldReadOk ? partialReadNotice([...run.unfinishedReads]) : UNREAD_FIGURES_NOTICE}\n\n${run.finalAnswerText}` : UNREAD_FIGURES_REPLY;
+    run.finalAnswerText = maybeGrounded ? `${run.worldReadOk ? partialReadNotice([...run.unfinishedReads]) : UNREAD_FIGURES_NOTICE}\n\n${run.finalAnswerText}` : run.noShiftNote ? noShiftReply(run.noShiftNote) : UNREAD_FIGURES_REPLY;
+  }
+
+  // 代码已查明没有班次可读，回答却没提（例如只答了新闻）：把查明的结论补上
+  if (run.noShiftNote && !run.emittedArtifact && !/未知|未登记|查不到|缺失|不存在|(?:没有|无)(?:任何|可读的?)?(?:登记|记录|班次|数据|产量)/.test(run.finalAnswerText)) {
+    run.finalAnswerText += `\n\n${noShiftReply(run.noShiftNote)}`;
   }
 
   verifyNews(ctx, run);

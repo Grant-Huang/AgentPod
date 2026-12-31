@@ -9,7 +9,7 @@ import { NO_SUCH_QUERY, runWorldTool, worldReadDetail, type WorldToolName } from
 import { normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext } from './context.ts';
 import { inventsPlantFigures } from './finalAnswer.ts';
-import { partialReadNudge, UNREAD_FIGURES_NUDGE } from '../world/planAnswer.ts';
+import { noShiftNudge, partialReadNudge, UNREAD_FIGURES_NUDGE } from '../world/planAnswer.ts';
 import type { HarnessRun } from './runState.ts';
 import type { ToolCall } from './toolContext.ts';
 
@@ -189,7 +189,7 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
   // 看板成功后主循环就结束，编造的数字必须在这里拦下
   if (inventsPlantFigures(ctx, run, boardNumbers(rawComponents))) {
     emit({ type: 'tool_result', step: run.stepCount, tool: 'emit_report_ui', ok: false, error: run.worldReadOk ? '有查询没有读成，看板里有读数中找不到的数值，已退回' : '还没有读到业务数据，看板里的数值没有依据，已退回', durationMs: 0 });
-    run.conversation.push({ role: 'tool', toolCallId: call.id, toolName: 'emit_report_ui', toolResult: { ok: false, error: run.worldReadOk ? partialReadNudge([...run.unfinishedReads]) : UNREAD_FIGURES_NUDGE } });
+    run.conversation.push({ role: 'tool', toolCallId: call.id, toolName: 'emit_report_ui', toolResult: { ok: false, error: run.worldReadOk ? partialReadNudge([...run.unfinishedReads]) : run.noShiftNote ? noShiftNudge(run.noShiftNote) : UNREAD_FIGURES_NUDGE } });
     return;
   }
   const broken = findBrokenComponents(rawComponents, run.lastSqlColumns);

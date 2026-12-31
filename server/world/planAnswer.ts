@@ -132,6 +132,11 @@ export const UNREAD_FIGURES_NUDGE =
   '你还没有读到外部系统的业务数据，却给出了具体数值，这些数值没有依据。请现在调用 world_list，再用 world_query 读取所需数据后回答；' +
   '必填参数（产线、班次、日期）先从班次等列表查询里取。确实读不到就直说读不到，不要给出任何估计或示例数字。';
 
+/** 代码已查明没有班次可读，模型仍写了数值：不必再查，改按产量未知回答 */
+export const noShiftNudge = (note: string) =>
+  `程序已经查过来源的班次清单。${note}你的回答里却有产量等数值，它们没有依据。不用再查询，请重新回答：写明这些日子的产量未知，不要写 0 件，也不要写任何数值。`;
+export const noShiftReply = (note: string) => `查不到所问日子的产量。${note}\n\n产量未知，不等于产量为零。`;
+
 /** 没有任何依据时，整段换成这句：编造的数字即使加了提醒也会被当真 */
 export const UNREAD_FIGURES_REPLY =
   '这次没有读到外部系统的业务数据，无法给出这个问题的实际数值。模型给出的数字没有依据，已不显示。请重试，或换用更强的模型。';
@@ -179,7 +184,7 @@ export const asksOutput = (text: string) => /产量|产出|达成|多少件|几�
 /** 要读的范围：spans 是问到的日子，previous 是上一班 */
 export interface OutputScope { spans: DateSpan[]; previous: boolean }
 
-/** 工厂那一半问的是哪几天、是否问上一班的产量；都认不出时返回 undefined（月初、年中等交给模型查）。新闻小段里的日子不算 */
+/** 工厂那一半问的是哪几天、是否问上一班的产量；都认不出时返回 undefined（“某日之后”、日期没写全等交给模型查）。新闻小段里的日子不算 */
 export function outputScope(prompt: string, today: string): OutputScope | undefined {
   const plant = prompt.split(/[。？！?!；;，,\n]/).filter((part) => !NEWS.test(part)).join('，');
   // 新闻和工厂写在同一小段里拆不开时，看整句
