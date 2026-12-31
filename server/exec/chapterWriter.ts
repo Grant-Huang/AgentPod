@@ -259,7 +259,7 @@ function requireCards(draft: Draft, cards: Card[], whole = false): Draft {
   return { ...draft, outline: items, cards };
 }
 const chapterRange = (plan: Plan) => '必须是 ' + plan.minChapters + ' 到 ' + plan.maxChapters + ' 章';
-/** saved：从断点恢复。撤掉没有依据的章节后，章数和字数都可能低于计划，不能再按计划校验和折算 */
+/** saved：从断点恢复。撤掉没有依据的章节后，章数和字数都可能低于计划，按追问加章后又可能超出，不能再按计划校验和折算 */
 function outline(data: any, plan: Plan, saved = false): Draft {
   // 只让模型列大纲时，它会把标题也写成“某某报告大纲”
   const title = text(data.title).replace(/(\S{2,})大纲$/, '$1');
@@ -283,7 +283,7 @@ function outline(data: any, plan: Plan, saved = false): Draft {
   const wrong = [
     !title && '缺少 title',
     items.length < (saved ? 1 : plan.minChapters) && '只有 ' + items.length + ' 章，' + chapterRange(plan),
-    items.length > plan.maxChapters && '有 ' + items.length + ' 章，' + chapterRange(plan) + '，请合并内容相近的章节，不要丢掉要点',
+    !saved && items.length > plan.maxChapters && '有 ' + items.length + ' 章，' + chapterRange(plan) + '，请合并内容相近的章节，不要丢掉要点',
     headings.some((h) => !h) && '有章节缺少 heading',
     ...new Set(headings.filter((h, i) => h && headings.indexOf(h) !== i).map((h) => '章名「' + h + '」重复')),
   ].filter(Boolean);
@@ -1324,7 +1324,11 @@ export async function writeChapters(p: {
           from.sections.map((s, i) => '旧章 ' + (i + 1) + ' ' + from.outline[i].heading + '｜结论：' + s.takeaway).join('\n') + '\n' + contractRequest(plan.structure) +
           '用 cards 列出这一章要用的要点编号，旧章用过的也可以引用；约 ' + one.words + ' 字。\n' + overview +
           '结构 {"title":"标题","outline":[{"heading":"章名，不带序号","focus":"本章要回答的问题","claim":"","because":"","avoid":"","ask":"","gain":"","must":[],"defines":[],"words":' + one.words + ',"doc":1,"line":1,"cards":[1,2]}]}。\n' + cardList(cards),
-        2500, (o) => requireCards(outline(o, one), cards), () => undefined);
+        2500, (o) => {
+          const d = requireCards(outline(o, one), cards);
+          if (kept.some((c) => c.heading === d.outline[0].heading)) throw Error('章名「' + d.outline[0].heading + '」与旧章重复');
+          return d;
+        }, () => undefined);
       if (!next) return;
       const { keep: _keep, ...chapter } = next.outline[0];
       const used = new Set(kept.flatMap((c) => c.cards));

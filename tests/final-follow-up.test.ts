@@ -52,9 +52,9 @@ before(async () => {
       : text.includes('{"problems"') ? '{"problems":[]}'
       : text.includes('{"seams"') ? '{"seams":[]}'
       : text.includes('{"cuts"') ? '{"cuts":[]}'
-      : text.includes('只列大纲') ? '{"title":"订单报告大纲","outline":[' + (text.includes('只规划新加的这一章') ? [chapter('案例')] : text.includes('加一章案例')
+      : text.includes('只列大纲') ? '{"title":"订单报告大纲","outline":[' + (text.includes('只规划新加的这一章') ? [chapter('案例' + (text.match(/^旧章 \d/gm)!.length - 1 || ''))] : text.includes('加一章案例')
         ? [chapter('现状', ',"reuse":"1"'), chapter('要求', ',"reuse":"2"'), chapter('案例')] : [chapter('现状'), chapter('要求')]).join(',') + ']}'
-      : /只写第 \d 章/.test(text) ? (text.includes('只写第 1 章') ? '初稿现状正文' : text.includes('只写第 2 章') ? '初稿要求正文' : '新增案例正文') + '[资料1]。\n\n> 结论：如此[资料1]。'
+      : /只写第 \d 章/.test(text) ? (text.includes('只写第 1 章') ? '初稿现状正文' : text.includes('只写第 2 章') ? '初稿要求正文' : '新增案例正文' + (/只写第 ([4-9]) 章/.exec(text)?.[1] ?? '')) + '[资料1]。\n\n> 结论：如此[资料1]。'
       : text.startsWith('那就这样处理') || text.startsWith('帮我把它弄好') ? '报告已经改好并重新导出，共改 3 处。（后台执行中，你可以继续提问）' : '普通回答');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
@@ -124,6 +124,14 @@ it('加一章并补充新事实：旧章节照搬，不重新通读，新说明�
   assert.ok(!next.calls.some((c) => c.includes('这是按追问重新规划') || c.includes('按审核意见修改大纲')), '旧章节由代码照搬，不让模型重列大纲');
   assert.match(next.said, /一字未改/);
   assert.ok(next.calls.some((c) => c.includes('只列大纲') && c.includes('东区昨天退了 3 单')), '新说明成为要点');
+});
+
+it('连着加几章，超过原定章数后仍能换格式', async () => {
+  const send = chat();
+  await send(FIRST);
+  for (let n = 3; n <= 6; n++) assert.match((await send('加一章案例' + n)).said, new RegExp('共 ' + n + ' 章'));
+  const word = await send('再给我一份 Word');
+  assert.equal(word.files.length, 1, word.said);
 });
 
 it('只加一章才固定旧章节；同时要改别处、加几章或在询问时不固定', () => {
