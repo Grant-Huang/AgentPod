@@ -1,0 +1,14 @@
+{
+ "label": "HTML-off-r3",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1547,
+ "sha256": "b5710351817c200e59d5d8670ccd2db9cf811ae0e82aa72a9e5709fc88534730",
+ "artifactId": "93ffbe46-25a8-425f-8cfb-db12e6f4484f",
+ "fileName": "stoppage-loss-brief.html",
+ "route": null,
+ "proxyEntries": 2,
+ "serverEntries": 0
+}

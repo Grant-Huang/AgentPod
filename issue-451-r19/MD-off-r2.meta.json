@@ -1,0 +1,14 @@
+{
+ "label": "MD-off-r2",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 642,
+ "sha256": "a20f895b622c2e3075d16835c51f5bbf760ad89c3dc55c39607429655a8ffad5",
+ "artifactId": "461c7606-371a-4230-ae6f-833fe9e68847",
+ "fileName": "交付月报.md",
+ "route": null,
+ "proxyEntries": 4,
+ "serverEntries": 0
+}

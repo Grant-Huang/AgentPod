@@ -1,0 +1,14 @@
+{
+ "label": "HTML-off-r2",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1508,
+ "sha256": "b6bef3c0e1cf476e4cc853d08ff1a7ebc802458b75a7334f169b068494ed9564",
+ "artifactId": "93a0bdca-6ca5-4aa7-9611-8bbd8270dff2",
+ "fileName": "停机损失简报.html",
+ "route": null,
+ "proxyEntries": 2,
+ "serverEntries": 0
+}

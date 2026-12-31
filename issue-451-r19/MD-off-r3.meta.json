@@ -1,0 +1,14 @@
+{
+ "label": "MD-off-r3",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 536,
+ "sha256": "8d5dd0e6d560b66b0fed0a74a4ecd8a4a6bf4e601e517a9c00b8177fc1f17fcc",
+ "artifactId": "52cf0cf8-df3c-4b8a-a8f7-bc608a6a818d",
+ "fileName": "交付月报_按期率未达标.md",
+ "route": null,
+ "proxyEntries": 2,
+ "serverEntries": 0
+}

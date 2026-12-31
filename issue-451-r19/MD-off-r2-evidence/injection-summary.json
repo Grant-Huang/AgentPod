@@ -1,0 +1,15 @@
+{
+ "sample": "MD-off-r2",
+ "calls": [
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "compact"
+  },
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "optional"
+  }
+ ]
+}

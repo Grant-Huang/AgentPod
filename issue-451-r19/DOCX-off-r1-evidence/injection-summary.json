@@ -1,0 +1,20 @@
+{
+ "sample": "DOCX-off-r1",
+ "calls": [
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "full"
+  },
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "full"
+  },
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "full"
+  }
+ ]
+}
