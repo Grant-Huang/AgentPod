@@ -3,7 +3,7 @@ import { deliveryReviewer, UNSOURCED } from '../exec/factReview.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 
-export function createReviewer(ctx: HarnessContext, run: HarnessRun) {
+export function createReviewer(ctx: HarnessContext, run: HarnessRun, answer = false) {
   const reviewer = deliveryReviewer({
     prompt: ctx.prompt, docs: ctx.docs, settings: ctx.settings, signal: ctx.signal,
     emit(event) {
@@ -11,13 +11,15 @@ export function createReviewer(ctx: HarnessContext, run: HarnessRun) {
       ctx.emit(event);
     },
     remaining: () => (ctx.params.tokenLimit ?? 80000) - run.totalUsage.totalTokens,
+    // 留 10 秒收尾。写好的回答不能因为没核对完就整份作废
+    deadline: () => (answer && ctx.params.deadlineAt ? ctx.params.deadlineAt - 10_000 : undefined),
     record: (usage, endpoint, tier) => run.recordUsage(endpoint, tier, usage),
   }, { endpoint: run.activeEndpoint, tier: run.activeTier });
   return reviewer;
 }
 
 export function reviewDelivery(ctx: HarnessContext, run: HarnessRun, file = false) {
-  const reviewer = createReviewer(ctx, run);
+  const reviewer = createReviewer(ctx, run, !file);
   if (!file) return Object.assign(async (text: string) => tidyAnswer(await reviewer.review(text), reviewer.unchecked), {prepare: reviewer.reviewMany});
   // 核验服务不可用时集中提示，不能把状态文字写进数值单元格或页面布局。
   let warned = false;
@@ -76,7 +78,10 @@ export function tidyAnswer(text: string, unchecked: string[]): string {
   const short = (s: string) => '「' + s.replace(/\s*\|\s*/g, ' ').replace(/\*\*/g, '').trim().replace(/^(.{40}).+$/s, '$1…') + '」';
   // 核对后又被去掉或改写的不列
   const open = [...new Set(unchecked)].filter((s) => s && body.includes(s));
+  // 和原文矛盾而换成原文的表格行：点出是哪几行，否则读者不知道表里少了数
+  const swapped = body.split('\n').flatMap((x) => (ROW.test(x) ? x.match(/^\s*\|([^|]+)\|\s*原文记载“/)?.[1].replace(/\*\*/g, '').trim() ?? [] : []));
   const notes = [
+    swapped.length ? '表格里' + swapped.map((x) => '「' + x + '」').join('、') + '这几行的内容可能和资料不一致，已换成原文，请按原文核对。' : '',
     dropped ? '有 ' + dropped + ' 处说法在资料里没有找到依据，没有列出。' : '',
     open.length ? '有 ' + open.length + ' 处没能和资料逐句核对，使用前请对照原文：' + open.slice(0, 5).map(short).join('、') + (open.length > 5 ? '等' : '') + '。' : '',
   ].filter(Boolean);

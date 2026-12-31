@@ -72,6 +72,21 @@ export function finalText(f: FinalDraft, withReview = false): string {
 const REFERS = /刚才|刚刚|上面|上一?[份版篇]|之前那|定稿|(?:这|那|该)[份篇个]?(?:报告|讲稿|文章|文稿|综述|白皮书)|第\s*[\d一二两三四五六七八九十]+\s*[章讲]|全文|原文稿/;
 export const refersToFinal = (prompt: string) => REFERS.test(prompt);
 
+const IN_FINAL = /([^\s，,。；;：:、？?！!“”"「」《》]{0,12})(?:报告|讲稿|文章|文稿)》?\s*(?:里|中(?!心)|内|上(?!报)|的(?!格式|写法|模板)|说|写了|写的|写着|提到|提的|给出|讲|认为|建议|结论|标题|目录|有(?:没有|几|哪|多少)|[，,])/g;
+/** “报告”前面只有这些字词时，说的就是手上这一份 */
+const PLAIN = /^(?:请|麻烦|帮我|把|将|从|在|按照?|根据|依据|参照|看|对照?|和|与|用|以|照|拿|就|跟|问|想知道|那么?|为什么|为何|怎么|你|您|我们?|写|做|生成|给|出|交付|的|了|下|一下|整个?|份|篇|这|那|该|本)*$/;
+/**
+ * 问到报告里的内容，没有说“刚才的”。前面带限定词的（“质量报告里”）只有标题里也有这个词才算。
+ * 认不出来时模型看不到报告，会编出数字
+ */
+export const asksInFinal = (prompt: string, title: string) =>
+  prompt.length <= 300 && !NEW_WRITING.test(prompt) &&
+  [...prompt.matchAll(IN_FINAL)].some(([, before]) => {
+    if (PLAIN.test(before)) return true;
+    const own = before.replace(/^(?:请|把|将|从|在|按照?|根据|依据|看|对照?|用|以|就)+/, '').replace(/的$/, '');
+    return own.length >= 2 && title.includes(own);
+  });
+
 /** 只换格式的说法里允许出现的字词；去掉之后还剩别的字，就说明另有要求 */
 const EXPORT_WORDS = new RegExp([
   '麻烦', '请', '帮我', '帮忙', '给我', '给', '我', '再', '另外', '额外', '单独', '顺便', '刚才', '刚刚', '上面', '之前', '上一?[份版篇]', '这[份篇个]?', '那[份篇个]?', '该',
@@ -149,7 +164,7 @@ const SMALL_TALK = /^(?:好的?|可以|行|嗯+|收到|明白|知道了|谢谢|�
 export function followsFinal(delivered: string, asked: string[]): boolean {
   for (const x of asked.map((s) => s.trim()).reverse()) {
     if (x && delivered.trim().endsWith(x.replace(/^换主线\s*[:：]\s*/, ''))) return true;
-    if (!(asksFix(x) || asksRevision(x) || exportFormats(x).length || refersToFinal(x) || SMALL_TALK.test(x) || (x.length <= 60 && (INSIST.test(x) || REST.test(x))))) return false;
+    if (!(asksFix(x) || asksRevision(x) || exportFormats(x).length || refersToFinal(x) || asksInFinal(x, '') || SMALL_TALK.test(x) || (x.length <= 60 && (INSIST.test(x) || REST.test(x))))) return false;
   }
   return false;
 }

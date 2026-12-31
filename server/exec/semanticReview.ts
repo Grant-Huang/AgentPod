@@ -24,7 +24,7 @@ function cite(source: {doc:number;offset:number;text:string}) {
 const uncertain = '（原文依据不足，暂未核实）';
 
 export function semanticReviewer(docs: {fullText:string;fileName?:string}[], ask:Ask, signal?:AbortSignal, fallbackToFactReview = false,
-  history?: ReturnType<typeof reviewHistory>) {
+  history?: ReturnType<typeof reviewHistory>, timeUp: () => boolean = () => false) {
   const {retired,notes} = documentVersions(docs);
   let reused=0;
   let find: ReturnType<typeof evidenceIndex> | undefined;
@@ -102,6 +102,8 @@ export function semanticReviewer(docs: {fullText:string;fileName?:string}[], ask
       batch.forEach(({s,hits,key,prior},id) => {
         const matches = checks.filter(x => x?.id === id);
         const v = matches.length === 1 ? matches[0] : undefined;
+        // 时间用完不等于没有依据：不下结论，留给逐句核对列为“没能核对”
+        if (!v && timeUp()) return;
         const hit = v && Number.isInteger(v.e) && v.e >= 0 && v.e < 3 ? hits[v.e] : undefined;
         const fallback = hits.find(h => overlap(s,h.text) >= 4 && overstates(s,h.text) &&
           (h.row?.modality === '未知' || h.row?.modality === '预期'));
