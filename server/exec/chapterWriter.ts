@@ -3099,6 +3099,8 @@ export async function writeChapters(p: {
           figures = undefined;
           error = repeated;
         }
+        // 连线交叉，或强模型写不完整的，再画关系图多半还不行
+        if (!figures && (/交叉|绕行/.test(error) || (strongTurn && /JSON/.test(error)))) avoid = USE_COMPARE;
         // 没有校验意见说明是调用本身失败，重试同样的请求没有意义，直接换强模型
         if (!figures && !error) {
           if (!strongDraw || strongTurn) break;

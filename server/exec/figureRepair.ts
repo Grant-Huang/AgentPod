@@ -61,16 +61,21 @@ function pieces(spec: Extract<FigureSpec, { edges: unknown }>): number {
   }
   return sets.length;
 }
+/** 图名说的是一环接一环的关系，少一条线就断 */
+const FLOWS = /传递|传导|累积|逐级|层层|循环|闭环|链条/;
 /** 去掉几条连线，连同因此没有线的节点和空了的分区 */
 function dropEdges(spec: Extract<FigureSpec, { edges: unknown }>, gone: number[]): FigureSpec | string {
   if (!gone.length) return spec;
   const edges = spec.edges.filter((_, i) => !gone.includes(i));
   if (!edges.length) return '去掉不对的连线后没有关系可画';
+  if (FLOWS.test(spec.title)) return '图名说的是逐级传下去的关系，去掉其中的连线后就不成立';
   // 主干没了一半，剩下的图已经说明不了图名
   const main = (list: typeof edges) => list.filter((e) => e.kind === 'main').length;
   if ((main(spec.edges) - main(edges)) * 2 >= main(spec.edges) && main(spec.edges)) return '不对的主干连线占了一半以上，去掉后说明不了图名';
   const linked = (id: string, list: typeof edges) => list.some((e) => e.from === id || e.to === id);
-  const zones = spec.zones.map((z) => ({ ...z, nodes: z.nodes.filter((n) => linked(n.id, edges) || linked(z.id, edges) || !(linked(n.id, spec.edges) || linked(z.id, spec.edges))) }))
+  // 自己没有线、也没有说明的空框一并去掉；原来就是这样的不动
+  const hollow = (n: { id: string; detail: string }) => !n.detail && !linked(n.id, edges) && linked(n.id, spec.edges);
+  const zones = spec.zones.map((z) => ({ ...z, nodes: z.nodes.filter((n) => !hollow(n) && (linked(n.id, edges) || linked(z.id, edges) || !(linked(n.id, spec.edges) || linked(z.id, spec.edges)))) }))
     .filter((z) => z.nodes.length);
   const next = { ...spec, zones, edges };
   const left = new Set(zones.flatMap((z) => z.nodes.map((n) => n.id)));

@@ -287,11 +287,25 @@ it('只有连线说明没有依据时清空说明、保留连线；主干去掉�
   const plain = repairFigure(spec, claims.filter((x) => x.at[0] === 'label')) as any;
   assert.deepEqual([plain.edges.length, plain.edges.map((e: any) => e.label), plain.zones[0].nodes.length], [3, ['', '', ''], 2]);
   const edges = claims.filter((x) => x.at[0] === 'edge');
-  assert.match(repairFigure(spec, edges.slice(0, 2)) as string, /一半以上/);
+  const steady = chain('信息怎样往下走');
+  assert.match(repairFigure(steady, figureClaims([steady]).filter((x) => x.at[0] === 'edge').slice(0, 2)) as string, /一半以上/);
   const boss = chain('董事长的话怎样走样');
   assert.match(repairFigure(boss, figureClaims([boss]).filter((x) => x.at[0] === 'edge').slice(0, 1)) as string, /「董事长」不在图里/);
   const failed = mendFigures([{ after: 1, spec }], { checked: true, claims, bad: edges, hedged: [], stray: [], hedges: [], minor: '' }, '').failed;
   assert.match(failed[0], /这次用 compare/);
   const wide = parseFigureSpec({ ...table(['甲', '乙', '丙'], [['快慢', ['快', '慢', '中']], ['稳定', ['差', '好', '中']]]), title: '丙为什么折中' });
   assert.match(repairFigure(wide, spots(wide, '「快慢」×「丙」')) as string, /撑不起/, '图名点到的列不能去掉');
+});
+
+it('漏限定写成别的类别也按补字处理；还说了别的错的不算。连线去掉后不留空框，图名说逐级传递的不硬修', () => {
+  const kind = (type: string, text: string) => parseFigureCheck({ problems: [{ type, text }] }).wrong[0].certainty;
+  assert.equal(kind('invented', '正文说可能更快，图里写成确定更快'), true);
+  assert.equal(kind('opposite', '「更快」漏了“理论上”'), true);
+  assert.equal(kind('owner', '甲的可能更快标错到乙名下，写成确定'), undefined);
+  const graph = (title: string) => parseFigureSpec({ type: 'relation', title, zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '收集' }, { id: 'n2', title: '整理' }, { id: 'n3', title: '抽查' }] }, { id: 'b', title: '后', nodes: [{ id: 'm1', title: '评审' }] }],
+    edges: [['n1', 'n2'], ['n2', 'm1'], ['a', 'm1'], ['n2', 'n3']].map(([from, to]) => ({ from, to, label: '', kind: 'main' })) }) as any;
+  const last = (spec: any) => figureClaims([spec]).filter((x) => x.at[0] === 'edge').slice(3);
+  const cut = repairFigure(graph('推进'), last(graph('推进'))) as any;
+  assert.deepEqual(cut.zones[0].nodes.map((n: any) => n.title), ['收集', '整理'], '抽查没有线也没有说明，不留空框');
+  assert.match(repairFigure(graph('误差逐级累积'), last(graph('误差逐级累积'))) as string, /逐级传下去/);
 });

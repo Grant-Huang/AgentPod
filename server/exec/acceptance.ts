@@ -255,7 +255,9 @@ const FINE = /(?<![不未非])无误|没有(?:问题|错误|出入)|仅(?:作|�
 export type Hedge = { old: string; next: string; text: string };
 /** id 是核对清单里的编号，0 表示说的是整张图；figure 从 0 数，-1 表示没写 */
 export type FigureProblem = { id: number; figure: number; text: string; /** 只是漏了限定：补字就行，不退整张图 */ certainty?: true };
-/** 说的是把可能写成确定 */
+/** 除了限定还说了别的错，不能只补字 */
+const OTHER = /标反|标错|归到|安到|连到|连向|指向|连错|方向|相反|颠倒|数量|漏了?项|编造|没有(?:提到|提及|写|说)/;
+/** 说的是把可能写成确定；类别常写错，所以按文字认 */
 const CERTAIN = /(?:可能|理论上|或许|未必|不一定|推测)[^。；]{0,40}(?:确定|必然|肯定|一定会)|(?:确定|必然|肯定)[^。；]{0,40}(?:可能|或许|未必|不一定|推测)|(?:漏|丢|缺|省)[^。；]{0,8}(?:限定|可能|理论上)/;
 /** wrong：标错对象、意思相反、数量不符、把可能画成确定或连错对象，没写类别的也算。minor：措辞出入，只记下来 */
 export function parseFigureCheck(data: any): { wrong: FigureProblem[]; minor: string; /** 补几个字就对的，由代码替换 */ hedges: Hedge[] } {
@@ -267,7 +269,7 @@ export function parseFigureCheck(data: any): { wrong: FigureProblem[]; minor: st
   const all = data.problems.slice(0, 8).filter((x: any) => said(x) && !FINE.test(said(x)));
   const whole = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : 0);
   return {
-    wrong: all.filter((x: any) => !hedge(x) && severe(x)).map((x: any) => ({ id: whole(x?.id), figure: whole(x?.figure) - 1, text: said(x), ...(x?.type === 'certainty' || (x?.type === 'minor' && CERTAIN.test(said(x))) ? { certainty: true as const } : {}) })),
+    wrong: all.filter((x: any) => !hedge(x) && severe(x)).map((x: any) => ({ id: whole(x?.id), figure: whole(x?.figure) - 1, text: said(x), ...(x?.type === 'certainty' || (CERTAIN.test(said(x)) && !OTHER.test(said(x))) ? { certainty: true as const } : {}) })),
     minor: all.filter((x: any) => !hedge(x) && !severe(x)).map(said).join('；'),
     hedges: all.filter(hedge).map((x: any) => ({ old: str(x.old, 200), next: str(x.new, 200), text: said(x) })),
   };
