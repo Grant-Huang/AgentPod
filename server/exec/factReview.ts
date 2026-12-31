@@ -232,7 +232,10 @@ export function factReviewer(docs: Source[], ask: Ask, signal?: AbortSignal, cha
       let replacement = revised.join('');
       if (replacement !== unit.text && unit.row) {
         const cells = unit.text.split('|');
-        replacement = '| ' + replacement.replaceAll('|', '／') + ' |' + '  |'.repeat(Math.max(0, cells.length - 3));
+        // 行首说的是哪个对象，留着才看得出被换掉的是谁；行首本身是数值或没见过的编号时不留
+        const key = cells[1]?.trim() ?? '';
+        const keep = cells.length > 3 && key && !numbers(plain(key)).length && codesIn(key).every((c) => known.codes.has(c));
+        replacement = '| ' + (keep ? key + ' | ' : '') + replacement.replaceAll('|', '／').trim() + ' |' + '  |'.repeat(Math.max(0, cells.length - (keep ? 4 : 3)));
       }
       lines[unit.line] = line.slice(0, unit.start) + replacement + line.slice(unit.end);
     }

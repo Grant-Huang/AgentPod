@@ -78,7 +78,10 @@ export function tidyAnswer(text: string, unchecked: string[]): string {
   const short = (s: string) => '「' + s.replace(/\s*\|\s*/g, ' ').replace(/\*\*/g, '').trim().replace(/^(.{40}).+$/s, '$1…') + '」';
   // 核对后又被去掉或改写的不列
   const open = [...new Set(unchecked)].filter((s) => s && body.includes(s));
+  // 和原文矛盾而换成原文的表格行：点出是哪几行，否则读者不知道表里少了数
+  const swapped = body.split('\n').flatMap((x) => (ROW.test(x) ? x.match(/^\s*\|([^|]+)\|\s*原文记载“/)?.[1].replace(/\*\*/g, '').trim() ?? [] : []));
   const notes = [
+    swapped.length ? '表格里' + swapped.map((x) => '「' + x + '」').join('、') + '这几行的内容可能和资料不一致，已换成原文，请按原文核对。' : '',
     dropped ? '有 ' + dropped + ' 处说法在资料里没有找到依据，没有列出。' : '',
     open.length ? '有 ' + open.length + ' 处没能和资料逐句核对，使用前请对照原文：' + open.slice(0, 5).map(short).join('、') + (open.length > 5 ? '等' : '') + '。' : '',
   ].filter(Boolean);

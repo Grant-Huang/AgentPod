@@ -65,3 +65,13 @@ it('表格一行汇集多处数据：编号和数字都有出处就保留并提�
   const wrong = factReviewer([doc], async () => reply(1, 'T-31 用料 45 套。', 'conflict'));
   assert.doesNotMatch(tidyAnswer(await wrong.review(row(60, 18)), wrong.unchecked), /\| 60 \|/);
 });
+
+it('表格行判为矛盾时换成原文：留着行首的对象名，并在说明里点名', async () => {
+  const doc = getDocumentContexts([createManualDocumentContext('记录', 'T-31 用料 45 套。\n\nT-31 已领走 18 套。').docId])[0];
+  const r = factReviewer([doc], async () => reply(1, 'T-31 用料 45 套。', 'conflict'));
+  const answer = tidyAnswer(await r.review('| 批次 | 用料 | 领走 |\n| --- | --- | --- |\n| **T-31** | 18 | 18 |'), r.unchecked);
+  const row = answer.split('\n')[2];
+  assert.match(row, /^\| \*\*T-31\*\* \| 原文记载“T-31 用料 45 套。”/);
+  assert.equal(row.split('|').length, 5, '列数不变');
+  assert.match(answer, /核对说明：表格里「T-31」这几行的内容可能和资料不一致/);
+});
