@@ -84,3 +84,22 @@ it('写坏了重问一次，仍失败时不记成看过，下次再试；说明�
   assert.ok(reusableDraft({ docs: [], draft }, { docs: [], stated: more }));
   assert.equal(reusableDraft({ docs: [], stated: more, draft }, { docs: [], stated: b.stated }), undefined);
 });
+
+it('更正自己说过的情况：只认用户话里有的新内容，不把对系统数据的修改记到用户说明上', async () => {
+  const { correctPrompt, correctStated, parseCorrections } = await import('../server/exec/statedFacts.ts');
+  const doc = statedDocument(['班长说 T-31 已经领走 45 套', 'T-32 昨天退回 12 套'])!;
+  const change = (asked: string, n: number, to: string) => parseCorrections({ changes: [{ n, new: to }] }, doc, asked).map((c) => c.to);
+  const right = '班长说 T-31 已经领走 54 套';
+  assert.deepEqual(change('我之前说错了，T-31 领走的是 54 套', 1, right + '。'), [right]);
+  assert.deepEqual(change('把报告里 T-31 领走的 45 套改成 54 套', 1, right), [right], '没说“说错了”，但点明了旧数字');
+  assert.deepEqual(change('T-31 是 54 套', 1, right), [], '旧数字没提到、也没说自己说错了');
+  assert.deepEqual(change('我说错了，改成 50 套', 1, right), [], '新数字不是用户说的');
+  assert.deepEqual(change('T-40 的 45 套改成 54 套', 1, right), [], '说的是另一个对象');
+  assert.deepEqual(change('我说错了，T-31 是 54 套', 5, right), []);
+  assert.deepEqual(change('我记错了，T-32 是前天退回的', 2, 'T-32 前天退回 12 套'), ['T-32 前天退回 12 套']);
+  const prompt = '写一份报告。班长说 T-31 已经领走  45 套；T-32 昨天退回 12 套。';
+  const next = correctStated({ prompt, doc }, [{ line: 1, from: doc.fullText.split('\n')[0], to: right }]);
+  assert.equal(next.doc!.fullText, right + '\nT-32 昨天退回 12 套');
+  assert.equal(next.prompt, '写一份报告。' + right + '；T-32 昨天退回 12 套。');
+  assert.equal(next.prompt, correctPrompt(prompt, [{ line: 1, from: doc.fullText.split('\n')[0], to: right }]), '原提问和识别记录改得一样，追问时才接得上');
+});

@@ -17,7 +17,8 @@ fs.symlinkSync(path.join(origCwd, 'node_modules'), path.join(dir, 'node_modules'
 process.env.AGENTPOD_TASKS_FILE = '';
 
 const { asksAboutProduct, asksFix, asksRevision, confirmsFix, finalText, HELD_MARK, loadFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
-const { applyEdits, leftovers, provenFacts } = await import('../server/exec/finalEdit.ts');
+const { statedDocument } = await import('../server/exec/statedFacts.ts');
+const { applyEdits, around, leftovers, provenFacts } = await import('../server/exec/finalEdit.ts');
 const { factNote } = await import('../server/exec/factCheck.ts');
 const { buildDocumentsPrompt } = await import('../server/harness/prompts.ts');
 const { createManualDocumentContext, getDocumentContexts } = await import('../server/docParser.ts');
@@ -71,10 +72,13 @@ after(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** 会话里已经交付过一份定稿；之后产出的文件按真实规则接续 */
-function chat() {
+/** 会话里已经交付过一份定稿；之后产出的文件按真实规则接续。said 是写作时用户自己说明的情况 */
+function chat(said?: string) {
   const doc = upload('会议记录', MEETING);
-  const id = saveFinal({ prompt: '写一份报告，html格式', checkpoint: { docs: [doc], draft: 'chapters-v1\n' + JSON.stringify(saved()) } } as never)!;
+  const first = '写一份报告，html格式' + (said ? '。' + said : '');
+  const draft = { ...saved(), ...(said ? { gist: '并发18', relations: ['[7](L1) 并列 [8](L2)', '[8](L2) 并列 [9](L3)'], cards: [{ id: 7, doc: 2, line: 1, claim: said, quote: said, caveat: '' }] } : {}) };
+  const stated = said ? { prompt: first, doc: statedDocument([said]) } : undefined;
+  const id = saveFinal({ prompt: first, checkpoint: { docs: [doc], stated, draft: 'chapters-v1\n' + JSON.stringify(draft) } } as never)!;
   const conversationId = 'c' + Math.random();
   const original = taskManager.latestFinal.bind(taskManager);
   const history: { role: 'user' | 'assistant'; content: string }[] = [{ role: 'user', content: '写一份报告，html格式' }, { role: 'assistant', content: '已生成《平台报告》' }];
@@ -91,7 +95,7 @@ function chat() {
     const said = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
     history.push({ role: 'user', content: prompt }, { role: 'assistant', content: said });
     const files = events.flatMap((e) => (e.type === 'artifact' ? [e.artifact] : []));
-    return { said, files, calls: asked, events, text: () => getStoredArtifact(files[0].artifactId)!.buffer.toString('utf8') };
+    return { said, files, calls: asked, events, conversationId, text: () => getStoredArtifact(files[0].artifactId)!.buffer.toString('utf8') };
   };
 }
 const reply = (o: object) => JSON.stringify({ edits: [], note: '', ...o });
@@ -135,6 +139,13 @@ it('替换：只动点名的文字；找不到、有歧义、图文不一致都�
   // 定论后面只有应答、没有新内容时不算改口
   assert.equal(provenFacts([{ final: FINAL, quotes: [FINAL, '这一条我散会以后再更新'] }], [upload('x', MEETING)]).length, 1);
   assert.equal(provenFacts([{ final: '这一条我散会以后再更新', value: '注册40，并发18', quotes: [FINAL] }], [upload('x', MEETING)])[0].quote, FINAL);
+  // 提醒没改的地方时带上前后文字，相同数字说的是哪件事一看就知道
+  assert.deepEqual(around('在库 45 套，另有 145 套和 45.5 套；同时须核实领走的这 45 套去了哪里，结论见后面的说明', '45'), ['在库 45 套，另有 145…', '…5 套；同时须核实领走的这 45 套去了哪里，结论见…']);
+  // 系统数据的行没有先后：依据取自前面的合计行，也照样算数，不能把模型的反对丢掉
+  const table = '合计 on_hand 从大到小：T-31 40；T-32 15\nitems 第1条：lot=T-32；on_hand=15';
+  const clash = { quotes: table.split('\n').reverse(), final: table.split('\n')[0], value: 'T-32 在库 15 套', draft: '在库 15 套', request: '把 15 套改成 18 套', agrees: false };
+  const world = { ...upload('在库', table), data: { kind: 'world' } } as never;
+  assert.deepEqual(provenFacts([clash], [world]).map((x) => x.agrees), [false]);
   // 拿较早的提议来反对，而它自己列出的原句里还有更晚的答复：不采用
   const early = { agrees: false, quotes: ['并发值二十五', '那就先定40、18吧，相差不多'], final: '我们想调到注册用户四十，并发值二十五' };
   assert.equal(provenFacts([early], [upload('x', MEETING)]).length, 0);
@@ -173,6 +184,38 @@ it('资料与要求相反时不改，给出原句；用户确认后照改并注�
   assert.ok(forced.calls[0].includes('把上一份报告里的并发18更正为25'), '带上之前的要求');
   assert.match(forced.text(), /并发25/);
   assert.match(forced.said, /之前提示过的不一致仍然存在/);
+});
+
+it('更正自己说过的情况：直接照改，说明、原提问和要点一起更新；改系统或文件里的数仍先拦下', async () => {
+  const said = '客户口头说并发是18';
+  const edits = reply({ edits: [{ id: 'c1.p1', old: '并发18', new: '并发25' }, { id: 'c1.end', old: '并发18', new: '并发25' }, { id: 'c1.g1.7', old: '18', new: '25' }] });
+  const send = chat(said);
+  // 核实仍拿文件和用户旧话来反对，也不拦
+  const done = await send('我之前说错了，把报告里的并发18改成25', JSON.stringify({ changes: [{ n: 1, new: '客户口头说并发是25' }] }),
+    facts({ fact: '并发', final: FINAL, value: '18', request: '25', draftOk: true, agrees: false }), edits);
+  assert.equal(done.files.length, 1, done.said);
+  assert.match(done.said, /你自己先前说明的情况，已按更正更新[\s\S]*客户口头说并发是25/);
+  assert.ok(!done.calls[0].includes('[c1.p1]') && done.calls[1].includes('客户口头说并发是25'));
+  const final = taskManager.latestFinal(done.conversationId)!.final!;
+  assert.equal(final.prompt, '写一份报告，html格式。客户口头说并发是25');
+  assert.deepEqual([final.checkpoint.stated!.doc!.fullText, final.checkpoint.stated!.prompt], ['客户口头说并发是25', final.prompt]);
+  const notes = JSON.parse(final.checkpoint.draft.slice(12));
+  assert.deepEqual([notes.cards[0].quote, notes.gist, notes.relations], ['客户口头说并发是25', undefined, ['[8](L2) 并列 [9](L3)']]);
+  // 同时要改文件里的数：整次都不改，说明哪处没问题；确认后两处都改，并保留不一致的提醒
+  const mix = chat(said);
+  const both = await mix('我之前说错了，并发18改成25；另外注册的40改成45', JSON.stringify({ changes: [{ n: 1, new: '客户口头说并发是25' }] }),
+    facts({ fact: '注册', final: FINAL, value: '40', request: '45', draftOk: true, agrees: false }));
+  assert.equal(both.files.length, 0);
+  assert.match(both.said, /更正没有问题，这次也还没有改：「客户口头说并发是25」/);
+  assert.equal(taskManager.latestFinal(both.conversationId)?.final?.checkpoint.stated?.doc?.fullText ?? said, said, '没有出文件就不更新说明');
+  const forced = await mix('仍按我的要求修改', JSON.stringify({ changes: [{ n: 1, new: '客户口头说并发是25' }] }), edits);
+  assert.equal(forced.files.length, 1, forced.said);
+  assert.match(forced.said, /之前提示过的不一致仍然存在/);
+  // 模型没认定是更正：与文件相反的照旧拦
+  const held = await chat(said)('把上一份报告里的并发18更正为25', '{"changes":[]}', facts({ fact: '并发', final: FINAL, value: '18', request: '25', draftOk: true, agrees: false }));
+  assert.equal(held.files.length, 0);
+  assert.match(held.said, /这份文稿没有改动/);
+  assert.ok(asksFix('我说错了，并发是25，不是18'));
 });
 
 it('要求说得含糊、文稿本来就与资料一致时不改，给出依据', async () => {

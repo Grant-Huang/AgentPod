@@ -12,7 +12,7 @@ import { figureTexts } from '../../src/shared/figureLayout.ts';
 import type { PlacedFigure } from './chapterFigure.ts';
 import { FILE_FORMAT, formatsIn, type FileFormat } from './documentPlan.ts';
 import type { ChatInput } from './runner.ts';
-import type { StatedFacts } from './statedFacts.ts';
+import { correctPrompt, type StatedFacts } from './statedFacts.ts';
 
 export interface FinalDraft {
   id: string;
@@ -44,7 +44,7 @@ export function saveFinal(input: ChatInput, id: string = randomUUID()): string |
   if (!c?.draft?.startsWith(CHAPTERS)) return;
   const saved = JSON.parse(c.draft.slice(CHAPTERS.length));
   if (!saved.plan || !saved.title || !saved.outline?.length || saved.sections?.length !== saved.outline.length) return;
-  const final: FinalDraft = { id, title: saved.title, chapters: saved.outline.length, prompt: cache.get(id)?.prompt ?? input.finalPrompt ?? input.prompt,
+  const final: FinalDraft = { id, title: saved.title, chapters: saved.outline.length, prompt: correctPrompt(cache.get(id)?.prompt ?? input.finalPrompt ?? input.prompt, c.corrected ?? []),
     checkpoint: { docs: c.docs, materials: c.materials, stated: c.stated, draft: c.draft } };
   cache.delete(id);
   cache.set(id, final);
@@ -105,7 +105,7 @@ export const onlyAddsChapter = (prompt: string) =>
 /** 改动篇章结构或整段重写：要走分章写作，不能逐字替换 */
 const RESTRUCTURE = /(?:增加|加上?|补充|补上|新增|插入|扩写|展开|缩短|精简|压缩|重写|改写|合并|拆成|改短|改长)[^，,。；\n]{0,12}(?:章|讲|节|全文|结论|开头|结尾|案例|部分|内容|报告|文章)|(?:章|讲|节|全文|结论|开头|结尾)[^，,。；\n]{0,8}(?:扩写|展开|缩短|精简|压缩|重写|改写|合并|拆成|改短|改长)/;
 /** 更正、替换一类的说法；“改成、改为”后面要有具体的数字或引号，否则可能是换写法 */
-const FIX = /更正|纠正(?!措施|预防|与预防|和预防)|修正(?!系数|值|案|因子)|订正|勘误|改正|改错|替换(?:成|为|掉|一下)|错别字|笔误|写错|(?:改成|改为|换成|统一为|统一成)\s*[^，,。；\n]{0,10}[\d“”"「『]/;
+const FIX = /更正|纠正(?!措施|预防|与预防|和预防)|修正(?!系数|值|案|因子)|订正|勘误|改正|改错|替换(?:成|为|掉|一下)|错别字|笔误|写错|(?:说|记)错|口误|(?:改成|改为|换成|统一为|统一成)\s*[^，,。；\n]{0,10}[\d“”"「『]/;
 /** 说的是工作桌面、看板或表格，不是文稿 */
 const NOT_DOCUMENT = /桌面|看板|组件|工作簿/;
 /** 要的是另一份新文稿 */
