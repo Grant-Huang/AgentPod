@@ -1,11 +1,10 @@
-/** 按章返修的意见检查、表格整行、清单派章、跨章搬运和错字校对。只测代码判断，不涉及写作质量 */
+/** 按章返修的意见检查、表格整行、清单派章、跨章搬运。只测代码判断，不涉及写作质量 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { voiced } from '../server/exec/polish.ts';
 import { applyFinalCheck, freshSentences, parseReview, type Fix } from '../server/exec/finalCheck.ts';
 import { assignLists, parsePlaces, rowLine, rowsFor, sourceLists, thinRows, unplaced } from '../server/exec/inventory.ts';
-import { applyProof, parseProof } from '../server/exec/proofread.ts';
 import { asksLess, asksMore, banned, reworkChapters, reworkLines, withRework } from '../server/exec/rework.ts';
 import type { RunnerContext } from '../server/exec/runner.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
@@ -76,17 +75,6 @@ it('改写时新写的句子不能搬别章的话；原稿就有的、正要挪�
   const long = Array.from('甲乙丙丁戊己庚辛壬癸', (c, i) => c + '项要先看' + '油水气电声光热力磁尘'[i] + '路的状态，再决定' + '换修清补调停查洗拆装'[i] + '哪个部件。').join('');
   assert.match(apply(make(), { text: long }).rejected[0].reason, /长度/);
   assert.equal(apply(make(), { text: long, type: 'gap' }).done.length, 1);
-});
-
-it('错字只换唯一的一小截；数字、引文、必讲项和大改不动', () => {
-  const s = [{ paragraphs: ['这样做反而帮倒忙，共 3 次。他说「帮倒忙」。', '先看看，再看看。'], takeaway: '要先停机在检查。' }];
-  const typo = (paragraph: number, old: string, next: string) => ({ chapter: 1, paragraph, old, new: next });
-  const all = parseProof({ typos: [typo(1, '反而帮倒忙', '反而帮了倒忙'), typo(0, '停机在检查', '停机再检查'), typo(1, '共 3 次', '共 4 次'), typo(1, '说「帮倒忙」', '说「添乱」'), typo(2, '看看', '瞧瞧'), typo(2, '先看看', '先完全换成另外一种说法来讲这件事情的经过'), { chapter: 9, paragraph: 1, old: 'a', new: 'b' }] }, [0]);
-  const { done, rejected } = applyProof(all, s);
-  assert.deepEqual([done.length, rejected.length], [2, 4]);
-  assert.equal(s[0].paragraphs[0], '这样做反而帮了倒忙，共 3 次。他说「帮倒忙」。');
-  assert.equal(s[0].takeaway, '要先停机再检查。');
-  assert.equal(applyProof(parseProof({ typos: [typo(0, '先停机', '先停电')] }, [0]), s, ['停机']).done.length, 0);
 });
 
 it('重试时带意见：断点里存下意见；意见不合格时任务和断点都不动', async () => {

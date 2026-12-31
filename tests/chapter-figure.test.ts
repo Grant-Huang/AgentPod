@@ -4,7 +4,7 @@ import { it } from 'node:test';
 import { danglingCell, tidyCell, countProblem } from '../server/exec/figureRepair.ts';
 import { lostHedge, UNSAID } from '../server/exec/figureEvidence.ts';
 import { figureRequest, figureSvg, parseChapterFigures, stepsHtml } from '../server/exec/chapterFigure.ts';
-import { crowded, parseVerdicts, reviewRequest, settleFigure, takeDrafts, type FigureVerdict } from '../server/exec/figureReview.ts';
+import { crowded, longTexts, parseShorter, parseVerdicts, reviewRequest, settleFigure, takeDrafts, withShorter, type FigureVerdict } from '../server/exec/figureReview.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { countMismatches } from '../server/exec/sourceFidelity.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
@@ -195,7 +195,7 @@ it('指代不清、半句话的格子挑得出来；“这类”“其他”“�
 
 const flowBody = ['质检结果先交给计划员。计划员再调整排产计划。排产计划约束采购数量。', '采购数量影响库存水位。它也决定仓库要不要加班。'];
 const flow = (edges: any[], over = {}) => ({ type: 'relation', title: '质检结果怎样传到库存', zones: [{ id: 'a', title: '前', nodes: [{ id: 'q', title: '质检结果' }, { id: 'p', title: '排产计划' }] }, { id: 'b', title: '后', nodes: [{ id: 'c', title: '采购数量' }, { id: 's', title: '库存水位' }] }], edges, ...over });
-const link = (from: string, to: string, source: string) => ({ from, to, label: '', kind: 'main', source });
+const link = (from: string, to: string, source: string) => ({ from, to, label: '', kind: 'main', source, means: '前者影响后者' });
 const good = [link('q', 'p', '质检结果先交给计划员……计划员再调整排产计划'), link('p', 'c', '排产计划约束采购数量'), link('c', 's', '采购数量影响库存水位')];
 const verdict = (over: Partial<FigureVerdict> = {}): FigureVerdict => ({ verdict: 'ok', problems: [], links: good, back: '', ...over });
 
@@ -206,6 +206,9 @@ it('核对请求带上代码查到的问题、用户意见和段落编号；关�
   assert.match(ask, /用户对图的意见，没照做的要改：线不要绕/);
   assert.match(ask, /\[2\] 采购数量影响库存水位/);
   assert.match(ask, /每条连线各一条/);
+  assert.match(ask, /连线文字 16/, '改图时要知道字数上限');
+  const wrong = flow([link('q', 's', '排产计划约束采购数量')]);
+  assert.match(reviewRequest('讲座1', [{ after: 2, raw: wrong }], flowBody, ''), /「质检结果」→「库存水位」附的原句没有提到/);
 });
 
 it('核对结论：说了有错却没给改好的图、漏了某一张的，都不放；没写 figures 的重来', () => {
@@ -227,6 +230,8 @@ it('连线没有正文原句的去掉，剩下孤立的框就不放；用“它�
   assert.equal(lost.figure, undefined);
   assert.match(lost.why, /「库存水位」没有任何连线/);
   assert.match(lost.notes.join(), /去掉连线「采购数量」→「库存水位」：没有给出正文原句/);
+  const vague = go([...good.slice(0, 2), { ...good[2], means: '' }]);
+  assert.match(vague.notes.join(), /核对说不出原句怎样支持它/);
   const extra = [...good, link('q', 's', '质检结果直接决定库存水位')];
   const cut = go(extra, flow(extra));
   assert.equal((cut.figure!.spec as any).edges.length, 3, '多画的一条去掉，其余照用');
@@ -286,4 +291,19 @@ it('文稿配图：并排的框能直连就直连，没有名字的分区不画�
   assert.equal(new Set([...plain.matchAll(/rx="8"[^>]*stroke="(#\w+)"/g)].map((m) => m[1])).size, 1, '框线同一种颜色');
   assert.equal((figureSvg(spec('组'), 'b-').match(/rx="12"/g) ?? []).length, 2, '有名字的照画');
   assert.equal((layoutFigure(spec('')).match(/rx="12"/g) ?? []).length, 2, '共用排版不受影响');
+});
+
+it('标签超长只删字缩短，其余不动；换字、丢了否定或限定的不收', () => {
+  const text = '采购的数量可能会直接影响到仓库里库存的水位高低';
+  const raw = flow([good[0], good[1], { ...good[2], label: text }]);
+  const long = longTexts(raw);
+  assert.deepEqual(long, [{ text, max: 16 }]);
+  assert.match(settleFigure({ after: 1, raw }, verdict(), flowBody, '').why, /超过 16 个字/);
+  const reply = (x: string) => parseShorter({ items: [{ n: 1, new: x }] }, long).get(text);
+  assert.equal(reply('可能直接影响库存水位'), '可能直接影响库存水位');
+  for (const x of ['直接影响库存水位', '可能牵动库存', '', text]) assert.equal(reply(x), undefined, x);
+  const next = withShorter(raw, new Map([[text, '影响库存水位']]));
+  assert.equal(next.edges[2].label, '影响库存水位');
+  assert.equal(raw.edges[2].label, text, '原图不动');
+  assert.ok(settleFigure({ after: 1, raw: next }, verdict(), flowBody, '').figure);
 });

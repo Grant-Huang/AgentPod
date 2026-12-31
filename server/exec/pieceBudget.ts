@@ -2,7 +2,7 @@
  * 整篇写作的用量控制：按篇数、篇幅和资料量估出软预算和硬上限，并记下钱花在哪。
  *
  * 预计要超软预算时先停可选步骤（每篇第二张图、对拿不准的句子再查一遍全文）；
- * 超过之后只做写完正文、事实核对、错字校对和每篇一张图；到硬上限停下，交付已经写完的部分。
+ * 超过之后只做写完正文、事实核对和每篇一张图；到硬上限停下，交付已经写完的部分。
  * 每篇字数、必讲内容、事实核对和限定词不为省用量而省，做不到的写进未达标。
  */
 /** source：资料全文的 Token；words：全部成稿的字数；pieces：篇数 */
@@ -18,7 +18,7 @@ export function sourceTokens(text: string): number {
 }
 
 /** 各阶段的预计用量；系数按“四讲、约 2 万 Token 附件”两次从头整跑的分步记录取整 */
-export interface Forecast { front: number; write: number; check: number; proof: number; figures: number }
+export interface Forecast { front: number; write: number; check: number; figures: number }
 
 /** 成稿每字约 0.85 Token */
 const TEXT = 0.85;
@@ -36,25 +36,24 @@ export const forecast = (x: PieceSize): Forecast => ({
   front: Math.round(x.source * 2 + 34_000),
   write: Math.round(eachWrite(x) * x.pieces),
   check: Math.round(eachCheck(x) * x.pieces + FIXES),
-  proof: Math.round(x.words * TEXT * 1.3),
   figures: x.visual ? FIGURE * x.pieces : 0,
 });
-export const total = (x: Forecast): number => x.front + x.write + x.check + x.proof + x.figures;
+export const total = (x: Forecast): number => x.front + x.write + x.check + x.figures;
 
-/** 软预算取预计用量的 0.81，使“四讲、每讲 5000 字、约 2 万 Token 附件、要配图”约 40 万；硬上限是它的 2 倍 */
+/** 软预算取预计用量的 0.85，使“四讲、每讲 5000 字、约 2 万 Token 附件、要配图”约 40 万；硬上限是它的 2 倍 */
 export function pieceBudget(x: PieceSize): { soft: number; hard: number } {
-  const soft = Math.round(total(forecast(x)) * 0.81 / 10_000) * 10_000;
+  const soft = Math.round(total(forecast(x)) * 0.85 / 10_000) * 10_000;
   return { soft, hard: soft * 2 };
 }
 
-/** 还没做的必做步骤大约还要多少：没写、没核对、没校对、没画图的篇 */
-export const mustLeft = (x: PieceSize, left: { write: number; check: number; proof: number; figures: number }): number =>
-  Math.round(left.write * eachWrite(x) + left.check * eachCheck(x) + (left.check ? FIXES : 0) + left.proof * forecast(x).proof / x.pieces + (x.visual ? left.figures * FIGURE : 0));
+/** 还没做的必做步骤大约还要多少：没写、没核对、没画图的篇 */
+export const mustLeft = (x: PieceSize, left: { write: number; check: number; figures: number }): number =>
+  Math.round(left.write * eachWrite(x) + left.check * eachCheck(x) + (left.check ? FIXES : 0) + (x.visual ? left.figures * FIGURE : 0));
 
 /** 步骤名归到哪一类，交付说明按类写用量 */
 export const spendKind = (label: string): string =>
   /图示|步骤图/.test(label) ? '画图' : /^(?:撰写|重写讲|重写第|扩写)|^重写(?!没采用)/.test(label) ? '写正文'
-    : /要点|分工|资料|大纲|清单|存疑/.test(label) ? '读资料和定大纲' : '核对和校对';
+    : /要点|分工|资料|大纲|清单|存疑/.test(label) ? '读资料和定大纲' : '核对和改稿';
 /** 计划之外多花的：整篇重写、重试、重列 */
 export const isExtra = (label: string): boolean => /^重写|重试|重列|补一次|降低思考|修复/.test(label);
 

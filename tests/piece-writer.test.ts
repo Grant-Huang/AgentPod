@@ -3,7 +3,7 @@ import { reviewTalk } from '../server/exec/factCheck.ts';
 import { figureObject } from '../server/exec/modelOutput.ts';
 import { applyMends } from '../server/exec/polish.ts';
 import { cutSentence, dropArrangements, withoutArrangement, wrongRows } from '../server/exec/finalSweep.ts';
-import { applyFinalCheck, checkHints, foreignWords, parseFinalCheck, relocate } from '../server/exec/finalCheck.ts';
+import { applyFinalCheck, checkHints, endOfTopic, foreignWords, parseFinalCheck, parseFresh, relocate } from '../server/exec/finalCheck.ts';
 import { applyHeadings, lacksHeadings, MAX_PARAGRAPH, parseHeadings, splitLong, tidyStars } from '../server/exec/readable.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -128,7 +128,6 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
       : text.includes('列出要点：') ? pointsText(...names.map((x, i): [number, ReturnType<typeof chapter>[]] => [i + 1, x.map((h) => chapter(h))]))
       : text.includes('审核下面的大纲') ? '{"drop":[]}'
       : text.includes('定稿核对') || text.includes('按意见返修') ? fixesText([])
-      : text.includes('校对下面的成稿') ? '{"typos":[]}'
       : text.includes('现在一次写完') ? names[Number(/现在一次写完整个讲座(\d)/.exec(text)![1]) - 1].map((h) => '## ' + h + '\n' + filler(h, 60) + '\n\n> 结论：' + h + '很重要。').join('\n\n')
       : '{}');
     const reply = readingReply(text, replyTo) ?? replyTo(text);
@@ -558,7 +557,6 @@ it('按章返修：只改点到的章，复查、重画、写明改了哪几章�
   const notes = second.calls.filter((c) => c.text.includes('按意见返修'));
   assert.equal(notes.length, 2, '只有涉及的篇');
   assert.equal(second.calls.filter((c) => c.text.includes('读者提过的意见')).length, 2, '改完各复查一遍');
-  assert.ok(second.calls.filter((c) => c.text.includes('校对下面的成稿')).every((c) => !/第 [14] 章\n/.test(c.text)), '只校对返修的章');
   for (const i of [0, 1, 3]) assert.deepEqual(second.saved.sections[i], base.sections[i], '没改的章连同图原样保留');
   assert.ok(second.saved.sections[2].paragraphs.join('').includes(added));
   assert.equal(second.calls.filter((c) => c.text.includes('只写第')).length, 0);
@@ -716,7 +714,6 @@ it('收尾时中断：重试接着收尾，不重做各篇核对', async (t) => 
   assert.equal(rest.error, undefined);
   assert.equal(count(rest.calls, '以下是待核对的成稿'), 0);
   assert.equal(count(rest.calls, '新句子查依据'), 2);
-  assert.equal(count(rest.calls, '校对下面的成稿'), 2);
 });
 
 it('从头写时表格没讲全：核对前先补一次，补完再核对；仍缺的写进未达标', async (t) => {
@@ -895,6 +892,7 @@ it('去掉谈安排的话之后每句仍完整：能去定语的只去定语，�
     ['决定系统表现好坏的，正是下一部分要展开的调度问题。', '决定系统表现好坏的，正是调度问题。'],
     ['具体机制属于另一个话题，本文只点出它的存在。', ''], ['具体机制在此不展开，这里只需知道它存在。', ''], ['这里只需知道它存在。', ''], ['本文只点出它的存在，具体做法不在此展开。', ''], ['这正是后文要回答的问题。', ''],
   ]) assert.equal(withoutArrangement(x), y, x);
+  assert.notEqual(withoutArrangement('左边一列对应上一节讨论的情况。'), '左边一列对应情况。', '定语前面是动词时不去');
   // 去掉就只剩半句，或会丢掉内容和限定的，原样保留
   for (const x of ['真正决定系统表现好坏的，这是下一部分的内容。', '知识沉淀不仅是为了防止遗忘，这正是第一部分那个问题的答案。', '知识沉淀不仅仅是为了防止遗忘，后文会讲。', '不同方向的研究用了很多办法，后文会讲，最终都汇聚到这一点上。']) assert.equal(withoutArrangement(x), undefined, x);
   assert.equal(withoutArrangement('这是一个简化的计算模型，不代表实测结果，这里暂不展开。'), '这是一个简化的计算模型，不代表实测结果。', '限定留着');
@@ -1009,6 +1007,7 @@ it('动笔前三件事合成一次通读；有一件不可用只补那一件', a
   assert.equal(part.error, undefined);
   assert.equal(count(part.calls, '确定分工：'), 2);
   assert.equal(count(part.calls, '检查资料本身'), 1);
+  assert.match(part.saved.reviewed.join('\n'), /单独补做：split（[^\n]*响应 \d+ 字/, '明细留下是哪一段坏了');
 });
 
 it('软预算和硬上限按篇数、篇幅、资料量算：四讲、约 2 万 Token 附件为 40 万和 80 万', () => {
@@ -1017,7 +1016,7 @@ it('软预算和硬上限按篇数、篇幅、资料量算：四讲、约 2 万 
   for (const less of [{ pieces: 2, words: 10_000 }, { source: 5_000 }, { visual: false }, { words: 8_000 }]) assert.ok(pieceBudget({ ...four, ...less }).soft < 400_000);
   assert.equal(spendKind('撰写讲座1'), '写正文');
   assert.equal(spendKind('通读资料：存疑、必讲清单和分工'), '读资料和定大纲');
-  assert.equal(spendKind('重写没采用的改法：讲座1'), '核对和校对');
+  assert.equal(spendKind('重写没采用的改法：讲座1'), '核对和改稿');
   assert.equal(spendKind('核对讲座1图示'), '画图');
 });
 
@@ -1032,17 +1031,15 @@ it('资料用量按汉字和其他字符分别估：同样长度，夹英文越�
   assert.ok(pieceBudget({ source, words: 20_000, pieces: 4, visual: true }).hard <= 800_000, String(source));
 });
 
-it('预计超软预算时停可选步骤：每讲只画一张，正文、核对、错字校对和每讲一张图照做；交付说明写用量和原因', async (t) => {
+it('预计超软预算时停可选步骤：每讲只画一张，正文、核对和每讲一张图照做；交付说明写用量和原因', async (t) => {
   t.after(() => { usageOf = () => 20; });
   usageOf = (x) => (x.includes('现在一次写完') ? 45_000 : 100);
   const { calls, text, saved, error } = await run(t, (x) => (drawing(x) ? compare('两种方案') : undefined), undefined, drawPrompt);
   assert.equal(error, undefined);
-  assert.equal(count(calls, '校对下面的成稿'), 2);
   assert.equal(count(calls, '以下是待核对的成稿'), 2);
   assert.deepEqual(saved.sections.map((s: any) => s.figures.length), [1, 0, 1, 0]);
   assert.match(text, /本次用量约 9(?:\.\d)? 万 Token（写正文 9 万/);
   assert.match(text, /为控制用量没有做：[^\n]*讲座1的第二张图/);
-  assert.doesNotMatch(text, /没有做：[^\n]*错字/);
   assert.equal(pieceBudget({ source: 1000, words: 4000, pieces: 2, visual: true }).hard > 90_000, true);
 });
 
@@ -1061,4 +1058,56 @@ it('到硬上限停下：交付写完的几讲，写明哪几讲没写；一讲�
   usageOf = () => 400_000;
   const none = await run(t, () => undefined);
   assert.match(String(none.error), /硬上限/);
+});
+
+it('字数够、只缺几项时不整篇重写，只在相关段落补', async (t) => {
+  const { calls, html, text, error } = await run(t, (x) => x.includes('必讲清单：从头到尾找出') ? '{"lists":[{"title":"方案","items":["甲方案","乙方案"]}]}'
+    : x.includes('现在一次写完整个讲座1') ? '## 方案\n甲方案先听完再回答，延迟较高。\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : x.includes('里这几项没有讲到对应的内容') ? '【第 1 处】\n甲方案先听完再回答，延迟较高；乙方案边听边想，开口更早。\n【完】' : undefined);
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '现在重写整个'), 0);
+  assert.match(html!, /乙方案边听边想，开口更早/);
+  assert.doesNotMatch(text, /没有讲到：乙方案/);
+});
+
+it('没放进大纲的表格只讲了一半：核对前补；补不上写进未达标', async (t) => {
+  const word = (n: number) => mark(n) + '件';
+  // 前 16 组把必讲清单占满，故障对策表只能放进 extras
+  const others = Array.from({ length: 16 }, (_, k) => '## 清单' + mark(k + 700) + '\n\n| 名称 | 级别 |\n|---|---|\n' + [0, 1, 2].map((r) => '| ' + word(k * 3 + r) + ' | 高 |').join('\n')).join('\n\n');
+  const six = faults.slice(0, 6);
+  const doc = getDocumentContexts([createManualDocumentContext('多表手册二', source.fullText + '\n\n' + others + '\n\n## 设备故障对策\n\n| 故障 | 对策 |\n|---|---|\n' + six.map((x) => '| ' + x.join(' | ') + ' |').join('\n') + '\n').docId])[0];
+  const listed = '涉及' + Array.from({ length: 48 }, (_, n) => word(n)).join('、') + '。';
+  const half = '故障至少有四种：' + six.slice(0, 4).map((x) => x.join('要')).join('；') + '。';
+  const all = '故障有六种：' + six.map((x) => x.join('要')).join('；') + '。';
+  const go = (reply: string) => run(t, (x) => x.includes('必讲清单：从头到尾找出') ? JSON.stringify({ lists: [], found: Array.from({ length: 17 }, (_, k) => ({ n: k + 1, must: true })) })
+    : x.includes('现在一次写完整个讲座1') ? '## 方案\n' + listed + '\n\n' + half + '\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : x.includes('里这几项没有讲到对应的内容') ? '【第 1 处】\n' + reply + '\n【完】' : undefined, undefined, prompt, undefined, doc);
+  const good = await go(all);
+  assert.equal(good.error, undefined);
+  assert.ok(good.saved.extras.some((x: { items: string[] }) => x.items.includes('过热')), '这张表确实没放进清单');
+  assert.match(good.html!, /逐段排查管路接头是否松脱/);
+  assert.doesNotMatch(good.text, /可能仍缺/);
+  const bad = await go('故障要看。');
+  assert.match(bad.text, /未达标[^]*「[^」]*故障对策[^」]*」可能仍缺：[^\n]*卡滞[^\n]*失压/);
+});
+
+it('补写接在说明和它的表格之后；改写稿不能在说明和表之间插一张新表', () => {
+  const paragraphs = ['### 三维框架', '框架有三个维度：', '| 维度 | 含义 |\n|---|---|\n| 时间 | 快慢 |', '下一处内容。'];
+  assert.equal(endOfTopic(paragraphs, 0), 2);
+  assert.equal(endOfTopic(paragraphs, 1), 2);
+  assert.equal(endOfTopic(paragraphs, 3), 3);
+  const s = [{ paragraphs: ['框架有三个维度，下面逐个对照说明。', '| 维度 | 含义 |\n|---|---|\n| 时间 | 快慢 |'], takeaway: '' }];
+  const fix = { chapter: 0, from: 1, to: 1, type: 'gap' as const, why: '', evidence: '', text: '框架有三个维度，下面逐个对照说明。\n\n| 方向 | 做法 |\n|---|---|\n| 记录 | 写下 |' };
+  assert.match(applyFinalCheck([fix], s, [source], '', () => '').rejected[0].reason, /不要插在中间/);
+});
+
+it('新写的句子没核对成：再试一次，仍不成就如实写没有核对，不写成 0 句没有依据', async (t) => {
+  const { calls, saved, text, error } = await run(t, withInvented((x) => (x.includes('新句子查依据') ? '都有依据。' : undefined)));
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '新句子查依据'), 2);
+  assert.match(saved.reviewed.join('\n'), /改稿时新写了 \d+ 句，\d+ 句没有核对成；是否有依据都不清楚/);
+  assert.match(text, /没能确认依据/);
+  // 夹带章号的写法也认；一行写对了就不算格式不对
+  assert.deepEqual(parseFresh('- 【依据】第 1 句（第 2 章）｜无\n【完】', 1, ['资料']).baseless, [0]);
+  assert.throws(() => parseFresh('都有依据。', 1, ['资料']), /首行结构 …依据…/);
 });

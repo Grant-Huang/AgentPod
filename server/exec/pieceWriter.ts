@@ -35,8 +35,19 @@ const splitTask = (pieces: Pieces, process: boolean) =>
 
 /** 动笔前读一遍资料，把查存疑、列必讲清单、定分工一次做完；哪一件不可用，再单独请求那一件 */
 export const readingRequest = (source: string, tasks: { check: string; lists: string }, pieces: Pieces, process: boolean) =>
-  intro(source) + '一次做完下面三件事，互不影响，每件都要做完整。返回单个 JSON 对象 {"check":{…},"lists":{…},"split":{…}}，三个字段分别放三件事的结果；每件事里说的“单个 JSON 对象”，就是对应字段的内容。\n' +
+  intro(source) + '一次做完下面三件事，互不影响，每件都要做完整。结果分三段写：每段先单独一行写段名【check】、【lists】或【split】，下一行起写这件事要的那一个 JSON 对象，写完再写下一段；不要把三个对象合成一个，也不要代码围栏。\n' +
   '【check】' + tasks.check + '\n\n【lists】' + tasks.lists + '\n\n【split】' + splitTask(pieces, process);
+
+export type ReadingPart = 'check' | 'lists' | 'split';
+/** 每段从这样的一行开始 */
+export const READING_PART = /^[ \t]*\**【(?:check|lists|split)】/gm;
+export function readingPart(raw: string, name: ReadingPart): string {
+  const from = raw.search(new RegExp('^[ \\t]*\\**【' + name + '】', 'm'));
+  if (from < 0) return '';
+  const rest = raw.slice(from).replace(/^[^】]*】\**\s*/, '');
+  const end = rest.search(new RegExp(READING_PART.source, 'm'));
+  return (end < 0 ? rest : rest.slice(0, end)).trim();
+}
 
 export function parseSplit(data: any, pieces: Pieces): { title: string; parts: PiecePart[] } {
   const title = str(data?.title, 60);

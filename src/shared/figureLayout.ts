@@ -51,7 +51,7 @@ export function figureTexts(spec: FigureSpec): string[] {
 // ─────────────────────────── 输入校验 ───────────────────────────
 
 /** 说明类文字的硬上限。会自动换行，放得比提示里的建议长度宽：聊天里没有重试机会，略长不该整张画不出来 */
-const PROSE = 60;
+export const PROSE = 60;
 
 /** 模型偶尔用图型名多包一层：{"checks":{"checks":[…],"result":"…"},"title":"…"}。拆开并补上 type */
 function unwrapType(root: Record<string, unknown>): Record<string, unknown> {

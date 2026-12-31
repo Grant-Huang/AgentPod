@@ -4,8 +4,8 @@
  * 以前逐格、逐线比对原句，再局部修改、删行删列：正文用“它”指代时会误拦，删来删去又把图删坏。
  * 意思对不对只交给模型判断；代码只查能确定的事：数量、数字、限定、谈稿子、半句话、交叉、孤立的框、宽度，以及依据是否真在正文里。
  */
-import { figureTexts, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
-import { CANVAS_W } from '../../src/shared/diagramLayout.ts';
+import { figureTexts, parseFigureSpec, PROSE, type FigureSpec } from '../../src/shared/figureLayout.ts';
+import { CANVAS_W, visualLength } from '../../src/shared/diagramLayout.ts';
 import { bareHeading, diagramOf, falseFeedback, figureSvg, figureTalk, parseChapterFigure, placeAfter, sameStages, sameTable, tangled, twinRows, unfamiliar, type PlacedFigure } from './chapterFigure.ts';
 import { HEDGED, inChapter, lostHedge, quotesOf, UNSAID } from './figureEvidence.ts';
 import { countProblem, danglingCell, fitSubtitle, tidyCell } from './figureRepair.ts';
@@ -14,7 +14,7 @@ import { sharedIn } from './overlap.ts';
 /** 模型画的一张图，内容还没有检查；after 已换成段落编号 */
 export interface FigureDraft { after: number; raw: any }
 /** 核对一张图的结论 */
-export interface FigureVerdict { verdict: 'ok' | 'fixed' | 'drop'; problems: string[]; links: { from: string; to: string; source: string }[]; back: string; after?: number; raw?: any }
+export interface FigureVerdict { verdict: 'ok' | 'fixed' | 'drop'; problems: string[]; links: { from: string; to: string; source: string; means?: string }[]; back: string; after?: number; raw?: any }
 
 /** 取出画好的几张；多给的只取前几张 */
 export function takeDrafts(data: any, most: number, paragraphs: string[]): FigureDraft[] {
@@ -79,6 +79,17 @@ function looseHedges(spec: FigureSpec, paragraphs: string[]): string[] {
     return clause ? ['「' + x + '」在正文里带着限定，是「' + clause + '」'] : [];
   }).slice(0, 6);
 }
+/** 连线附的原句没提到某一端：正文可能用“它”指代，所以只提醒 */
+function farLinks(spec: FigureSpec, raw: any): string[] {
+  if (!('edges' in spec)) return [];
+  const links: any[] = Array.isArray(raw?.edges) ? raw.edges : [];
+  return spec.edges.flatMap((e) => {
+    const link = links.find((x) => str(x?.from) === e.from && str(x?.to) === e.to);
+    const quote = quotesOf(link?.source ?? link?.sources).join('……');
+    const absent = [e.from, e.to].map((id) => titleOf(spec, id)).filter((x) => sharedIn(x, quote) < 0.5);
+    return absent.length ? ['连线「' + titleOf(spec, e.from) + '」→「' + titleOf(spec, e.to) + '」附的原句没有提到「' + absent.join('」「') + '」，看看是不是接错了框'] : [];
+  }).slice(0, 8);
+}
 /** 只提醒审核模型留意，不据此退回 */
 function hints(draft: FigureDraft, paragraphs: string[]): string[] {
   const chapter = paragraphs.join('\n');
@@ -89,16 +100,59 @@ function hints(draft: FigureDraft, paragraphs: string[]): string[] {
   const strange = unfamiliar(spec, chapter);
   return [...new Set([broken, ...certain(spec, draft.raw, paragraphs, Array.isArray(draft.raw?.edges) ? draft.raw.edges : []), falseFeedback(spec), sameStages(spec), twinRows(spec), sameTable(spec, paragraphs, true),
     ...looseHedges(spec, paragraphs),
+    ...farLinks(spec, draft.raw),
     strange.length ? '正文里没有相近文字：' + strange.slice(0, 8).join('；') : ''].filter(Boolean))];
+}
+
+/** 各处文字的字数上限，与 parseFigureSpec 的检查一致；全角算 1，半角算半个 */
+const LIMITS_NOTE = '字数有上限，超过的整张图都用不了：图名 40、副标题 60；关系图分区名 16、框名 24、框内说明 48、连线文字 16；对照表列名 16、行名 24、单元格 ' + PROSE + '；阶段图阶段名和时间 16、要点和过关条件 ' + PROSE + '；检查图项名 20；循环图环节名 14、中心 24，其余说明 ' + PROSE + '；';
+const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+/** 图里每处文字和它的上限；set 用来换掉这一处 */
+function fields(raw: any): { text: string; max: number; set: (v: string) => void }[] {
+  const at = (o: any, key: string | number, max: number) => (o && typeof o[key] === 'string' ? [{ text: str(o[key], 1000), max, set: (v: string) => { o[key] = v; } }] : []);
+  const each = (v: unknown, max: number) => list(v).flatMap((_, i) => at(v, i, max));
+  return [
+    ...at(raw, 'title', 40), ...at(raw, 'subtitle', 60), ...at(raw, 'center', 24), ...at(raw, 'result', PROSE),
+    ...list(raw?.zones).flatMap((z) => [...at(z, 'title', 16), ...list(z?.nodes).flatMap((n) => [...at(n, 'title', 24), ...at(n, 'detail', 48)])]),
+    ...list(raw?.edges).flatMap((e) => at(e, 'label', 16)),
+    ...each(raw?.columns, 16), ...list(raw?.rows).flatMap((r) => [...at(r, 'title', 24), ...each(r?.cells, PROSE)]),
+    ...list(raw?.stages).flatMap((x) => [...at(x, 'title', 16), ...at(x, 'time', 16), ...each(x?.points, PROSE), ...at(x, 'gate', PROSE)]),
+    ...list(raw?.steps).flatMap((x) => [...at(x, 'title', 14), ...at(x, 'detail', PROSE)]),
+    ...list(raw?.checks).flatMap((x) => [...at(x, 'title', 20), ...at(x, 'detail', PROSE), ...at(x, 'fail', PROSE)]),
+  ];
+}
+/** 超过上限的文字 */
+export const longTexts = (raw: any): { text: string; max: number }[] => fields(raw).filter((x) => visualLength(x.text) > x.max).map(({ text, max }) => ({ text, max }));
+export const shortenRequest = (items: { text: string; max: number }[]): string =>
+  '图里这几处文字超过了字数上限，请缩短。只能删字，不能换字、加字或调换先后；删完仍要读得通、意思不变，“不”“没有”“可能”“可以”这类否定和限定一个都不能删。删不到上限以内的，new 留空。返回单个 JSON 对象 {"items":[{"n":1,"new":""}]}。\n' +
+  items.map((x, i) => (i + 1) + '. 最多 ' + x.max + ' 个字：' + x.text).join('\n');
+const KEEP = /[不没未无非]|可能|可以|也许|大约|部分|有时|通常|理论上/g;
+/** 只收删字得到、否定和限定都还在、长度合格的 */
+export function parseShorter(data: any, items: { text: string; max: number }[]): Map<string, string> {
+  if (!Array.isArray(data?.items)) throw Error('缺少 items');
+  const out = new Map<string, string>();
+  for (const x of data.items) {
+    const [old, next] = [items[Number(x?.n) - 1], str(x?.new)];
+    if (!old || !next || visualLength(next) > old.max) continue;
+    let at = 0;
+    for (const c of old.text) if (c === next[at]) at++;
+    if (at === next.length && (old.text.match(KEEP) ?? []).join() === (next.match(KEEP) ?? []).join()) out.set(old.text, next);
+  }
+  return out;
+}
+export function withShorter(raw: any, cut: Map<string, string>): any {
+  const copy = structuredClone(raw);
+  for (const x of fields(copy)) if (cut.has(x.text) && visualLength(x.text) > x.max) x.set(cut.get(x.text)!);
+  return copy;
 }
 
 /** 对照整篇（或整章）正文核对全部图，直接给出改好的图 */
 export const reviewRequest = (where: string, drafts: FigureDraft[], paragraphs: string[], takeaway: string, note = ''): string =>
-  '核对' + where + '的图与正文是否一致，有错的直接改好。返回单个 JSON 对象 {"figures":[{"figure":1,"problems":[{"text":"图里哪一处写了什么、错在哪","source":"正文原句"}],"verdict":"ok|fixed|drop","links":[{"from":"框的 id","to":"框的 id","source":"正文原句"}],"back":"","after":段落编号,"diagram":{改好的整张图}}]}，每张图一项。\n' +
+  '核对' + where + '的图与正文是否一致，有错的直接改好。返回单个 JSON 对象 {"figures":[{"figure":1,"problems":[{"text":"图里哪一处写了什么、错在哪","source":"正文原句"}],"verdict":"ok|fixed|drop","links":[{"from":"框的 id","to":"框的 id","source":"正文原句","means":"原句说起点对终点做了什么"}],"back":"","after":段落编号,"diagram":{改好的整张图}}]}，每张图一项。\n' +
   '先逐处对照正文：名称、格子、说明、时间、连线、先后和图名都要看。先写 problems，再下结论：没有错写 ok，problems 为空，不写 diagram；有错能改的写 fixed，diagram 给改好的整张图，没有错的地方照抄原图，字段名和图型不变；改不好，或正文根本撑不起这张图的，写 drop。\n' +
   '这些都算错：把甲的内容标在乙名下，或安到乙的分区里；意思、方向或先后与正文相反；正文没有的做法、特点、原因、关系，哪怕合理也算；正文说可能、理论上、有条件的，图里写成确定的；格子不符合行名列名（“起点”“原因”“条件”只写起点、原因、条件本身）；同一行各格说的不是一件事；半句话，或“这”“它”不知道指什么；图名、副标题与图里的内容对不上。只是缩写、换个说法、省略次要内容的不算错，不要改。\n' +
-  '改的时候：只用正文里的内容和数字；“可能”这类限定要保留；图名说几个，图里就要正好有几个，对不上就改图名，不写数量；副标题可以留空；去掉一行、一列或一个框后，图名和其余内容要仍然成立，不留没有连线的框；对照表每行的 sources 跟着格子一起改。\n' +
-  '关系图不论有没有错都要写 links：最后留在图里的每条连线各一条，source 逐字抄正文里写明这个关系的原句，一句说不清的用“……”隔开几句；正文用“它”“前者”指代的照抄就行。抄不出原句的连线会被去掉，不要替它找相近的话。循环图把正文写明最后一步回到开头的原句抄进 back，没有这样一句就写 drop。\n' +
+  '改的时候：只用正文里的内容和数字；“可能”这类限定要保留；图名说几个，图里就要正好有几个，对不上就改图名，不写数量；副标题可以留空；' + LIMITS_NOTE + '去掉一行、一列或一个框后，图名和其余内容要仍然成立，不留没有连线的框；对照表每行的 sources 跟着格子一起改。\n' +
+  '关系图不论有没有错都要写 links：最后留在图里的每条连线各一条，source 逐字抄正文里写明这个关系的原句，一句说不清的用“……”隔开几句；正文用“它”“前者”指代的照抄就行。means 照着原句用一句话写明起点和终点是什么关系，要点到两端的名称；原句只是把两样放在一起说、讲的是别的对象、或关系接在另一个框上，means 留空。先逐条写 means，再决定这条线对不对：接错框的改到原句说的那个框。抄不出原句或 means 留空的连线会被去掉，不要替它找相近的话。循环图把正文写明最后一步回到开头的原句抄进 back，没有这样一句就写 drop。\n' +
   '画图时附的 source、sources 只供参考，可能抄错。引用文字用「」，不要用英文双引号。\n' +
   (note ? '用户对图的意见，没照做的要改：' + note + '\n' : '') +
   drafts.map((x, i) => '图 ' + (i + 1) + '（放在第 ' + x.after + ' 段后）' + JSON.stringify(x.raw) + hints(x, paragraphs).map((y) => '\n代码查到：' + y).join('')).join('\n') +
@@ -112,7 +166,7 @@ export function parseVerdicts(data: any, count: number): FigureVerdict[] {
     const problems = (Array.isArray(x?.problems) ? x.problems : []).map((y: any) => str(typeof y === 'string' ? y : y?.text) + (str(y?.source) ? '（正文：「' + str(y.source, 120) + '」）' : '')).filter(Boolean);
     const inner = x?.diagram ? diagramOf({ diagram: x.diagram }) : undefined;
     const raw = inner && typeof inner === 'object' && Object.keys(inner).length ? inner : undefined;
-    const links = (Array.isArray(x?.links) ? x.links : []).map((y: any) => ({ from: str(y?.from), to: str(y?.to), source: str(Array.isArray(y?.source) ? y.source.join('……') : y?.source, 600) }));
+    const links = (Array.isArray(x?.links) ? x.links : []).map((y: any) => ({ from: str(y?.from), to: str(y?.to), source: str(Array.isArray(y?.source) ? y.source.join('……') : y?.source, 600), means: str(y?.means, 200) }));
     const base = { problems, links, back: str(x?.back, 300), ...(Number.isInteger(Number(x?.after)) && x?.after !== undefined && x?.after !== '' ? { after: Number(x.after) } : {}) };
     if (!x) return { ...base, verdict: 'drop', problems: ['核对没有给出这张图的结论'] };
     // 说了有错却没给改好的图，不能照原样放
@@ -153,8 +207,10 @@ export function settleFigure(draft: FigureDraft, verdict: FigureVerdict | undefi
         const link = links.find((x) => !used.has(x) && str(x?.from) === e.from && str(x?.to) === e.to);
         used.add(link);
         const quotes = quotesOf(link?.source ?? link?.sources);
-        if (quotes.length && inChapter(quotes.join('……'), own)) return true;
-        notes.push(name + '去掉连线「' + titleOf(graph, e.from) + '」→「' + titleOf(graph, e.to) + '」：' + (quotes.length ? '给的原句正文里没有：「' + quotes.join('……').slice(0, 80) + '」' : '没有给出正文原句'));
+        const real = quotes.length && inChapter(quotes.join('……'), own);
+        // 核对时说不出这句原文怎样支持这条线的，也去掉
+        if (real && (!verdict || link?.means)) return true;
+        notes.push(name + '去掉连线「' + titleOf(graph, e.from) + '」→「' + titleOf(graph, e.to) + '」：' + (real ? '核对说不出原句怎样支持它' : quotes.length ? '给的原句正文里没有：「' + quotes.join('……').slice(0, 80) + '」' : '没有给出正文原句'));
         return false;
       });
       if (!edges.length) throw Error('没有一条连线有正文依据');

@@ -24,18 +24,16 @@ export const figureReply = (text: string, extra: (raw: any, n: number) => object
   const source = text.split('\n正文\n').at(-1)!.split('\n结论：')[0].split(/\n+/).reduce((a, b) => (b.length > a.length ? b : a), '').replace(/^\[\d+\] /, '');
   return JSON.stringify({ figures: [...text.split('\n正文\n')[0].matchAll(/^图 (\d+)（[^）]*）(\{.*\})$/gm)].map((m) => {
     const raw = JSON.parse(m[2]);
-    return { figure: Number(m[1]), problems: [], verdict: 'ok', links: (raw.edges ?? []).map((e: any) => ({ from: e.from, to: e.to, source })), ...extra(raw, Number(m[1])) };
+    return { figure: Number(m[1]), problems: [], verdict: 'ok', links: (raw.edges ?? []).map((e: any) => ({ from: e.from, to: e.to, source, means: '起点影响终点' })), ...extra(raw, Number(m[1])) };
   }) });
 };
 /** 逐句核对请求里编了号的句子 */
 export const draftSentences = (text: string) =>
   [...text.split('\n待核对的稿件（不是依据）\n')[1].split('\n以下是依据\n')[0].matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => ({ n: Number(m[1]), text: m[2] }));
-/** 三件事合成一次的通读请求：拆开逐件问 reply，再拼回一个对象；哪一件答得不成 JSON 就缺那一件 */
+/** 三件事合成一次的通读请求：拆开逐件问 reply，再分三段写 */
 export function readingReply(text: string, reply: (text: string) => string): string | undefined {
   if (!text.includes('一次做完下面三件事')) return;
-  const [head, ...tasks] = text.split(/【(?:check|lists|split)】/);
+  const [head, ...tasks] = text.split(/\n+(?=【(?:check|lists|split)】)/);
   const source = head.split('一次做完下面三件事')[0];
-  return JSON.stringify(Object.fromEntries(['check', 'lists', 'split'].map((name, i) => {
-    try { return [name, JSON.parse(reply(source + tasks[i]))]; } catch { return [name, null]; }
-  })));
+  return tasks.map((x) => { const at = x.indexOf('】') + 1; return x.slice(0, at) + '\n' + reply(source + x.slice(at)); }).join('\n');
 }

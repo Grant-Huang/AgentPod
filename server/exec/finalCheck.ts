@@ -77,12 +77,14 @@ const verdictRules = ({ complaints, fresh }: { complaints: string[]; fresh: stri
   '读者提过的意见，看现在的稿子落实没有，每条一行“【意见】第 1 条｜已落实”或“【意见】第 1 条｜没落实｜还差什么”：\n' + complaints.map((x, i) => '  第 ' + (i + 1) + ' 条 ' + x).join('\n') + '\n' +
   (fresh.length ? '刚写进稿子的句子，逐句在资料里找依据，每句一行“【依据】第 1 句｜逐字抄资料里能直接得出它的一句”；资料只说了大概、句子却写出具体内容的也算没有，写“【依据】第 1 句｜无”；只是过渡或概括前文的写“【依据】第 1 句｜过渡”：\n' + fresh.map((x, i) => '  第 ' + (i + 1) + ' 句 ' + x).join('\n') + '\n' : '');
 export type Review = { /** 意见（从 0 数）→ 还差什么；空字符串是已落实 */ notes: Map<number, string>; /** 没有依据的新句子，从 0 数 */ baseless: number[]; /** 没有回答，或抄的依据在资料里对不上的 */ silent: number[] };
+/** 句号后面夹带的“（第 3 章）”、前面的列表符号都放过 */
+const REPLY = /^\s*(?:[-*]\s+)?\**【(意见|依据)】\**\s*第\s*(\d+)\s*[条句][^｜|：:]{0,20}[｜|：:]\s*([^｜|]*)(?:[｜|]\s*(.*))?$/;
 export function parseReview(raw: string, notes: number, fresh: number, sources: string[]): Review {
   const found: Review = { notes: new Map(), baseless: [], silent: [] };
   const answered = new Set<number>();
   const all = sources.map(normalizeQuote);
   for (const line of raw.split('\n')) {
-    const x = /^\s*\**【(意见|依据)】\**\s*第\s*(\d+)\s*[条句]\s*[｜|]\s*([^｜|]*)(?:[｜|]\s*(.*))?$/.exec(line);
+    const x = REPLY.exec(line);
     if (!x) continue;
     const n = Number(x[2]) - 1;
     if (x[1] === '意见' && n >= 0 && n < notes) found.notes.set(n, /^已落实/.test(x[3].trim()) ? '' : (x[4]?.trim() || '没落实').slice(0, 120));
@@ -109,9 +111,9 @@ export const freshRequest = (source: string, fresh: string[]) =>
   '以下是资料。\n' + source + '\n\n新句子查依据：下面是改稿时刚写进去的句子，逐句在资料里找依据，每句一行，一句也不能漏。能找到的写“【依据】第 1 句｜逐字抄资料里能直接得出它的一句”；资料只说了大概、句子却写出具体内容的也算没有，写“【依据】第 1 句｜无”；只是过渡、概括前文或标明“本文判断”的写“【依据】第 1 句｜过渡”。\n' +
   fresh.map((x, i) => '第 ' + (i + 1) + ' 句 ' + x).join('\n') + '\n只返回纯文本，不要 JSON、代码围栏和开场白，最后一行写“【完】”。';
 export function parseFresh(raw: string, fresh: number, sources: string[]): Review {
-  const found = parseReview(raw, 0, fresh, sources);
-  if (found.silent.length === fresh) throw Error('没有写对“【依据】第 1 句｜……”');
-  return found;
+  // 一行都没写对才算格式不对；写对了但抄的依据对不上的，按没能确认处理。失败原因只留首行的结构，不带内容
+  if (!raw.split('\n').some((l) => REPLY.exec(l)?.[1] === '依据')) throw Error('没有写对“【依据】第 1 句｜……”，首行结构 ' + (raw.trim().split('\n')[0] ?? '').slice(0, 60).replace(/[^【】｜|：:（）()\d第句章依据无过渡]/g, '·').replace(/·+/g, '…'));
+  return parseReview(raw, 0, fresh, sources);
 }
 
 export function finalCheckRequest(p: { source: string; headings: string[]; sections: Section[]; chapters: number[]; earlier: string; hints: string[]; process: boolean; /** 本篇各章要点，去重后用来写充实 */ points: string; /** 字数还能减多少 */ room: string; /** 返修意见：只处理这些，其余段落不动 */ notes?: string[]; /** 返修后复查：上一轮的意见和新写的句子，逐条回答 */ review?: { complaints: string[]; fresh: string[] } }) {
@@ -207,6 +209,14 @@ export function parseFinalCheck(raw: string, sections: Section[], chapters: numb
   return { fixes, lost, titles };
 }
 
+/** 从第 k 段起，讲完这一处内容的最后一段：后面紧跟着表格、列表，或本段只是小标题、以冒号引出下文的，往后算 */
+export function endOfTopic(paragraphs: string[], k: number): number {
+  const block = (p: string) => /^\s*(?:\||[-*+]\s|\d+[.、)]\s*\S)/.test(p);
+  const opens = (p: string) => /[：:]\s*$/.test(p) || HEADING.test(p.trim().split('\n').at(-1)!);
+  while (k + 1 < paragraphs.length && (block(paragraphs[k + 1]) || opens(paragraphs[k]))) k++;
+  return k;
+}
+
 const oldText = (x: Fix, s: Section) => (x.from ? s.paragraphs.slice(x.from - 1, x.to).join('\n') : s.takeaway);
 
 /** 一段话里谈稿子、资料、讲座的地方 */
@@ -294,7 +304,10 @@ export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: Uploade
       const text = HEADING.test(first) && !HEADING.test(x.text) ? first + '\n' + x.text : x.text;
       next.paragraphs.splice(x.from - 1, x.to - x.from + 1, ...text.split(/\n\s*\n/).map((y) => y.trim()).filter(Boolean));
     } else next.takeaway = x.text;
-    const reason = allowed(x.chapter, next);
+    // 下面紧跟着这一段自己的表格：新内容不能插在中间
+    const table = (l = '') => /^\s*\|/.test(l);
+    const splits = x.from && table(s.paragraphs[x.to]) && table(x.text.trim().split('\n').at(-1)) && !table(oldText(x, s).trim().split('\n').at(-1));
+    const reason = splits ? '下一段是这一段说明的那张表，新的表格不要插在中间' : allowed(x.chapter, next);
     if (reason) { rejected.push({ ...x, reason }); continue; }
     Object.assign(s, next);
     done.push(x);
