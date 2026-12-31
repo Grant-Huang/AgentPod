@@ -190,7 +190,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun, retry = ''
     if (gap && !retry) return synthesizeAnswer(ctx, run, gap);
     if (failure) throw Error(failure);
     if (htmlDelivery(ctx)) {
-      const check = createReviewer(ctx, run, true);
+      const check = createReviewer(ctx, run);
       const content = await readingReport(synthResp.text, ctx.readingDelivery!.sources, check.review, async fields => {
         const reviewed = await check.reviewMany(fields);
         if (ctx.auditReading) emit({ type: 'reading_progress', checks: ctx.auditReading(reviewed.join('\n')) });

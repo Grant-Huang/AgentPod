@@ -20,6 +20,7 @@ const inference = /推论|推测|可推断|可能|或许|据此推测/;
 function cite(source: {doc:number;offset:number;text:string}) {
   return '原文记载“' + source.text + '”（资料' + source.doc + '，字符' + (source.offset+1) + '）。';
 }
+// 与 factReview.ts 的 UNSOURCED 相同；那边引用了本文件，不能反过来导入
 const uncertain = '（原文依据不足，暂未核实）';
 
 export function semanticReviewer(docs: {fullText:string;fileName?:string}[], ask:Ask, signal?:AbortSignal, fallbackToFactReview = false,

@@ -185,7 +185,7 @@ export async function buildWorkbook(d: FinalDraft, docs: UploadedDocumentContext
   if (points.length) index.push([sheet('要点', ['章', '章节', '要点', '原文引文', '限定', '出处', '行号'], points), '写作时使用的要点，' + points.length + ' 条', '从素材原文提取', '']);
   index.push([sheet('章节结论', ['章', '章节', '结论'], d.outline.map((c, i) => [i + 1, c.heading, strip(d.sections[i].takeaway)])), '各章结论', '定稿正文', '']);
   if (cited.length) index.push([sheet('来源', ['编号', '名称', '网址', '说明', '获取时间'], cited.map((x, i) => [i + 1, x.fileName, x.web?.url ?? '',
-    x.web ? (x.web.publishedDate ? '发布 ' + x.web.publishedDate : '发布时间未知') : x.data?.about ?? '上传的附件', x.uploadedAt])), '编号与文稿引用一致', '', '']);
+    x.web ? (x.web.publishedDate ? '发布 ' + x.web.publishedDate : '发布时间未知') : x.data?.about ?? (x.userStated ? '用户在提问里说明的情况，未核对' : '上传的附件'), x.uploadedAt])), '编号与文稿引用一致', '', '']);
   about.addRow([cellText(d.title)]).font = { bold: true, size: 14 };
   about.addRow([tables ? '数据表照取材结果和正文表格导出，未换算、未补数。' : '本次没有取得结构化数据，正文里也没有表格，因此只列要点、结论和来源。']);
   about.addRow([]);
