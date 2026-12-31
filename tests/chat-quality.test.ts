@@ -29,6 +29,11 @@ test('合格的成品不报问题；每篇单独数字数和章数，不看总�
 
 test('缺图、源码外露、行号残留、写作备注都算不合格', () => {
   assert.deepEqual(checks(page(chapter('一', '正文。', { figure: '' }))), ['figure']);
+  // 不必每章都配图：不分篇的全文至少一张，分篇的每篇至少一张
+  const bare = (i: number) => chapter(['1 · 讲座一：起点', '2 · 讲座一：展开', '3 · 讲座二：转折', '4 · 讲座二：收束'][i], words(20, '第' + i), { figure: '' });
+  assert.deepEqual(checks(page(chapter('一', '正文。'), chapter('二', '另文。', { figure: '' }))), []);
+  assert.deepEqual(checks(page(bare(0), good[1], bare(2), good[3]), { pieces }), []);
+  assert.deepEqual(qualityProblems(page(good[0], good[1], bare(2), bare(3)), { pieces }).map((p) => [p.check, p.where]), [['figure', '讲座二']]);
   for (const body of ['见 &lt;svg viewBox=', '## 讲座三', '依据在 L143 处', '更像外部记忆-。', '还有[资料-1]'])
     assert.deepEqual(checks(page(chapter('一', body))), ['residue'], body);
   assert.deepEqual(checks(page(chapter('一', '前后——也就是 1–2 年。'))), [], '破折号和范围是正常写法');

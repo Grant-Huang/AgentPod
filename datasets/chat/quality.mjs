@@ -67,6 +67,8 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
   const found = [];
   const add = (check, where, detail) => found.push({ check, where, detail });
   if (!list.length) return [{ check: 'chapters', where: '全文', detail: '没有章节' }];
+  // 用户只要求“有图”时，不必每章都配：不适合画图的章硬画，容易画错。分篇的每篇至少一张，不分篇的全文至少一张
+  if (!pieces && !list.some((c) => c.figures.length)) add('figure', '全文', '没有 SVG 图');
   if (pieces) {
     // 章名漏标的章节算进前一篇，另报漏标，不误报成字数不足；开头的导言和末尾的结语不属于任何一篇
     let current = 0;
@@ -83,6 +85,7 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
       const words = own.reduce((n, c) => n + countWords(c.body), 0);
       if (words < pieces.words) add('words', label, words + ' 字，要求至少 ' + pieces.words);
       if (own.length < (pieces.chapters ?? 1)) add('piece-chapters', label, own.length + ' 章，要求至少 ' + pieces.chapters);
+      if (own.length && !own.some((c) => c.figures.length)) add('figure', label, '没有 SVG 图');
     }
   }
   const seen = new Set();
@@ -90,7 +93,6 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
   const prose = flat(list.map((c) => c.body).join('\n'));
   list.forEach((c, i) => {
     const where = '第 ' + (i + 1) + ' 章';
-    if (!c.figures.length) add('figure', where, '没有 SVG 图');
     const all = c.body + '\n' + c.takeaway;
     for (const [name, re] of RESIDUE) if (re.test(all)) add('residue', where, name + '：' + re.exec(all)[0].trim());
     // 分篇长文要便于浏览：长章没有小标题、一段写到三百多字都算不合格
