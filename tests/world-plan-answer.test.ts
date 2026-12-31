@@ -16,7 +16,7 @@ import { after, describe, it } from 'node:test';
 import type { StreamEvent } from '../src/shared/types.ts';
 import {
   asksNewsAndPlant, asksSiteFact, newsPart, looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE,
-  UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures,
+  UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures, inventsDataSet, statesPlantRecords,
 } from '../server/world/planAnswer.ts';
 
 describe('looksLikeSkippedWorldTools：像"计划/否认"而不是回答', () => {
@@ -73,7 +73,7 @@ after(async () => {
 const PLAN = '要查询工单迟交情况，请先调用 world_list 看有哪些系统，再用 world_query 查询。目前未提供具体的外部系统接入配置。';
 
 /** 脚本化假模型：每次请求按顺序取一个回复；text 回复无工具调用，tool 回复发起一次世界工具调用。用完后重复最后一条文本。 */
-type Reply = { text: string } | { tool: string; args: Record<string, unknown> };
+type Reply = { text: string } | { tool: string; args: Record<string, unknown>; text?: string };
 async function scripted(replies: Reply[]) {
   const bodies: any[] = [];
   const server = http.createServer((req, res) => {
@@ -85,7 +85,7 @@ async function scripted(replies: Reply[]) {
       res.setHeader('content-type', 'application/json');
       const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
       if ('tool' in r) {
-        res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: `call_${bodies.length}`, type: 'function', function: { name: r.tool, arguments: JSON.stringify(r.args) } }] } }], usage }));
+        res.end(JSON.stringify({ choices: [{ message: { content: r.text ?? '', tool_calls: [{ id: `call_${bodies.length}`, type: 'function', function: { name: r.tool, arguments: JSON.stringify(r.args) } }] } }], usage }));
       } else {
         res.end(JSON.stringify({ choices: [{ message: { content: r.text } }], usage }));
       }
@@ -264,6 +264,49 @@ describe('主循环：没读到数据就给出数值', () => {
     assert.ok(derived.text.startsWith(UNREAD_FIGURES_NOTICE) && derived.text.endsWith('约为 89.5%。'), derived.text);
     const reused = await run('我们工厂今天的计划产量是多少？', [{ text: '计划 190 件。' }], undefined, history);
     assert.equal(reused.text, '计划 190 件。');
+  });
+
+  // 提问里没有任何现场词，只看提问认不出来
+  const LIST = '把每个成品的用料、已发和在库件数列成一张表';
+  const talk = [{ role: 'user' as const, content: '零件批次 PX-12 有问题，影响了 KD-801 和 KD-802，其中 100 件已退回' }, { role: 'assistant' as const, content: '报告已生成。' }];
+  const TABLE = '| 成品 | 用料 | 已发 | 在库 |\n| --- | --- | --- | --- |\n| KD-801 | 350 | 210 | 140 |\n| KD-802 | 420 | 260 | 160 |';
+
+  it('提问认不出是现场问题时看回答：给对话里的编号列出整套没依据的数量，提醒后仍编造就不显示', async () => {
+    const r = await run(LIST, [{ text: TABLE }], undefined, talk);
+    assert.equal(r.bodies.length, 2);
+    assert.equal(r.text, UNREAD_FIGURES_REPLY, '历史里有一个数，不能当作整套数据的依据');
+    const read = await run(LIST, [{ text: TABLE }, summary, { text: '工单汇总共 3 件。' }], undefined, talk);
+    assert.equal(read.text, '工单汇总共 3 件。');
+  });
+
+  it('不误拦：数字来自对话、问算法或举例、没有自称来自系统的一般性对比', () => {
+    const given = '| KD-801 | 350 |\n| KD-802 | 420 |';
+    assert.ok(statesPlantRecords(TABLE, given) && !unsupportedFigures('| KD-801 | 350 |\n| KD-802 | 420 |', given));
+    assert.ok(statesPlantRecords('根据 MES 记录，库存 88 件', ''));
+    assert.ok(!statesPlantRecords('| RTX-4090 | 450 |\n| RTX-3090 | 350 |', 'RTX-4090 和 RTX-3090 怎么选'));
+    assert.ok(!statesPlantRecords('库存周转一般按 12 次算，安全库存留 15%', '怎么定安全库存'));
+    assert.ok(inventsDataSet(TABLE, '100 件') && !inventsDataSet('两批合计 770 件', given));
+    assert.ok(inventsDataSet('系统记录显示 KD-801 在库 91 件，KD-802 在库 92 件', given) && !inventsDataSet('按上面的数，占比 45.5% 和 54.5%', given));
+  });
+
+  it('表格写在带工具调用的那一步、最后只说“上表”：补回那张表；没读数据就写的表不补', async () => {
+    const early = { ...summary, text: TABLE };
+    const more: Reply = { tool: 'world_list', args: {}, text: '| 工单 | 件数 |\n| --- | --- |\n| KD-801 | 3 |' };
+    const back = await run(LIST, [summary, more, { text: '上表即为最终结果。' }], undefined, talk);
+    assert.match(back.text, /^\| 工单 \| 件数 \|[\s\S]*上表即为最终结果。$/);
+    const made = await run(LIST, [early, { text: '上表即为最终结果。' }], undefined, talk);
+    assert.equal(made.text, '上表即为最终结果。');
+  });
+
+  it('只照抄“后台执行中”、没有内容：提醒一次，仍不作答就如实说明', async () => {
+    const echo = '我会处理「' + LIST + '」。（后台执行中，你可以继续提问）';
+    const again = await run(LIST, [{ text: echo }, { text: echo }], undefined, talk);
+    assert.equal(again.bodies.length, 2);
+    assert.match(again.text, /这次没有得出结果/);
+    const stopped = await run(LIST, [summary, { text: '数据都已读到。现在把两个成品合并成一张表。' }, { text: '工单汇总共 3 件。' }], undefined, talk);
+    assert.equal(stopped.text, '工单汇总共 3 件。', '读到了数据却停在“现在来整理”，也要补完');
+    const good = await run(LIST, [{ text: echo }, summary, { text: '工单汇总共 3 件。' }], undefined, talk);
+    assert.equal(good.text, '工单汇总共 3 件。');
   });
 
   it('用户说不要查、或问的是概念，不干预', async () => {
