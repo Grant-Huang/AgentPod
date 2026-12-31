@@ -326,7 +326,7 @@ export function prepareDiagram(spec: DiagramSpec, staticNotes = false): (view?: 
 
 /** 一种摆法：节点顺序写在 spec 里；rows 有值时各分区并排成一列，值是节点所在的行 */
 interface Placement { spec: DiagramSpec; maxCols?: number; rows?: Map<string, number> }
-interface Drawing { crossings: number; canvas: number; /** 排版时用的内容宽度 */ limit: number; render: (staticNotes: boolean) => (view?: DiagramView) => string }
+interface Drawing { crossings: number; /** 同一排的框之间没能直连、绕到框外的连线数；结果回流的不算 */ detours: number; canvas: number; /** 排版时用的内容宽度 */ limit: number; render: (staticNotes: boolean) => (view?: DiagramView) => string }
 
 /** 找更好的摆法时最多试排多少次：每次都要完整走线，次数固定才能保证同样的输入得到同样的图 */
 const MAX_TRIALS = 160;
@@ -403,6 +403,11 @@ function leastCrossings(spec: DiagramSpec): Drawing {
   const pairedDrawing = paired && draw(paired);
   if (pairedDrawing && pairedDrawing.canvas <= CANVAS_W && spec.zones.some((z) => z.nodes.length > MAX_COLS)) return pairedDrawing;
   let best = draw({ spec });
+  // 文稿配图：同一排的框之间放不下文字、只好从框底绕的，改成竖排直连
+  if (spec.tidy && best.detours) {
+    const upright = draw({ spec, maxCols: 1 });
+    if (upright.canvas <= CANVAS_W && upright.crossings <= best.crossings && upright.detours < best.detours) best = upright;
+  }
   if (!best.crossings) return best;
   // 交付的图节点少，多试一些摆法；节点很多的图每次排版慢，少试
   const budget = spec.zones.reduce((sum, z) => sum + z.nodes.length, 0) <= 12 ? MAX_TRIALS * 3 : MAX_TRIALS;
@@ -931,7 +936,8 @@ function drawWithin({ spec, maxCols = MAX_COLS, rows: pairs }: Placement, limit:
   const spanX = [0, width, ...nets.flatMap((n) => [n.x0, n.x1, ...n.stubs.map((s) => s.x)])];
   const canvas = Math.ceil(Math.max(...spanX)) - Math.floor(Math.min(...spanX)) + PAD * 2;
 
-  return { crossings: countCrossings(lines), canvas, limit, render: (staticNotes) => {
+  const detours = plans.filter((x) => spec.edges[x.edge].kind !== 'feedback' && !x.a.isZone && !x.b.isZone && x.a.rowTop === x.b.rowTop).length;
+  return { crossings: countCrossings(lines), detours, canvas, limit, render: (staticNotes) => {
 
   // —— 标签：沿横段找没有别的竖线和标签的位置；找不到就改用编号 ——
   const labels: Label[] = [];

@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
-import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairOutcome, replaceBlocks } from '../server/exec/acceptance.ts';
+import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseGaps, parseRepairs, repairOutcome, replaceBlocks } from '../server/exec/acceptance.ts';
 import { markdownChapter, passages, writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
 import { bareName, rowName } from '../server/exec/overlap.ts';
@@ -16,7 +16,7 @@ import { dropBackrefs, dropRepeats, parseVoice, tidyStructure, voiced } from '..
 import { parseReader, stillThere, takeSkipped, wantsProcess } from '../server/exec/readerCheck.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
-import { figureReply, draftSentences, groundingReply } from './grounding-fake.ts';
+import { figureReply, draftSentences, groundingReply, isFigureCheck } from './grounding-fake.ts';
 
 const doc = (text: string) => getDocumentContexts([createManualDocumentContext('论文讨论', text).docId])[0];
 const source = doc('甲方案先听完再回答，延迟较高。\n乙方案边听边想，把思考藏在后台进行。\n两种方案都要用独立数据来检验效果。');
@@ -51,15 +51,6 @@ it('验收意见先核实：原句对不上的病句、说不出名称的缺项�
   assert.equal(gap({ kind: 'undefined', text: '前面讲过的乙方案更快' }), 1, '原句可以在别章');
   assert.throws(() => parseGaps({}, sections));
   assert.deepEqual(linesAbout([source], ['乙方案', '没有的']), [{ doc: 1, line: 2 }]);
-  assert.deepEqual(parseFigureCheck({ problems: [{ type: 'minor', text: '“或”写成并列' }, { type: 'opposite', text: '意思反了' }] }), { wrong: [{ id: 0, figure: -1, text: '意思反了' }], minor: '“或”写成并列', hedges: [] });
-  const minor = (text: string) => parseFigureCheck({ problems: [{ type: 'minor', text }] }).wrong.length > 0;
-  assert.ok(minor('正文是可能提升，图里画成确定上升'), '标成措辞出入也不放行');
-  assert.ok(minor('嘴巴的延伸连到了大脑的延伸，正文是表达'));
-  assert.equal(minor('“可能提升效率”缩写成“可能提效”'), false);
-  assert.equal(parseFigureCheck({ problems: [{ type: 'owner', text: '第三行与正文一致，无误，仅记录' }] }).wrong.length, 0, '审核自己说没错的不算');
-  assert.equal(parseFigureCheck({ problems: [{ type: 'owner', text: '第三行与正文不一致' }] }).wrong.length, 1);
-  assert.ok(parseFigureCheck({ problems: [{ type: 'link', text: '方向反了' }] }).wrong.length);
-  assert.throws(() => parseFigureCheck({}));
 });
 
 it('改写按整节替换；越界、重叠和明显变短的不用', () => {
@@ -201,13 +192,13 @@ it('补写没有依据的不放进正文，交付说明最前面标明未达标'
   assert.match(text, /^\*\*未达标\*\*：补写后仍有 1 处不合格[^]*第 1 章「一共有两种方案。」缺乙方案/);
 });
 
-it('图示与正文不一致时带着原因重画，画对了才用', async (t) => {
+it('图示与正文不一致时，用核对给出的改好的图，不重画', async (t) => {
   const figure = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, subtitle: '', columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听完', '边听边想'] }, { title: '延迟', cells: ['较高', '较低'] }], highlight: '' } }] });
   const { calls, saved } = await run(t, '乙方案边听边想，把思考藏在后台进行。', true, '根据附件整理一篇团队分享讲稿，html格式，约2000字，要有svg配图', (text) =>
-    text.includes('配图，只返回') ? figure(text.includes('图与正文不一致：') ? '改对的图' : '标混的图')
-    : text.includes('核对图示与正文是否一致') ? figureReply(text, text.includes('标混的图') ? ['图里把乙方案的做法写在甲方案下'] : []) : undefined);
+    text.includes('配图，只返回') ? figure('标混的图')
+    : isFigureCheck(text) ? figureReply(text, (raw) => ({ verdict: 'fixed', problems: [{ text: '图里把乙方案的做法写在甲方案下' }], diagram: { ...raw, title: '改对的图' } })) : undefined);
   assert.equal(saved.sections[0].figures[0].spec.title, '改对的图');
-  assert.ok(calls.some((c) => c.includes('配图，只返回') && c.includes('图与正文不一致：图里把乙方案的做法写在甲方案下')));
+  assert.equal(calls.filter((c) => c.includes('配图，只返回')).length, saved.sections.length, '每章只画一次');
 });
 
 it('关系图一直画不成时，由代码画 SVG 步骤图', async (t) => {
@@ -219,7 +210,7 @@ it('关系图一直画不成时，由代码画 SVG 步骤图', async (t) => {
   assert.ok(html.includes('先听') && !html.includes('<ol class="flow">'));
 });
 
-it('连续几章画图失败后，后面每章仍请强模型画、能改一次，总次数不超过章数的三倍，缺图的章节由代码画', async (t) => {
+it('连续几章画图失败后，后面每章仍请强模型画、能改一次，总次数不超过章数的两倍，缺图的章节由代码画', async (t) => {
   const heads = ['甲', '乙', '丙', '丁'];
   const { html, calls } = await run(t, '乙方案边听边想。', true, '根据附件写一份深度报告，html格式，约8000字，要有svg配图', (text) =>
     text.includes('配图，只返回') ? '不是 JSON'
@@ -229,7 +220,7 @@ it('连续几章画图失败后，后面每章仍请强模型画、能改一次�
   assert.ok(chapters >= 3);
   assert.equal(html.match(/<svg/g)?.length, chapters);
   const asked = calls.filter((c) => c.includes('配图，只返回'));
-  assert.ok(asked.length <= chapters * 3, '画图请求 ' + asked.length);
+  assert.ok(asked.length <= chapters * 2, '画图请求 ' + asked.length);
   for (let i = 1; i <= chapters; i++) assert.ok(asked.some((c) => c.includes('为第 ' + i + ' 章')), '第 ' + i + ' 章没有试过');
 });
 

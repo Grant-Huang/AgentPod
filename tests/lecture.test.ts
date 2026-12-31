@@ -137,10 +137,10 @@ it('缺图示时修复一次，仍缺则保留正文并说明；修复被截断�
   assert.match(run.text, /第 1、2 章未能生成图示/);
   assert.match(run.events.find((e) => e.ok === false).detail, /输出上限 5000，图示字样无/);
 });
-const chapterReplies = [outlineReply, { content: '甲章正文，占 35%\n\n图示：甲一 → 甲二' }, { content: '乙章正文\n\n图示：乙一 → 乙二' }];
+const chapterReplies = [outlineReply, { content: '甲章正文，占 35%\n\n起点推动终点，终点回流到起点。\n\n图示：甲一 → 甲二' }, { content: '乙章正文\n\n起点推动终点，终点回流到起点。\n\n图示：乙一 → 乙二' }];
 const figure = (title: string, detail = '') => JSON.stringify({
   title, zones: [{ id: 'z', title: '分区', nodes: [{ id: 'a', title: '起点', detail }, { id: 'b', title: '终点' }] }],
-  edges: [{ from: 'a', to: 'b', label: '推动' }, { from: 'b', to: 'a', label: '回流', kind: 'feedback' }],
+  edges: [{ from: 'a', to: 'b', label: '推动', source: '起点推动终点' }, { from: 'b', to: 'a', label: '回流', kind: 'feedback', source: '终点回流到起点' }],
 });
 it('关系图：正文定稿后逐章绘制并自动排版进 HTML，同页多图 id 不串', async () => {
   const run = await runChapters(chapterReplies, undefined, [figure('甲图', '占 35%'), figure('乙图')]);
@@ -150,10 +150,10 @@ it('关系图：正文定稿后逐章绘制并自动排版进 HTML，同页多�
   assert.ok(run.html.includes('id="fig1-arrow-main"') && run.html.includes('url(#fig2-arrow-feedback)'));
   assert.doesNotMatch(run.text, /简单步骤图|未能生成图示/);
 });
-it('关系图不合格时带原因修复一次；仍不合格由代码画步骤图并说明；模型说不画时不算失败', async () => {
-  const run = await runChapters(chapterReplies, undefined, [figure('甲图', '占 80%'), figure('甲图'), '{"zones":[]}', '不是 JSON']);
-  assert.equal(run.drawings.length, 4);
-  assert.match(JSON.stringify(run.drawings[1].messages), /正文中找不到：80%/);
+it('画图的 JSON 没写完整补一次；数字正文里没有的不放、不重画，由代码画步骤图并说明；模型说不画时不算失败', async () => {
+  const run = await runChapters(chapterReplies, undefined, ['{"figures":[{"after":1', figure('甲图'), figure('乙图', '占 80%')]);
+  assert.equal(run.drawings.length, 3);
+  assert.match(run.html, /甲图/);
   // 画不成的那章也有 SVG：由代码画步骤图
   assert.equal(run.html.match(/<figure class="diagram"><svg/g)?.length, 2);
   assert.match(run.html, /<text[^>]*>乙一<\/text>/);
@@ -164,7 +164,7 @@ it('关系图不合格时带原因修复一次；仍不合格由代码画步骤�
   assert.doesNotMatch(skipped.text, /简单步骤图/);
 });
 it('图插在模型指定的段落后面，一章可有两张；重复段落去掉后位置不错位；Markdown 同样穿插', async () => {
-  const replies = [outlineReply, { content: '甲一段\n\n甲二段\n\n甲三段\n\n图示：甲一 → 甲二' }, { content: '甲一段\n\n乙二段\n\n乙三段\n\n图示：乙一 → 乙二' }];
+  const replies = [outlineReply, { content: '甲一段\n\n甲二段，起点推动终点，终点回流到起点\n\n甲三段\n\n图示：甲一 → 甲二' }, { content: '甲一段\n\n乙二段，起点推动终点，终点回流到起点\n\n乙三段\n\n图示：乙一 → 乙二' }];
   const at = (after: number, title: string) => ({ after, diagram: JSON.parse(figure(title)) });
   const figures = [JSON.stringify({ figures: [at(2, '甲中图'), at(0, '甲导读')] }), JSON.stringify({ figures: [at(2, '乙中图')] })];
   const order = (text: string, marks: string[]) => assert.deepEqual([...marks].sort((a, b) => text.indexOf(a) - text.indexOf(b)), marks);
@@ -175,24 +175,6 @@ it('图插在模型指定的段落后面，一章可有两张；重复段落去�
   assert.ok(run.html.includes('id="fig1-arrow-main"') && run.html.includes('id="fig1-2-arrow-main"'));
   assert.ok(!run.html.includes('→'), '有关系图就不再画步骤图');
   order((await runChapters(replies, undefined, figures, { format: 'markdown' })).html, marks);
-});
-it('连续第三章同一种图型：请模型重选一次；换了就用新图，坚持不换则沿用原图，不算失败', async () => {
-  const replies = [
-    { content: JSON.stringify({ title: '测试', outline: [{ heading: '甲' }, { heading: '乙' }, { heading: '丙' }] }) },
-    ...['甲', '乙', '丙'].map((x) => ({ content: x + '章正文\n\n图示：' + x + '一 → ' + x + '二' })),
-  ];
-  const size = { words: 3000, minChapters: 3, maxChapters: 3 };
-  const checks = JSON.stringify({ type: 'checks', title: '丙章过关', checks: [{ title: '查来源', fail: '退回' }, { title: '查数字', fail: '复核' }], result: '入库' });
-  const three = [figure('甲图'), figure('乙图'), figure('丙图')];
-  const changed = await runChapters(replies, size, [...three, checks]);
-  assert.equal(changed.drawings.length, 4);
-  assert.match(JSON.stringify(changed.drawings[3].messages), /连续三张都是关系图/);
-  assert.ok(changed.html.includes('丙章过关') && !changed.html.includes('丙图'));
-  for (const last of ['{"skip":true}', '不是 JSON']) {
-    const kept = await runChapters(replies, size, [...three, last]);
-    assert.ok(kept.html.includes('丙图'));
-    assert.doesNotMatch(kept.text, /简单步骤图/);
-  }
 });
 it('Markdown 成品内嵌 diagram 代码块；Word 不请求关系图；断点里画好的图不重画', async () => {
   let saved = '';

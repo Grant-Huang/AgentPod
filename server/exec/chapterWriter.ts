@@ -22,7 +22,7 @@ import {
   parseChapterContract, parseContract, structureRules, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
 import {
-  absentItems, acceptRequest, figureCheckRequest, figureItems, gapNote, keepKnown, linesAbout, MAX_REPAIRS, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairRequest, replaceBlocks,
+  absentItems, acceptRequest, figureItems, gapNote, keepKnown, linesAbout, MAX_REPAIRS, orderProblems, parseGaps, parseRepairs, repairRequest, replaceBlocks,
   repairOutcome, sameGap, type Shortfall,
 } from './acceptance.ts';
 import { isReaderGap, parseReader, readerRequest, stillThere, takeSkipped, wantsProcess } from './readerCheck.ts';
@@ -51,12 +51,9 @@ import { answerCheckRequest, answerRequest, asksQuestion, parseAnswer, parseAnsw
 import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, placeRequest } from './coverage.ts';
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
-import { claimReason, type Claim, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, type Evidence } from './figureEvidence.ts';
-import { quotedAs, USE_COMPARE } from './figureQuotes.ts';
-import { FIGURE_NAMES, type FigureSpec, type FigureType } from '../../src/shared/figureLayout.ts';
-import { applyCells, cellName, cellRequest, claimsAt, paragraphsFor, type CellFault } from './figureCells.ts';
-import { addSuspects, applyEdges, edgeClaimsAt, edgeName, edgeRequest, perEdge } from './figureEdges.ts';
-import { addDangling, type PendingCells, FIGURE_TOKENS, MAX_FIGURES, QUOTE_TOKENS, titleRequest, withTitle, figureHtml, figureMarkdown, figureRequest, mendFigures, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
+import { inChapter } from './figureEvidence.ts';
+import { crowded, parseVerdicts, parseSteps, reviewRequest, settleFigure, stepsRequest, takeDrafts, type FigureDraft } from './figureReview.ts';
+import { FIGURE_TOKENS, MAX_FIGURES, QUOTE_TOKENS, figureHtml, figureMarkdown, figureRequest, type DrawnFigure, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
   SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -103,8 +100,6 @@ export type Stages = { gist?: Stage; cards: Stage; relations?: Stage; storyline?
 const GIST_CHARS = 100_000;
 /** 按篇要求字数时最多扩写几轮 */
 const MAX_TOP_UPS = 3;
-/** 每章最少保证几次画图机会 */
-const CHAPTER_DRAWS = 3;
 /** 一次请求最多查多少句新写的句子；最多两次 */
 const FRESH_BATCH = 80;
 /** 审核连续失败这么多次，就认为不是偶然，停掉后面的同类步骤 */
@@ -3030,91 +3025,17 @@ export async function writeChapters(p: {
   const canDraw = !p.editNote && Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
   // —— 图示：正文全部定稿后画，分章写作逐章画，整篇写作每篇挑一两处画，返工过的章节也用最终内容。失败时由代码画步骤图，不影响交付 ——
   if (canDraw) {
-    let broken = 0;
-    /** 画图请求的总次数；后面每章都留足 CHAPTER_DRAWS 次，前面几章失败再多也占不到 */
-    let asked = 0;
-    /** 画到第几个要画的章 */
-    let turn = 0;
     const strongDraw = sectionReviewer && modelKey(sectionReviewer.endpoint) !== modelKey(stages.sections.endpoint) ? sectionReviewer : undefined;
-    /** 整篇写作一开始就请强模型画：轻量模型画的图常有意思走样、填错格子，用词又都在正文里，代码和核对都不易发现 */
-    const strongFirst = Boolean(state.whole && strongDraw);
-    /** 核对图：逐处要依据，由代码查依据在不在正文里。没答到、依据找不到的再问一次，仍没有的算没有依据 */
-    const checkFigures = async (label: string, stage: Stage, specs: Parameters<typeof figureClaims>[0], texts: string[], takeaway: string, more?: Parameters<typeof figureCheckRequest>[3]): Promise<FigureReview> => {
-      const claims = figureClaims(specs);
-      const cap = Math.min(7000, 1500 + claims.length * 110);
-      const first = await optional(ask(stage, label, figureCheckRequest(specs, texts, takeaway, more), cap,
-        (o) => ({ ...parseFigureCheck(o), given: parseEvidence(o) }), () => null as (ReturnType<typeof parseFigureCheck> & { given?: Evidence[] }) | null), null);
-      if (!first) return { checked: false, claims, bad: [], hedged: [], stray: [], hedges: [], minor: '' };
-      const paragraphs = [...texts, takeaway];
-      let given = first.given ?? [];
-      let result = judgeClaims(claims, given, paragraphs);
-      if (result.unsure.length) {
-        const more2 = await optional(ask(stage, label + '（补依据）', evidenceRequest(result.unsure, texts, takeaway), Math.min(7000, 800 + result.unsure.length * 110), parseEvidence, () => undefined as Evidence[] | undefined), undefined);
-        given = [...given, ...(more2 ?? [])];
-        result = judgeClaims(claims, given, paragraphs);
+    /** 整篇写作请强模型画：轻量模型画的图常有意思走样、填错格子，用词又都在正文里，代码和核对都不易发现 */
+    const drawer = state.whole && strongDraw ? strongDraw : stages.sections;
+    /** 同一请求最多两次：只有 JSON 没写完整、或请求失败时才补一次，内容有错不重来 */
+    const twice = async <T>(stage: Stage, spare: Stage, label: string, request: string, cap: number, take: (o: any) => T): Promise<T | undefined> => {
+      for (const [k, by] of [stage, spare].entries()) {
+        if (p.remaining() < tokensOf(request.length) + cap + 1500) return undefined;
+        const got = await optional(ask(by, label + (k ? '（补一次）' : ''), request, cap, take, () => undefined as T | undefined), undefined);
+        if (got) return got;
       }
-      const pointed = first.wrong.flatMap((x) => (x.certainty ? [] : claims.find((y) => y.id === x.id) ?? []));
-      return {
-        // 两次都没有给出任何依据：是核对没做成，不是图有错
-        checked: given.length > 0, claims, minor: first.minor, hedges: first.hedges,
-        bad: [...new Set([...result.wrong, ...pointed, ...(given.length ? result.unsure : [])])],
-        hedged: result.hedged.filter((x) => !pointed.includes(x.claim)),
-        stray: first.wrong.filter((x) => x.certainty || !claims.some((y) => y.id === x.id)),
-        sources: new Map(given.map((x) => [x.id, x.source])),
-        why: new Map(first.wrong.filter((x) => x.id).map((x) => [x.id, x.text])),
-        // 同一格另有别的错的，不算只是读不通
-        soft: new Set(first.wrong.filter((x) => x.mixed && !result.wrong.concat(result.unsure).some((y) => y.id === x.id) && !first.wrong.some((y) => y.id === x.id && !y.mixed)).map((x) => x.id)),
-      };
-    };
-    /** 只改点名的几格或几条连线，改完只核这几处；返回新图和仍不对的几处，每处的结果都写进检查明细 */
-    const fixParts = async (where: string, { figure, faults: given }: PendingCells, texts: string[], takeaway: string): Promise<{ figure: PlacedFigure; left: CellFault[] }> => {
-      const spec = figure.spec;
-      const work = 'rows' in spec
-        ? { faults: given, unit: '格', name: (x: CellFault) => cellName(spec, x.claim), request: cellRequest(spec, given, texts, takeaway), apply: (o: any) => applyCells(spec, given, o, texts, takeaway),
-          claims: (now: any, done: { fault: CellFault }[]) => claimsAt(now, done), same: (a: Claim, b: Claim) => String(a.at) === String(b.at),
-          undo: (now: any, { at: [, r, c] }: Claim) => ({ ...now, rows: now.rows.map((y: any, k: number) => (k === r ? { ...y, cells: y.cells.map((z: string, m: number) => (m === c ? spec.rows[r].cells[c] : z)) } : y)) }) }
-        : 'edges' in spec
-          ? (() => {
-            const faults = perEdge(given);
-            return { faults, unit: '条连线', name: (x: CellFault) => edgeName(spec, x.claim), request: edgeRequest(spec, faults, texts, takeaway), apply: (o: any) => applyEdges(spec, faults, o, texts, takeaway),
-              claims: (now: any, done: { fault: CellFault }[]) => edgeClaimsAt(now, done), same: (a: Claim, b: Claim) => a.at[1] === b.at[1],
-              undo: (now: any, { at: [, k] }: Claim) => ({ ...now, edges: now.edges.map((y: any, m: number) => (m === k ? spec.edges[k] : y)) }) };
-          })()
-          : undefined;
-      if (!work) return { figure, left: given };
-      const { faults } = work;
-      const label = '修改' + where + '图示的 ' + faults.length + ' ' + work.unit;
-      const log = (fault: CellFault, result: string) => state.reviewed.push(where + '图「' + spec.title + '」' + work.name(fault) + '：' + fault.why + '；' + result);
-      const fixed = await optional(ask(strongDraw ?? stages.sections, label, work.request, 600 + faults.length * 300,
-        work.apply, () => undefined as ReturnType<typeof work.apply> | undefined), undefined);
-      if (!fixed) {
-        for (const x of faults) log(x, '没改成（没有得到可用的回答）');
-        return { figure, left: faults };
-      }
-      const claims = work.claims(fixed.spec, fixed.done);
-      const near = paragraphsFor(fixed.done.flatMap((x) => x.quotes), texts);
-      const answers = claims.length ? await optional(ask(sectionReviewer!, label + '（核对）', evidenceRequest(claims, near, takeaway, '这几处刚改过。'), 800 + claims.length * 150, parseEvidence, () => undefined as Evidence[] | undefined), undefined) : [];
-      const verdict = judgeClaims(claims, answers ?? [], [...texts, takeaway]);
-      const wrong = [...verdict.wrong, ...verdict.unsure, ...verdict.hedged.map((x) => x.claim)];
-      const left = [...fixed.left];
-      let now: FigureSpec = fixed.spec;
-      for (const x of fixed.done) {
-        if (!wrong.some((y) => work.same(y, x.fault.claim))) { log(x.fault, '改成「' + x.text + '」'); continue; }
-        // 核对没过的换回原来的内容，按仍不对处理
-        now = work.undo(now, x.fault.claim);
-        left.push({ claim: x.fault.claim, why: '改成「' + x.text + '」后核对仍没有依据' + quotedAs(x.quotes) });
-      }
-      for (const x of left) log(faults.find((y) => y.claim === x.claim)!, '没改成（' + x.why + '）');
-      // 连线只是说明不对、又没改成的，整条去掉
-      return { figure: { ...figure, spec: now }, left: left.map((x) => (x.claim.at[0] === 'label' ? { ...x, claim: { ...x.claim, at: ['edge', x.claim.at[1]] } } : x)) };
-    };
-    /** 只改图名里对不上的数量，图里别的不动；改不成的不放 */
-    const fixTitle = async (where: string, x: PlacedFigure, chapterText: string): Promise<PlacedFigure[]> => {
-      const { retitle, ...figure } = x;
-      if (!retitle) return [figure];
-      const spec = await optional(ask(strongDraw ?? stages.sections, '修改' + where + '图名', titleRequest(x.spec, retitle), 400, (o) => withTitle(x.spec, o, chapterText), () => undefined as FigureSpec | undefined), undefined);
-      state.reviewed.push(where + '图名「' + x.spec.title + '」' + retitle + (spec ? '；改成「' + spec.title + '」' : '；没改成，这张图不放'));
-      return spec ? [{ ...figure, spec }] : [];
+      return undefined;
     };
     const pieces = state.whole ? pieceGroups(plan.pieces, draft.outline) ?? [] : [];
     const jobOf = (i: number) => state.redraw?.find((x) => x.chapter === i + 1);
@@ -3137,153 +3058,45 @@ export async function writeChapters(p: {
       const parts = own.map((c) => ({ chapter: c, texts: draft!.sections[c].paragraphs.map(stripCitations), takeaway: stripCitations(draft!.sections[c].takeaway) }));
       /** 各章从整篇的第几段开始 */
       const starts = parts.map((_, c) => parts.slice(0, c).reduce((sum, x) => sum + x.texts.length, 0));
-      turn++;
       const keep = job?.figure ? (section.figures ?? []).filter((_, k) => k !== job.figure! - 1) : [];
       const note = own.flatMap((c) => (jobOf(c)?.note ? [(piece ? '第 ' + (c + 1) + ' 章：' : '') + jobOf(c)!.note] : [])).join('；') || undefined;
-      const again = { note, most: keep.length ? 1 : undefined, ...(piece ? { piece: { name: where, starts: starts.map((at, c) => ({ at, heading: draft!.outline[own[c]].heading })) } } : {}) };
-      // 连续几章都不成，多半是模型不擅长：后面各章直接请强模型画，没有强模型就只试一次
-      const hard = strongFirst || broken >= MAX_AUDIT_FAILURES;
+      const most = MAX_FIGURES - keep.length;
+      const again = { note, most, quoted: true, ...(piece ? { piece: { name: where, starts: starts.map((at, c) => ({ at, heading: draft!.outline[own[c]].heading })) } } : {}) };
       // 引用标记不进图；段数不变，图的位置仍对得上
       const texts = parts.flatMap((x) => x.texts);
       const takeaway = parts.map((x) => x.takeaway).filter(Boolean).join('\n');
-      let error = '';
       let figures: PlacedFigure[] | undefined;
-      // 合格但图型连续重复的图：请模型重选一次，重选不成仍用它
-      let spare: PlacedFigure[] | undefined;
       const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figures ?? []).map((x) => ({ chapter: k + 1, spec: x.spec }))).concat(keep.map((x) => ({ chapter: i + 1, spec: x.spec })));
-      /** 图意思不对、又修不成的次数 */
-      let misreads = 0;
-      /** 按篇画时，核对之前就被代码退回的次数 */
-      let refused = 0;
-      /** 重画要换图型时，后面每次重试都带上 */
-      // 整篇写作由模型按内容选图型，判断要抄原句作依据；要求换图型后只剩对照表
-      const offered = state.whole ? Object.keys(FIGURE_NAMES) as FigureType[] : undefined;
-      // 逐处附正文原句，输出更长
-      const room = FIGURE_TOKENS + (state.whole ? QUOTE_TOKENS : 0);
-      let avoid = '';
-      let byStrong = false;
       // 本章负责的各份清单各成一组；同一份分给几章时只画本章那几项
       const must = draft.outline[i].must ?? [];
       const mine = (state.inventory ?? []).map((x) => must.filter((v) => x.items.some((y) => normalizeQuote(y) === normalizeQuote(v))));
       // 整篇写作不用正文原句拼图：等于把正文抄进方框
       const items = state.whole ? [] : figureItems(texts, [...mine, must.filter((v) => !mine.some((x) => x.includes(v)))].filter((x) => x.length > 1));
-      // 代码取不到像样的内容时，宁可请模型多画一次
-      const light = () => (hard ? (strongDraw ? 0 : 1) : misreads && !items.length ? 3 : 2);
-      // 轻量模型改过仍不合格，请强模型画一次；只是换图型没换成的不用
-      // 强模型只是 JSON 没写完整的，再给它一次
-      let brokenJson = false;
-      /** 退回的上一稿：重画时只改被点名的地方 */
-      let last: { type: string; text: string } | undefined;
-      /** 关系图里原句没过的连线 */
-      const suspects = new Map<FigureSpec, Map<number, string>>();
-      // 直接请强模型的章也要能带着原因改一次
-      // 按篇画：不合规则的带原因改一次，核对后一张不剩的重画一次
-      const tries = () => piece ? 3 + (brokenJson ? 1 : 0) : light() + (strongDraw && !spare ? (strongFirst ? CHAPTER_DRAWS : hard ? 2 : 1) : 0) + (brokenJson ? 1 : 0) + (misreads && strongDraw && !hard ? 1 : 0);
-      for (let attempt = 0; attempt < tries() && !figures; attempt++) {
-        if (attempt && asked >= turn * CHAPTER_DRAWS && !brokenJson) break;
-        // JSON 没写完整补给的一次不占后面各章的次数
-        if (!brokenJson) asked++;
-        const strongTurn = strongDraw && attempt >= light();
-        byStrong = Boolean(strongTurn);
-        // 剩余额度不够时直接用步骤图示，不为画图耗尽预算
-        if (p.remaining() < tokensOf(texts.join('').length) + room + 1500) break;
-        const types: FigureType[] | undefined = offered && avoid ? ['compare'] : offered;
-        // 要换图型的不带上一稿，免得照着原样再画
-        const before = types && last && (!avoid || last.type === 'compare') && last.text.length <= 8000 ? last.text : undefined;
-        last = undefined;
-        figures = await optional(ask(
-          strongTurn ? strongDraw : stages.sections,
-          '绘制' + where + '图示' + (strongTurn ? (strongFirst && attempt ? '（强模型修复）' : '（强模型）') : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
-          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, piece || section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, { ...again, types, last: before }),
-          room,
-          (o): PlacedFigure[] | undefined => {
-            const drafts: any[] = Array.isArray(o?.figures) ? o.figures : [];
-            const kinds = drafts.map((x) => String(x?.diagram?.type ?? ''));
-            last = drafts.length ? { type: kinds.every((x) => x === 'compare') ? 'compare' : 'other', text: JSON.stringify(o) } : undefined;
-            // 先挑哪几处、为什么画，写进检查明细
-            const chosen: any[] = piece && Array.isArray(o?.plan) ? o.plan.slice(0, MAX_FIGURES) : [];
-            for (const x of chosen) state.reviewed.push(where + '挑图：' + String(x?.what ?? '').slice(0, 60) + '（' + String(x?.type ?? '') + '）；理由：' + String(x?.why ?? '').slice(0, 120) + '；原句：「' + String(x?.quote ?? '').slice(0, 80) + '」' + (inChapter(String(x?.quote ?? ''), [...texts, takeaway]) ? '' : '（正文里没有找到）'));
-            const gone: string[] = [];
-            suspects.clear();
-            // 整批退回时也要留下被退的原句
-            try { return parseChapterFigures(o, texts, takeaway, attempt > 0, keep, types, gone, state.whole ? suspects : undefined, piece); }
-            finally { if (gone.length) state.reviewed.push(where + '图示由代码整理：' + gone.join('；')); }
-          },
-          (reason) => { error = reason; return undefined; },
-        ), undefined);
-        const chapterText = texts.join('\n') + '\n' + takeaway;
-        if (figures?.length && sectionReviewer && !auditStopped) {
-          const review = await checkFigures('核对' + where + '图示', sectionReviewer, figures.map((x) => x.spec), texts, takeaway, { note, strange: figures.flatMap((x) => unfamiliar(x.spec, chapterText)) });
-          if (!review.checked) alertUser(where, where + '的图没能逐处核对依据，请对照正文看一遍');
-          if (review.minor) state.reviewed.push(where + '图示措辞与正文略有出入，仍采用：' + review.minor);
-          const whole = state.whole ? addSuspects(addDangling(review), figures, suspects, [...texts, takeaway]) : review;
-          const mended = mendFigures(figures, whole, chapterText, Boolean(state.whole));
-          for (const x of mended.pending) {
-            const at = mended.figures.indexOf(x.figure);
-            const fixed = await fixParts(where, x, texts, takeaway);
-            // 改不成的才删行列、去连线
-            const rest = fixed.left.length ? mendFigures([fixed.figure], { checked: true, claims: [], bad: fixed.left.map((y) => ({ ...y.claim, figure: 0 })), hedged: [], stray: [], hedges: [], minor: '', soft: whole.soft }, chapterText, false, true) : { figures: [fixed.figure], failed: [], notes: [] };
-            mended.figures.splice(at, 1, ...rest.figures);
-            mended.failed.push(...rest.failed);
-            mended.notes.push(...rest.notes);
-          }
-          if (mended.notes.length) state.reviewed.push(where + '图示由代码修补：' + mended.notes.join('；'));
-          if (mended.doubts.length) alertUser(where, where + '的图可能漏了限定，请对照正文看一眼：' + mended.doubts.join('；'));
-          if (mended.failed.length) {
-            misreads++;
-            const wrong = mended.failed.join('；');
-            error = '图与正文不一致：' + wrong;
-            if (error.includes(USE_COMPARE)) avoid = USE_COMPARE;
-            // 还有合格的图就用它；修不成的重画；整篇写作里逐格改过仍不行的，最多画三次
-            const again = !mended.figures.length && !spare && misreads < (piece || !state.whole ? 2 : 3);
-            state.reviewed.push(where + '图示与正文不一致，' + (mended.figures.length ? '只留合格的 ' + mended.figures.length + ' 张' : spare ? '沿用前一张' : again ? '重画一次' : '不采用') + '：' + wrong);
-            if (!mended.figures.length) {
-              figures = undefined;
-              if (!again) break;
-              // 重画直接请强模型，没有才由原来的模型改
-              if (strongDraw && !strongTurn) attempt = light() - 1;
-              continue;
-            }
-          }
-          figures = mended.figures;
+      // 画一次，再由审核模型对照正文核对一次、给出改好的图；仍不合格的那张不放，不影响另一张
+      const drafts = await twice(drawer, strongDraw ?? stages.sections, '绘制' + where + '图示', figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, piece || section.parallel ? [] : section.flow.map(stripCitations), drawn, '', again), FIGURE_TOKENS + QUOTE_TOKENS, (o): FigureDraft[] => {
+        // 先挑哪几处、为什么画，写进检查明细
+        const chosen: any[] = piece && Array.isArray(o?.plan) ? o.plan.slice(0, most) : [];
+        const out = takeDrafts(o, most, texts);
+        for (const x of chosen) state.reviewed.push(where + '挑图：' + String(x?.what ?? '').slice(0, 60) + '（' + String(x?.type ?? '') + '）；理由：' + String(x?.why ?? '').slice(0, 120) + '；原句：「' + String(x?.quote ?? '').slice(0, 80) + '」' + (inChapter(String(x?.quote ?? ''), [...texts, takeaway]) ? '' : '（正文里没有找到）'));
+        return out;
+      });
+      if (drafts) {
+        const verdicts = drafts.length && sectionReviewer && !auditStopped
+          ? await twice(sectionReviewer, sectionReviewer, '核对' + where + '图示', reviewRequest(where, drafts, texts, takeaway, note), FIGURE_TOKENS + QUOTE_TOKENS, (o) => parseVerdicts(o, drafts.length)) : undefined;
+        figures = [];
+        for (const [k, x] of drafts.entries()) {
+          const done = settleFigure(x, verdicts?.[k], texts, takeaway);
+          if (done.figure && crowded(done.figure.after, [...keep, ...figures], texts)) done.why = '「' + done.figure.spec.title + '」和另一张图挨在一起';
+          if (done.why) done.notes.push('不放这张图：' + done.why);
+          else figures.push(done.figure!);
+          if (done.notes.length) state.reviewed.push(where + '第 ' + (k + 1) + ' 张图：' + done.notes.join('；'));
         }
-        // 没做核对时，原句没过的关系图不直接用
-        if (figures?.length && suspects.size && (!sectionReviewer || auditStopped)) {
-          const sure = figures.filter((x) => !suspects.has(x.spec));
-          if (!sure.length) error = [...suspects.values()].flatMap((x) => [...x.values()]).join('；') + '。' + USE_COMPARE;
-          figures = sure.length ? sure : undefined;
-        }
-        // 数量对不上的图名单独改；一张都没改成的，算没画成
-        if (figures?.some((x) => x.retitle)) {
-          const named: PlacedFigure[] = [];
-          for (const x of figures) named.push(...await fixTitle(where, x, chapterText));
-          if (!named.length) error = figures.map((x) => '图名「' + x.spec.title + '」' + x.retitle).join('；');
-          figures = named.length ? named : undefined;
-        }
-        const repeated = figures && attempt === 0 && !job && !state.whole ? repeatedFigure(figures, drawn) : '';
-        if (repeated) {
-          spare = figures;
-          figures = undefined;
-          error = repeated;
-        }
-        // 连线交叉，或强模型写不完整的，再画关系图多半还不行
-        if (!figures && (error.includes(USE_COMPARE) || (/交叉|绕行/.test(error) && (!state.whole || attempt > 0)) || (strongTurn && /JSON/.test(error)))) avoid = USE_COMPARE;
-        // 按篇画时，因不合规则退回的只改一次；JSON 没写完整的另算
-        if (piece && !figures && error && !/JSON/.test(error) && ++refused > 1) break;
-        // 没有校验意见说明是调用本身失败，重试同样的请求没有意义，直接换强模型
-        if (!figures && !error) {
-          if (!strongDraw || strongTurn) break;
-          attempt = light() - 1;
-        }
-        if (!figures && strongTurn && (strongFirst || !hard) && /JSON/.test(error)) {
-          if (brokenJson) break;
-          brokenJson = true;
-        }
+        state.reviewed.push(where + '画了 ' + drafts.length + ' 张图，合格 ' + figures.length + ' 张');
+        // 放进了成品却没核对过的才提示；一张都没放的，由后面的未达标或步骤图说明
+        if (figures.length && !verdicts) alertUser(where, where + '的图没能核对内容，请对照正文看一遍');
+        // 分章写作画了但都不合格的，按没画成处理，改用步骤图并说明
+        if (drafts.length && !figures.length && !state.whole && !job) figures = undefined;
       }
-      if (spare && !figures?.length) figures = spare;
-      if (state.whole && figures?.length) state.reviewed.push(where + '的图由' + (byStrong ? '强模型 ' + strongDraw!.endpoint.modelId : '写作模型 ' + stages.sections.endpoint.modelId) + ' 画成，共 ' + figures.length + ' 张');
-      // 强模型画成的不算轻量模型恢复了
-      broken = figures && !byStrong ? 0 : misreads ? broken : broken + 1;
       if (figures || job) parts.forEach((x, c) => {
         // 位置从整篇的段落编号换回本章的；章与章交界处的，跟在前一章末尾
         const placed = (figures ?? []).filter((y) => (y.after > starts[c] || (c === 0 && y.after === 0)) && y.after <= starts[c] + x.texts.length)
@@ -3299,10 +3112,9 @@ export async function writeChapters(p: {
         // 小节标题或只有序号的，不是步骤
         const headings = new Set(texts.flatMap((x) => x.split('\n')).flatMap((l) => /^\s*#{1,6}\s+(.+)$/.exec(l)?.[1] ?? []).map(normalizeQuote));
         const steps = section.flow.map(stripCitations).filter((x) => !headings.has(normalizeQuote(x)) && !/^[（(]?(?:[一二三四五六七八九十]+|\d+)[）)、.．]*$/.test(x.trim()));
-        const review = !items.length && steps.length > 1 && sectionReviewer && !auditStopped
-          ? await checkFigures('核对第 ' + (i + 1) + ' 章步骤图', sectionReviewer, [{ steps }], texts, takeaway) : undefined;
         // 步骤图只有一串文字，去掉一步前后就接不上，有错就不用
-        const wrong = review ? [claimReason([...review.bad, ...review.hedged.map((x) => x.claim)]), ...review.stray.map((x) => x.text), ...review.hedges.map((x) => x.text)].filter(Boolean).join('；') : '';
+        const wrong = !items.length && steps.length > 1 && sectionReviewer && !auditStopped
+          ? (await optional(ask(sectionReviewer, '核对第 ' + (i + 1) + ' 章步骤图', stepsRequest(steps, texts, takeaway), 800, parseSteps, () => [] as string[]), [] as string[])).join('；') : '';
         if (items.length) {
           section.flow = items;
           section.parallel = true;

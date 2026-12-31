@@ -2,9 +2,7 @@
  * 交付前验收：查出“该讲的没讲全”，补写后再验，而不是只列进核对清单。
  * 这里放请求、解析和能由代码判定的部分；补写的内容由 chapterWriter 逐句核对过才放进正文。
  */
-import { claimLines, figureClaims } from './figureEvidence.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
-import type { FigureSpec } from '../../src/shared/figureLayout.ts';
 import { normalizeQuote, toNumber } from './sourceFidelity.ts';
 import { bodyText } from './polish.ts';
 
@@ -236,43 +234,4 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
   // 只列名称等于重抄小标题；缺一项、放不下的整组不用
   return candidates.filter((x) => x.length > 1 && x.length <= MAX_FIGURE_ITEMS && x.every((y) => described.has(y)))
     .reduce<string[]>((best, x) => (x.length > best.length ? x : best), []);
-}
-
-/** 图里的名称和归属是否与正文一致；画图的模型常把相邻两项的内容标混 */
-export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], paragraphs: string[], takeaway: string, /** note 是用户对图的意见；strange 是代码在正文里没找到的字 */ more: { note?: string; strange?: string[] } = {}) =>
-  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"id":1,"source":"正文里的原句","verdict":"yes|hedge|no","new":""}],"problems":[{"type":"owner|opposite|count|certainty|link|invented|mixed|minor","figure":1,"id":0,"text":"图里写的是什么、正文是什么","old":"","new":""}]}。先写 checks，再写 problems；checks 里已经写 no 或 hedge 的不要在 problems 里重复，核对后没有错的不写。problems 里 figure 写第几张图，id 写对应的编号，说的是行名、列名、节点名称、分区归属这类没有编号的写 0。' + claimLines(figureClaims(specs)) + 'problems 的类型：\n' +
-  'owner：把甲的名称、内容或归属标在乙名下，图名和副标题把说甲的话安到乙上、节点放进不属于它的分区也算。opposite：意思、方向或先后与正文相反，包括缩写之后变成相反的意思。count：图名或正文说有几项，图里数量不符或漏了项。' +
-  'invented：图里写出了正文没有的具体内容（做法、特点、例子、原因），哪怕合理也算；正文只说几类对象应当不同，图里却逐格填出各自怎样的，就是这一类，不能算 minor。写着“原因”“动力”“导致”“结果”的格子和连线逐个查：正文没有明说这层因果的算 invented，与正文主张相反的算 opposite；gate（进入下一阶段的条件）写的不是正文里的条件，也算 invented。图名和副标题的概括不算。' +
-  'certainty：正文说可能、理论上、有条件或只是推测，图里画成确定的结果。link：连线的起点、终点或方向与正文说的关系不符，例如把甲的延伸连到乙。kind 为 feedback 的连线只表示结果回流，用来表示对比、差别的也算 link。这两类会让读者理解错，不能算 minor。' +
-  '只是丢了“可能”“理论上”这类限定、补上就对的，certainty 里再写 old（逐字抄图里那一处的整格文字）和 new（补上限定后的整格文字，别的字不动），代码会直接替换；其余情况 old 和 new 留空。' +
-  'mixed：只用于对照表的格子，id 必须写那一格的编号：同一行各格说的不是同一件事，或这一格是半句话、开头的“这”“它”不知道指什么、只是把行名列名换个说法再说一遍；text 写清是哪一种、应当说什么。' +
-  'minor：其余措辞上的出入，例如缩写、并列和“或”的写法、省略次要内容；这类图照样能用。只是措辞、意思没变的才算 minor。没有问题 problems 返回空数组。引用文字用「」，不要用英文双引号。\n图示\n' +
-  (more.strange?.length ? '代码在正文里没有找到相近文字的，逐条查：' + more.strange.join('；') + '\n' : '') + (more.note ? '用户对图的意见，没照做的也写进 problems，类型写 invented：' + more.note + '\n' : '') +
-  specs.map((x, i) => '图 ' + (i + 1) + ' ' + JSON.stringify(x)).join('\n') + '\n正文\n' + paragraphs.join('\n') + '\n结论：' + takeaway;
-const INVENTED = /(?:正文|原文|资料)[^。；]{0,12}(?:没有|未|没)(?:明确|具体)?(?:提到|提及|写|说|给出|列出|出现|展开)|演绎|推演|自行补充/;
-const MISREAD = /(?:可能|理论上|或许|未必|不一定|推测)[^。；]{0,40}(?:确定|必然|肯定|一定会)|(?:确定|必然|肯定)[^。；]{0,40}(?:可能|或许|未必|不一定|推测)|(?:连到|连向|指向|连接到)[^。；]{0,40}(?:正文|应|而不是|不是|错)|连线[^。；]{0,20}(?:错|不符|相反)/;
-/** 审核自己写明没有错、只是记一下的 */
-const FINE = /(?<![不未非])无误|没有(?:问题|错误|出入)|仅(?:作|供)?记录|(?<!不)与正文一致|不算(?:错|问题)/;
-export type Hedge = { old: string; next: string; text: string };
-/** id 是核对清单里的编号，0 表示说的是整张图；figure 从 0 数，-1 表示没写 */
-export type FigureProblem = { id: number; figure: number; text: string; /** 只是漏了限定：补字就行，不退整张图 */ certainty?: true; /** 只是读不通、和同一行说的不是一件事：能改就改，不因此作废 */ mixed?: true };
-/** 除了限定还说了别的错，不能只补字 */
-const OTHER = /标反|标错|归到|安到|连到|连向|指向|连错|方向|相反|颠倒|数量|漏了?项|编造|没有(?:提到|提及|写|说)/;
-/** 说的是把可能写成确定；类别常写错，所以按文字认 */
-const CERTAIN = /(?:可能|理论上|或许|未必|不一定|推测)[^。；]{0,40}(?:确定|必然|肯定|一定会)|(?:确定|必然|肯定)[^。；]{0,40}(?:可能|或许|未必|不一定|推测)|(?:漏|丢|缺|省)[^。；]{0,8}(?:限定|可能|理论上)/;
-/** wrong：标错对象、意思相反、数量不符、把可能画成确定或连错对象，没写类别的也算。minor：措辞出入，只记下来 */
-export function parseFigureCheck(data: any): { wrong: FigureProblem[]; minor: string; /** 补几个字就对的，由代码替换 */ hedges: Hedge[] } {
-  if (!Array.isArray(data?.problems)) throw Error('缺少 problems');
-  const said = (x: any) => str(typeof x === 'string' ? x : x?.text, 200);
-  const whole = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : 0);
-  // 说的就是连错对象、把可能画成确定，却标成 minor 的，按说的内容算
-  // 没写是哪一格的 mixed 只记下来
-  const severe = (x: any) => (x?.type !== 'minor' && !(x?.type === 'mixed' && !whole(x?.id))) || MISREAD.test(said(x)) || (INVENTED.test(said(x)) && !/图名|标题/.test(said(x)));
-  const hedge = (x: any) => x?.type === 'certainty' && str(x.old, 200) && str(x.new, 200) && x.old !== x.new;
-  const all = data.problems.slice(0, 8).filter((x: any) => said(x) && !FINE.test(said(x)));
-  return {
-    wrong: all.filter((x: any) => !hedge(x) && severe(x)).map((x: any) => ({ id: whole(x?.id), figure: whole(x?.figure) - 1, text: said(x), ...(x?.type === 'mixed' ? { mixed: true as const } : x?.type === 'certainty' || (CERTAIN.test(said(x)) && !OTHER.test(said(x))) ? { certainty: true as const } : {}) })),
-    minor: all.filter((x: any) => !hedge(x) && !severe(x)).map(said).join('；'),
-    hedges: all.filter(hedge).map((x: any) => ({ old: str(x.old, 200), next: str(x.new, 200), text: said(x) })),
-  };
 }
