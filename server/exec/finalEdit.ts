@@ -16,7 +16,7 @@ import { resolveContextWindow } from '../modelContext.ts';
 import { throwIfAborted } from './abort.ts';
 import { parseChapterFigure, type PlacedFigure } from './chapterFigure.ts';
 import { stripCitations } from './citations.ts';
-import { HELD_MARK } from './finalDraft.ts';
+import { HELD_MARK, LEFT_MARK } from './finalDraft.ts';
 import { modelObject } from './modelOutput.ts';
 import { isPage, MAX_PAGE_LISTING, PAGE, pageNotes, pageProblem, pageUnits, readPage, type Page } from './pageEdit.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
@@ -336,7 +336,7 @@ export async function editFinal(p: {
   const left = [...new Set(leftovers(draft, applied).map((x) => x.unit.where + '「' + x.old.slice(0, 40) + '」'))];
   const notes = [
     problems.length ? '没有改成功，请核对：' + problems.slice(0, 5).join('；') : '',
-    left.length ? '下面这些地方还有相同的旧数字或旧文字，没有改，请看是不是同一件事：' + left.slice(0, 6).join('、') : '',
+    left.length ? LEFT_MARK + '，请看是不是同一件事：' + left.slice(0, 6).join('、') : '',
     ...(page ? pageNotes(page, applied) : []),
     !docs.length ? '没有找到可以对照的原文档，这次按你的要求修改，没有核实' : '',
     docs.length && p.confirmed ? '这次按你的要求修改，没有再与资料核对；之前提示过的不一致仍然存在' : '',

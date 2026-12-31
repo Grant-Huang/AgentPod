@@ -11,6 +11,7 @@ import type { StreamEvent } from '../../src/shared/types.ts';
 import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
 import { getStoredArtifact } from '../artifacts.ts';
 import { throwIfAborted } from '../exec/abort.ts';
+import { correctFalseClaims } from '../exec/workClaims.ts';
 import { generateFollowUps } from '../followUps.ts';
 import { invokeGatewayModel, writingInstruction } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
@@ -316,6 +317,9 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
   if (!run.emittedSurface && !hasInlineVisual(run.finalAnswerText) && run.lastSqlRows.length > 0) {
     emitFallbackSurface(ctx, run);
   }
+
+  // 没有文件也没有看板，却说报告改好了、导出了：如实更正，不让用户等一份不存在的文件
+  if (!run.emittedArtifact && !run.emittedSurface && !hasInlineVisual(run.finalAnswerText)) run.finalAnswerText = correctFalseClaims(run.finalAnswerText, ctx.prompt);
 
   // 模型没调 create_artifact 却在正文里写下载链接时，链接指向的文件并不存在（点开是 404）：
   // 流出之前由代码核对，无效链接改写成明确说明，不让用户拿到一个假链接。

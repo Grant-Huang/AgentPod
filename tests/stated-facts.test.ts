@@ -67,7 +67,7 @@ it('重试不重看；补充要求只看新增部分，没有新事实就原样�
   assert.equal((await run(more + '\n第二章有点长了', b)).stated.doc, b.doc);
 });
 
-it('写坏了重问一次，仍失败时不记成看过，下次再试；说明的情况变了，旧要点不能沿用', async (t) => {
+it('写坏了重问一次，仍失败时不记成看过，下次再试；说明的情况只增加时沿用旧要点，改了就不能沿用', async (t) => {
   const { run } = await gather(t, ['坏的', '坏的', '坏的', '{"items":[{"n":1,"kind":"write"},{"n":2,"kind":"fact"}]}']);
   const prompt = '写一份报告。仓库上周换了系统。';
   const a = await run(prompt);
@@ -78,4 +78,9 @@ it('写坏了重问一次，仍失败时不记成看过，下次再试；说明�
   const other = { prompt, doc: statedDocument(['仓库没有换系统']) };
   assert.ok(reusableDraft({ docs: [], stated: b.stated, draft }, { docs: [], stated: b.stated }));
   assert.equal(reusableDraft({ docs: [], stated: b.stated, draft }, { docs: [], stated: other }), undefined);
+  // 只是多说了一件，或原来没有说明：原来的编号和行号都不变
+  const more = { prompt, doc: statedDocument(['仓库上周换了系统', '昨天又停了一小时']) };
+  assert.ok(reusableDraft({ docs: [], stated: b.stated, draft }, { docs: [], stated: more }));
+  assert.ok(reusableDraft({ docs: [], draft }, { docs: [], stated: more }));
+  assert.equal(reusableDraft({ docs: [], stated: more, draft }, { docs: [], stated: b.stated }), undefined);
 });

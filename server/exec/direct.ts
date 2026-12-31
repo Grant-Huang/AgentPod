@@ -8,6 +8,7 @@ import { writingForCall, buildDirectHeader } from '../cognition.ts';
 import { type GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
 import { DIRECT_SYSTEM_PROMPT, parseDirectProtocol } from './router.ts';
 import type { DirectProtocolResult } from './router.ts';
+import { claimsDone, promisesWork } from './workClaims.ts';
 
 const PLAIN_SYSTEM_PROMPT =
   '你是 AgentPod 的 C-Agent。请用简洁、准确的简体中文直接回答用户（用户指定其他语言时除外）。无法确定的内容请明确说明，不要编造。';
@@ -98,6 +99,9 @@ export async function runDirect(params: {
   if(params.conflict && !parsed.decision)parsed={target:'native',text:''};
   if(params.conflict && parsed.target==='complete' && parsed.decision?.task_type!=='clarify')
     parsed={target:'native',text:''};
+  // Direct 改不了文稿、出不了文件，也不会启动后台任务：说做了或会去做，就交给能执行的一层
+  if (parsed.target === 'complete' && (claimsDone(parsed.text) || (parsed.decision?.task_type !== 'clarify' && promisesWork(parsed.text))))
+    parsed = { ...parsed, target: 'native', text: '' };
   let firstOutputMs: number | undefined;
   if (parsed.target === 'complete' && parsed.text) {
     firstOutputMs = Date.now() - startedAt;
