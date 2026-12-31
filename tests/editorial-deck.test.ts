@@ -371,3 +371,21 @@ it('超容量优先换网格，仍超限则顺序续页，保留指定页数与�
   await assert.rejects(createArtifactFile({ format: 'pptx', title: '计算',
     slidesJson: { slides: [{ layout: 'formula', items }] } }), /formula.*5 个项目/);
 });
+
+it('要点有长有短时按行数分配高度，不压到下一条；都短时版式不变', async () => {
+  const long = '三个成品批次合计在库五百二十件可以立即隔离，其中一个批次存在退货口径待核，另一个批次的口头说法与发货记录对不上，在核实之前先按系统记录执行，并同步通知仓库盘点实物。';
+  const boxes = async (bullets: string[]) => {
+    const { read } = await parts((await createArtifactFile({ format: 'pptx', title: '要点', slidesJson: JSON.stringify([{ layout: 'content', title: '要点', bullets }]) })).artifactId);
+    const xml = await read('ppt/slides/slide1.xml') ?? '';
+    return [...xml.matchAll(/<p:sp>.*?<\/p:sp>/gs)].map((m) => m[0]).filter((x) => /<a:t>[^<]*条/.test(x) || x.includes('三个成品批次')).map((x) => ({
+      y: Number(/<a:off x="\d+" y="(\d+)"/.exec(x)![1]) / 914400, h: Number(/<a:ext cx="\d+" cy="(\d+)"/.exec(x)![1]) / 914400, size: Number(/sz="(\d+)"/.exec(x)![1]) / 100 }));
+  };
+  const short = await boxes(['一条', '二条', '三条']);
+  assert.deepEqual(short.map((b, i) => +(b.y - short[0].y - i * 0.73).toFixed(2)), [0, 0, 0]);
+  const mixed = await boxes([long + long, '二条', '三条']);
+  assert.equal(mixed.length, 3);
+  assert.ok(mixed[0].h > 0.95, '四行文字要有四行的高度：' + mixed[0].h);
+  assert.ok(mixed.slice(1).every((b, i) => b.y >= mixed[i].y + mixed[i].h));
+  const full = await boxes(Array.from({ length: 6 }, (_, i) => i + 1 + '条' + long + long));
+  assert.ok(full[0].size < 16 && full.at(-1)!.y + full.at(-1)!.h < 7, '放不下时缩小字号，不超出页面');
+});
