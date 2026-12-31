@@ -1,0 +1,25 @@
+{
+ "label": "PPTX-on-r1",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 75393,
+ "sha256": "82e188115f10191501c8f283994bbd4f3bbaac54792138b0f08995025844b02b",
+ "fileName": "班前会简报.pptx",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 6,
+   "successRate": 0,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "artifactCode": "6f12b8fca4a0"
+}

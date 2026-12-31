@@ -1,0 +1,25 @@
+{
+ "label": "MD-on-r1",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 615,
+ "sha256": "3246638ecf93cf7883cd74add283c99d8d0ea56ff1e9c9b509d28437912f59a3",
+ "fileName": "交付月报-按期率90_未达标.md",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 18,
+   "successRate": 0,
+   "deliverable": "markdown",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "artifactCode": "73668714c709"
+}

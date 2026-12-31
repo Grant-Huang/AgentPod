@@ -1,0 +1,25 @@
+{
+ "label": "HTML-on-r2",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1665,
+ "sha256": "927bf6fcb3246d079023d566e7b5e4b090f5ead06cc590e71318ae2235d231ff",
+ "fileName": "停机损失现场简报.html",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 26,
+   "successRate": 0.3076923076923077,
+   "deliverable": "html",
+   "approval": false
+  }
+ },
+ "proxyEntries": 4,
+ "serverEntries": 22,
+ "artifactCode": "246b8bc45990"
+}

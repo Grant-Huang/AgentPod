@@ -1,0 +1,24 @@
+{
+ "label": "PPTX-off-r3",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": false,
+ "size": 0,
+ "sha256": null,
+ "fileName": null,
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 11,
+   "successRate": 0.45454545454545453,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 6,
+ "serverEntries": 26
+}

@@ -1,0 +1,15 @@
+{
+ "sample": "HTML-on-r2",
+ "calls": [
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": true,
+   "createDeclaration": "compact"
+  },
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": true,
+   "createDeclaration": "optional"
+  }
+ ]
+}

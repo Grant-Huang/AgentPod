@@ -1,0 +1,25 @@
+{
+ "label": "PPTX-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 76708,
+ "sha256": "62d9a5db8f87bc7e92a608a5d1cf8e976197e702f95932fd6bf0cfacc1630d24",
+ "fileName": "banqianhui-briefing.pptx",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 10,
+   "successRate": 0.4,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "artifactCode": "d4f6d5b4afa2"
+}

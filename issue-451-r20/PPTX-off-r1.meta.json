@@ -1,0 +1,25 @@
+{
+ "label": "PPTX-off-r1",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 76726,
+ "sha256": "5f6d0b84b792dd2b5211a71d476642437552aceedd3db0e3d8ba9d9dbd3f39f4",
+ "fileName": "班前会简报_进度_80__与待判品风险.pptx",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 7,
+   "successRate": 0.14285714285714285,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "artifactCode": "00d7be2a3097"
+}

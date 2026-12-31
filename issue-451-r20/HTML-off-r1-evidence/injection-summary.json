@@ -1,0 +1,10 @@
+{
+ "sample": "HTML-off-r1",
+ "calls": [
+  {
+   "tasteInjected": true,
+   "writingProfileInjected": false,
+   "createDeclaration": "compact"
+  }
+ ]
+}

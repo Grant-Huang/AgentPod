@@ -6,7 +6,6 @@
  "delivered": false,
  "size": 0,
  "sha256": null,
- "artifactId": null,
  "fileName": null,
  "route": {
   "tier": "native",

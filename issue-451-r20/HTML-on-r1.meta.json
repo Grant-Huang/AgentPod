@@ -1,0 +1,25 @@
+{
+ "label": "HTML-on-r1",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 1584,
+ "sha256": "44ed8af464426a428cd00fad84d76df8aeef201bbf200bb8e5c52e8b05896f72",
+ "fileName": "downtime-loss-brief-line-a.html",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 24,
+   "successRate": 0.25,
+   "deliverable": "html",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "artifactCode": "4d5542396145"
+}

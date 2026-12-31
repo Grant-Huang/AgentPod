@@ -1,0 +1,25 @@
+{
+ "label": "DOCX-off-r2",
+ "on": false,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 10393,
+ "sha256": "62d4aa825eb57f6968732d916d9359bb5f9c820af3a8794a0cf6a0a396ca0d5a",
+ "fileName": "线束试制交接纪要.docx",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 33,
+   "successRate": 0.45454545454545453,
+   "deliverable": "word",
+   "approval": false
+  }
+ },
+ "proxyEntries": 6,
+ "serverEntries": 26,
+ "artifactCode": "e6ba842abc31"
+}

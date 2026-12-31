@@ -1,0 +1,24 @@
+{
+ "label": "DOCX-on-r3",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": false,
+ "size": 0,
+ "sha256": null,
+ "fileName": null,
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 34,
+   "successRate": 0.47058823529411764,
+   "deliverable": "word",
+   "approval": false
+  }
+ },
+ "proxyEntries": 8,
+ "serverEntries": 31
+}

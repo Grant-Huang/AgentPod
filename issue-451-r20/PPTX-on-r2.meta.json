@@ -1,0 +1,25 @@
+{
+ "label": "PPTX-on-r2",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 74631,
+ "sha256": "37010640c989c86c54c6223b2d3698d5916fcab9766d35008d375f798a0e1085",
+ "fileName": "班前会简报-班次进度与风险.pptx",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 8,
+   "successRate": 0.25,
+   "deliverable": "presentation",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "artifactCode": "db1fbc0c22d6"
+}

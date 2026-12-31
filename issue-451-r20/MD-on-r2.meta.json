@@ -1,0 +1,25 @@
+{
+ "label": "MD-on-r2",
+ "on": true,
+ "elapsed": 34,
+ "done": true,
+ "delivered": true,
+ "size": 604,
+ "sha256": "be616839f74e924f26557dd64f98dab7f13fc9bc6d0b7afe46be8e8b627b1ff9",
+ "fileName": "交付月报.md",
+ "route": {
+  "tier": "native",
+  "decision": {
+   "kind": "workflow",
+   "band": "L",
+   "ceiling": 80000,
+   "samples": 20,
+   "successRate": 0.1,
+   "deliverable": "markdown",
+   "approval": false
+  }
+ },
+ "proxyEntries": 2,
+ "serverEntries": 16,
+ "artifactCode": "487aa79bdfbe"
+}
