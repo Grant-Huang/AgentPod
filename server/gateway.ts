@@ -1058,13 +1058,13 @@ export const DIAGRAM_SCHEMA = {
 
 type BriefDeclaration = NonNullable<ReturnType<typeof import('./operationsBrief.ts').operationsBrief>>['declaration'];
 
-function briefDeclaration({ hint, format, compact, handover }: BriefDeclaration): FunctionDeclaration {
+function briefDeclaration({ hint, format, compact, adviceIntro }: BriefDeclaration): FunctionDeclaration {
   const params = CREATE_ARTIFACT_DECLARATION.parameters!;
   const { title, fileName } = params.properties!;
   return {
     name: CREATE_ARTIFACT_DECLARATION.name,
-    description: (handover
-      ? '生成可下载的交接纪要。系统已按原文排好背景、决定、责任和待确认事项，brief 只写建议，不新增事实、决定或指派。勿复述系统已排入的内容：'
+    description: (adviceIntro
+      ? adviceIntro + '勿复述系统已排入的内容：'
       : '生成可下载的现场简报。按用户顺序用 brief 各写一句重点、限制和行动，建议须标明。勿复述系统已排入的内容：') + hint +
       (compact ? '' : '。需要自定义结构时改用完整正文，不与 brief 混用。'),
     parameters: {
@@ -1072,7 +1072,7 @@ function briefDeclaration({ hint, format, compact, handover }: BriefDeclaration)
       properties: {
         ...(!compact && params.properties),
         format: { type: Type.STRING, enum: [format] }, title, fileName,
-        brief: handover ? { type: Type.OBJECT, properties: {
+        brief: adviceIntro ? { type: Type.OBJECT, properties: {
           suggestions: { type: Type.ARRAY, items: PPTX_TEXT, description: '一至三条可执行的建议，每条一句' },
         }, required: ['suggestions'] } : { type: Type.OBJECT, properties: {
           lead: { ...PPTX_TEXT, description: '一句业务判断，用作标题' },

@@ -61,7 +61,7 @@ function checkDenominator(text: string, confirmed: number, actual: number, total
   }
 }
 
-interface BriefFigure {
+export interface BriefFigure {
   inputs: string[];
   caption: string;
   unit: string;

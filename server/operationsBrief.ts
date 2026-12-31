@@ -5,6 +5,7 @@ import { briefFacts, type ArtifactSource } from './exec/artifactFacts.ts';
 import { PPTX_ITEM_LIMITS } from './pptxLimits.ts';
 import type { PptxRequest } from './pptxRequest.ts';
 import { handoverBrief } from './handoverBrief.ts';
+import { shiftBrief } from './shiftBrief.ts';
 
 /** 排好版的正文，字段与 createArtifactFile 的参数同名 */
 export interface BriefContent {
@@ -40,8 +41,11 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
   // 有未覆盖的数值时，完整正文仍可使用。不能仅凭出现一个限制就收窄工具。
   const compact = facts.covered && shortReportPattern(false).test(source.prompt) &&
     !axes.includes('opening');
+  // 班前会 PPT 的提问能认全时，判断和限制也由代码写，模型只写建议
+  const shift = compact && format === 'pptx' && figure && shiftBrief(source, figure);
+  if (shift) return shift;
   return {
-    declaration: { hint, format, compact, handover: false },
+    declaration: { hint, format, compact, adviceIntro: '' },
     render(raw: unknown, title: string): BriefContent {
       const field = (name: string) => {
         const value = (raw as Record<string, unknown>)?.[name];

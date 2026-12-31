@@ -160,6 +160,8 @@ test('Native 普通会话通过原工具反馈纠错，最终只交付修订后�
 // #451 证据提交 d55e74be：13 份原始工具参数、两份原始 PPTX 及验收题，离线回放。
 const evidence = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451.zip', import.meta.url)));
 const tasks = JSON.parse(await evidence.file('tasks.json')!.async('text'));
+// 多一句固定版式认不出的内容，仍由模型写判断和限制（固定版式见 shift-brief.test.ts）
+const openShift = tasks.pptx + '现场已整理。';
 for (const draft of evidence.file(/^(on|off)-.*\.json$/)) {
   test('#451 不误退 ' + draft.name, async () => {
     const args = JSON.parse(await draft.async('text'));
@@ -211,7 +213,7 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
     { format: 'html', prompt: tasks.html.replace('只依据已给事实，', ''), lead: '今日A线停机100分钟', action: '建议补报B线记录', expected: /今日A线停机/ },
     { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
     { format: 'docx', prompt: tasks.docx.replace('本次要求先交代背景，再写决定。', ''), lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
-    { format: 'pptx', prompt: tasks.pptx, lead: '剩余计划量 200 件', action: '建议明确判定时间，先集中判定待判品，根据结果核对合格数量，再由现场决定是否调整投产节奏', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间.*投产节奏/s },
+    { format: 'pptx', prompt: openShift, lead: '剩余计划量 200 件', action: '建议明确判定时间，先集中判定待判品，根据结果核对合格数量，再由现场决定是否调整投产节奏', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间.*投产节奏/s },
   ];
   let current = cases[0];
   const calls: string[] = [];
@@ -433,7 +435,7 @@ for (const file of r3.file(/\.pptx$/)) {
 for (const file of r3.file(/\.json$/)) {
   test('#451 R3 普通会话回放 ' + file.name, async () => {
     const { operationsBrief } = await import('../server/operationsBrief.ts');
-    const factSource = { prompt: tasks.pptx, docs: [] };
+    const factSource = { prompt: openShift, docs: [] };
     const args = JSON.parse(await file.async('text'));
     const conversation: GatewayTurnMessage[] = [], events: StreamEvent[] = [];
     const result = await runCreateArtifactCall({
@@ -638,7 +640,7 @@ test('#451 R9 计划分母不能当成交付实绩，剩余数量不代表未开
 test('#485 指定顺序的交接只向模型索要建议，读者简称不自动获得执行权', async () => {
   const { operationsBrief } = await import('../server/operationsBrief.ts');
   // R22 起改用固定版式（详见 handover-brief.test.ts）；带其他要求时仍不提供 brief
-  assert.equal(operationsBrief({prompt: tasks.docx, docs: []}, 'docx')?.declaration.handover, true);
+  assert.match(operationsBrief({prompt: tasks.docx, docs: []}, 'docx')!.declaration.adviceIntro, /交接纪要/);
   assert.equal(operationsBrief({prompt: tasks.docx + '附责任表格。', docs: []}, 'docx'), undefined);
   for (const verb of ['已推进至', '已进行到'])
     assert.throws(() => check(tasks.docx, '试制' + verb + '放行判定环节。'), /没有依据/);
@@ -699,7 +701,7 @@ test('#485 读者未被授权时可将放行责任人改为待确认，不再误
 
 test('#485 PPTX 续页不得把计划差额写成未开工', async () => {
   const { operationsBrief } = await import('../server/operationsBrief.ts');
-  const factSource = { prompt: tasks.pptx, docs: [] };
+  const factSource = { prompt: openShift, docs: [] };
   const plan = operationsBrief(factSource, 'pptx')!;
   const make = (status: string) => createArtifactFile({ format: 'pptx', title: '班前会', factSource,
     ...plan.render({ lead: '已完成800件', action: '建议优先复核待判品',

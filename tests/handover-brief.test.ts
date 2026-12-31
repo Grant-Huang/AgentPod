@@ -16,7 +16,7 @@ const sections = (p: string, suggestions: unknown = ['留存复测记录']) =>
   JSON.parse(plan(p)!.render({ suggestions }, '交接纪要').sectionsJson!);
 
 test('背景、决定、责任人和条件只来自提问，建议统一标明', () => {
-  assert.equal(plan(prompt)!.declaration.handover, true);
+  assert.match(plan(prompt)!.declaration.adviceIntro, /交接纪要/);
   const [background, decision, duty, pending, advice] = sections(prompt, ['留存复测记录', '建议核对设备', '- 2. 跟踪复测']);
   assert.deepEqual(background.paragraphs, ['端子拉力复测未完成，放行条件尚未满足。']);
   assert.deepEqual(decision.bullets, ['暂缓放行。', '王宁周三进行端子拉力复测。', '复测合格且质量主管签字后，方可放行。各项条件须同时满足。']);
@@ -39,9 +39,9 @@ test('有认不出的事实、版式要求、资料或不成对的条件时，�
     prompt.replace(order, ''), prompt.replace(order, '先写决定，再写背景。'), prompt.replace('只依据已给事实，', ''),
     prompt + '附责任表格。', prompt + '首轮检验10件全部合格。', prompt + '明确授权制造运营现场负责人执行放行。', prompt + '语气正式一些。',
     prompt.replace('暂缓放行', '暂缓入库'), prompt.replace('暂缓放行。', ''), prompt.replace('写线束试制交接纪要', '写线束试制说明'),
-  ]) assert.ok(!plan(p)?.declaration.handover, p);
+  ]) assert.ok(!plan(p)?.declaration.adviceIntro, p);
   assert.equal(operationsBrief({ prompt, docs: [], external: true }, 'docx'), undefined);
-  assert.ok(!plan(prompt, 'pptx')?.declaration.handover);
+  assert.ok(!plan(prompt, 'pptx')?.declaration.adviceIntro);
 });
 
 test('自动补的“建议”不能掩护无依据的状态或授权', () => {
