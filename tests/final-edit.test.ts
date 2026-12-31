@@ -18,7 +18,7 @@ process.env.AGENTPOD_TASKS_FILE = '';
 
 const { asksAboutProduct, asksFix, asksRevision, confirmsFix, finalText, HELD_MARK, loadFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
 const { statedDocument } = await import('../server/exec/statedFacts.ts');
-const { applyEdits, leftovers, provenFacts } = await import('../server/exec/finalEdit.ts');
+const { applyEdits, around, leftovers, provenFacts } = await import('../server/exec/finalEdit.ts');
 const { factNote } = await import('../server/exec/factCheck.ts');
 const { buildDocumentsPrompt } = await import('../server/harness/prompts.ts');
 const { createManualDocumentContext, getDocumentContexts } = await import('../server/docParser.ts');
@@ -139,6 +139,8 @@ it('替换：只动点名的文字；找不到、有歧义、图文不一致都�
   // 定论后面只有应答、没有新内容时不算改口
   assert.equal(provenFacts([{ final: FINAL, quotes: [FINAL, '这一条我散会以后再更新'] }], [upload('x', MEETING)]).length, 1);
   assert.equal(provenFacts([{ final: '这一条我散会以后再更新', value: '注册40，并发18', quotes: [FINAL] }], [upload('x', MEETING)])[0].quote, FINAL);
+  // 提醒没改的地方时带上前后文字，相同数字说的是哪件事一看就知道
+  assert.deepEqual(around('在库 45 套，另有 145 套和 45.5 套；同时须核实领走的这 45 套去了哪里，结论见后面的说明', '45'), ['在库 45 套，另有 145…', '…5 套；同时须核实领走的这 45 套去了哪里，结论见…']);
   // 系统数据的行没有先后：依据取自前面的合计行，也照样算数，不能把模型的反对丢掉
   const table = '合计 on_hand 从大到小：T-31 40；T-32 15\nitems 第1条：lot=T-32；on_hand=15';
   const clash = { quotes: table.split('\n').reverse(), final: table.split('\n')[0], value: 'T-32 在库 15 套', draft: '在库 15 套', request: '把 15 套改成 18 套', agrees: false };

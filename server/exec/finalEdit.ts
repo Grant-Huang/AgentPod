@@ -160,6 +160,19 @@ export function leftovers(draft: Saved, applied: Applied[]): { unit: Unit; old: 
     .map((unit) => ({ unit, old })));
 }
 
+/** 旧说法每次出现时的前后文字；只写一个数字，用户看不出说的是哪件事 */
+export function around(text: string, old: string): string[] {
+  const out: string[] = [];
+  for (let i = text.indexOf(old); i >= 0; i = text.indexOf(old, i + old.length)) {
+    const end = i + old.length;
+    // “1100”里的“100”不是同一个数
+    if (/^\d/.test(old) && (/[\d.]/.test(text[i - 1] ?? '') || /^(?:\d|\.\d)/.test(text.slice(end)))) continue;
+    const from = Math.max(0, i - 14), to = Math.min(text.length, end + 10);
+    out.push((from ? '…' : '') + text.slice(from, to).replace(/\s+/g, ' ').trim() + (to < text.length ? '…' : ''));
+  }
+  return out;
+}
+
 /** 要求里的新数字与定论是否对得上（“把 25 更正为 15”里的 25 是文稿现有的，不算）；有一边没有数字时返回空，听模型的判断 */
 function consistent(request: string, draft: string, value: string, quote: string): boolean | undefined {
   const current = new Set(numbersIn(draft));
@@ -381,11 +394,11 @@ export async function editFinal(p: {
     return hold('没有找到可以直接替换的内容。' + (why ? why.replace(/[。.]+$/, '') + '。' : '') + '请写明要把哪句话或哪个数字改成什么；' + (page ? '要改样式、版面或功能，请说“重新生成页面”并写上要求。' : '要重写整章请直接说“重写第几章”。'));
   }
   const short = (x: string) => (x.length > 60 ? x.slice(0, 60) + '…' : x);
-  const left = [...new Set(leftovers(draft, applied).map((x) => x.unit.where + '「' + x.old.slice(0, 40) + '」'))];
+  const left = [...new Set(leftovers(draft, applied).flatMap((x) => around(dataOf(x.unit), x.old).map((s) => x.unit.where + '「' + s + '」')))];
   const notes = [
     corrected.length ? '这是你自己先前说明的情况，已按更正更新，之后重写也用新的说法：' + corrected.map((c) => '「' + short(c.to) + '」').join('、') : '',
     problems.length ? '没有改成功，请核对：' + problems.slice(0, 5).join('；') : '',
-    left.length ? LEFT_MARK + '，请看是不是同一件事：' + left.slice(0, 6).join('、') : '',
+    left.length ? LEFT_MARK + '，请看是不是同一件事：' + left.slice(0, 8).join('、') + (left.length > 8 ? '等 ' + left.length + ' 处' : '') : '',
     ...(page ? pageNotes(page, applied) : []),
     !docs.length ? '没有找到可以对照的原文档，这次按你的要求修改，没有核实' : '',
     docs.length && p.confirmed ? '这次按你的要求修改，没有再与资料核对；之前提示过的不一致仍然存在' : '',
