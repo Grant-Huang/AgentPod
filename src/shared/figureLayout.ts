@@ -281,11 +281,11 @@ function layoutTimeline(spec: TimelineSpec): string {
         if (c.gate.length) {
           const gy = cardTop + bodyH + 10;
           out.push(box(x, gy, w, gateH - 10, GATE.fill, GATE.stroke));
-          const ty = write(out, ['过关条件'], x + 12, gy + 5, { size: SIZE.small, fill: GATE.text, bold: true });
+          const ty = write(out, ['进入下一阶段的条件'], x + 12, gy + 5, { size: SIZE.small, fill: GATE.text, bold: true });
           write(out, c.gate, x + 12, ty, { size: SIZE.note, fill: GATE.text });
           // 菱形落在本阶段与下一阶段之间；最后一个阶段没有下一段，不画
           if (i < n - 1) {
-            const d = x + w + (k === perRow - 1 ? gap / 2 - 3 : gap / 2);
+            const d = x + w + (k === perRow - 1 ? gap / 2 - 6 : gap / 2);
             out.push(`<path d="M${f(d)} ${f(axis - 9)}L${f(d + 9)} ${f(axis)}L${f(d)} ${f(axis + 9)}L${f(d - 9)} ${f(axis)}z" fill="${GATE.fill}" stroke="${GATE.stroke}" stroke-width="2"/>`);
           }
         }
@@ -300,7 +300,9 @@ function layoutTimeline(spec: TimelineSpec): string {
 function layoutCompare(spec: CompareSpec): string {
   // 先按上限折行，再收缩：首列贴合最长的维度名，其余各列等宽
   // 行名是英文论文名之类的长名称时，首列放宽，免得折成很多行
-  const firstMax = spec.rows.some((r) => visualLength(r.title) > 12) ? 200 : 128;
+  // 行名里有一个英文长词就放不下时也放宽，免得从单词中间断开
+  const longest = Math.max(0, ...spec.rows.flatMap((r) => r.title.match(/[A-Za-z0-9_.%+\-/]+/g) ?? []).map((x) => textWidth(x, SIZE.main)));
+  const firstMax = spec.rows.some((r) => visualLength(r.title) > 12) || longest > 108 ? Math.min(240, Math.max(200, Math.ceil(longest) + 20)) : 128;
   const colMax = Math.min(320, (MAX_WIDTH - firstMax) / spec.columns.length);
   const heads = spec.columns.map((c) => wrap(c, SIZE.main, colMax - 28));
   const rows = spec.rows.map((r) => {

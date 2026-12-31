@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.ts';
 import { addHedges, figureRequest, figureSvg, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
-import { visualLength } from '../src/shared/diagramLayout.ts';
-import { parseFigureSpec } from '../src/shared/figureLayout.ts';
+import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
+import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
 
 const table = (columns: string[], rows: [string, string[]][]) => ({ type: 'compare', title: '图名', columns, rows: rows.map(([title, cells]) => ({ title, cells })) });
 const place = (diagram: unknown, paragraphs: string[]) => parseChapterFigures({ figures: [{ after: 1, diagram }] }, paragraphs, '');
@@ -115,4 +115,25 @@ it('只丢了限定的由代码补上；借机改内容、正文没有的限定�
   const parsed = parseFigureCheck({ problems: [{ type: 'certainty', text: '丢了限定', old: '能缩短等待', new: '理论上能缩短等待' }, { type: 'certainty', text: '推测画成确定' }] });
   assert.equal(parsed.hedges.length, 1);
   assert.equal(parsed.wrong, '推测画成确定', '没给改法的仍要重画');
+});
+
+it('空格子先退回，最后一次由代码去掉那一行；阶段图的假条件、重名，不回流的反馈线都不放', () => {
+  const text = ['先收集再整理，整理完成后才能进入评审。早期靠口头传递，后来靠文字保存。评审结果退回整理。', '甲法快，乙法稳，丙法省。'];
+  const blank = table(['快慢', '稳定'], [['甲法', ['快', '一般']], ['乙法', ['慢', '稳']], ['丙法', ['省', '']]]);
+  assert.throws(() => place(blank, text), /空格子/);
+  const last = parseChapterFigures({ figures: [{ after: 1, diagram: blank }] }, text, '', true);
+  assert.deepEqual((last[0].spec as { rows: { title: string }[] }).rows.map((r) => r.title), ['甲法', '乙法']);
+  const stages = (...list: [string, string, string][]) => ({ type: 'timeline', title: '推进', stages: list.map(([title, time, gate]) => ({ title, time, points: ['说明'], gate })) });
+  const [ok] = place(stages(['收集', '', '整理完成后才能评审'], ['整理', '', '让内容更清楚好懂'], ['评审', '', '整理完成后才能评审']), text);
+  assert.deepEqual((ok.spec as { stages: { gate: string }[] }).stages.map((s) => s.gate), ['整理完成后才能评审', '', ''], '写效果的、最后一个阶段的都去掉');
+  assert.throws(() => place(stages(['口头', '早期', ''], ['文字', '早期', '']), text), /都写「早期」/);
+  const flow = (edges: [string, string, string][]) => ({ type: 'relation', title: '关系', zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '收集' }, { id: 'n2', title: '整理' }] }, { id: 'b', title: '后', nodes: [{ id: 'n3', title: '评审' }] }], edges: edges.map(([from, to, kind]) => ({ from, to, label: '', kind })) });
+  assert.throws(() => place(flow([['n1', 'n2', 'main'], ['n3', 'n1', 'feedback']]), text), /没有回到前面的环节/);
+  assert.equal(place(flow([['n1', 'n2', 'main'], ['n2', 'n3', 'main'], ['n3', 'n2', 'feedback']]), text).length, 1);
+});
+
+it('英文行名不从单词中间断开，短括号不拆成两行', () => {
+  const svg = layoutFigure(parseFigureSpec(table(['做法', '结果'], [['Asynchronous', ['边听边想', '更快']], ['Think Aloud', ['先说出来', '更稳']]])));
+  assert.match(svg, />Asynchronous</);
+  assert.deepEqual(wrap('古老基础设施（慢系统）', 14, 130), ['古老基础设施', '（慢系统）']);
 });

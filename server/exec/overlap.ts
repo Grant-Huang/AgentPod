@@ -134,6 +134,31 @@ export function repeatedInside(sections: Section[]): Overlap[] {
   });
 }
 
+/** 这一句有多少字在 source 里原样出现（连续 RUN 字以上才算），0 到 1 */
+export function coverage(sentence: string, source: string): number {
+  const [key, far] = [plain(sentence), plain(source)];
+  const marks = new Set<number>();
+  for (let i = 0; i + RUN <= key.length; i++) if (far.includes(key.slice(i, i + RUN))) for (let k = i; k < i + RUN; k++) marks.add(k);
+  return key.length ? marks.size / key.length : 0;
+}
+
+/** 换了说法又讲一遍的长句：同一章里两句的两字组合八成以上相同。短句和列表容易碰巧相近，不比 */
+const RESTATED = 0.8;
+export function restated(sections: Section[]): { chapter: number; text: string; at: number }[] {
+  return sections.flatMap((s, chapter) => {
+    const seen: { pairs: Set<string>; at: number }[] = [];
+    return s.paragraphs.flatMap((p, i) => (/^\s*(?:`{3,}|~{3,})/.test(p) ? [] : p.split('\n')).filter((l) => !/^\s*(?:#{1,6}\s|\||[-*+•]\s|\d+[.、)]\s)/.test(l))
+      .flatMap((l) => l.match(/[^。！？!?]+[。！？!?]*[”’」』）)]*/g) ?? []).flatMap((text) => {
+        const key = plain(text);
+        if (key.length < 20) return [];
+        const pairs = pairsOf(key);
+        const old = seen.find((x) => closeness(x.pairs, pairs) >= RESTATED && Math.min(x.pairs.size, pairs.size) >= Math.max(x.pairs.size, pairs.size) * 0.5);
+        seen.push({ pairs, at: i + 1 });
+        return old ? [{ chapter, text: text.trim(), at: old.at }] : [];
+      }));
+  });
+}
+
 /** 一行表格的首列，或一个列表项的名称（原样，不含说明）；不是这两种返回空 */
 export function rowName(line: string): string {
   const l = line.trim();

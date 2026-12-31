@@ -247,7 +247,8 @@ export function wrap(text: string, size: number, width: number): string[] {
 
 /** 按宽度折行：英文单词和数字尽量不拆，标点不放行首 */
 function breakLines(text: string, size: number, width: number): string[] {
-  const tokens = text.match(/[A-Za-z0-9_.%+\-/]+|\s+|[^\sA-Za-z0-9_.%+\-/]/g) ?? [];
+  // 短括号整体不拆，前括号也不留在行尾
+  const tokens = text.match(/[（(][^（）()\s]{1,10}[）)]|[（(《「]?[A-Za-z0-9_.%+\-/]+|\s+|[（《「]?[^\sA-Za-z0-9_.%+\-/]/g) ?? [];
   const lines: string[] = [];
   let line = '';
   for (const token of tokens) {

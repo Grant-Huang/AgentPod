@@ -23,13 +23,13 @@ export interface PlacedFigure { after: number; spec: FigureSpec }
 /** 选图型和填内容的规则；分章写作与 Pi 讲稿共用 */
 export const FIGURE_GUIDE =
   '先判断本章最值得画的内容是什么结构，再选对应的图型，不要把什么都画成方框连线：\n' +
-  '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点，gate 不超过 25 字\n' +
-  '- compare：同一组维度下比较 2–4 个对象、做法或前后状态；对象有 5–7 个时，把对象写成 rows、维度写成 columns。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
+  '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"正文写明的进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点，gate 不超过 25 字；gate 只写“满足什么才能进入下一阶段”，这一阶段的效果、特点写进 points；各阶段的 title 和 time 都不能重复\n' +
+  '- compare：同一组维度下比较 2–4 个对象、做法或前后状态；对象有 5–7 个时，把对象写成 rows、维度写成 columns。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行，每一格都要有内容，正文没说的那一行或那一列就不要；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
   '- checks：依次过关的检查、排查或拦截，多数关有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理（没有就留空），不要写成缺陷描述。同一个对象要逐关通过、前一关不过就到不了后一关，才用它；范围内外的清单、待办和已定未定的事项、并列的要求都不是过关，用 compare 或 relation，或者不画。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–8 项\n' +
   '- cycle：最后一步的结果确实回到第一步、反复进行。{"type":"cycle","title":"","subtitle":"","steps":[{"title":"","detail":""}],"center":"循环的作用"}，3–6 步\n' +
   '- relation：以上都不合适的分流汇合、层级依赖。{"type":"relation","title":"","subtitle":"","zones":[{"id":"a","title":"","beside":false,"nodes":[{"id":"n1","title":"","detail":""}]}],"edges":[{"from":"n1","to":"n2","label":"","kind":"main"}]}；' +
   '两组内容只是一一对应、不超过 7 组时，或者一个起点分到五项以上再汇到一处时，用 compare，不用 relation；' +
-  'zones 从上到下排，2–4 个，同级的给后一个写 beside: true；共 5–12 个节点；kind 默认用 main，确有需要才用 optional（可选）、feedback（结果回到前面的环节）、support（支撑）；对整个分区的关系直接连分区 id，每个节点至少有一条关系\n' +
+  'zones 从上到下排，2–4 个，同级的给后一个写 beside: true；共 5–12 个节点；kind 默认用 main，确有需要才用 optional（可选）、feedback（只用于正文写明结果回到前面的环节，不能表示对比、差别或相反）、support（支撑）；对整个分区的关系直接连分区 id，每个节点至少有一条关系\n' +
   '正文说有几条就画几条，不要合并或漏掉；超过上限时换一种放得下的图型，或者不画。\n' +
   'title 用一句话写出本章判断，不超过 24 字；各项标题不超过 10 字，说明不超过 20 字，可留空。';
 
@@ -48,7 +48,7 @@ export function figureRequest(n: number, heading: string, paragraphs: string[], 
         '。不要重复同样的内容；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型。\n'
       : '') +
     '' + (again.note ? '用户对这一章的图提了意见，必须照做，但意见里的措辞不要写进图里：' + again.note + '\n' : '') +
-    '图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
+    '原因、动力、结果这类因果，只写正文明说的，不要自己归因。图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
     '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
@@ -109,8 +109,8 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
     if (placed.length >= most) return;
     const label = '第 ' + (i + 1) + ' 张图：';
     try {
-      const spec = parseChapterFigure(diagramOf(item), chapter);
-      const poor = tangled(spec) || sameTable(spec, paragraphs) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
+      const spec = withoutBlanks(withoutFalseGates(parseChapterFigure(diagramOf(item), chapter), chapter), final);
+      const poor = blankCells(spec) || sameStages(spec) || falseFeedback(spec) || tangled(spec) || sameTable(spec, paragraphs) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
       if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
       const digits = typeof item.after === 'string' ? /^\s*\[?\s*(\d+)\s*\]?\s*$/.exec(item.after)?.[1] : undefined;
@@ -157,6 +157,49 @@ export function tangled(spec: FigureSpec): string {
   if (hub) return '一个起点分到五项以上、再汇到一处，连线会绕行交叉。改用 compare：各项写成 rows，每项的特点、前提写成 columns';
   const crossings = diagramCrossings(spec);
   return crossings > 2 ? '连线有 ' + crossings + ' 处交叉，看不清。减少关系，或改用 compare' : '';
+}
+/** 对照表里的空格子 */
+const blankCells = (spec: FigureSpec): string => {
+  const rows = 'rows' in spec ? spec.rows.filter((r) => r.cells.some((c) => !c)).map((r) => r.title) : [];
+  return rows.length ? '「' + rows.join('」「') + '」这几行有空格子。正文说了就填上，没说就去掉那一行或那一列' : '';
+};
+/** 最后一次仍有空格子的：去掉有空格子的行；行不够时去掉有空格子的列；都不够就不改，由上面退回 */
+function withoutBlanks(spec: FigureSpec, final: boolean): FigureSpec {
+  if (!final || !('rows' in spec) || !blankCells(spec)) return spec;
+  const rows = spec.rows.filter((r) => r.cells.every(Boolean));
+  if (rows.length >= 2) return { ...spec, rows };
+  const keep = spec.columns.map((_, i) => spec.rows.every((r) => r.cells[i]));
+  if (keep.filter(Boolean).length < 2) return spec;
+  const columns = spec.columns.filter((_, i) => keep[i]);
+  return { ...spec, columns, highlight: columns.includes(spec.highlight) ? spec.highlight : '', rows: spec.rows.map((r) => ({ ...r, cells: r.cells.filter((_, i) => keep[i]) })) };
+}
+const CONDITION = /条件|前提|才能|才可以|才会|之后才|达到|达标|满足|通过|合格|验收|完成.{0,6}后|一旦|直到/;
+/** 正文里有哪句话写了这个条件才留着；写的是效果或特点的去掉，最后一个阶段后面没有下一阶段，也去掉 */
+function withoutFalseGates(spec: FigureSpec, chapter: string): FigureSpec {
+  if (!('stages' in spec)) return spec;
+  const stated = chapter.split(/[。！？\n]/).filter((x) => CONDITION.test(x));
+  return { ...spec, stages: spec.stages.map((s, i) => (s.gate && (i === spec.stages.length - 1 || !stated.some((x) => sharedIn(s.gate, x) >= 0.5)) ? { ...s, gate: '' } : s)) };
+}
+/** 两个阶段同名，或写着同一个时间说明（同一年、同一天可以） */
+function sameStages(spec: FigureSpec): string {
+  if (!('stages' in spec)) return '';
+  const twice = (list: string[]) => list.map(normalizeQuote).find((x, i, all) => x && all.indexOf(x) < i);
+  const same = twice(spec.stages.map((s) => s.title)) ?? twice(spec.stages.map((s) => (/\d/.test(s.time) ? '' : s.time)));
+  return same ? '有两个阶段都写「' + same + '」，分不清先后。改成各自的名称；本来不是先后阶段的，换图型' : '';
+}
+/** 反馈线要真的绕得回去：从终点沿别的线走不回起点的，多半是拿虚线表示对比或差别 */
+function falseFeedback(spec: FigureSpec): string {
+  if (!('edges' in spec)) return '';
+  const zoneOf = new Map(spec.zones.flatMap((z) => z.nodes.map((n) => [n.id, z.id] as const)));
+  const inside = (id: string) => [id, ...(zoneOf.has(id) ? [zoneOf.get(id)!] : [...zoneOf].filter(([, z]) => z === id).map(([n]) => n))];
+  const ahead = spec.edges.filter((e) => e.kind !== 'feedback');
+  const reaches = (from: string, to: string) => {
+    const seen = new Set(inside(from));
+    for (const id of seen) for (const e of ahead) if (inside(e.from).includes(id)) inside(e.to).forEach((x) => seen.add(x));
+    return inside(to).some((x) => seen.has(x));
+  };
+  const wrong = spec.edges.filter((e) => e.kind === 'feedback' && !reaches(e.to, e.from));
+  return wrong.length ? '反馈线「' + wrong.map((e) => e.label || e.from + '→' + e.to).join('」「') + '」没有回到前面的环节。反馈只表示结果回流；对比、差别用 compare 画' : '';
 }
 /** 对照表里两行说的是同一件事 */
 function twinRows(spec: FigureSpec): string {

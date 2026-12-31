@@ -2,14 +2,14 @@
  * 整篇写作的定稿核对：全部正文写够、排好之后只查这一轮。
  *
  * 原先依据、口吻、重复、病句、上下文分几道查，每道删改几句，后一道看不到前一道造成的断裂。
- * 这里让审核模型对照资料全文一次查完一篇，有问题就重写所在的整段；代码只收站得住的改写稿，不删句子。
- * 没采用的带着原因请它改一次，仍不行的写进“未达标”，不悄悄放过。
+ * 这里让审核模型对照资料全文一次查完一篇，有问题就重写所在的整段；代码只收站得住的改写稿。
+ * 没采用的带着原因请它改一次；仍不行的，由代码删掉核对点名的那几句（finalSweep.ts），删不得的写进“未达标”。
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { proven, reviewTalk } from './factCheck.ts';
 import { sentenceUnits } from './grounding.ts';
 import { borrowed, copiedPassages, relisted, repeatedInside, saidAgain, type Owned } from './overlap.ts';
-import { bodyText, processTalk, voiced } from './polish.ts';
+import { ARRANGE, bodyText, processTalk, voiced } from './polish.ts';
 import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
 
 type Section = { paragraphs: string[]; takeaway: string };
@@ -18,7 +18,7 @@ type Kind = keyof typeof TYPES;
 /** 这处改写的特殊要求：long 可以写长，short 可以删短，banned 是必须去掉的说法 */
 export type Leeway = { long?: boolean; short?: boolean; banned?: string[] };
 /** from、to 是段落编号，从 1 数；都为 0 时是章末结论 */
-export type Fix = { chapter: number; from: number; to: number; type: Kind; why: string; evidence: string; text: string; /** 返修时新写、资料里没有依据：可以直接删短 */ baseless?: true; /** 要去掉的就是与同章另一段的重复，原稿里有的也不放过 */ inside?: true };
+export type Fix = { chapter: number; from: number; to: number; type: Kind; why: string; evidence: string; text: string; /** 返修时新写、资料里没有依据：可以直接删短 */ baseless?: true; /** 要去掉的就是与同章另一段的重复，原稿里有的也不放过 */ inside?: true; /** 有问题的整句，改写稿不能用时删掉它们；一项“整段”表示整段都有问题 */ bad?: string[] };
 export type Rejected = Fix & { reason: string; /** 这几段的原文；别处改动后编号会变，按它说明是哪一段 */ was?: string };
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -53,7 +53,7 @@ export function checkHints(sections: Section[], chapters: number[], name: string
     if (!chapters.includes(i)) return [];
     const where = '第 ' + (i + 1) + ' 章「' + u.text.slice(0, 60) + '」';
     return [
-      ...(!process && (talk.test(u.text) || voiced(u.text).length || processTalk(u.text, sources).length) ? [where + '像在谈稿子、讲座或资料本身'] : []),
+      ...(!process && (talk.test(u.text) || ARRANGE.test(u.text) || voiced(u.text).length || processTalk(u.text, sources).length) ? [where + '像在谈稿子、讲座或资料本身'] : []),
     ];
   })).slice(0, 30)];
 }
@@ -69,7 +69,7 @@ export function foreignWords(text: string, sources: string[]): string[] {
 }
 
 const RULES = '前后段已经说过的话不要写进来，也不要替下一段开头。改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近（repeat，以及意见要求删掉的、没有依据的，可以变短；gap、count 补全缺的各项时可以写长，几项各有对应内容的用表格逐行列全）；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
-  'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场。段首有“### 小标题”的保留。';
+  'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场，也不交代章节安排（“暂不展开”“后文会讲”“前一章说过”）。段首有“### 小标题”的保留。';
 
 /** 返修后复查要逐条作答：只看“这一章改过”会把没落实的当成改好 */
 const verdictRules = ({ complaints, fresh }: { complaints: string[]; fresh: string[] }) =>
@@ -122,7 +122,7 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     '措辞喜好不报，标明“本文判断”的个人看法不算没有依据。\n' +
     '- fact：数字、时间、因果、归属与资料不符，或资料里没有依据；资料前后说法不同时以后来确定的为准。\n' +
     '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。先把重复的压成一句带过，再用下面“本篇要点”里资料有依据、还没讲透的内容把这一段写充实；没有可写的就只留那一句，不要凑字。' + p.room + '一两句的回扣、术语、论文名和必要的限定说明不算。\n' +
-    (p.process ? '' : '- voice：谈稿子、资料或讲座本身的话，例如“这场讲座的讲者”“对听众来说”“资料提到”，也包括拿这份稿子自己的安排或讲法当论据；改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
+    (p.process ? '' : '- voice：谈稿子、资料、讲座本身或章节安排的话，例如“这里暂不展开”“后文会回答”“这场讲座的讲者”“对听众来说”“资料提到”，也包括拿这份稿子自己的安排或讲法当论据；改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
     '- unclear：“这个框架”“第四条主线”“其中第二层”在前文找不到所指；人物、产品没交代是谁、是什么；没说是谁的个人经历。\n' +
     '- count：说了几个、几项，实际列出的对不上；按资料补齐，资料里没有的改掉数目。\n' +
     '- gap：线索里写明漏了的内容，确实没讲、又属于本篇的，在讲那一组的段落里按资料补全，新稿可以比原稿长。换了说法讲到的不算漏。\n' +
@@ -133,7 +133,7 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
     '\n只返回纯文本，不要 JSON、代码围栏和开场白。先给每一章写 3 到 5 行“【核对】”，列出关键论断和资料里对应的原句，再写要改的地方，最后一行写“【完】”。格式如下：\n' +
     '【核对】第 1 章｜论断｜资料原句，没有就写“无”\n' +
-    '【改写】第 1 章｜第 3 段｜' + Object.keys(TYPES).filter((x) => !p.process || x !== 'voice').join(' 或 ') + '\n原文：逐字抄要改的第一段开头 20 字左右\n问题：一句话说明\n依据：fact 逐字抄资料里能证明的一句，资料里没有就写“无”\n新稿：\n整段新稿，可以有几段\n【完】\n' +
+    '【改写】第 1 章｜第 3 段｜' + Object.keys(TYPES).filter((x) => !p.process || x !== 'voice').join(' 或 ') + '\n原文：逐字抄要改的第一段开头 20 字左右\n问题：一句话说明\n问题句：逐字抄有问题的整句，几句之间用｜隔开，整段都有问题写“整段”；改写稿不能用时会删掉它们，没问题的句子不要抄\n依据：fact 逐字抄资料里能证明的一句，资料里没有就写“无”\n新稿：\n整段新稿，可以有几段\n【完】\n' +
     '连着几段一起改写成“第 3-5 段”，最多 3 段；改章末结论写成“结论”；章名说了正文没有的内容，写成“【改写】第 1 章｜章名｜unclear”，新稿只写新章名，不带“第几讲”。同一段有几个问题合成一项；没有问题就不写“【改写】”，最多 20 项。';
 }
 
@@ -181,7 +181,7 @@ function parseFix(block: string, sections: Section[], chapters: number[]): Fix |
   }
   return {
     ...own!, type: (Object.keys(TYPES) as Kind[]).find((x) => head.includes(x)) ?? 'unclear',
-    why: field('问题').slice(0, 200), evidence: none(field('依据')), text: start ? newText(detail.slice(start.index + start[0].length)) : '',
+    why: field('问题').slice(0, 200), ...(field('问题句') ? { bad: field('问题句').split(/[｜|]/).map((y) => y.trim()).filter(Boolean).slice(0, 6) } : {}), evidence: none(field('依据')), text: start ? newText(detail.slice(start.index + start[0].length)) : '',
   };
 }
 /** 位置不存在的不要，数出来记进明细；一项核对都没有，说明没按要求做 */
@@ -210,7 +210,7 @@ export function parseFinalCheck(raw: string, sections: Section[], chapters: numb
 const oldText = (x: Fix, s: Section) => (x.from ? s.paragraphs.slice(x.from - 1, x.to).join('\n') : s.takeaway);
 
 /** 一段话里谈稿子、资料、讲座的地方 */
-const talkIn = (text: string, name: string, sources: string[]) => text.split('\n').flatMap((l) => [...(l.match(new RegExp(stageTalk(name), 'g')) ?? []), ...voiced(l), ...processTalk(l, sources)]);
+const talkIn = (text: string, name: string, sources: string[]) => text.split('\n').flatMap((l) => [...(l.match(new RegExp(stageTalk(name), 'g')) ?? []), ...(l.match(new RegExp(ARRANGE, 'g')) ?? []), ...voiced(l), ...processTalk(l, sources)]);
 /** 同一分句里把同一个词说了两遍，多半是改了一半（“确实是……确实强”） */
 const STUTTER = /(确实|其实|的确|仍然|依然|因此|所以|但是)[^，,。.；;：:！!？?、\n]{1,14}\1/;
 
@@ -285,6 +285,9 @@ export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: Uploade
     // 从后往前换，后面的段落已是新稿，所以按现在的稿子比；专门去掉同章重复的，不许仍与邻段相同
     const said = x.from && saidAgain(x.text, [...s.paragraphs.slice(Math.max(0, x.from - 3), x.from - 1), ...s.paragraphs.slice(x.to, x.to + 2)], x.inside ? '' : oldText(x, s));
     if (said) { rejected.push({ ...x, reason: '「' + said.slice(0, 40) + '」是前后段已经说过的' }); continue; }
+    // 离得远的段落也不许重说一遍；短句容易碰巧相近，不比
+    const far = x.from && borrowed(x.text, [{ i: x.chapter, text: s.paragraphs.filter((_, k) => k < x.from - 1 || k >= x.to).join('\n') }], oldText(x, s), 20);
+    if (far) { rejected.push({ ...x, reason: '「' + far.text.slice(0, 40) + '」是本章别处已经说过的' }); continue; }
     if (x.from) {
       const first = s.paragraphs[x.from - 1].split('\n')[0];
       // 漏了小标题的补上，免得内容归到上一节

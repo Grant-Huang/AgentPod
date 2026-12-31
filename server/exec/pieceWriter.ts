@@ -141,7 +141,7 @@ export function parsePoints(raw: string, only: number[], pieces: Pieces): { plan
 const planLines = (plans: PiecePlan[], pieces: Pieces, only?: number) => plans.flatMap((x, i) => (only !== undefined && only !== i ? [] : [
   pieces.name + (i + 1) + '《' + x.title + '》回答：' + x.question + (x.leaves ? '；不讲：' + x.leaves : ''),
   ...x.chapters.map((c, k) => '  ' + (i + 1) + '.' + (k + 1) + ' ' + c.heading + (c.ask ? '（' + c.ask + '）' : '') + '：' + c.points.join('；') +
-    (c.brief?.length ? '；以下内容在别处展开，这里最多一句话带过：' + c.brief.join('；') : '')),
+    (c.brief?.length ? '；以下内容在别处展开，这里最多用一句话直接说出结论，不要说“这里不展开”：' + c.brief.join('；') : '')),
 ])).join('\n');
 
 /** 大纲由另一次请求独立审核：列大纲的模型自己定问题、自己检查，发现不了整章跑题 */
@@ -235,8 +235,8 @@ export function mergeSame(data: any, plans: PiecePlan[]): { plans: PiecePlan[]; 
   };
 }
 
-/** 模型实际写出的字数约为要求的 77%（2026 年 12 月两次试跑反推），按这个比例多要 */
-export const askedWords = (floor: number, words: number) => Math.round(Math.max(floor * 1.5, words));
+/** 模型实际写出的字数约为要求的 77%（2026 年 12 月两次试跑反推），按这个比例多要，再留出核对后删句的余量 */
+export const askedWords = (floor: number, words: number) => Math.round(Math.max(floor * 1.6, words));
 /** 每章分多少字：要点多的多分，但不让任何一章太短 */
 export function shareWords(chapters: PieceChapter[], words: number): number[] {
   const weight = chapters.map((c) => c.points.length + 3);
@@ -246,7 +246,8 @@ export function shareWords(chapters: PieceChapter[], words: number): number[] {
 
 /** 谈讲座本身的话要从源头避免，事后改容易断 */
 const PLAIN = '直接讲内容，像一篇写给读者的文章：不提“资料”“附件”“对话”“讨论中”“提问者”，也不提讲座本身（“这场讲座”“讲者”“听众”“现场”“本讲将”“前面几场”“上一章讲过”）。' +
-  '说“第几条”“这个框架”“上述几点”之前，前文必须已经列出来；说了有几项就逐项写全。';
+  '也不向读者交代安排：“暂不展开”“另行讨论”“下一部分会讲”“后文再说”“前一章提过”都不写；不归本篇的内容不提就是，不用说明为什么不讲。' +
+  '说“第几条”“第几行”“这个框架”“上述几点”之前，前文必须已经列出来；说了有几项就逐项写全。';
 
 /** written：前面各篇的成稿，放在请求里避免重复。redo：初稿不合格时带上原稿和缺口，要求整篇重写 */
 export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pieces; index: number; words: number; must: string[]; /** 必讲项在资料表格里的整行 */ rows?: string[]; written: string; cautions: string; visual: boolean; process: boolean; redo?: { sections: Section[]; words: number; missing: string[] } }) {
@@ -269,7 +270,7 @@ export function pieceRequest(p: { source: string; plans: PiecePlan[]; pieces: Pi
     (p.redo ? '现在重写整个' : '现在一次写完整个') + label + '《' + plans[index].title + '》，输出完整的一篇，正文不少于 ' + p.words + ' 字。篇幅按下面分配，写完一章对照一次，不够就把要点再展开，不要提前收尾：\n' +
     own.map((c, k) => '- 「' + c.heading + '」约 ' + each[k] + ' 字，' + (each[k] > 1500 ? '3 到 4' : '2 到 3') + ' 节，共约 ' + Math.max(6, Math.round(each[k] / 150)) + ' 段' + (have ? '（原稿 ' + have[k] + ' 字' + (have[k] < each[k] * 0.75 ? '，偏短' : '') + '）' : '')).join('\n') +
     '\n每个要点至少写两段：是什么、为什么这样、具体例子或数字、在什么条件下不成立、读者可以怎么用。不要压缩成提纲，也不要用空话和重复凑字数。' +
-    (others.length ? '\n下面这些由别的' + pieces.name + '讲，资料里虽然有，本篇也不要写：不展开，不逐项列出，不举同样的例子；确实绕不开时最多一句话提到。\n' + others.join('\n') + '\n' : '') +
+    (others.length ? '\n下面这些由别的' + pieces.name + '讲，资料里虽然有，本篇也不要写：不展开，不逐项列出，不举同样的例子；确实绕不开时最多一句话直接说出结论，不要写“暂不展开”“另行讨论”。\n' + others.join('\n') + '\n' : '') +
     own.filter((c) => c.also?.length).map((c) => '「' + c.heading + '」讲到这些成组内容时逐项讲全，不要只挑几项：' + c.also!.join('；') + '。').join('') +
     (p.must.length ? '这些必须逐项讲到并说明：' + p.must.join('、') + '。' : '') +
     (p.rows?.length ? '其中这些在资料里是表格的整行，讲每一项时把对应内容一起讲到，不能只提名称：' + p.rows.join('；') + '。' : '') +

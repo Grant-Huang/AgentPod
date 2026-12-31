@@ -243,6 +243,9 @@ export function countMismatches(markdown: string) {
     if (ITEM.test(line) || line.trim().startsWith('|') || /此处|节选|仅列|部分/.test(line)) return;
     const m = PROMISE.exec(line);
     if (!m) return;
+    // “第五类”是序号，不是总数
+    const number = m[1] ?? m[2];
+    if (line[line.indexOf(number, m[1] ? m.index + 1 : m.index) - 1] === '第') return;
     let j = i + 1;
     while (j < lines.length && !lines[j].trim()) j++;
     const table = lines[j]?.trim().startsWith('|') ?? false;
