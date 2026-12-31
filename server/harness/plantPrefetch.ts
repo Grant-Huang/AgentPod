@@ -19,8 +19,12 @@ export interface ShiftRead { label: string; day?: string; product?: string; args
 /** 读到的一班；读失败时 data 为空 */
 export interface ShiftResult { read: ShiftRead; data?: Row }
 
-/** 一次最多读几班：两周、每天三班以内。更长的范围交给模型说明或缩小 */
-const MAX_READS = 42;
+/** 一次最多读几班：一个月、每天三班以内。更长的范围交给模型说明或缩小 */
+const MAX_READS = 96;
+/** 超过这个数，逐班的回包不进对话，只留按天、整段的合计：一个月逐班写要近两万词元 */
+const MAX_LISTED_READS = 14;
+/** 班次清单最多翻几页；还没翻完就不替模型决定 */
+const MAX_LIST_PAGES = 10;
 /** 超过这个数就只留每班的关键数。完整回包每班约 2,000 词元，本地模型读提示词可能超过首字等待上限 */
 const MAX_FULL_READS = 3;
 /** 问到这些才需要工单、小时、负荷等明细。只问产量时不给：实测模型会拿工单样本编出“其余 90 件待检” */
@@ -101,12 +105,19 @@ function addUp(own: ShiftResult[]): Row | undefined {
     ...(plan ? { plan_quantity: plan, attainment_rate: Number((qualified / plan).toFixed(4)) } : {}) };
 }
 
+/** 各班次的合格数小计。实测模型自己按列相加会算错 */
+function byShift(own: ShiftResult[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of own) out[r.read.args.shift] = (out[r.read.args.shift] ?? 0) + (r.data!.qualified_quantity as number);
+  return out;
+}
+
 /** 按天合计 */
 export function dayTotals(read: ShiftResult[]): Row[] {
   return [...new Set(read.map((r) => r.read.day))].filter((d): d is string => !!d).sort().flatMap((date) => {
     const own = read.filter((r) => r.read.day === date);
     const total = addUp(own);
-    return total ? [{ date, shifts: own.map((r) => r.read.args.shift), ...total }] : [];
+    return total ? [{ date, by_shift: byShift(own), ...total }] : [];
   });
 }
 
@@ -119,7 +130,7 @@ export function periodTotals(read: ShiftResult[], spans: DateSpan[]): Row[] {
     const days = eachDay(s).length;
     const covered = new Set(own.map((r) => r.read.day)).size;
     return [{ period: `${s.name}（${s.from} 至 ${s.to}）`, days, days_with_data: covered,
-      ...(total ?? { unavailable: '有班次没读成、没有合格数或产品不同，不要给整段合计' }),
+      ...(total ? { ...total, by_shift: byShift(own) } : { unavailable: '有班次没读成、没有合格数或产品不同，不要给整段合计' }),
       ...(total && covered < days ? { partial: `只有 ${covered} 天有数据，不是完整的 ${days} 天，回答时要写明` } : {}) }];
   });
 }
@@ -153,8 +164,21 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   const ops = asksDatedOutput(ctx.prompt) ? await shiftReadOperations(world_id) : {};
   if (!ops.list) return void restore();
   const listResult = await call('world_query', { world_id, operation: ops.list, arguments_json: '{}' });
+  // 丢掉刚写进对话的一次调用和它的回包：数据已由代码收下
+  const drop = () => run.conversation.splice(-2);
+  // 登记的班次多了会分页：后面几页也读完，否则既找不到早些的日子，也不知道有没有别的产线
+  let full = listResult;
+  for (let page = 1; page < MAX_LIST_PAGES && ops.listPages; page++) {
+    const data = full?.data as Row | undefined;
+    if (typeof data?.next_offset !== 'number' || !Array.isArray(data.items) || ctx.signal?.aborted) break;
+    const next = await call('world_query', { world_id, operation: ops.list, arguments_json: JSON.stringify({ offset: data.next_offset }) });
+    const more = next?.ok && !next.truncated ? next.data as Row | undefined : undefined;
+    if (!Array.isArray(more?.items) || more.next_offset === data.next_offset) break;
+    drop();
+    full = { ...full, data: { ...data, items: [...data.items, ...more.items], next_offset: more.next_offset } };
+  }
   restore();
-  const { reads, missing, spans } = shiftsToRead(listResult, ctx.prompt);
+  const { reads, missing, spans } = shiftsToRead(full, ctx.prompt);
   const annotate = (extra: Row, result: Row | undefined) => {
     const last = run.conversation.at(-1);
     if (last?.role === 'tool' && result) last.toolResult = { ...extra, ...result };
@@ -191,6 +215,8 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
     if (periods.length || totals.length) extra.totals_note = '由程序相加的合格数，待检另列、不计入；还没开始的班不在内。直接引用，不要重算';
     const last = run.conversation.at(-1);
     if (last?.role === 'tool' && shown) last.toolResult = { ...extra, ...shown };
+    // 读失败的那次留着，让模型知道哪一班没读到
+    if (reads.length > MAX_LISTED_READS && result?.ok && !finished) drop();
     if (result?.ok) run.prefetchedShifts.push(args.shift);
   }
 }

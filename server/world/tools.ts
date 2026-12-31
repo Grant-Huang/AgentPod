@@ -199,10 +199,11 @@ const isAttainment = (o: CardOperation) => o.kind === 'query' && o.status === 'e
   !o.parameters?.some((p) => p.required && !['line', 'shift', 'local_date'].includes(p.name));
 
 /** 这个外部系统的班次清单和班次达成操作（管理员关掉的不算）；读不到卡片时当作没有 */
-export async function shiftReadOperations(worldId: string): Promise<{ list?: string; attainment?: string }> {
+export async function shiftReadOperations(worldId: string): Promise<{ list?: string; listPages?: boolean; attainment?: string }> {
   try {
     const { operations } = await getWorldRegistry().visibleOperations(worldId);
-    return { list: operations.find(isShiftList)?.id, attainment: operations.find(isAttainment)?.id };
+    const list = operations.find(isShiftList);
+    return { list: list?.id, listPages: list?.parameters?.some((p) => p.name === 'offset'), attainment: operations.find(isAttainment)?.id };
   } catch { return {}; }
 }
 
