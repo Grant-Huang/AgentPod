@@ -44,7 +44,7 @@ const guideFor = (types: FigureType[]) => FIGURE_GUIDE.split('\n').filter((x) =>
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
 export type DrawnFigure = { chapter: number; spec: FigureSpec };
 
-export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** 重画时用户的意见；most 是还能画几张；types 是这一章允许的图型，给了就要求每处附正文原句 */ again: { note?: string; most?: number; types?: FigureType[] } = {}): string {
+export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** 重画时用户的意见；most 是还能画几张；types 是这一章允许的图型，给了就要求每处附正文原句；last 是退回的上一稿 */ again: { note?: string; most?: number; types?: FigureType[]; last?: string } = {}): string {
   const most = again.most ?? MAX_FIGURES;
   return (
     '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
@@ -59,6 +59,7 @@ export function figureRequest(n: number, heading: string, paragraphs: string[], 
     (again.types && !again.types.includes('cycle') ? '' : '画 cycle 时，在 diagram 里另写 "back"：逐字抄正文里写明“最后一步回到第一步”的那句原文；抄不出就不要画 cycle。\n') +
     '原因、动力、结果这类因果，只写正文明说的，不要自己归因。图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
+    (error && again.last ? '上一稿：' + again.last + '\n只改上面点名的地方，没点名的标题、行列、格子和原句照抄上一稿；点名的地方改不好，才换维度。\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
     '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
   );
@@ -123,7 +124,8 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       const parsed = parseChapterFigure(raw, chapter);
       const turned = types ? wrongType(parsed, types) : '';
       if (turned) throw new QuoteError(turned);
-      const tidy = settleBlanks(withoutFalseGates(parsed, chapter));
+      const settled = settleBlanks(withoutFalseGates(parsed, chapter));
+      const tidy = types ? plainSubtitle(settled, chapter) : settled;
       const spec = types ? checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway]) : tidy;
       const poor = missingItems(spec) || falseCycle(spec, raw?.back ?? item?.back, [...paragraphs, takeaway]) || sameStages(spec) || falseFeedback(spec) || tangled(spec) || sameTable(spec, paragraphs, Boolean(types)) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
       if (poor) throw Error(poor);
@@ -158,6 +160,8 @@ const shortNames = (paragraphs: string[]): string[] => [...new Set(paragraphs.fl
 }))].slice(0, 10);
 /** 图里谈稿子、资料的话；“正文字号”“资料中心”这类真内容不算，本章正文里原有的说法也不算 */
 const META = /正文(?:里|中)?(?:所|已|没有?|未)?(?:举|提到?|给出?|说|写|讲|列)|正文(?:里|中)?的(?:例子|说法|内容)|本章(?!程)|本讲(?!义)|这一章|上文|前文|(?:资料|附件|原文)(?:里|中(?!心))/;
+/** 只有副标题在谈稿子的，去掉副标题就行，不必退回整张图 */
+const plainSubtitle = (spec: FigureSpec, chapter: string): FigureSpec => (spec.subtitle && figureTalk(spec, chapter) && !figureTalk({ ...spec, subtitle: '' }, chapter) ? { ...spec, subtitle: '' } : spec);
 function figureTalk(spec: FigureSpec, chapter: string): string {
   const own = new Set([...chapter.matchAll(new RegExp(META, 'g'))].map((m) => m[0]));
   const talk = figureTexts(spec).filter((x) => x !== UNSAID).flatMap((x) => { const hit = META.exec(x)?.[0]; return (hit && !own.has(hit)) || voiced(x).some((y) => !chapter.includes(y)) ? [x] : []; });
@@ -269,6 +273,22 @@ const HEDGES = ['可能', '理论上', '或许', '有时', '往往', '通常', '
 /** 放到句首仍读得通的；“如果”“部分”“未必”放上去意思会变 */
 const LEADING = ['可能', '理论上', '或许', '有时', '往往', '通常'];
 
+/**
+ * 把漏掉的限定放回原来的位置。“可能”放在名词前面读不通（“可能联想干扰”），
+ * 按原句里它后面的词找位置（“联想可能干扰”）；找不到就不补。其他几个词放在最前面都通
+ */
+export function placeHedge(old: string, word: string, sources: string[]): string {
+  if (word !== '可能') return word + old;
+  for (const s of sources) for (const [i, part] of s.split(word).entries()) {
+    if (!i) continue;
+    const key = part.replace(/^[会是要能将就]/, '').slice(0, 2);
+    if (!/^[\u4e00-\u9fff]{2}$/.test(key) || old.split(key).length !== 2) continue;
+    const head = old.slice(0, old.indexOf(key));
+    // 前面那截在原句里也在“可能”之前，才插在中间；不然它是修饰语，仍放最前面
+    return s.split(word).slice(0, i).join(word).includes(head.slice(-2)) ? head + word + old.slice(head.length) : word + old;
+  }
+  return '';
+}
 /** 一次核对的结果：claims 是编了号的各处，bad 是没有依据的几处，stray 是没有编号、说整张图的问题 */
 export type FigureReview = { checked: boolean; claims: Claim[]; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string };
 /**
@@ -282,6 +302,10 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
   const stray = review.stray.filter((x) => !x.certainty);
   const doubts: string[] = [];
   let all = figures;
+  /** 正文里带着“可能”、又在说这一处的句子 */
+  const near = (old: string) => chapter.split(/[。！？；\n]/).filter((x) => x.includes('可能') && sharedIn(old, x) >= 0.34);
+  /** 模型只把“可能”加在最前面时，同样按原句放回去 */
+  const natural = (old: string, next: string, sources: string[]) => (next === '可能' + old ? placeHedge(old, '可能', sources) : next);
   const patch = (old: string, tries: string[]): boolean => tries.some((next) => {
     // 条件词放到最前面，意思就变了
     if (!next || next === old || (/^(?:如果|假如|若|部分|未必)/.test(next) && !/^(?:如果|假如|若|部分|未必)/.test(old))) return false;
@@ -294,9 +318,9 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
   for (const { claim, next, source } of review.hedged) {
     // 模型没写好补法时，把原句里的限定放到最前面
     const word = LEADING.find((w) => source.includes(w) && !claim.value.includes(w));
-    if (!claim.value || !patch(claim.value, [next, word && claim.kind !== 'subtitle' ? word + claim.value : ''])) bad.push(claim);
+    if (!claim.value || !patch(claim.value, [natural(claim.value, next, [source, ...near(claim.value)]), word && claim.kind !== 'subtitle' ? placeHedge(claim.value, word, [source, ...near(claim.value)]) : ''])) bad.push(claim);
   }
-  for (const x of review.hedges) if (!patch(x.old, [x.next])) {
+  for (const x of review.hedges) if (!patch(x.old, [natural(x.old, x.next, near(x.old))])) {
     const k = figures.findIndex((y) => figureTexts(y.spec).includes(x.old));
     // 编号清单已经逐处问过，这里对不上位置的只记下来
     if (k >= 0) stray.push({ id: 0, figure: k, text: x.text || x.old + ' 应为 ' + x.next });
@@ -313,7 +337,7 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
     const word = LEADING.find((w) => x.text.includes(w) && chapter.includes(w));
     // 原来的字已经带着限定，说明审核说的不是这一处
     if (HEDGES.some((w) => spot.value.includes(w))) doubts.push(x.text);
-    else if (!word || !patch(spot.value, [word + spot.value])) bad.push(spot);
+    else if (!word || !patch(spot.value, [placeHedge(spot.value, word, [...near(spot.value), x.text.replace(/「[^」]*」/g, '')])])) bad.push(spot);
   }
   const about = (x: FigureProblem, k: number) => {
     if (x.figure >= 0 && x.figure < figures.length) return x.figure === k;

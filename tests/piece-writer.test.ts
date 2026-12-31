@@ -981,3 +981,15 @@ it('正文没有逐条写关系却交关系图：不等核对就退回，换图�
   assert.ok(calls.filter((c) => c.text.includes('核对图示与正文')).every((c) => !c.text.includes('连线「')), '不合格的关系图不送去核对');
   assert.equal(saved.sections[0].figures[0].spec.type, 'compare');
 });
+
+it('退回重画时带上一稿，只改点名的地方；要换图型的不带', async (t) => {
+  const bad = compare('两种方案').replace('较慢', '成熟常用');
+  let drawn = 0;
+  const { saved, calls, error } = await run(t, (x) => (drawing(x) ? (/为第 1 章/.test(x) && !drawn++ ? bad : compare('两种方案')) : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  const asks = calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章'));
+  assert.equal(asks.length, 2);
+  assert.doesNotMatch(asks[0].text, /上一稿/);
+  assert.match(asks[1].text, /成熟常用（没有抄原句）[^]*上一稿：\{"figures"[^]*只改上面点名的地方/);
+  assert.equal(saved.sections[0].figures.length, 1);
+});

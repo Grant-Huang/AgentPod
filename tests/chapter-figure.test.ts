@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.ts';
-import { addHedges, figureRequest, figureSvg, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
+import { addHedges, placeHedge, figureRequest, figureSvg, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
 import { allowedTypes } from '../server/exec/figureQuotes.ts';
@@ -377,4 +377,39 @@ it('整列只是重复行名的由代码去掉；去掉后撑不起一张表的�
   assert.deepEqual(draw(['做法', '要做什么', '难点'], ['主动打断', '判断时机', '时机难定'], ['情绪的回应', '听出语气', '语气多变']).columns, ['要做什么', '难点']);
   assert.throws(() => draw(['做法', '难点'], ['主动打断', '时机难定'], ['情绪回应', '语气多变']), /「做法」只是把行名或列名又说了一遍/);
   assert.equal(draw(['难点', '要做什么'], ['主动打断的时机难定', '判断时机'], ['语气多变', '听出语气']).columns.length, 2, '比行名多说了内容的不算');
+});
+
+it('一格概括了几句正文的，几句原句合起来比对；有一句是编的、说的是别的对象，或句数太多，仍不算', () => {
+  const body = ['甲方案先听完再回答。它适合正式场合。它的代价是开口慢，听的人容易走神。', '乙方案边听边想。它适合闲聊。它的代价是容易抢话，说到一半还要改口。'];
+  const row = (title: string, cells: string[], sources: unknown[]) => ({ title, cells, sources });
+  const draw = (sources: unknown[], cells = ['开口慢，听者走神', '易抢话，会改口']) => parseChapterFigures({ figures: [{ after: 1, diagram: { type: 'compare', title: '两种方案对照', columns: ['甲方案', '乙方案'], rows: [row('做法与场合', ['先听完，适合正式场合', '边听边想，适合闲聊'], [['甲方案先听完再回答', '它适合正式场合'], '乙方案边听边想……它适合闲聊']), row('代价', cells, sources)] } }] }, body, '', false, [], ['compare'])[0].spec as any;
+  const [a, b] = [['甲方案先听完再回答', '它的代价是开口慢，听的人容易走神'], ['乙方案边听边想', '它的代价是容易抢话，说到一半还要改口']];
+  assert.equal(draw([a, b]).rows.length, 2, '不相邻的几句也可以');
+  assert.throws(() => draw([[...a, '甲方案在各地都已经普及'], b]), /代价」×「甲方案」[^]*正文里没有「甲方案在各地/);
+  assert.throws(() => draw([[...a, '乙方案边听边想'], b]), /「乙方案边听边想」说的是别的对象/);
+  assert.throws(() => draw([[...a, ...a, '它适合正式场合'], b]), /原句超过 4 句/);
+  assert.throws(() => draw([a, b], ['成熟稳妥可靠', '易抢话，会改口']), /用词对不上/);
+  assert.throws(() => draw([[], b], ['成熟稳妥可靠', '易抢话，会改口']), /没有抄原句/);
+});
+
+it('副标题谈稿子时只去掉副标题；图名或格子谈稿子的仍退回', () => {
+  const body = ['甲方案先听完再回答，延迟较高。', '乙方案边听边想，延迟较低。'];
+  const draw = (over: object, cell = '较高') => parseChapterFigures({ figures: [{ after: 1, diagram: { type: 'compare', title: '两种方案对照', columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听完再回答', '边听边想'], sources: body }, { title: '延迟', cells: [cell, '较低'], sources: body }], ...over } }] }, body, '', false, [], ['compare'])[0].spec as any;
+  assert.equal(draw({ subtitle: '正文写明的两个方面' }).subtitle, '');
+  assert.equal(draw({ subtitle: '方式不同，延迟也不同' }).subtitle, '方式不同，延迟也不同');
+  assert.throws(() => draw({ title: '正文写明的两种方案' }), /在谈稿子/);
+  assert.throws(() => draw({}, '正文说延迟较高'), /在谈稿子/);
+});
+
+it('补“可能”时按原句放回原来的位置，找不到位置的不补；别的限定放在最前面', () => {
+  assert.equal(placeHedge('联想干扰当前判断', '可能', ['旧的联想可能会干扰当前的判断']), '联想可能干扰当前判断');
+  assert.equal(placeHedge('更快回答', '可能', ['甲方案可能更快回答']), '可能更快回答');
+  assert.equal(placeHedge('联想干扰当前判断', '可能', ['结果可能不同']), '');
+  assert.equal(placeHedge('更快回答', '理论上', []), '理论上更快回答');
+  const spec = parseFigureSpec({ ...table(['甲', '乙'], [['风险', ['联想干扰当前判断', '没有风险']], ['速度', ['快', '慢']]]) });
+  const claims = figureClaims([spec]);
+  const claim = claims.find((x) => x.value === '联想干扰当前判断')!;
+  const source = '旧的联想可能干扰当前的判断';
+  const out = mendFigures([{ after: 1, spec }], { checked: true, claims, bad: [], hedged: [{ claim, next: '可能联想干扰当前判断', source }], stray: [], hedges: [], minor: '' }, source + '。');
+  assert.match(JSON.stringify(out.figures), /联想可能干扰当前判断/);
 });

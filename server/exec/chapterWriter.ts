@@ -53,6 +53,7 @@ import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes,
 import { recheckEvidence } from './evidencePack.ts';
 import { claimReason, evidenceRequest, figureClaims, judgeClaims, parseEvidence, type Evidence } from './figureEvidence.ts';
 import { allowedTypes, USE_COMPARE } from './figureQuotes.ts';
+import type { FigureType } from '../../src/shared/figureLayout.ts';
 import { FIGURE_TOKENS, QUOTE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
@@ -3096,6 +3097,8 @@ export async function writeChapters(p: {
       // 轻量模型改过仍不合格，请强模型画一次；只是换图型没换成的不用
       // 强模型只是 JSON 没写完整的，再给它一次
       let brokenJson = false;
+      /** 退回的上一稿：重画时只改被点名的地方 */
+      let last: { type: string; text: string } | undefined;
       // 直接请强模型的章也要能带着原因改一次
       const tries = () => light() + (strongDraw && !spare ? (strongFirst ? CHAPTER_DRAWS : hard ? 2 : 1) : 0) + (brokenJson ? 1 : 0) + (misreads && strongDraw && !hard ? 1 : 0);
       for (let attempt = 0; attempt < tries() && !figures; attempt++) {
@@ -3106,12 +3109,21 @@ export async function writeChapters(p: {
         byStrong = Boolean(strongTurn);
         // 剩余额度不够时直接用步骤图示，不为画图耗尽预算
         if (p.remaining() < tokensOf(texts.join('').length) + room + 1500) break;
+        const types: FigureType[] | undefined = offered && avoid ? ['compare'] : offered;
+        // 要换图型的不带上一稿，免得照着原样再画
+        const before = types && last && (!avoid || last.type === 'compare') && last.text.length <= 8000 ? last.text : undefined;
+        last = undefined;
         figures = await optional(ask(
           strongTurn ? strongDraw : stages.sections,
           '绘制第 ' + (i + 1) + ' 章图示' + (strongTurn ? (strongFirst && attempt ? '（强模型修复）' : '（强模型）') : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
-          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, { ...again, types: offered && avoid ? ['compare'] : offered }),
+          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, { ...again, types, last: before }),
           room,
-          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep, offered && avoid ? ['compare'] : offered),
+          (o): PlacedFigure[] | undefined => {
+            const drafts: any[] = Array.isArray(o?.figures) ? o.figures : [];
+            const kinds = drafts.map((x) => String(x?.diagram?.type ?? ''));
+            last = drafts.length ? { type: kinds.every((x) => x === 'compare') ? 'compare' : 'other', text: JSON.stringify(o) } : undefined;
+            return parseChapterFigures(o, texts, takeaway, attempt > 0, keep, types);
+          },
           (reason) => { error = reason; return undefined; },
         ), undefined);
         const chapterText = texts.join('\n') + '\n' + takeaway;
