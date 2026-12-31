@@ -41,7 +41,7 @@ import { type Leeway, applyFinalCheck, BLOCK, checkHints, foreignWords, freshSen
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
 import { cutAll, dropArrangements, limited, looksBack, sweep, type Guard } from './finalSweep.ts';
 import { doubtCautions, doubtNotes, honestHeading, lostPhrases, parseSourceDoubts, sourceDoubtRequest, sourceDoubtTask, usesLost, type SourceDoubt } from './sourceDoubts.ts';
-import { isExtra, mustLeft, pieceBudget, spendKind, spendNote, type PieceSize } from './pieceBudget.ts';
+import { isExtra, mustLeft, pieceBudget, sourceTokens, spendKind, spendNote, type PieceSize } from './pieceBudget.ts';
 import { STATED_RULES } from './statedFacts.ts';
 import { onlyAddsChapter } from './finalDraft.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
@@ -1675,7 +1675,7 @@ export async function writeChapters(p: {
   /** 部署方显式设了上限的以设置为准，软预算不超过它 */
   const setLimits = () => {
     if (!plan.pieces || limits) return;
-    size = { source: tokensOf(totalChars), words: plan.pieces.count * plan.pieces.words, pieces: plan.pieces.count, visual: Boolean(plan.visual) };
+    size = { source: docs.reduce((n, d) => n + sourceTokens(d.fullText), 0), words: plan.pieces.count * plan.pieces.words, pieces: plan.pieces.count, visual: Boolean(plan.visual) };
     const own = pieceBudget(size);
     limits = process.env.AGENTPOD_NATIVE_MAX_TOKENS ? { soft: Math.min(own.soft, p.remaining()), hard: p.remaining() } : own;
   };
@@ -2390,7 +2390,7 @@ export async function writeChapters(p: {
       if (!first) { unsure.push(...batch); continue; }
       const doubtful = [...first.baseless, ...first.silent];
       if (!doubtful.length) continue;
-      if (!affordable(tokensOf(totalChars) + 3000)) {
+      if (!affordable((size?.source ?? 0) + 3000)) {
         // 只看过相关段落，不能断定全文没有：不删，写明没有确认
         skipped.add('新写句子的全文复查');
         unsure.push(...doubtful);

@@ -16,7 +16,7 @@ import { copiedPassages, relisted, reassignLists, repeatedInside, saidAgain, sim
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
-import { pieceBudget, spendKind } from '../server/exec/pieceBudget.ts';
+import { pieceBudget, sourceTokens, spendKind } from '../server/exec/pieceBudget.ts';
 import { figureReply, groundingReply, isFigureCheck, readingReply } from './grounding-fake.ts';
 import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import { withRedraw, withRework } from '../server/exec/rework.ts';
@@ -1019,6 +1019,17 @@ it('软预算和硬上限按篇数、篇幅、资料量算：四讲、约 2 万 
   assert.equal(spendKind('通读资料：存疑、必讲清单和分工'), '读资料和定大纲');
   assert.equal(spendKind('重写没采用的改法：讲座1'), '核对和校对');
   assert.equal(spendKind('核对讲座1图示'), '画图');
+});
+
+it('资料用量按汉字和其他字符分别估：同样长度，夹英文越多越少', () => {
+  assert.equal(sourceTokens('听完再回答，'), 4);
+  assert.equal(sourceTokens('latency 20'), 3);
+  assert.equal(sourceTokens('先听完 latency'), 5);
+  // 自编的中英混排资料，约 4.3 万字符：按每字符 0.7 会估到 3 万
+  const mixed = '甲方案先听完再回答，延迟较高；streaming response 可以边听边答，' .repeat(1050);
+  const source = sourceTokens(mixed);
+  assert.ok(mixed.length > 42_000 && source < mixed.length * 0.55, mixed.length + ' ' + source);
+  assert.ok(pieceBudget({ source, words: 20_000, pieces: 4, visual: true }).hard <= 800_000, String(source));
 });
 
 it('预计超软预算时停可选步骤：每讲只画一张，正文、核对、错字校对和每讲一张图照做；交付说明写用量和原因', async (t) => {

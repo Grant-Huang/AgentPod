@@ -7,6 +7,16 @@
  */
 /** source：资料全文的 Token；words：全部成稿的字数；pieces：篇数 */
 export interface PieceSize { source: number; words: number; pieces: number; visual: boolean }
+/**
+ * 资料约多少 Token，只用于算预算：汉字和全角标点每个 0.6，其余字符每个 0.3。
+ * 系数取自 DeepSeek 公布的换算比例（https://api-docs.deepseek.com/zh-cn/quick_start/token_usage），智谱没有公布比例，用别的模型会有出入。
+ * 判断窗口放不放得下全文时不用它，仍按每字符 0.7 从严估。
+ */
+export function sourceTokens(text: string): number {
+  const wide = (text.match(/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/g) ?? []).length;
+  return Math.ceil(wide * 0.6 + (text.length - wide) * 0.3);
+}
+
 /** 各阶段的预计用量；系数按“四讲、约 2 万 Token 附件”两次从头整跑的分步记录取整 */
 export interface Forecast { front: number; write: number; check: number; proof: number; figures: number }
 
