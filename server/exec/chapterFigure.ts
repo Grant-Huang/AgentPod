@@ -5,7 +5,7 @@
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
 import type { Hedge } from './acceptance.ts';
-import { inChapter, UNSAID } from './figureEvidence.ts';
+import { EVERY, inChapter, UNSAID } from './figureEvidence.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 import { voiced } from './polish.ts';
@@ -25,7 +25,7 @@ export interface PlacedFigure { after: number; spec: FigureSpec }
 export const FIGURE_GUIDE =
   '先判断本章最值得画的内容是什么结构，再选对应的图型，不要把什么都画成方框连线：\n' +
   '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"正文写明的进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点，gate 不超过 25 字；gate 只写“满足什么才能进入下一阶段”，这一阶段的效果、特点写进 points；各阶段的 title 和 time 都不能重复\n' +
-  '- compare：同一组维度下比较 2–4 个对象、做法或前后状态；对象有 5–7 个时，把对象写成 rows、维度写成 columns。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行，正文没说的格子写“正文未说明”，不要拿相近的内容填；多数格子没说的那一行或那一列就不要；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
+  '- compare：同一组维度下比较 2–4 个对象、做法或前后状态；对象有 5–7 个时，把对象写成 rows、维度写成 columns。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行，每一格写的必须是这一行、这一列自己的内容，例如“边界”只写它自己的边界；正文没说全的列或行优先不要，确实要留的，没说的格子写“正文未说明”，不要拿别的对象或相近的内容填；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
   '- checks：依次过关的检查、排查或拦截，多数关有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理（没有就留空），不要写成缺陷描述。同一个对象要逐关通过、前一关不过就到不了后一关，才用它；范围内外的清单、待办和已定未定的事项、并列的要求都不是过关，用 compare 或 relation，或者不画。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–8 项\n' +
   '- cycle：原文写明最后一步的结果回到第一步、反复进行；几种情形各用一种做法、只有先后没有回头的都不算。{"type":"cycle","title":"","subtitle":"","steps":[{"title":"","detail":""}],"center":"循环的作用"}，3–6 步\n' +
   '- relation：以上都不合适的分流汇合、层级依赖。{"type":"relation","title":"","subtitle":"","zones":[{"id":"a","title":"","beside":false,"nodes":[{"id":"n1","title":"","detail":""}]}],"edges":[{"from":"n1","to":"n2","label":"","kind":"main"}]}；' +
@@ -178,7 +178,8 @@ function settleBlanks(spec: FigureSpec): FigureSpec {
   if (rows.length < 2 || columns.length < 2) throw Error('对照表里正文没说的格子太多，撑不起一张表。换正文逐项说到的维度，或换别的内容画');
   rows = rows.map((r) => ({ ...r, cells: r.cells.filter((_, i) => keep[i]) }));
   const partial = rows.some((r) => r.cells.includes(UNSAID));
-  return { ...spec, columns, rows, highlight: columns.includes(spec.highlight) ? spec.highlight : '', subtitle: partial && /每|都|均|各有|全部/.test(spec.subtitle) ? '' : spec.subtitle };
+  if (partial && EVERY.test(spec.title)) throw Error('图名说「' + spec.title + '」，表里却有正文没说的格子。去掉没说全的那一列或那一行，或改图名');
+  return { ...spec, columns, rows, highlight: columns.includes(spec.highlight) ? spec.highlight : '', subtitle: partial && EVERY.test(spec.subtitle) ? '' : spec.subtitle };
 }
 /** 正文写明结果回到开头的说法 */
 const RETURNS = /回到|返回|回流|反馈|循环|闭环|反复|周而复始|下一轮|新一轮|再次|重新|迭代|又(?:从|会|进入|开始)/;

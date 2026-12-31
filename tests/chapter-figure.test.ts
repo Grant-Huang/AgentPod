@@ -5,6 +5,7 @@ import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.
 import { addHedges, figureRequest, figureSvg, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
+import { countMismatches } from '../server/exec/sourceFidelity.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
 
 const table = (columns: string[], rows: [string, string[]][]) => ({ type: 'compare', title: '图名', columns, rows: rows.map(([title, cells]) => ({ title, cells })) });
@@ -185,4 +186,20 @@ it('核对图时逐格、逐条连线要正文依据，由代码查依据在不�
   const steps = parseFigureSpec({ type: 'cycle', title: '循环', steps: [{ title: '记录' }, { title: '分析' }, { title: '调整' }] });
   assert.ok(figureClaims([steps]).some((x) => x.text === '「调整」之后又回到「记录」'));
   assert.ok(figureClaims([{ steps: ['先听', '再答'] }]).some((x) => x.text === '「先听」之后是「再答」'));
+});
+
+it('图名说“每个都有”时要逐项成立：表里有没说的格子就退回，没有空格子的也要找依据；普通图名不查', () => {
+  const text = ['甲法快但不稳，乙法稳但慢，丙法省钱。甲法适合急件，乙法适合大厂。'];
+  const spec = (title: string, last: string) => ({ ...table(['快慢', '适合谁'], [['甲法', ['快但不稳', '适合急件']], ['乙法', ['稳但慢', '适合大厂']], ['丙法', ['省钱', last]]]), title });
+  assert.throws(() => place(spec('每种做法都有适合的人', ''), text), /图名说「每种做法都有适合的人」/);
+  assert.equal(place(spec('三种做法对照', ''), text).length, 1);
+  const named = (title: string) => figureClaims([parseFigureSpec(spec(title, '适合小厂'))]).some((x) => x.text.startsWith('图名'));
+  assert.deepEqual([named('每种做法都有适合的人'), named('三种做法对照'), named('首都与均衡负载')], [true, false, false]);
+});
+
+it('“第五个方向”“第五类”是序号，不与后面的表格行数比；真的总数不符照报', () => {
+  const list = '\n\n| 名称 | 说明 |\n|---|---|\n' + ['一', '二', '三'].map((x) => '| ' + x + ' | 说明 |').join('\n');
+  assert.deepEqual(countMismatches('下面看第五个方向，它的做法见表：' + list), []);
+  assert.deepEqual(countMismatches('第五类做法见下表：' + list), []);
+  assert.equal(countMismatches('以下五种做法见表：' + list).length, 1);
 });

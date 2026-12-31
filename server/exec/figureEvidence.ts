@@ -17,7 +17,10 @@ export interface Claim { id: number; figure: number; kind: 'text' | 'blank' | 's
 export type Evidence = { id: number; source: string; fits: boolean };
 type Drawn = FigureSpec | { steps: string[] };
 
-/** 列出图里所有要核对的地方。图名是概括，不逐条找依据；副标题没有依据时由代码去掉，不必重画 */
+/** 说到“每个”“都”的图名和副标题，要对每一项都成立 */
+export const EVERY = /每|(?<!首|大)都|均(?!衡|匀)|各有|全部|所有/;
+
+/** 列出图里所有要核对的地方。图名是概括，只有说到“每个”“都”的才查；副标题没有依据时由代码去掉，不必重画 */
 export function figureClaims(specs: Drawn[]): Claim[] {
   const out: Claim[] = [];
   specs.forEach((spec, k) => {
@@ -28,6 +31,7 @@ export function figureClaims(specs: Drawn[]): Claim[] {
       spec.steps.forEach((x, i) => { add(x); if (i) add('「' + spec.steps[i - 1] + '」之后是「' + x + '」'); });
       return;
     }
+    if (EVERY.test(spec.title)) add('图名：' + spec.title);
     if (spec.subtitle) add('副标题：' + spec.subtitle, 'subtitle');
     if ('rows' in spec) {
       for (const r of spec.rows) r.cells.forEach((c, i) => {
@@ -63,7 +67,7 @@ export function figureClaims(specs: Drawn[]): Claim[] {
 export const claimLines = (claims: Claim[]): string =>
   'checks 逐条回答下面每个编号，一条不漏：source 逐字抄正文里直接说明这一处的原句（要两句才说得清的，用“……”隔开，不改写、不概括）；' +
   'fits 写这句原文能不能直接说明这一处。先看问的是谁的哪一方面，再看原句说的是不是它：「甲」×「边界」问的是甲的边界，原句说的是乙，或说的是甲的原理、背景，都写 false；' +
-  '“之后是”“又回到”和连线，要原句写明这个先后、回流或关系，只是两件事都提到了不算，两种情形各用一种做法也不是先后；找不到原句的 source 留空，fits 写 false。' +
+  '“之后是”“又回到”和连线，要原句写明这个先后、回流或关系，只是两件事都提到了不算，两种情形各用一种做法也不是先后；找不到原句的 source 留空，fits 写 false。图名、副标题里的“每个”“都”“全部”，有一项不成立就写 false。' +
   '写着“' + UNSAID + '”的格子，正文确实没说就写 true，source 留空；正文其实说了的写 false，source 抄那一句。只是漏了“可能”“理论上”这类限定的，fits 仍写 true，另在 problems 里写 certainty。\n' +
   claims.map((x) => x.id + '. ' + '图 ' + (x.figure + 1) + ' ' + x.text).join('\n') + '\n';
 

@@ -242,11 +242,10 @@ export function countMismatches(markdown: string) {
   const found: string[] = [];
   lines.forEach((line, i) => {
     if (ITEM.test(line) || line.trim().startsWith('|') || /此处|节选|仅列|部分/.test(line)) return;
-    const m = PROMISE.exec(line);
+    // “第五类”“第五个方向”是序号，不是总数，先去掉再找
+    const counted = line.replace(/第(?:\d{1,2}|[一二两三四五六七八九十]{1,3})/g, '第');
+    const m = PROMISE.exec(counted);
     if (!m) return;
-    // “第五类”是序号，不是总数
-    const number = m[1] ?? m[2];
-    if (line[line.indexOf(number, m[1] ? m.index + 1 : m.index) - 1] === '第') return;
     let j = i + 1;
     while (j < lines.length && !lines[j].trim()) j++;
     const table = lines[j]?.trim().startsWith('|') ?? false;
@@ -260,7 +259,7 @@ export function countMismatches(markdown: string) {
       else if (row.trim() && !/^\s{2,}/.test(row)) break;
     }
     if (table) items -= 2; // 表头与分隔行
-    const promised = [toNumber(m[1] ?? m[2]), ...[...line.matchAll(COUNT)].map((x) => toNumber(x[1]))];
+    const promised = [toNumber(m[1] ?? m[2]), ...[...counted.matchAll(COUNT)].map((x) => toNumber(x[1]))];
     if (items >= 2 && !promised.includes(items)) found.push('“' + line.trim().slice(0, 40) + '”实际列了 ' + items + ' 项');
   });
   return found;
