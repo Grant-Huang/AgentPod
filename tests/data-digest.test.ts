@@ -167,3 +167,26 @@ it('时间点即使明确标为 min 也不求和，普通数字字符串不按�
   assert.doesNotMatch(text({ items: [{ from: 0, to: 5 }, { from: 5, to: '2026-01-01T00:00:00Z' }] }), /共 \d+ 分钟/);
   assert.doesNotMatch(text({ items: [{ from: '1', to: '5' }, { from: '5', to: '9' }] }), /共 \d+ 分钟/);
 });
+
+it('按十进制四舍五入：恰好一半的进位，不受二进制误差影响，也不重复舍入', () => {
+  const units = { 'items.rate': 'ratio' };
+  // 302÷320=0.94375，二进制里略小于一半，直接截断会写成 94.37%
+  assert.match(text({ items: [{ ok: 141, all: 150, rate: 0.94 }, { ok: 161, all: 170, rate: 0.9471 }] }, units), /302÷320=94\.38%/);
+  // 1235÷10000=0.1235；2469÷20000=0.12345 只舍入一次是 0.123，先留四位再留三位会变成 0.124
+  assert.match(text({ items: [{ kwh: 1235, pcs: 10000, per: 0.1235 }, { kwh: 1234, pcs: 10000, per: 0.1234 }] }), /2469÷20000=0\.123(?!\d)/);
+  // 负数同样按绝对值进位；大整数原样写出
+  assert.match(text({ items: [{ gap: -1.0005 }, { gap: 2 }] }), /-1\.001/);
+  assert.match(text({ items: [{ qty: 1234567890123456 }, { qty: 2 }] }, { 'items.qty': '件' }), /qty 合计 1234567890123458/);
+});
+
+it('没写单位、只有 0 和 1 或各行相同的列不相加，空值不算另一种取值', () => {
+  const rows = (values: (number | null)[]) => ({ items: values.map((cover, i) => ({ shift: i % 2 ? 'B' : 'A', cover, pcs: 10 + i })) });
+  for (const values of [[1, 1, 1, null], [1, 0, 1, 1], [100, 100, null, 100]]) {
+    const out = text(rows(values));
+    assert.doesNotMatch(out, /cover 合计/);
+    assert.match(out, /没有算总计：[^。]*cover/, '写明没有算，由模型对照明细判断');
+    assert.match(out, /shift=A：2 条，pcs 合计 22/, '其他件数照常合计');
+  }
+  // 来源写明了单位的计数照常相加
+  assert.match(text(rows([1, 0, 1, 1]), { 'items.cover': '件' }), /cover 合计 3/);
+});

@@ -38,7 +38,9 @@ const show = (v: unknown): string => (blank(v) ? '空值'
   : typeof v !== 'object' ? String(v)
   : Array.isArray(v) && v.some(isRow) && JSON.stringify(v).length > 300 ? v.length + ' 条明细（未展开）' : JSON.stringify(v)).replace(/\s+/g, ' ');
 const numeric = (v: unknown) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && NUMERIC.test(v.trim()));
-const round = (n: number, digits = 3) => String(Number(n.toFixed(digits)));
+/** 按十进制四舍五入。302÷320=0.94375 在二进制里略小于一半，toFixed 会舍掉，所以先收到 15 位有效数字 */
+const round = (n: number, digits = 3) => (Number.isInteger(n) ? String(n)
+  : String(Math.sign(n) * Math.round(Number((Math.abs(n) * 10 ** digits).toPrecision(15))) / 10 ** digits));
 const percent = (n: number) => round(n * 100, 2) + '%';
 
 /** 嵌套对象按“父.子”展开成一层；数组原样保留 */
@@ -185,6 +187,9 @@ function ratioOf(rows: Row[], ratio: string, numbers: string[]): [string, string
     if (a !== b && known.every((r) => fits(r, a, b))) return [a, b];
 }
 
+/** 除空值外至少有两种取值，而且不全是 0 和 1 */
+const varied = (known: number[]) => new Set(known).size > 1 && known.some((v) => v !== 0 && v !== 1);
+
 /** 一张清单的合计行；每行都能单独引用。total 是已剔除的来源汇总行数，partial 表示来源分页或截断过 */
 function summarize(name: string, rows: Row[], around: Row, units: Record<string, string>, totals: Set<number>, partial: boolean): string[] {
   const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
@@ -215,7 +220,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const entity = id ? undefined : groups.filter((g) => g.known === 'text').reduce<(typeof groups)[number] | undefined>((a, b) => (!a || b.by.size > a.by.size ? b : a), undefined);
   // 单位不同的数相加没有意义。来源写明了单位的列，整张清单和各分组都合计；没写单位的整数列只在同一对象、同一批次内合计：
   // 单位可能写在字段说明的文字里，代码认不准，不断言“来源没有写单位”，由模型对照说明判断。
-  // 没写单位又带小数的多是比率或目标值，各行相同的多是标准值，都不合计
+  // 没写单位又带小数的多是比率或目标值，各行相同的多是标准值，只有 0 和 1 的可能是覆盖率，都不合计
   // 对象列有空值的，那几行可能是小计或总计，再相加会重复，也不合计
   const rollup = !spans && Boolean(entity?.by.has('空值'));
   const sums = rollup ? [] : numbers.filter((c) => minutes(c) && !POINT.test(c) && !pair?.includes(c) && !ratios.has(c)).slice(0, MAX_SUMS);
@@ -228,7 +233,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const countable = rollup ? [] : numbers.filter((c) => !minutes(c) && !POINT.test(c) && !pair?.includes(c) && !ratios.has(c) && !inputs.has(c));
   const declared = countable.filter((c) => unitOf(c) && !NOT_ADDITIVE.test(unitOf(c))).slice(0, MAX_SUMS);
   const unlabeled = countable.filter((c) => !unitOf(c) && !UNIT_COLUMN.test(c) && rows.every((r) => blank(r[c]) || Number.isInteger(Number(r[c]))) &&
-    new Set(rows.map((r) => show(r[c]))).size > 1).slice(0, MAX_SUMS);
+    varied(rows.flatMap((r) => (blank(r[c]) ? [] : [Number(r[c])])))).slice(0, MAX_SUMS);
   /** own：这些行属于同一个对象或批次；note 紧跟在条数后面，放到句末会被看漏 */
   const measure = (at: number[], own = false, note = '') => {
     const parts = [at.length + ' 条' + note];
@@ -244,7 +249,7 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
     for (const [c, [a, b]] of rollup ? [] : ratios) {
       const known = at.filter((i) => numeric(rows[i][c]) && numeric(rows[i][a]) && numeric(rows[i][b]));
       const [above, below] = [a, b].map((x) => known.reduce((s, i) => s + Number(rows[i][x]), 0));
-      if (below) parts.push(c + '（' + a.split('.').at(-1) + '÷' + b.split('.').at(-1) + '）=' + round(above) + '÷' + round(below) + '=' + write(c)(Number((above / below).toFixed(4))) + (known.length < at.length ? '（' + (at.length - known.length) + ' 条为空，未计）' : ''));
+      if (below) parts.push(c + '（' + a.split('.').at(-1) + '÷' + b.split('.').at(-1) + '）=' + round(above) + '÷' + round(below) + '=' + write(c)(above / below) + (known.length < at.length ? '（' + (at.length - known.length) + ' 条为空，未计）' : ''));
     }
     return parts.join('，');
   };
