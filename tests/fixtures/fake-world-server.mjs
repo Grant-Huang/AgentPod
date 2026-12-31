@@ -119,7 +119,7 @@ const queryOps = (domain) => [
           fields: [{ name: 'plan_quantity', type: 'number', meaning: '计划量' }],
           status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
         },
-        // SHIFT_HISTORY=on：再加 2025 年 12 月每天两班，分页返回
+        // SHIFT_HISTORY=on：再加 2025-11-30 至 12-31 每天两班，分页返回
         // SHIFTS=on：列出班次，明细里含读达成所需的产线、班次、日期
         ...(process.env.SHIFTS === 'on' ? [{
           id: `${domain}.production.shifts`, label: '列出班次', capability: 'production', kind: 'query', tool: 'list_shifts', produces: 'shift_plans@1', parameters: process.env.SHIFT_HISTORY === 'on' ? [{ name: 'offset', type: 'integer', min_value: 0 }] : [],
@@ -392,7 +392,7 @@ function query(a) {
     const row = (shift, local_date, from, to, status) => ({ line: 'LINE-A', shift, local_date, start_at: `${local_date}T${from}:00-08:00`, end_at: `${local_date}T${to}:00-08:00`, status });
     const items = [row('A', '2026-12-27', '06:00', '14:00', 'in_progress'), row('B', '2026-12-26', '14:00', '22:00', 'ended')];
     if (process.env.SHIFT_HISTORY !== 'on') return reply({ items, total: 2, next_offset: null });
-    for (let d = 31; d > 0; d--) for (const s of ['B', 'A']) items.push(row(s, `2025-12-${String(d).padStart(2, '0')}`, s === 'A' ? '06:00' : '14:00', s === 'A' ? '14:00' : '22:00', 'ended'));
+    for (let d = 31; d >= 0; d--) for (const s of ['B', 'A']) items.push(row(s, d ? `2025-12-${String(d).padStart(2, '0')}` : '2025-11-30', s === 'A' ? '06:00' : '14:00', s === 'A' ? '14:00' : '22:00', 'ended'));
     const from = args.offset ?? 0;
     return reply({ items: items.slice(from, from + 25), total: items.length, next_offset: from + 25 < items.length ? from + 25 : null });
   }
