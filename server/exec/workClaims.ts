@@ -18,6 +18,10 @@ const clauses = (s: string) => s.split(/[，,。！!？?；;\n]/).map((x) => x.t
 export const claimsDone = (text: string) => clauses(text).some((c) => DONE.test(c) && (ABOUT_FILE.test(c) || /^(?:我|已|共改)/.test(c)));
 /** 说接下来会去改、去生成，或者正在后台做 */
 export const promisesWork = (text: string) => PENDING.test(text) || clauses(text).some((c) => PROMISE.test(c) && ABOUT_FILE.test(c));
+/** 整条回答只是照抄系统的“后台执行中”，没有任何内容。要改文稿、出文件的请求由 correctFalseClaims 说明 */
+export const onlyPromises = (text: string, prompt: string) => !asksWork(prompt) && text.length < 200 && PENDING.test(text) && !/\n\s*[|#>-]/.test(text);
+export const ONLY_PROMISES_NUDGE = '你只说了会去处理，没有给出结果，也没有任何任务在后台执行。请现在就调用工具取数，直接写出答案；取不到就说明取不到。';
+export const ONLY_PROMISES_REPLY = '这次没有得出结果：模型只说会去处理，没有实际取数或作答，也没有任务在后台执行。请重试，或换用更强的模型。';
 /** 说文件已经改完或生成好；必须点明是文件，保存记忆、更新工作流之类不算 */
 const claimsFile = (text: string) => clauses(text).some((c) => DONE.test(c) && ABOUT_FILE.test(c));
 /** 这次是要改东西、出文件 */

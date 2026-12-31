@@ -16,7 +16,7 @@ import { after, describe, it } from 'node:test';
 import type { StreamEvent } from '../src/shared/types.ts';
 import {
   asksNewsAndPlant, asksSiteFact, newsPart, looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE,
-  UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures,
+  UNREAD_FIGURES_NOTICE, UNREAD_FIGURES_REPLY, unsupportedFigures, inventsDataSet, statesPlantRecords,
 } from '../server/world/planAnswer.ts';
 
 describe('looksLikeSkippedWorldTools：像"计划/否认"而不是回答', () => {
@@ -264,6 +264,38 @@ describe('主循环：没读到数据就给出数值', () => {
     assert.ok(derived.text.startsWith(UNREAD_FIGURES_NOTICE) && derived.text.endsWith('约为 89.5%。'), derived.text);
     const reused = await run('我们工厂今天的计划产量是多少？', [{ text: '计划 190 件。' }], undefined, history);
     assert.equal(reused.text, '计划 190 件。');
+  });
+
+  // 提问里没有任何现场词，只看提问认不出来
+  const LIST = '把每个成品的用料、已发和在库件数列成一张表';
+  const talk = [{ role: 'user' as const, content: '零件批次 PX-12 有问题，影响了 KD-801 和 KD-802，其中 100 件已退回' }, { role: 'assistant' as const, content: '报告已生成。' }];
+  const TABLE = '| 成品 | 用料 | 已发 | 在库 |\n| --- | --- | --- | --- |\n| KD-801 | 350 | 210 | 140 |\n| KD-802 | 420 | 260 | 160 |';
+
+  it('提问认不出是现场问题时看回答：给对话里的编号列出整套没依据的数量，提醒后仍编造就不显示', async () => {
+    const r = await run(LIST, [{ text: TABLE }], undefined, talk);
+    assert.equal(r.bodies.length, 2);
+    assert.equal(r.text, UNREAD_FIGURES_REPLY, '历史里有一个数，不能当作整套数据的依据');
+    const read = await run(LIST, [{ text: TABLE }, summary, { text: '工单汇总共 3 件。' }], undefined, talk);
+    assert.equal(read.text, '工单汇总共 3 件。');
+  });
+
+  it('不误拦：数字来自对话、问算法或举例、没有自称来自系统的一般性对比', () => {
+    const given = '| KD-801 | 350 |\n| KD-802 | 420 |';
+    assert.ok(statesPlantRecords(TABLE, given) && !unsupportedFigures('| KD-801 | 350 |\n| KD-802 | 420 |', given));
+    assert.ok(statesPlantRecords('根据 MES 记录，库存 88 件', ''));
+    assert.ok(!statesPlantRecords('| RTX-4090 | 450 |\n| RTX-3090 | 350 |', 'RTX-4090 和 RTX-3090 怎么选'));
+    assert.ok(!statesPlantRecords('库存周转一般按 12 次算，安全库存留 15%', '怎么定安全库存'));
+    assert.ok(inventsDataSet(TABLE, '100 件') && !inventsDataSet('两批合计 770 件', given));
+    assert.ok(inventsDataSet('系统记录显示 KD-801 在库 91 件，KD-802 在库 92 件', given) && !inventsDataSet('按上面的数，占比 45.5% 和 54.5%', given));
+  });
+
+  it('只照抄“后台执行中”、没有内容：提醒一次，仍不作答就如实说明', async () => {
+    const echo = '我会处理「' + LIST + '」。（后台执行中，你可以继续提问）';
+    const again = await run(LIST, [{ text: echo }, { text: echo }], undefined, talk);
+    assert.equal(again.bodies.length, 2);
+    assert.match(again.text, /这次没有得出结果/);
+    const good = await run(LIST, [{ text: echo }, summary, { text: '工单汇总共 3 件。' }], undefined, talk);
+    assert.equal(good.text, '工单汇总共 3 件。');
   });
 
   it('用户说不要查、或问的是概念，不干预', async () => {

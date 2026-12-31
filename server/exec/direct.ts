@@ -9,6 +9,7 @@ import { type GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
 import { DIRECT_SYSTEM_PROMPT, parseDirectProtocol } from './router.ts';
 import type { DirectProtocolResult } from './router.ts';
 import { claimsDone, promisesWork } from './workClaims.ts';
+import { asksGeneral, NO_LOOKUP, statesPlantRecords, unsupportedFigures } from '../world/planAnswer.ts';
 
 const PLAIN_SYSTEM_PROMPT =
   '你是 AgentPod 的 C-Agent。请用简洁、准确的简体中文直接回答用户（用户指定其他语言时除外）。无法确定的内容请明确说明，不要编造。';
@@ -60,6 +61,8 @@ export async function runDirect(params: {
   emit: (ev: StreamEvent) => void;
   startedAt: number;
   signal?: AbortSignal;
+  /** 接入了业务系统，Native 可以去查 */
+  worlds?: boolean;
 }): Promise<DirectResult> {
   const { prompt, history, rollingSummary, settings, tables, docs, allowRoute, emit, startedAt } = params;
 
@@ -101,6 +104,11 @@ export async function runDirect(params: {
     parsed={target:'native',text:''};
   // Direct 改不了文稿、出不了文件，也不会启动后台任务：说做了或会去做，就交给能执行的一层
   if (parsed.target === 'complete' && (claimsDone(parsed.text) || (parsed.decision?.task_type !== 'clarify' && promisesWork(parsed.text))))
+    parsed = { ...parsed, target: 'native', text: '' };
+  // Direct 查不了业务系统：写出了对话里没有的工厂数值，就交给能查数的一层
+  const given = [prompt, ...history.map((h) => h.content), rollingSummary ?? ''].join('\n');
+  if (params.worlds && parsed.target === 'complete' && !asksGeneral(prompt) && !NO_LOOKUP.test(prompt) &&
+      statesPlantRecords(parsed.text, given) && unsupportedFigures(parsed.text, given))
     parsed = { ...parsed, target: 'native', text: '' };
   let firstOutputMs: number | undefined;
   if (parsed.target === 'complete' && parsed.text) {
