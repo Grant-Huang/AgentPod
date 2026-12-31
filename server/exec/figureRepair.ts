@@ -1,0 +1,97 @@
+/**
+ * 图示局部修补：核对指出的几处由代码去掉，没被点错的内容和别的图原样留下，不整张重画。
+ *
+ * 反复重画又贵又会带进新错（实测：10 章里 5 章因此没有图）。只有去掉后图名的数量对不上、
+ * 撑不起一张图，或关系图断开时，才说明原因、交给调用方重画一次。
+ */
+import type { FigureSpec } from '../../src/shared/figureLayout.ts';
+import { type Claim, EVERY, UNSAID } from './figureEvidence.ts';
+import { sharedIn } from './overlap.ts';
+import { normalizeQuote } from './sourceFidelity.ts';
+
+const DIGITS = '零一二三四五六七八九十';
+const COUNTED = /(?<![第\d.零一二三四五六七八九十])(\d{1,2}|十?[一二两三四五六七八九]|十)(?=\s*(?:大|个|种|类|项|条|步|关|层|点|组|方|篇|段|阶段|环节))/g;
+/** 图名、副标题里说到的数量 */
+export const countsIn = (s: string): number[] => [...s.matchAll(COUNTED)].map(([, x]) => {
+  if (/^\d+$/.test(x)) return Number(x);
+  const n = [...x.replace('两', '二')].map((c) => DIGITS.indexOf(c));
+  return n.length === 1 ? n[0] : 10 + n[1];
+});
+/** 图名说的正是原来的数量，去掉之后就对不上了 */
+const miscounts = (title: string, was: number, now: number): boolean => was !== now && countsIn(title).includes(was);
+/** 副标题里的数量对不上时直接去掉副标题 */
+const subtitleFor = (spec: FigureSpec, ...changes: [number, number][]): string => (changes.some(([a, b]) => miscounts(spec.subtitle, a, b)) ? '' : spec.subtitle);
+
+type Table = Extract<FigureSpec, { type: 'compare' }>;
+/** 去掉几行几列，让剩下的表里没有 hole 指的格子，并且留下的格子最多；撑不起两行两列、或图名的数量对不上时返回空 */
+export function dropHoles(spec: Table, hole: (row: number, col: number) => boolean): Table | undefined {
+  let best: { rows: number[]; cols: number[] } | undefined;
+  // 最多 4 列，逐种取法试；列定了，该留哪些行也就定了
+  for (let mask = 1; mask < 1 << spec.columns.length; mask++) {
+    const cols = spec.columns.flatMap((_, i) => (mask & (1 << i) ? [i] : []));
+    const rows = spec.rows.flatMap((_, r) => (cols.some((c) => hole(r, c)) ? [] : [r]));
+    if (rows.length < 2 || cols.length < 2 || miscounts(spec.title, spec.rows.length, rows.length) || miscounts(spec.title, spec.columns.length, cols.length)) continue;
+    const size = rows.length * cols.length;
+    const top = best ? best.rows.length * best.cols.length : 0;
+    // 一样多时少去掉一列：列是比较的对象，行只是维度
+    if (size > top || (size === top && cols.length > best!.cols.length)) best = { rows, cols };
+  }
+  // 图名说“每个都有”，去掉一部分就不再成立
+  if (!best || (EVERY.test(spec.title) && best.rows.length * best.cols.length < spec.rows.length * spec.columns.length)) return undefined;
+  const { rows, cols } = best;
+  const columns = cols.map((c) => spec.columns[c]);
+  return { ...spec, columns, highlight: columns.includes(spec.highlight) ? spec.highlight : '', rows: rows.map((r) => ({ ...spec.rows[r], cells: cols.map((c) => spec.rows[r].cells[c]) })),
+    subtitle: subtitleFor(spec, [spec.rows.length, rows.length], [spec.columns.length, columns.length]) };
+}
+/** 同一行各格说的几乎一样，对照不出差别 */
+export const sameCells = (cells: string[]): boolean => cells.every((x, i) => x !== UNSAID && normalizeQuote(x).length >= 4 && cells.slice(i + 1).every((y) => Math.min(sharedIn(x, y), sharedIn(y, x)) >= 0.8));
+
+/** 关系图里有线连着的部分分成几块；连到分区的线等于连着里面的各节点 */
+function pieces(spec: Extract<FigureSpec, { edges: unknown }>): number {
+  const inside = new Map(spec.zones.map((z) => [z.id, z.nodes.map((n) => n.id)] as const));
+  const sets: Set<string>[] = [];
+  for (const e of spec.edges) {
+    const ids = [e.from, e.to].flatMap((id) => [id, ...(inside.get(id) ?? [])]);
+    const near = sets.filter((x) => ids.some((id) => x.has(id)));
+    const all = new Set([...ids, ...near.flatMap((x) => [...x])]);
+    for (const x of near) sets.splice(sets.indexOf(x), 1);
+    sets.push(all);
+  }
+  return sets.length;
+}
+/** 去掉几条连线，连同因此没有线的节点和空了的分区 */
+function dropEdges(spec: Extract<FigureSpec, { edges: unknown }>, gone: number[]): FigureSpec | string {
+  if (!gone.length) return spec;
+  const edges = spec.edges.filter((_, i) => !gone.includes(i));
+  if (!edges.length) return '去掉不对的连线后没有关系可画';
+  const linked = (id: string, list: typeof edges) => list.some((e) => e.from === id || e.to === id);
+  const zones = spec.zones.map((z) => ({ ...z, nodes: z.nodes.filter((n) => linked(n.id, edges) || linked(z.id, edges) || !(linked(n.id, spec.edges) || linked(z.id, spec.edges))) }))
+    .filter((z) => z.nodes.length);
+  const next = { ...spec, zones, edges };
+  if (pieces(next) > pieces(spec)) return '去掉不对的连线后，图断成了几块';
+  const nodes = (x: typeof next) => x.zones.reduce((n, z) => n + z.nodes.length, 0);
+  const changes: [number, number][] = [[nodes(spec), nodes(next)], [spec.zones.length, zones.length], ...spec.zones.map((z): [number, number] => [z.nodes.length, zones.find((y) => y.id === z.id)?.nodes.length ?? 0])];
+  if (changes.some(([a, b]) => miscounts(spec.title, a, b))) return '去掉不对的内容后，图名说的数量对不上';
+  return { ...next, subtitle: subtitleFor(spec, ...changes) };
+}
+
+/** 把点错的几处去掉；去不掉时返回原因 */
+export function repairFigure(spec: FigureSpec, bad: Claim[]): FigureSpec | string {
+  const at = (part: string) => bad.filter((x) => x.at[0] === part);
+  const hit = (part: string, ...place: number[]) => at(part).some((x) => place.every((v, k) => x.at[k + 1] === v));
+  if (at('title').length) return '图名没有依据：' + spec.title;
+  if (at('order').length) return '先后关系没有依据：' + at('order').map((x) => x.text).join('；');
+  const base = at('subtitle').length ? { ...spec, subtitle: '' } : spec;
+  if ('rows' in base) return at('cell').length ? dropHoles(base, (r, c) => hit('cell', r, c)) ?? '去掉不对的格子后撑不起一张表，或图名的数量对不上' : base;
+  if ('stages' in base) return { ...base, stages: base.stages.map((s, i) => ({ ...s, time: hit('time', i) ? '' : s.time, gate: hit('gate', i) ? '' : s.gate, points: s.points.filter((_, k) => !hit('point', i, k)) })) };
+  if ('checks' in base) {
+    if (at('result').length) return '全部通过后的结果没有依据';
+    // 去掉标准的检查项只剩名称，整项去掉；“不通过时”可以留空
+    const checks = base.checks.flatMap((c, i) => (hit('detail', i) ? [] : [{ ...c, fail: hit('fail', i) ? '' : c.fail }]));
+    if (miscounts(base.title, base.checks.length, checks.length)) return '去掉不对的检查项后，图名说的数量对不上';
+    return { ...base, checks, subtitle: subtitleFor(base, [base.checks.length, checks.length]) };
+  }
+  if ('steps' in base) return { ...base, steps: base.steps.map((s, i) => (hit('detail', i) ? { ...s, detail: '' } : s)), center: at('center').length ? '' : base.center };
+  const ids = base.zones.flatMap((z) => z.nodes.map((n) => n.id));
+  return dropEdges({ ...base, zones: base.zones.map((z) => ({ ...z, nodes: z.nodes.map((n) => (hit('detail', ids.indexOf(n.id)) ? { ...n, detail: '' } : n)) })) }, at('edge').map((x) => x.at[1] as number));
+}

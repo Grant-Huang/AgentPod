@@ -21,7 +21,7 @@ export function groundingReply(text: string): string | undefined {
 /** 图示核对：编号清单里每条都引用正文里最长的一行；extra 换掉其中几条的回答 */
 export const figureReply = (text: string, problems: unknown[] = [], extra: (claim: string) => object | undefined = () => undefined): string => {
   const source = text.split('\n正文\n').at(-1)!.split('\n结论：')[0].split(/\n+/).reduce((a, b) => (b.length > a.length ? b : a), '');
-  return JSON.stringify({ problems, checks: [...text.split('\n正文\n')[0].matchAll(/^(\d+)\. (图 \d+ .*)$/gm)].map((m) => ({ id: Number(m[1]), source, fits: true, ...extra(m[2]) })) });
+  return JSON.stringify({ problems, checks: [...text.split('\n正文\n')[0].matchAll(/^(\d+)\. (图 \d+ .*)$/gm)].map((m) => ({ id: Number(m[1]), source, verdict: 'yes', ...extra(m[2]) })) });
 };
 /** 逐句核对请求里编了号的句子 */
 export const draftSentences = (text: string) =>

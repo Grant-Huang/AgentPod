@@ -240,7 +240,7 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
 
 /** 图里的名称和归属是否与正文一致；画图的模型常把相邻两项的内容标混 */
 export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], paragraphs: string[], takeaway: string, /** note 是用户对图的意见；strange 是代码在正文里没找到的字 */ more: { note?: string; strange?: string[] } = {}) =>
-  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"id":1,"source":"正文里的原句","fits":true}],"problems":[{"type":"owner|opposite|count|certainty|link|invented|minor","text":"图里写的是什么、正文是什么","old":"","new":""}]}。先写 checks，再写 problems。' + claimLines(figureClaims(specs)) + 'problems 的类型：\n' +
+  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"id":1,"source":"正文里的原句","verdict":"yes|hedge|no","new":""}],"problems":[{"type":"owner|opposite|count|certainty|link|invented|minor","figure":1,"id":0,"text":"图里写的是什么、正文是什么","old":"","new":""}]}。先写 checks，再写 problems；checks 里已经写 no 或 hedge 的不要在 problems 里重复，核对后没有错的不写。problems 里 figure 写第几张图，id 写对应的编号，说的是行名、列名、节点名称、分区归属这类没有编号的写 0。' + claimLines(figureClaims(specs)) + 'problems 的类型：\n' +
   'owner：把甲的名称、内容或归属标在乙名下，图名和副标题把说甲的话安到乙上、节点放进不属于它的分区也算。opposite：意思、方向或先后与正文相反，包括缩写之后变成相反的意思。count：图名或正文说有几项，图里数量不符或漏了项。' +
   'invented：图里写出了正文没有的具体内容（做法、特点、例子、原因），哪怕合理也算；正文只说几类对象应当不同，图里却逐格填出各自怎样的，就是这一类，不能算 minor。写着“原因”“动力”“导致”“结果”的格子和连线逐个查：正文没有明说这层因果的算 invented，与正文主张相反的算 opposite；gate（进入下一阶段的条件）写的不是正文里的条件，也算 invented。图名和副标题的概括不算。' +
   'certainty：正文说可能、理论上、有条件或只是推测，图里画成确定的结果。link：连线的起点、终点或方向与正文说的关系不符，例如把甲的延伸连到乙。kind 为 feedback 的连线只表示结果回流，用来表示对比、差别的也算 link。这两类会让读者理解错，不能算 minor。' +
@@ -250,15 +250,23 @@ export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], 
   specs.map((x, i) => '图 ' + (i + 1) + ' ' + JSON.stringify(x)).join('\n') + '\n正文\n' + paragraphs.join('\n') + '\n结论：' + takeaway;
 const INVENTED = /(?:正文|原文|资料)[^。；]{0,12}(?:没有|未|没)(?:明确|具体)?(?:提到|提及|写|说|给出|列出|出现|展开)|演绎|推演|自行补充/;
 const MISREAD = /(?:可能|理论上|或许|未必|不一定|推测)[^。；]{0,40}(?:确定|必然|肯定|一定会)|(?:确定|必然|肯定)[^。；]{0,40}(?:可能|或许|未必|不一定|推测)|(?:连到|连向|指向|连接到)[^。；]{0,40}(?:正文|应|而不是|不是|错)|连线[^。；]{0,20}(?:错|不符|相反)/;
-/** wrong：标错对象、意思相反、数量不符、把可能画成确定或连错对象，这张图不能用；没写类别的也算。minor：措辞出入，只记下来 */
+/** 审核自己写明没有错、只是记一下的 */
+const FINE = /(?<![不未非])无误|没有(?:问题|错误|出入)|仅(?:作|供)?记录|(?<!不)与正文一致|不算(?:错|问题)/;
 export type Hedge = { old: string; next: string; text: string };
-export function parseFigureCheck(data: any): { wrong: string; minor: string; /** 补几个字就对的，由代码替换 */ hedges: Hedge[] } {
+/** id 是核对清单里的编号，0 表示说的是整张图；figure 从 0 数，-1 表示没写 */
+export type FigureProblem = { id: number; figure: number; text: string };
+/** wrong：标错对象、意思相反、数量不符、把可能画成确定或连错对象，没写类别的也算。minor：措辞出入，只记下来 */
+export function parseFigureCheck(data: any): { wrong: FigureProblem[]; minor: string; /** 补几个字就对的，由代码替换 */ hedges: Hedge[] } {
   if (!Array.isArray(data?.problems)) throw Error('缺少 problems');
+  const said = (x: any) => str(typeof x === 'string' ? x : x?.text, 200);
   // 说的就是连错对象、把可能画成确定，却标成 minor 的，按说的内容算
-  const severe = (x: any) => x?.type !== 'minor' || MISREAD.test(str(x?.text, 200)) || (INVENTED.test(str(x?.text, 200)) && !/图名|标题/.test(str(x?.text, 200)));
+  const severe = (x: any) => x?.type !== 'minor' || MISREAD.test(said(x)) || (INVENTED.test(said(x)) && !/图名|标题/.test(said(x)));
   const hedge = (x: any) => x?.type === 'certainty' && str(x.old, 200) && str(x.new, 200) && x.old !== x.new;
-  const all = data.problems.slice(0, 8);
-  const of = (fatal: boolean) => all.filter((x: any) => !hedge(x) && severe(x) === fatal)
-    .map((x: any) => str(typeof x === 'string' ? x : x?.text, 200)).filter(Boolean).join('；');
-  return { wrong: of(true), minor: of(false), hedges: all.filter(hedge).map((x: any) => ({ old: str(x.old, 200), next: str(x.new, 200), text: str(x.text, 200) })) };
+  const all = data.problems.slice(0, 8).filter((x: any) => said(x) && !FINE.test(said(x)));
+  const whole = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+  return {
+    wrong: all.filter((x: any) => !hedge(x) && severe(x)).map((x: any) => ({ id: whole(x?.id), figure: whole(x?.figure) - 1, text: said(x) })),
+    minor: all.filter((x: any) => !hedge(x) && !severe(x)).map(said).join('；'),
+    hedges: all.filter(hedge).map((x: any) => ({ old: str(x.old, 200), next: str(x.new, 200), text: said(x) })),
+  };
 }

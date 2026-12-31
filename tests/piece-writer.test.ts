@@ -888,22 +888,70 @@ it('去掉谈安排的话之后每句仍完整：能去定语的只去定语，�
   assert.equal(JSON.stringify(kept), before);
 });
 
-it('核对图逐处要依据：说明不了这一格的重画，编的依据补问一次仍找不到也重画；没做成核对的提示用户', async (t) => {
+it('核对图逐处要依据：说明不了、又去不掉的重画一次，编的依据补问一次；没做成核对的提示用户', async (t) => {
   const isCheck = (x: string) => x.includes('核对图示与正文') || x.includes('为图示的这几处补上正文依据');
   const go = (answer: (x: string) => string | undefined) => {
     let drawn = 0;
     return run(t, (x) => (drawing(x) ? (/为第 1 章/.test(x) ? compare(drawn++ ? '改对的图' : '标错的图') : compare('两种方案')) : isCheck(x) && x.includes('为图示') === false && !x.includes('标错的图') ? undefined : isCheck(x) ? answer(x) : undefined), undefined, drawPrompt);
   };
   const first = (c: { calls: { text: string }[] }) => c.calls.filter((x) => /为第 1 章[^]*配图，只返回/.test(x.text));
-  const misfit = await go((x) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { fits: false } : undefined)));
+  const misfit = await go((x) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { verdict: 'no' } : undefined)));
   assert.equal(misfit.error, undefined);
   assert.equal(misfit.saved.sections[0].figures[0].spec.title, '改对的图');
   assert.match(first(misfit)[1].text, /没有对应的依据：「延迟」×「甲方案」这一格：较高/);
-  assert.equal(count(misfit.calls, '为图示的这几处补上正文依据'), 0, '已经有确定的错，不必补问');
+  assert.equal(count(misfit.calls, '为图示的这几处补上正文依据'), 0, '每处都答了，不必补问');
   const fake = await go((x) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { source: '甲方案的延迟是各方案里最高的一种' } : undefined)));
   assert.equal(count(fake.calls, '为图示的这几处补上正文依据'), 1);
   assert.equal(fake.saved.sections[0].figures[0].spec.title, '改对的图');
   const silent = await go(() => '{"problems":[]}');
   assert.equal(silent.saved.sections[0].figures[0].spec.title, '标错的图');
   assert.match(silent.text, /第 1 章的图没能逐处核对依据/);
+});
+
+it('核对点错的一格由代码去掉，不重画；一篇一张合格的图都没有时写进未达标', async (t) => {
+  const three = compare('两种方案').replace('"rows":[', '"rows":[{"title":"叫法","cells":["甲方案","乙方案"]},');
+  const isCheck = (x: string) => x.includes('核对图示与正文');
+  const mended = await run(t, (x) => (drawing(x) ? three : isCheck(x) ? figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { verdict: 'no', source: '' } : undefined)) : undefined), undefined, drawPrompt);
+  assert.equal(mended.error, undefined);
+  assert.deepEqual(mended.saved.sections[0].figures[0].spec.rows.map((r: { title: string }) => r.title), ['叫法', '方式']);
+  assert.equal(count(mended.calls, '图与正文不一致'), 0);
+  assert.doesNotMatch(mended.text, /一张合格的图都没有/);
+  const none = await run(t, (x) => (drawing(x) ? compare('两种方案') : isCheck(x) ? figureReply(x, /章图示|两种方案/.test(x) ? [{ type: 'owner', figure: 1, text: '整张图标反了' }] : []) : undefined), undefined, drawPrompt);
+  assert.match(none.text, /未达标[^]*讲座1一张合格的图都没有/);
+  assert.ok(none.calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章')).length === 2, '修不成的只重画一次');
+  const redrawn = await run(t, (x) => (drawing(x) ? compare('两种方案') : undefined), withRedraw(none.saves.at(-1), [1, 2, 3, 4].map((chapter) => ({ chapter }))), drawPrompt);
+  assert.doesNotMatch(redrawn.text, /一张合格的图都没有/, '全部重画之后重新算');
+  assert.deepEqual(redrawn.saved.sections.map((s: { paragraphs: string[] }) => s.paragraphs), none.saved.sections.map((s: { paragraphs: string[] }) => s.paragraphs));
+  assert.ok(redrawn.calls.every((c) => drawing(c.text) || isCheck(c.text)), '除画图和核对外不调用模型');
+});
+
+it('清单放不下的一组整组没讲时，核对前先补一段；仍没有的写进未达标', async (t) => {
+  const word = (n: number) => mark(n) + '件';
+  const tables = Array.from({ length: 17 }, (_, k) => '## 清单' + mark(k + 700) + '\n\n| 名称 | 级别 |\n|---|---|\n' + [0, 1, 2].map((r) => '| ' + (k === 16 ? ['红灯告警', '黄灯提示', '绿灯放行'][r] : word(k * 3 + r)) + ' | 高 |').join('\n')).join('\n\n');
+  const doc = getDocumentContexts([createManualDocumentContext('多表手册', source.fullText + '\n\n' + tables + '\n').docId])[0];
+  const listed = '涉及' + Array.from({ length: 48 }, (_, n) => word(n)).join('、') + '。';
+  const go = (add: string) => run(t, (x) => x.includes('必讲清单：从头到尾找出') ? JSON.stringify({ lists: [], found: Array.from({ length: 17 }, (_, k) => ({ n: k + 1, must: true })) })
+    : x.includes('现在一次写完整个讲座1') ? '## 方案\n' + listed + '\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : x.includes('这一组整组没有讲') ? '【第 1 处】\n' + x.split('\n原稿：')[1].split('\n\n以下是资料里相关的段落')[0] + add + '\n【完】' : undefined, undefined, prompt, undefined, doc);
+  const filled = await go('\n\n告警分三级：\n- 红灯告警，马上停机。\n- 黄灯提示，留意变化。\n- 绿灯放行，照常运行。');
+  assert.equal(filled.error, undefined);
+  assert.ok(filled.saved.extras.some((x: { items: string[] }) => x.items.includes('红灯告警')));
+  assert.match(filled.html!, /黄灯提示/);
+  assert.doesNotMatch(filled.text, /基本没有讲到/);
+  const missed = await go('');
+  assert.match(missed.text, /未达标[^]*共 3 项，基本没有讲到：红灯告警/);
+});
+
+it('归别的章、那一章已经讲到的表格行，本章重复的可以删；归属章没讲到的不许删', async (t) => {
+  const rows = '| 故障 | 对策 |\n|---|---|\n' + faults.map((x) => '| ' + x.join(' | ') + ' |').join('\n');
+  const again = '这里把八种故障再列一遍：' + faults.map((x) => x.join('时要')).join('；') + '。';
+  const go = (first: string) => run(t, (x) => x.includes('没有写明归哪一章') ? '{"places":[{"id":1,"chapter":1}]}'
+    : x.includes('现在一次写完整个讲座1') || x.includes('现在重写整个讲座1') ? '## 方案\n' + first + '\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : x.includes('现在一次写完整个讲座2') ? '## 检验\n' + again + '\n\n' + filler('检验', 60) + '\n\n> 结论：要验。\n\n## 数据\n' + filler('数据', 60) + '\n\n> 结论：要数据。'
+    : x.includes('定稿核对') && x.includes('这里把八种故障再列一遍') ? fixesText([{ chapter: 3, from: 1, to: 1, type: 'repeat', why: '与第 1 章重复', evidence: '', text: '故障的处理办法前面讲过，检验时直接按那张表逐项核对结果。' }]) : undefined, undefined, prompt, undefined, manual);
+  const kept = await go(rows);
+  assert.equal(kept.error, undefined);
+  assert.doesNotMatch(JSON.stringify(kept.saved.sections[2].paragraphs), /再列一遍/);
+  const only = await go('常见故障后面再说。');
+  assert.match(only.html!, /按基准块重新标定原点/, '别处没讲到，删了就全文都没有');
 });

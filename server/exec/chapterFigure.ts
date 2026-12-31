@@ -4,8 +4,9 @@
  *
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
-import type { Hedge } from './acceptance.ts';
-import { EVERY, inChapter, UNSAID } from './figureEvidence.ts';
+import type { FigureProblem, Hedge } from './acceptance.ts';
+import { claimReason, EVERY, inChapter, UNSAID, type Claim } from './figureEvidence.ts';
+import { dropHoles, repairFigure, sameCells } from './figureRepair.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 import { voiced } from './polish.ts';
@@ -170,6 +171,13 @@ const BLANK = /^(?:(?:正文|原文|资料|文中)(?:中|里)?(?:未|没有?|无
 function settleBlanks(spec: FigureSpec): FigureSpec {
   if (!('rows' in spec)) return spec;
   let rows = spec.rows.map((r) => ({ ...r, cells: r.cells.map((c) => (BLANK.test(c.trim()) ? UNSAID : c)) }));
+  // 各格说的一样的行对照不出差别，能去就去
+  const same = rows.map((r) => sameCells(r.cells));
+  const empty = (r: number, c: number) => rows[r].cells[c] === UNSAID;
+  if (!rows.some((r, i) => same[i] || r.cells.includes(UNSAID))) return spec;
+  // 去掉有空格子的行或列后仍留得下一半以上内容的，成品里就不出现“正文未说明”
+  const whole = dropHoles({ ...spec, rows }, (r, c) => same[r] || empty(r, c)) ?? dropHoles({ ...spec, rows }, empty);
+  if (whole && whole.rows.length * whole.columns.length * 2 >= rows.length * spec.columns.length) return whole;
   if (!rows.some((r) => r.cells.includes(UNSAID))) return spec;
   // 先去掉几乎全空的行，免得它把各列都拖成空的
   rows = rows.filter((r) => r.cells.filter((c) => c === UNSAID).length * 2 <= r.cells.length);
@@ -247,6 +255,65 @@ export function addHedges(figures: PlacedFigure[], hedges: Hedge[], chapter: str
   return { figures: out, failed };
 }
 const HEDGES = ['可能', '理论上', '或许', '有时', '往往', '通常', '多数', '未必', '不一定', '推测', '有望', '如果', '大约', '部分'];
+
+/** 一次核对的结果：bad 是没有依据的几处，stray 是没有编号、说整张图的问题 */
+export type FigureReview = { checked: boolean; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string };
+/**
+ * 按核对结果修图：漏了限定的补字，没有依据的去掉那一处，都不再请模型。
+ * 修不成的放进 failed，由调用方决定要不要重画；没被点到的图原样留下
+ */
+export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapter: string): { figures: PlacedFigure[]; failed: string[]; notes: string[] } {
+  const notes: string[] = [];
+  const failed: string[] = [];
+  const bad = [...review.bad];
+  const stray = [...review.stray];
+  let all = figures;
+  const patch = (old: string, tries: string[]): boolean => tries.some((next) => {
+    if (!next || next === old) return false;
+    const result = addHedges(all, [{ old, next, text: '' }], chapter);
+    if (result.failed.length) return false;
+    all = result.figures;
+    notes.push('补上漏掉的限定：「' + old + '」→「' + next + '」');
+    return true;
+  });
+  for (const { claim, next, source } of review.hedged) {
+    // 模型没写好补法时，把原句里的限定放到最前面
+    const word = HEDGES.find((w) => source.includes(w) && !claim.value.includes(w));
+    if (!claim.value || !patch(claim.value, [next, word ? word + claim.value : ''])) bad.push(claim);
+  }
+  for (const x of review.hedges) if (!patch(x.old, [x.next])) {
+    const k = figures.findIndex((y) => figureTexts(y.spec).includes(x.old));
+    // 编号清单已经逐处问过，这里对不上位置的只记下来
+    if (k >= 0) stray.push({ id: 0, figure: k, text: x.text || x.old + ' 应为 ' + x.next });
+  }
+  const quoted = (text: string) => [...text.matchAll(/「([^」]{2,})」/g)].map((m) => m[1]);
+  const about = (x: FigureProblem, k: number) => {
+    if (x.figure >= 0 && x.figure < figures.length) return x.figure === k;
+    const hits = figures.flatMap((y, i) => (quoted(x.text).some((q) => figureTexts(y.spec).some((t) => t.includes(q))) ? [i] : []));
+    return !hits.length || hits.includes(k);
+  };
+  const kept = all.flatMap(({ after, spec }, k): PlacedFigure[] => {
+    const own = stray.filter((x) => about(x, k));
+    // 只说副标题的，去掉副标题就行
+    const minor = own.filter((x) => /^[^，。；]{0,6}副标题/.test(x.text));
+    const fatal = own.filter((x) => !minor.includes(x));
+    const spots = bad.filter((x) => x.figure === k);
+    if (fatal.length) { failed.push(fatal.map((x) => x.text).join('；')); return []; }
+    if (!spots.length && !minor.length) return [{ after, spec }];
+    const next = repairFigure(minor.length ? { ...spec, subtitle: '' } : spec, spots);
+    const said = [...spots.map((x) => x.text), ...minor.map((x) => x.text)].join('；');
+    try {
+      if (typeof next === 'string') throw Error(next);
+      const done = { after, spec: parseChapterFigure(next, chapter) };
+      notes.push('去掉没有依据的内容：' + said);
+      return [done];
+    } catch (e) {
+      failed.push([claimReason(spots), e instanceof Error ? e.message : String(e)].filter(Boolean).join('。'));
+      return [];
+    }
+  });
+  return { figures: kept, failed, notes };
+}
 
 /** 对照表的各行（或各列）就是正文里某张表的各行：等于把表重画一遍 */
 function sameTable(spec: FigureSpec, paragraphs: string[]): string {

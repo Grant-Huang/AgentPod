@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.ts';
-import { addHedges, figureRequest, figureSvg, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
+import { addHedges, figureRequest, figureSvg, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
+import { countsIn, repairFigure } from '../server/exec/figureRepair.ts';
 import { countMismatches } from '../server/exec/sourceFidelity.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
 
@@ -50,9 +51,9 @@ it('正文只说应当不同，图里逐格编出来的退回；个别找不到�
 
 it('核对说正文没有写、或把“理论上”画成确定的，标成 minor 也按不合格算；措辞出入仍可用', () => {
   const check = (type: string, text: string) => parseFigureCheck({ problems: [{ type, text }] });
-  assert.ok(check('invented', '图里多了例子').wrong);
-  assert.ok(check('minor', '图里写工程师看接口，正文没有提到').wrong);
-  assert.ok(check('minor', '正文是理论上可行，图里写成确定可行').wrong);
+  assert.ok(check('invented', '图里多了例子').wrong.length);
+  assert.ok(check('minor', '图里写工程师看接口，正文没有提到').wrong.length);
+  assert.ok(check('minor', '正文是理论上可行，图里写成确定可行').wrong.length);
   assert.ok(check('minor', '图名用词正文没有写').minor);
   assert.ok(check('minor', '「先听完」缩写成「听完」').minor);
 });
@@ -116,7 +117,7 @@ it('只丢了限定的由代码补上；借机改内容、正文没有的限定�
   for (const [old, next] of [['能缩短等待', '可能缩短等待'], ['能缩短等待', '理论上换油延长寿命'], ['没有这一格', '理论上没有这一格'], ['能缩短等待', '能缩短等待吧']]) assert.equal(go(old, next).failed.length, 1, next);
   const parsed = parseFigureCheck({ problems: [{ type: 'certainty', text: '丢了限定', old: '能缩短等待', new: '理论上能缩短等待' }, { type: 'certainty', text: '推测画成确定' }] });
   assert.equal(parsed.hedges.length, 1);
-  assert.equal(parsed.wrong, '推测画成确定', '没给改法的仍要重画');
+  assert.deepEqual(parsed.wrong.map((x) => x.text), ['推测画成确定'], '没给改法的仍要重画');
 });
 
 it('阶段图的假条件、重名，不回流的反馈线都不放', () => {
@@ -172,9 +173,9 @@ it('核对图时逐格、逐条连线要正文依据，由代码查依据在不�
   ]);
   assert.match(figureCheckRequest([relation], chapter, ''), /3\. 图 1 连线「听完」→「回答」/);
   const given = parseEvidence({ checks: [
-    { id: 1, source: '甲方案先听完再回答，延迟较高', fits: true }, { id: 2, source: '', fits: true },
-    { id: 3, source: '甲方案先听完再回答', fits: false }, { id: 4, source: '乙方案明确写了适用边界', fits: true },
-    { id: 5, source: '甲方案先听完再回答……乙方案把思考放到后台', fits: true }, { id: 6, source: '甲方案先听完再回答，延迟较高。', fits: true },
+    { id: 1, source: '甲方案先听完再回答，延迟较高', verdict: 'yes' }, { id: 2, source: '', verdict: 'yes' },
+    { id: 3, source: '甲方案先听完再回答', verdict: 'no' }, { id: 4, source: '乙方案明确写了适用边界', verdict: 'yes' },
+    { id: 5, source: '甲方案先听完再回答……乙方案把思考放到后台', verdict: 'yes' }, { id: 6, source: '甲方案先听完再回答，延迟较高。', verdict: 'yes' },
   ] })!;
   const { wrong, unsure } = judgeClaims(claims, given, chapter);
   assert.deepEqual(wrong.map((x) => x.id), [3], '原句是真的，但说的不是边界');
@@ -202,4 +203,59 @@ it('“第五个方向”“第五类”是序号，不与后面的表格行数�
   assert.deepEqual(countMismatches('下面看第五个方向，它的做法见表：' + list), []);
   assert.deepEqual(countMismatches('第五类做法见下表：' + list), []);
   assert.equal(countMismatches('以下五种做法见表：' + list).length, 1);
+});
+
+it('引出表格的是最后一句；段中“分成两个阶段”说的是别的事，不与表格行数比', () => {
+  const list = '\n\n| 名称 | 说明 |\n|---|---|\n' + ['一', '二', '三'].map((x) => '| ' + x + ' | 说明 |').join('\n');
+  assert.deepEqual(countMismatches('第五个方向需要分成两个阶段：先准备，然后生成。两种做法的区别见下表：'.replace('两种做法的', '') + list), []);
+  assert.equal(countMismatches('先说背景。以下五种做法见表：' + list).length, 1);
+});
+
+/** 按图里的文字找到要改的那几处 */
+const spots = (spec: Parameters<typeof repairFigure>[0], ...parts: string[]) => figureClaims([spec]).filter((x) => parts.some((y) => x.text.includes(y)));
+
+it('局部修补对照表：错一格去掉那一行或那一列，留下的最多；图名数量对不上、撑不起一张表的说明原因', () => {
+  const make = (title: string, rows = 3) => parseFigureSpec({ ...table(['甲', '乙'], ([['快慢', ['快', '慢']], ['稳定', ['差', '好']], ['费用', ['高', '低']]] as [string, string[]][]).slice(0, rows)), title }) as any;
+  const fixed = repairFigure(make('两种做法'), spots(make('两种做法'), '「稳定」×「甲」')) as any;
+  assert.deepEqual([fixed.columns, fixed.rows.map((r: any) => r.title)], [['甲', '乙'], ['快慢', '费用']]);
+  assert.match(repairFigure(make('三个维度的对照'), spots(make('三个维度的对照'), '「稳定」×「甲」')) as string, /数量对不上/);
+  assert.match(repairFigure(make('两种做法', 2), spots(make('两种做法', 2), '「稳定」×「甲」')) as string, /撑不起/);
+  const wide = parseFigureSpec(table(['甲', '乙', '丙'], [['快慢', ['快', '慢', '中']], ['稳定', ['差', '好', '中']], ['费用', ['高', '低', '中']], ['维护', ['难', '易', '中']]])) as any;
+  assert.deepEqual((repairFigure(wide, spots(wide, '「快慢」×「丙」', '「稳定」×「丙」', '「费用」×「丙」')) as any).columns, ['甲', '乙'], '一列错得多就去掉那一列');
+  assert.deepEqual(countsIn('第三讲：两种做法、12 项检查'), [2, 12]);
+});
+
+it('局部修补关系图：去掉不对的连线和因此孤立的节点；图会断开或图名数量不对时不硬修', () => {
+  const graph = (title: string, edges: [string, string][]) => parseFigureSpec({ type: 'relation', title, zones: [{ id: 'a', title: '前', nodes: ['收集', '整理'].map((x, i) => ({ id: 'n' + i, title: x })) }, { id: 'b', title: '后', nodes: ['评审', '归档'].map((x, i) => ({ id: 'm' + i, title: x })) }], edges: edges.map(([from, to]) => ({ from, to, label: '', kind: 'main' })) });
+  const chain = graph('推进', [['n0', 'n1'], ['n1', 'm0'], ['m0', 'm1']]);
+  const cut = repairFigure(chain, spots(chain, '「评审」→「归档」')) as any;
+  assert.deepEqual([cut.edges.length, cut.zones[1].nodes.map((n: any) => n.title)], [2, ['评审']]);
+  assert.match(repairFigure(chain, spots(chain, '「整理」→「评审」')) as string, /断成了几块/);
+  const four = graph('四个环节', [['n0', 'n1'], ['n1', 'm0'], ['m0', 'm1']]);
+  assert.match(repairFigure(four, spots(four, '「评审」→「归档」')) as string, /数量对不上/);
+});
+
+it('核对结果分三种：漏了限定的补字，没有依据的去掉，另一张图原样留下；只说副标题的去掉副标题', () => {
+  const text = '甲方案理论上能更快回答，不稳，费用高。乙方案较慢，稳定，费用低。';
+  const one = { after: 1, spec: parseFigureSpec({ ...table(['甲', '乙'], [['快慢', ['能更快回答', '较慢']], ['稳定', ['不稳', '稳定']], ['费用', ['高', '编的']]]), subtitle: '两个都慢' }) };
+  const two = { after: 2, spec: parseFigureSpec(table(['甲', '乙'], [['稳定', ['不稳', '稳定']], ['费用', ['高', '低']]])) };
+  const claims = figureClaims([one.spec, two.spec]);
+  const find = (part: string) => claims.find((x) => x.figure === 0 && x.text.includes(part))!;
+  const given = parseEvidence({ checks: claims.map((x) => ({ id: x.id, source: text, verdict: x === find('「快慢」×「甲」') ? 'hedge' : x === find('「费用」×「乙」') ? 'no' : 'yes', new: '' })) })!;
+  const { wrong, unsure, hedged } = judgeClaims(claims, given, [text]);
+  assert.deepEqual([wrong.length, unsure.length, hedged.length], [1, 0, 1]);
+  const review = { checked: true, bad: wrong, hedged, stray: [{ id: 0, figure: 0, text: '副标题说两个都慢，与表里矛盾' }], hedges: [], minor: '' };
+  const done = mendFigures([one, two], review, text);
+  const spec = done.figures[0].spec as any;
+  assert.deepEqual([spec.rows.map((r: any) => r.title), spec.rows[0].cells[0], spec.subtitle], [['快慢', '稳定'], '理论上能更快回答', '']);
+  assert.deepEqual(done.figures[1], two);
+  assert.deepEqual(done.failed, []);
+  const mixed = mendFigures([one, two], { ...review, bad: [], hedged: [], stray: [{ id: 0, figure: 1, text: '把甲的费用标在乙名下' }] }, text);
+  assert.deepEqual([mixed.figures.length, mixed.failed.length], [1, 1], '一张错了不连累另一张');
+});
+
+it('有空格子的行去掉后仍撑得起时，成品里不写“正文未说明”；各格几乎一样的行也去掉', () => {
+  const text = ['甲快，乙慢，甲不稳，乙稳定，甲费用高，乙费用低，两种做法都要专人值守。'];
+  const spec = place(table(['甲', '乙'], [['快慢', ['快', '慢']], ['稳定', ['不稳', '稳定']], ['费用', ['费用高', '费用低']], ['边界', ['', '慢']], ['值守', ['都要专人值守', '都要专人值守']]]), text)[0].spec as any;
+  assert.deepEqual(spec.rows.map((r: any) => r.title), ['快慢', '稳定', '费用']);
 });

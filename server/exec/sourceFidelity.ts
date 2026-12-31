@@ -243,7 +243,9 @@ export function countMismatches(markdown: string) {
   lines.forEach((line, i) => {
     if (ITEM.test(line) || line.trim().startsWith('|') || /此处|节选|仅列|部分/.test(line)) return;
     // “第五类”“第五个方向”是序号，不是总数，先去掉再找
-    const counted = line.replace(/第(?:\d{1,2}|[一二两三四五六七八九十]{1,3})/g, '第');
+    // 引出清单的是最后一句；前面“需要分成两个阶段”之类说的是别的事
+    const last = line.trim().replace(/[：:。；;]+$/, '').split(/[。！？；]/).at(-1)!;
+    const counted = last.replace(/第(?:\d{1,2}|[一二两三四五六七八九十]{1,3})/g, '第');
     const m = PROMISE.exec(counted);
     if (!m) return;
     let j = i + 1;
