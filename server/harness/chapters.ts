@@ -131,7 +131,7 @@ export async function runChapterDelivery(
         const old = { ...checkpoint };
         checkpoint.stated = stated;
         // 只是多说了几件事：要点续用，大纲按新情况重列，不受影响的章节可以照搬。原来的说法变了才全部作废
-        if (stated.doc?.fullText !== before) checkpoint.draft = reusableDraft(old, checkpoint);
+        if (stated.doc?.fullText !== before) checkpoint.draft = reusableDraft(old, checkpoint, true);
       }
       if (stated.doc) sources.push(stated.doc);
     }
