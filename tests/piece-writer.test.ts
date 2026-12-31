@@ -16,7 +16,7 @@ import { copiedPassages, relisted, reassignLists, repeatedInside, saidAgain, sim
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
-import { groundingReply } from './grounding-fake.ts';
+import { figureReply, groundingReply } from './grounding-fake.ts';
 import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import { withRedraw, withRework } from '../server/exec/rework.ts';
 
@@ -886,4 +886,24 @@ it('去掉谈安排的话之后每句仍完整：能去定语的只去定语，�
   const before = JSON.stringify(kept);
   assert.equal(dropArrangements(kept, [0], () => '').kept.length, 1);
   assert.equal(JSON.stringify(kept), before);
+});
+
+it('核对图逐处要依据：说明不了这一格的重画，编的依据补问一次仍找不到也重画；没做成核对的提示用户', async (t) => {
+  const isCheck = (x: string) => x.includes('核对图示与正文') || x.includes('为图示的这几处补上正文依据');
+  const go = (answer: (x: string) => string | undefined) => {
+    let drawn = 0;
+    return run(t, (x) => (drawing(x) ? (/为第 1 章/.test(x) ? compare(drawn++ ? '改对的图' : '标错的图') : compare('两种方案')) : isCheck(x) && x.includes('为图示') === false && !x.includes('标错的图') ? undefined : isCheck(x) ? answer(x) : undefined), undefined, drawPrompt);
+  };
+  const first = (c: { calls: { text: string }[] }) => c.calls.filter((x) => /为第 1 章[^]*配图，只返回/.test(x.text));
+  const misfit = await go((x) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { fits: false } : undefined)));
+  assert.equal(misfit.error, undefined);
+  assert.equal(misfit.saved.sections[0].figures[0].spec.title, '改对的图');
+  assert.match(first(misfit)[1].text, /没有对应的依据：「延迟」×「甲方案」这一格：较高/);
+  assert.equal(count(misfit.calls, '为图示的这几处补上正文依据'), 0, '已经有确定的错，不必补问');
+  const fake = await go((x) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」') ? { source: '甲方案的延迟是各方案里最高的一种' } : undefined)));
+  assert.equal(count(fake.calls, '为图示的这几处补上正文依据'), 1);
+  assert.equal(fake.saved.sections[0].figures[0].spec.title, '改对的图');
+  const silent = await go(() => '{"problems":[]}');
+  assert.equal(silent.saved.sections[0].figures[0].spec.title, '标错的图');
+  assert.match(silent.text, /第 1 章的图没能逐处核对依据/);
 });

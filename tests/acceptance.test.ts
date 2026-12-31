@@ -16,7 +16,7 @@ import { dropBackrefs, dropRepeats, parseVoice, tidyStructure, voiced } from '..
 import { parseReader, stillThere, takeSkipped, wantsProcess } from '../server/exec/readerCheck.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
-import { draftSentences, groundingReply } from './grounding-fake.ts';
+import { figureReply, draftSentences, groundingReply } from './grounding-fake.ts';
 
 const doc = (text: string) => getDocumentContexts([createManualDocumentContext('论文讨论', text).docId])[0];
 const source = doc('甲方案先听完再回答，延迟较高。\n乙方案边听边想，把思考藏在后台进行。\n两种方案都要用独立数据来检验效果。');
@@ -203,7 +203,7 @@ it('图示与正文不一致时带着原因重画，画对了才用', async (t) 
   const figure = (title: string) => JSON.stringify({ figures: [{ after: 1, diagram: { type: 'compare', title, subtitle: '', columns: ['甲方案', '乙方案'], rows: [{ title: '方式', cells: ['先听完', '边听边想'] }, { title: '延迟', cells: ['较高', '较低'] }], highlight: '' } }] });
   const { calls, saved } = await run(t, '乙方案边听边想，把思考藏在后台进行。', true, '根据附件整理一篇团队分享讲稿，html格式，约2000字，要有svg配图', (text) =>
     text.includes('配图，只返回') ? figure(text.includes('图与正文不一致：') ? '改对的图' : '标混的图')
-    : text.includes('核对图示与正文是否一致') ? JSON.stringify({ problems: text.includes('标混的图') ? ['图里把乙方案的做法写在甲方案下'] : [] }) : undefined);
+    : text.includes('核对图示与正文是否一致') ? figureReply(text, text.includes('标混的图') ? ['图里把乙方案的做法写在甲方案下'] : []) : undefined);
   assert.equal(saved.sections[0].figures[0].spec.title, '改对的图');
   assert.ok(calls.some((c) => c.includes('配图，只返回') && c.includes('图与正文不一致：图里把乙方案的做法写在甲方案下')));
 });

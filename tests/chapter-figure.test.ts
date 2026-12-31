@@ -4,6 +4,7 @@ import { it } from 'node:test';
 import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.ts';
 import { addHedges, figureRequest, figureSvg, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
+import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
 import { layoutFigure, parseFigureSpec } from '../src/shared/figureLayout.ts';
 
 const table = (columns: string[], rows: [string, string[]][]) => ({ type: 'compare', title: '图名', columns, rows: rows.map(([title, cells]) => ({ title, cells })) });
@@ -117,12 +118,8 @@ it('只丢了限定的由代码补上；借机改内容、正文没有的限定�
   assert.equal(parsed.wrong, '推测画成确定', '没给改法的仍要重画');
 });
 
-it('空格子先退回，最后一次由代码去掉那一行；阶段图的假条件、重名，不回流的反馈线都不放', () => {
+it('阶段图的假条件、重名，不回流的反馈线都不放', () => {
   const text = ['先收集再整理，整理完成后才能进入评审。早期靠口头传递，后来靠文字保存。评审结果退回整理。', '甲法快，乙法稳，丙法省。'];
-  const blank = table(['快慢', '稳定'], [['甲法', ['快', '一般']], ['乙法', ['慢', '稳']], ['丙法', ['省', '']]]);
-  assert.throws(() => place(blank, text), /空格子/);
-  const last = parseChapterFigures({ figures: [{ after: 1, diagram: blank }] }, text, '', true);
-  assert.deepEqual((last[0].spec as { rows: { title: string }[] }).rows.map((r) => r.title), ['甲法', '乙法']);
   const stages = (...list: [string, string, string][]) => ({ type: 'timeline', title: '推进', stages: list.map(([title, time, gate]) => ({ title, time, points: ['说明'], gate })) });
   const [ok] = place(stages(['收集', '', '整理完成后才能评审'], ['整理', '', '让内容更清楚好懂'], ['评审', '', '整理完成后才能评审']), text);
   assert.deepEqual((ok.spec as { stages: { gate: string }[] }).stages.map((s) => s.gate), ['整理完成后才能评审', '', ''], '写效果的、最后一个阶段的都去掉');
@@ -140,4 +137,52 @@ it('英文行名不从单词中间断开，短括号不拆成两行', () => {
   const svg = layoutFigure(parseFigureSpec(table(['做法', '结果'], [['Asynchronous', ['边听边想', '更快']], ['Think Aloud', ['先说出来', '更稳']]])));
   assert.match(svg, />Asynchronous</);
   assert.deepEqual(wrap('古老基础设施（慢系统）', 14, 130), ['古老基础设施', '（慢系统）']);
+});
+
+it('对照表里正文没说的格子写“正文未说明”；空得多的行和列去掉，撑不起一张表的退回；副标题不再说“每个都有”', () => {
+  const text = ['甲法快但不稳，乙法稳但慢，丙法省钱，适合小厂。甲法适合急件，乙法适合大厂。'];
+  const go = (rows: [string, string[]][], subtitle = '') => (place({ ...table(['快慢', '适合谁', '边界'], rows), subtitle }, text)[0].spec as { columns: string[]; rows: { title: string; cells: string[] }[]; subtitle: string });
+  const kept = go([['甲法', ['快但不稳', '适合急件', '不稳']], ['乙法', ['稳但慢', '适合大厂', '正文未提及']], ['丙法', ['', '适合小厂', '省钱']]], '每个做法都有适用条件');
+  assert.deepEqual(kept.rows.map((r) => r.cells), [['快但不稳', '适合急件', '不稳'], ['稳但慢', '适合大厂', UNSAID], [UNSAID, '适合小厂', '省钱']]);
+  assert.equal(kept.subtitle, '');
+  const cut = go([['甲法', ['快但不稳', '适合急件', '—']], ['乙法', ['稳但慢', '适合大厂', '']], ['丙法', ['', '适合小厂', '']]]);
+  assert.deepEqual([cut.columns, cut.rows.map((r) => r.title)], [['快慢', '适合谁'], ['甲法', '乙法']], '丙法空了大半，边界整列没说');
+  assert.throws(() => go([['甲法', ['快但不稳', '', '']], ['乙法', ['稳但慢', '', '']]]), /撑不起一张表/);
+  assert.equal(go([['甲法', ['快但不稳', '适合急件', '无']], ['乙法', ['稳但慢', '适合大厂', '没有']]]).rows[0].cells[2], '无', '“无”可能是真内容');
+});
+
+it('循环图要抄出正文里回到第一步的原句；并列的两种情形画成循环的退回', () => {
+  const cycle = (back?: string) => ({ type: 'cycle', title: '改进', steps: [{ title: '记录问题' }, { title: '分析原因' }, { title: '调整做法' }], ...(back === undefined ? {} : { back }) });
+  const loop = ['先记录问题，再分析原因，然后调整做法。调整之后重新记录问题，看看有没有变好。'];
+  assert.equal(place(cycle('调整之后重新记录问题，看看有没有变好。'), loop).length, 1);
+  assert.throws(() => place(cycle(), loop), /现在没有写/);
+  assert.throws(() => place(cycle('调整之后又回到记录问题，周而复始。'), loop), /在正文里找不到/, '编的原句');
+  const either = ['卡住时先记录问题，再分析原因。需要安静时调整做法，不再说话，回到自己的房间。'];
+  assert.throws(() => place(cycle('需要安静时调整做法，不再说话，回到自己的房间。'), either), /没有说回到「记录问题」/);
+});
+
+it('核对图时逐格、逐条连线要正文依据，由代码查依据在不在正文里', () => {
+  const chapter = ['甲方案先听完再回答，延迟较高。', '乙方案把思考放到后台，边说边想。'];
+  const relation = parseFigureSpec({ type: 'relation', title: '关系', subtitle: '两种方案', zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '听完', detail: '延迟较高' }] }, { id: 'b', title: '后', nodes: [{ id: 'n2', title: '回答' }] }], edges: [{ from: 'n1', to: 'n2', label: '然后', kind: 'main' }] });
+  const claims = figureClaims([parseFigureSpec(table(['甲', '乙'], [['延迟', ['较高', UNSAID]], ['边界', ['先听完再回答', '边说边想']]])), relation]);
+  assert.deepEqual(claims.map((x) => [x.figure, x.kind, x.text]), [
+    [0, 'text', '「延迟」×「甲」这一格：较高'], [0, 'blank', '「延迟」×「乙」这一格：' + UNSAID], [0, 'text', '「边界」×「甲」这一格：先听完再回答'], [0, 'text', '「边界」×「乙」这一格：边说边想'],
+    [1, 'subtitle', '副标题：两种方案'], [1, 'text', '「听完」：延迟较高'], [1, 'text', '连线「听完」→「回答」，说明是「然后」'],
+  ]);
+  assert.match(figureCheckRequest([relation], chapter, ''), /3\. 图 1 连线「听完」→「回答」/);
+  const given = parseEvidence({ checks: [
+    { id: 1, source: '甲方案先听完再回答，延迟较高', fits: true }, { id: 2, source: '', fits: true },
+    { id: 3, source: '甲方案先听完再回答', fits: false }, { id: 4, source: '乙方案明确写了适用边界', fits: true },
+    { id: 5, source: '甲方案先听完再回答……乙方案把思考放到后台', fits: true }, { id: 6, source: '甲方案先听完再回答，延迟较高。', fits: true },
+  ] })!;
+  const { wrong, unsure } = judgeClaims(claims, given, chapter);
+  assert.deepEqual(wrong.map((x) => x.id), [3], '原句是真的，但说的不是边界');
+  assert.deepEqual(unsure.map((x) => x.id), [4, 7], '依据是编的，或没有回答');
+  assert.match(claimReason(wrong), /「边界」×「甲」/);
+  assert.match(evidenceRequest(unsure, chapter, ''), /^4\. [^]*^7\. /m);
+  assert.equal(parseEvidence({ problems: [] }), undefined);
+  assert.equal(inChapter('。', chapter), false);
+  const steps = parseFigureSpec({ type: 'cycle', title: '循环', steps: [{ title: '记录' }, { title: '分析' }, { title: '调整' }] });
+  assert.ok(figureClaims([steps]).some((x) => x.text === '「调整」之后又回到「记录」'));
+  assert.ok(figureClaims([{ steps: ['先听', '再答'] }]).some((x) => x.text === '「先听」之后是「再答」'));
 });

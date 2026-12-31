@@ -49,6 +49,7 @@ import { answerCheckRequest, answerRequest, asksQuestion, parseAnswer, parseAnsw
 import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, placeRequest } from './coverage.ts';
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
+import { claimReason, evidenceRequest, figureClaims, judgeClaims, parseEvidence, type Claim, type Evidence } from './figureEvidence.ts';
 import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, addHedges, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure , stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
@@ -2960,6 +2961,33 @@ export async function writeChapters(p: {
     /** 画到第几个要画的章 */
     let turn = 0;
     const strongDraw = sectionReviewer && modelKey(sectionReviewer.endpoint) !== modelKey(stages.sections.endpoint) ? sectionReviewer : undefined;
+    /** 核对图：逐处要依据，由代码查依据在不在正文里。没答到、依据找不到的再问一次，仍没有的算没有依据 */
+    const checkFigures = async (label: string, stage: Stage, specs: Parameters<typeof figureClaims>[0], texts: string[], takeaway: string, more?: Parameters<typeof figureCheckRequest>[3]) => {
+      const claims = figureClaims(specs);
+      const cap = Math.min(7000, 1500 + claims.length * 110);
+      const none = { wrong: '', minor: '', hedges: [] as ReturnType<typeof parseFigureCheck>['hedges'], subtitles: [] as number[], checked: false };
+      const first = await optional(ask(stage, label, figureCheckRequest(specs, texts, takeaway, more), cap,
+        (o) => ({ ...parseFigureCheck(o), given: parseEvidence(o) }), () => null as (ReturnType<typeof parseFigureCheck> & { given?: Evidence[] }) | null), null);
+      if (!first) return none;
+      const paragraphs = [...texts, takeaway];
+      let given = first.given ?? [];
+      let result = judgeClaims(claims, given, paragraphs);
+      // 已经有确定的错就要重画，不必再补问
+      const settled = Boolean(first.wrong) || result.wrong.some((x) => x.kind !== 'subtitle');
+      if (result.unsure.length && !settled) {
+        const more2 = await optional(ask(stage, label + '（补依据）', evidenceRequest(result.unsure, texts, takeaway), Math.min(7000, 800 + result.unsure.length * 110), parseEvidence, () => undefined as Evidence[] | undefined), undefined);
+        given = [...given, ...(more2 ?? [])];
+        // 两次都没有给出任何依据：是核对没做成，不是图有错
+        if (!given.length) return { ...first, subtitles: [], checked: false };
+        result = judgeClaims(claims, given, paragraphs);
+      }
+      const bad: Claim[] = settled ? result.wrong : [...result.wrong, ...result.unsure];
+      return {
+        ...first, checked: true,
+        wrong: [first.wrong, claimReason(bad.filter((x) => x.kind !== 'subtitle'))].filter(Boolean).join('；'),
+        subtitles: bad.filter((x) => x.kind === 'subtitle').map((x) => x.figure),
+      };
+    };
     for (let i = 0; i < n; i++) {
       const section = draft.sections[i];
       const job = state.redraw?.find((x) => x.chapter === i + 1);
@@ -3008,9 +3036,9 @@ export async function writeChapters(p: {
           (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep),
           (reason) => { error = reason; return undefined; },
         ), undefined);
-        const checked = figures?.length && sectionReviewer && !auditStopped ? await optional(ask(
-          sectionReviewer, '核对第 ' + (i + 1) + ' 章图示', figureCheckRequest(figures.map((x) => x.spec), texts, takeaway, { note: job?.note, strange: figures.flatMap((x) => unfamiliar(x.spec, texts.join('\n') + '\n' + takeaway)) }), 1500, parseFigureCheck, () => ({ wrong: '', minor: '', hedges: [] }),
-        ), { wrong: '', minor: '', hedges: [] }) : { wrong: '', minor: '', hedges: [] };
+        const checked = figures?.length && sectionReviewer && !auditStopped
+          ? await checkFigures('核对第 ' + (i + 1) + ' 章图示', sectionReviewer, figures.map((x) => x.spec), texts, takeaway, { note: job?.note, strange: figures.flatMap((x) => unfamiliar(x.spec, texts.join('\n') + '\n' + takeaway)) })
+          : { wrong: '', minor: '', hedges: [], subtitles: [] as number[], checked: true };
         const { minor } = checked;
         const hedged = addHedges(figures ?? [], checked.hedges, texts.join('\n') + '\n' + takeaway);
         const wrong = [checked.wrong, ...hedged.failed.map((x) => x.text || x.old + ' 应为 ' + x.next)].filter(Boolean).join('；');
@@ -3018,6 +3046,11 @@ export async function writeChapters(p: {
           figures = hedged.figures;
           state.reviewed.push('第 ' + (i + 1) + ' 章图示补上了漏掉的限定：' + checked.hedges.map((x) => '「' + x.old + '」→「' + x.next + '」').join('；'));
         }
+        if (figures && !wrong && checked.subtitles.length) {
+          state.reviewed.push('第 ' + (i + 1) + ' 章图示的副标题在正文里没有依据，已去掉');
+          figures = figures.map((x, k) => (checked.subtitles.includes(k) ? { ...x, spec: { ...x.spec, subtitle: '' } } : x));
+        }
+        if (figures && !wrong && !checked.checked) alertUser('第 ' + (i + 1) + ' 章', '第 ' + (i + 1) + ' 章的图没能逐处核对依据，请对照正文看一遍');
         if (minor && !wrong) state.reviewed.push('第 ' + (i + 1) + ' 章图示措辞与正文略有出入，仍采用：' + minor);
         if (wrong) {
           misread = true;
@@ -3054,7 +3087,7 @@ export async function writeChapters(p: {
         const headings = new Set(texts.flatMap((x) => x.split('\n')).flatMap((l) => /^\s*#{1,6}\s+(.+)$/.exec(l)?.[1] ?? []).map(normalizeQuote));
         const steps = section.flow.map(stripCitations).filter((x) => !headings.has(normalizeQuote(x)) && !/^[（(]?(?:[一二三四五六七八九十]+|\d+)[）)、.．]*$/.test(x.trim()));
         const wrong = !items.length && steps.length > 1 && sectionReviewer && !auditStopped
-          ? await optional(ask(sectionReviewer, '核对第 ' + (i + 1) + ' 章步骤图', figureCheckRequest([{ steps }], texts, takeaway), 1000, (o) => parseFigureCheck(o).wrong, () => ''), '') : '';
+          ? (await checkFigures('核对第 ' + (i + 1) + ' 章步骤图', sectionReviewer, [{ steps }], texts, takeaway)).wrong : '';
         if (items.length) {
           section.flow = items;
           section.parallel = true;

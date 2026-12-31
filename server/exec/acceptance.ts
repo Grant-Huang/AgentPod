@@ -2,6 +2,7 @@
  * 交付前验收：查出“该讲的没讲全”，补写后再验，而不是只列进核对清单。
  * 这里放请求、解析和能由代码判定的部分；补写的内容由 chapterWriter 逐句核对过才放进正文。
  */
+import { claimLines, figureClaims } from './figureEvidence.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import type { FigureSpec } from '../../src/shared/figureLayout.ts';
 import { normalizeQuote, toNumber } from './sourceFidelity.ts';
@@ -239,7 +240,7 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
 
 /** 图里的名称和归属是否与正文一致；画图的模型常把相邻两项的内容标混 */
 export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], paragraphs: string[], takeaway: string, /** note 是用户对图的意见；strange 是代码在正文里没找到的字 */ more: { note?: string; strange?: string[] } = {}) =>
-  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"item":"图里的一项","source":"正文里对应的原句","ok":true}],"problems":[{"type":"owner|opposite|count|certainty|link|invented|minor","text":"图里写的是什么、正文是什么","old":"","new":""}]}。逐项对照后写 problems：\n' +
+  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"id":1,"source":"正文里的原句","fits":true}],"problems":[{"type":"owner|opposite|count|certainty|link|invented|minor","text":"图里写的是什么、正文是什么","old":"","new":""}]}。先写 checks，再写 problems。' + claimLines(figureClaims(specs)) + 'problems 的类型：\n' +
   'owner：把甲的名称、内容或归属标在乙名下，图名和副标题把说甲的话安到乙上也算。opposite：意思、方向或先后与正文相反，包括缩写之后变成相反的意思。count：图名或正文说有几项，图里数量不符或漏了项。' +
   'invented：图里写出了正文没有的具体内容（做法、特点、例子、原因），哪怕合理也算；正文只说几类对象应当不同，图里却逐格填出各自怎样的，就是这一类，不能算 minor。写着“原因”“动力”“导致”“结果”的格子和连线逐个查：正文没有明说这层因果的算 invented，与正文主张相反的算 opposite；gate（进入下一阶段的条件）写的不是正文里的条件，也算 invented。图名和副标题的概括不算。' +
   'certainty：正文说可能、理论上、有条件或只是推测，图里画成确定的结果。link：连线的起点、终点或方向与正文说的关系不符，例如把甲的延伸连到乙。kind 为 feedback 的连线只表示结果回流，用来表示对比、差别的也算 link。这两类会让读者理解错，不能算 minor。' +

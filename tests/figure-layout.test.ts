@@ -208,8 +208,9 @@ describe('多图型排版', () => {
   });
 
   it('一章多图：位置不对、挨在一起、超过两张先退回；改过一次后保住能用的', () => {
-    const ps = ['甲段', '### 小节', '乙段', '丙段'];
-    const diagram = { type: 'cycle', title: '闭环', ...makers.cycle.make(3, false) };
+    const back = '做完之后回到开头，形成循环。';
+    const ps = [back, '### 小节', '乙段', '丙段'];
+    const diagram = { type: 'cycle', title: '闭环', back, ...makers.cycle.make(3, false) };
     const parse = (figures: unknown[], final = false) => parseChapterFigures({ figures }, ps, '', final).map((x) => x.after);
     assert.deepEqual(parse([{ after: 3, diagram }, { after: '0', diagram }]), [0, 3]);
     assert.deepEqual(parse([]), []);
