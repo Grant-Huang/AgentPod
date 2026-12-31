@@ -11,7 +11,7 @@ import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 import { askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, shareWords, pieceLacks, wordsIn, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
-import { copiedPassages, relisted, repeatedInside, saidAgain, similarPoints } from '../server/exec/overlap.ts';
+import { copiedPassages, relisted, reassignLists, repeatedInside, saidAgain, similarPoints } from '../server/exec/overlap.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
@@ -391,7 +391,7 @@ it('大纲里讲同一内容的要点只留一处展开，别处改成一句带�
 
 it('跨章重复由代码找：改不归它的那一章，哪怕它先写；清单重列、相近要点也找得出', () => {
   const same = '写作可以摆脱实时限制，所以口头一般的人书面完全可能很强，这两种能力要分开来看';
-  const sections = [section('开头。', '先说结论：' + same + '。', '复述练的是抓重点，限时陈述练的是组织速度，追问练的是临场反应。'), section('训练分几步。', same + '，这一点常被忽略。')];
+  const sections = [section('开头。', '先说结论：' + same + '。', '复述练的是抓重点，限时陈述练的是组织速度，追问练的是临场反应。'), section('训练分几步。', same + '，这一点常被忽略。', '复述每天做一遍，限时陈述隔天做一次，追问放在周末找人配合来做。')];
   const owned = [own('为什么说得慢', ['口头表达的实时限制']), own('怎么训练', ['写作摆脱实时限制，口头一般的人书面可以很强'], ['复述', '限时陈述', '追问'])];
   const [hit, ...more] = copiedPassages(sections, owned);
   assert.deepEqual([hit.chapter, hit.paragraph, hit.owner, hit.at, more.length], [0, 2, 1, 2, 0], '内容归第 2 章，改第 1 章');
@@ -766,4 +766,44 @@ it('核对只说丢了限定时直接补字，不重画；强模型的 JSON 没�
   const b = await run(t, () => undefined, undefined, drawPrompt, (model, x) => (!drawing(x) ? undefined : !/为第 1 章/.test(x) ? compare('两种方案') : model === 'light' ? '不是 JSON' : ++strong === 1 ? '{"figures":[{"after":1,"diagram":{"title":"半' : compare('两种方案')));
   assert.equal(b.saved.sections[0].figures?.length, 1);
   assert.equal(strong, 2);
+});
+
+it('清单派错章：归属章没讲、只有别章讲了的不算重复，归属改过去；两章都讲的照报；都没讲的仍算漏', async (t) => {
+  const items = ['记忆有限', '计算有限', '感知有限', '注意力有限'];
+  const list = [{ title: '几种局限', items }];
+  const tell = '记忆有限，所以要靠笔记来保存；计算有限，所以要用算盘来帮忙；感知有限，所以要造仪器来延伸；注意力有限，所以要把事情分开来做。';
+  const again = '先看记忆有限怎么用本子补救，再看计算有限怎么用机器补救，再看感知有限怎么用镜片补救，最后看注意力有限怎么用清单补救。';
+  const names = '前面说到' + items.join('、') + '，这里只提一句。';
+  const outline = () => [own('甲'), own('乙', [], [...items]), own('丙')];
+  const go = (...texts: string[]) => {
+    const sections = texts.map((x) => section('开头一段。', x));
+    const o = outline();
+    const before = relisted(sections, o);
+    return { before, moved: reassignLists(sections, o, list), after: relisted(sections, o), must: o.map((c) => c.must.length) };
+  };
+  assert.deepEqual(go(tell, '讲别的内容。', '无关。'), { before: [], moved: [{ title: '几种局限', from: 1, to: 0 }], after: [], must: [4, 0, 0] });
+  assert.deepEqual(go(tell, names, '无关。').must, [4, 0, 0], '归属章只点了一遍名称，不算讲过');
+  const both = go(tell, again, '无关。');
+  assert.deepEqual([both.before.map((x) => [x.chapter, x.owner]), both.moved, both.must], [[[0, 1]], [], [0, 4, 0]], '真重复照报，归属不动');
+  assert.deepEqual(go('无关。', '讲别的内容。', '无关。').must, [0, 4, 0], '都没讲的不改归属');
+  const two = go(tell, '讲别的内容。', again);
+  assert.deepEqual(two.moved, [], '归属章没讲、另外两章都讲了：不猜归谁');
+  // 分散在几段里各讲一项的，也算归属章讲过
+  const spread = [section('开头。', tell), { paragraphs: items.map((x) => '说到' + x + '，要用别的办法来弥补。'), takeaway: '' }];
+  assert.equal(relisted(spread, outline().slice(0, 2)).length, 1);
+  spread[1].paragraphs.unshift(names);
+  assert.equal(relisted(spread, outline().slice(0, 2)).length, 1, '开头先点一遍名称也一样');
+
+  // 整条流程：派给第 4 章、只在第 3 章讲了，交付时没有未达标；哪一章都没讲的仍写进未达标
+  const reply = (body: string) => (x: string) => x.includes('必讲清单：从头到尾找出') ? JSON.stringify({ lists: list })
+    : x.includes('没有写明归哪一章') ? '{"places":[{"id":1,"chapter":4}]}'
+    : /现在(?:一次写完|重写)整个讲座2/.test(x) ? '## 检验\n' + body + '\n\n' + filler('检验', 60) + '\n\n> 结论：要验。\n\n## 数据\n' + filler('数据', 60) + '\n\n> 结论：要留。' : undefined;
+  const material = getDocumentContexts([createManualDocumentContext('局限', source.fullText + '\n' + tell).docId])[0];
+  const ok = await run(t, reply(tell), undefined, prompt, undefined, material);
+  assert.equal(ok.error, undefined);
+  assert.deepEqual(ok.saved.outline.map((c: { must?: string[] }) => c.must?.length ?? 0), [0, 0, 4, 0]);
+  assert.doesNotMatch(ok.text, /未达标|又列了一遍/);
+  assert.ok(ok.calls.every((c) => !c.text.includes('又列了一遍')), '也不让核对去压缩它');
+  const none = await run(t, reply('讲别的内容。'), undefined, prompt, undefined, material);
+  assert.match(none.text, /未达标[^]*第 4 章「几种局限」可能仍缺：记忆有限/);
 });

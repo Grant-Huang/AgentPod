@@ -36,7 +36,7 @@ import {
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, reviewTalk, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
-import { alike, copiedPassages, relisted, repeatedInside, type Owned } from './overlap.ts';
+import { alike, copiedPassages, relisted, reassignLists, repeatedInside, type Owned } from './overlap.ts';
 import { type Leeway, applyFinalCheck, BLOCK, checkHints, foreignWords, freshSentences, parseReview, type Review, finalCheckRequest, freshRequest, parseFresh, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
 import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
 import { doubtCautions, doubtNotes, honestHeading, lostPhrases, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
@@ -2330,6 +2330,8 @@ export async function writeChapters(p: {
   // 整篇写作：先把段落和小标题排好，再对照资料全文一次查完。之后不再改正文
   if (state.whole && !p.editNote && !p.exportOnly) {
     if (!state.readable) {
+      // 清单派错章的，按正文实际在哪一章讲更正；否则后面会把只讲过一次的内容当成重复
+      for (const x of reassignLists(current.sections, current.outline, state.inventory ?? [])) state.reviewed.push('必讲清单「' + x.title + '」原来归第 ' + (x.from + 1) + ' 章，正文只在第 ' + (x.to + 1) + ' 章讲了，改归第 ' + (x.to + 1) + ' 章');
       const split = current.sections.reduce((sum, s) => sum + splitLong(s), 0);
       if (split) state.reviewed.push('拆开了 ' + split + ' 个过长的段落');
       const bare = lacksHeadings(current.sections);

@@ -168,6 +168,46 @@ function namedGroups(s: Section): { names: string[]; paragraphs: number[] }[] {
   return out.map((x) => ({ names: [...new Set(x.names)], paragraphs: x.paragraphs }));
 }
 
+const enough = (n: number, names: string[]) => n >= 3 && n * 2 >= names.length;
+/** 查哪一章在哪几段逐项讲了一组名称；名称都要先去掉标点空格 */
+function tellers(sections: Section[]) {
+  const keys = sections.map((s) => s.paragraphs.map(normalizeQuote));
+  /** 这一章里逐项讲这几个名称的段落 */
+  const places = (chapter: number, names: string[]) => {
+    const inOne = keys[chapter].flatMap((p, i) => { const own = names.filter((x) => p.includes(x)); return enough(own.length, names) && explained(p, own) ? [i + 1] : []; });
+    const opens = keys[chapter].flatMap((p, i) => { const x = names.find((y) => p.replace(/^\d+/, '').startsWith(y)); return x ? [{ x, at: i + 1 }] : []; });
+    return [...new Set([...inOne, ...(enough(new Set(opens.map((y) => y.x)).size, names) ? opens.map((y) => y.at) : [])])].sort((a, b) => a - b);
+  };
+  /** 这一章讲没讲过：逐项讲了，或分散在几段里讲到过半；一句话里点一遍名称的不算 */
+  const told = (chapter: number, names: string[]) => {
+    if (places(chapter, names).length) return true;
+    const at = keys[chapter].map((p) => names.filter((x) => p.includes(x))).filter((x) => x.length && x.length < 3);
+    return at.length > 1 && enough(new Set(at.flat()).size, names);
+  };
+  return { keys, places, told };
+}
+
+/**
+ * 写完后按正文更正必讲清单的归属：归属章没有讲、恰好只有另一章逐项讲了的，改归那一章。
+ * 有几章都讲了、或哪一章都没讲的不动，仍按重复或漏讲处理。返回改了哪几组（章从 0 数）
+ */
+export function reassignLists(sections: Section[], outline: { must?: string[] }[], lists: { title: string; items: string[] }[]): { title: string; from: number; to: number }[] {
+  const { places, told } = tellers(sections);
+  const moved: { title: string; from: number; to: number }[] = [];
+  for (const list of lists) for (const [from, c] of outline.entries()) {
+    const own = list.items.filter((x) => c.must?.includes(x));
+    const names = own.map(normalizeQuote);
+    if (names.length < 3 || told(from, names)) continue;
+    const others = sections.flatMap((_, i) => (i !== from && places(i, names).length ? [i] : []));
+    if (others.length !== 1) continue;
+    const [to] = others;
+    c.must = c.must!.filter((x) => !own.includes(x));
+    outline[to].must = [...new Set([...(outline[to].must ?? []), ...own])];
+    moved.push({ title: list.title, from, to });
+  }
+  return moved;
+}
+
 export type Relisted = { chapter: number; owner: number; items: string[]; paragraphs: number[] };
 /**
  * 归别的章讲的成组内容，这一章又逐项讲了一遍。名称来自必讲清单分给别章的，或别章的表格、列表：
@@ -175,20 +215,15 @@ export type Relisted = { chapter: number; owner: number; items: string[]; paragr
  * 两章各有一份清单的，四项以上相同且过半也算。本章自己的主题词、只点一遍名称的不算
  */
 export function relisted(sections: Section[], owned: Owned[]): Relisted[] {
-  const keys = sections.map((s) => s.paragraphs.map(normalizeQuote));
+  const { keys, places, told } = tellers(sections);
   const topic = owned.map((o) => normalizeQuote([o.heading, ...o.points, ...o.must].join('\n')));
-  /** 这一章里逐项讲这几个名称的段落 */
-  const places = (chapter: number, names: string[]) => {
-    const enough = (n: number) => n >= 3 && n * 2 >= names.length;
-    const inOne = keys[chapter].flatMap((p, i) => { const own = names.filter((x) => p.includes(x)); return enough(own.length) && explained(p, own) ? [i + 1] : []; });
-    const opens = keys[chapter].flatMap((p, i) => { const x = names.find((y) => p.replace(/^\d+/, '').startsWith(y)); return x ? [{ x, at: i + 1 }] : []; });
-    return [...new Set([...inOne, ...(enough(new Set(opens.map((y) => y.x)).size) ? opens.map((y) => y.at) : [])])].sort((a, b) => a - b);
-  };
   const said = (chapter: number, at: number[], names: string[]) => names.filter((x) => at.some((k) => keys[chapter][k - 1].includes(x)));
   const out: Relisted[] = owned.flatMap((o, owner) => sections.flatMap((_, chapter) => {
     const must = o.must.filter((x) => { const k = normalizeQuote(x); return k.length >= 2 && !topic[chapter].includes(k); });
     if (chapter === owner || must.length < 3) return [];
     const names = must.map(normalizeQuote);
+    // 归它的那一章自己没有讲，就只讲了这一次，不算又列一遍
+    if (!told(owner, names)) return [];
     const paragraphs = places(chapter, names);
     const found = said(chapter, paragraphs, names);
     return paragraphs.length ? [{ chapter, owner, items: must.filter((_x, i) => found.includes(names[i])), paragraphs }] : [];
