@@ -293,6 +293,11 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun, history: H
     run.finalAnswerText = maybeGrounded ? `${run.worldReadOk ? partialReadNotice([...run.unfinishedReads]) : UNREAD_FIGURES_NOTICE}\n\n${run.finalAnswerText}` : run.noShiftNote ? noShiftReply(run.noShiftNote) : UNREAD_FIGURES_REPLY;
   }
 
+  // 代码已查明没有班次可读，回答却没提（例如只答了新闻）：把查明的结论补上
+  if (run.noShiftNote && !run.emittedArtifact && !/未知|未登记|查不到|缺失|不存在|(?:没有|无)(?:任何|可读的?)?(?:登记|记录|班次|数据|产量)/.test(run.finalAnswerText)) {
+    run.finalAnswerText += `\n\n${noShiftReply(run.noShiftNote)}`;
+  }
+
   verifyNews(ctx, run);
 
   // 新闻检索过却一条都没引用：把来源原样列出，不让这一半悄悄漏掉

@@ -301,6 +301,10 @@ it('主循环：第一次问模型时上一班已读好；直接答全不再提�
     const fixed = await ask(['昨天做了 0 件。', '昨天没有登记班次，产量未知。'], '我们工厂昨天做了多少件？');
     assert.match(JSON.stringify(bodies[1].messages), /不用再查询，请重新回答/);
     assert.match(fixed, /产量未知/);
+    // “没有记录”是查明后的正确答案，不能当成没查就弃答；混问漏答的那一半由代码补上
+    assert.match(await ask(['暂无昨天的产量数据，没有登记班次。'], '我们工厂昨天做了多少件？'), /没有登记班次/);
+    assert.equal(bodies.length, 1, '不再提醒重查');
+    assert.match(await ask(['AI 新闻甲 [1]。'], '今天有什么制造业新闻？我们工厂昨天做了多少件？'), /昨天（2026-01-14，没有登记班次）/);
     const stated = await ask(['昨天做了 0 件。', '昨天做了 37 件。'], '我们工厂昨天做了多少件？');
     assert.match(stated, /昨天（2026-01-14，没有登记班次）[\s\S]*产量未知，不等于产量为零/);
     assert.doesNotMatch(stated, /37 件|请重试/);

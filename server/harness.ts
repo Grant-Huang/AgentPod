@@ -194,7 +194,8 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
         run.conversation.push({ role: 'user', text: findParametersNudge(run.parameterSource) });
         continue;
       }
-      if ((missingRead || skipped) && !noLookup && asksAboutWorld(prompt, hasFiles)) {
+      // 代码已查明没有班次可读时，“没有记录”就是正确答案，不算没查（noShiftNote）
+      if ((missingRead || skipped) && !run.noShiftNote && !noLookup && asksAboutWorld(prompt, hasFiles)) {
         if (!run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
           run.planNudged = true;
           run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
