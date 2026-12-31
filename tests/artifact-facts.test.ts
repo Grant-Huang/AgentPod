@@ -847,3 +847,116 @@ test('#485 R13 分项占停机的分钟数按分项核对，不误当总量', ()
   for (const text of ['换型占A线停机60分钟', 'A线停机60分钟', '设备故障占A线停机80分钟的75%'])
     assert.throws(() => check(loss, text), /停机应为100分钟/, text);
 });
+
+test('#485 可能区间仍按同批已完成量核对，计划占比另计', () => {
+  assert.throws(() => check(shift, '实际合格率可能在76%（待判全不合格）至80%之间'), /95%/);
+  assert.doesNotThrow(() => check(shift, '实际合格率可能在95%至100%之间'));
+  assert.doesNotThrow(() => check(shift, '合格占计划可能在76%至80%之间'));
+  assert.doesNotThrow(() => check(shift, '班末合格率可能在76%至80%之间'));
+});
+
+test('R14 达标门槛、开工状态与放行执行人分别核对', () => {
+  const strict = '仅依据已给事实。';
+  assert.doesNotThrow(() => check(delivery, '差距5个百分点（需按期190单），实际按期180单'));
+  assert.throws(() => check(delivery, '需按期189单'), /190/);
+  assert.throws(() => check(delivery, '实际按期190单'), /180/);
+  for (const status of ['待产', '待生产']) assert.throws(() => check(strict + shift, '剩余200件' + status), /开工/);
+  assert.doesNotThrow(() => check(strict + shift, '剩余200件待产出'));
+  assert.doesNotThrow(() => check(strict + shift, '剩余200件未完成'));
+  assert.match(check(shift, '确认后对比95%合格率基准决定是否加检').join(), /基准/);
+  const row = '|放行执行与跟踪|现场负责人|签字完成后|';
+  const source = strict + '面向现场负责人。' + handover;
+  assert.throws(() => check(source, row), /授权/);
+  assert.doesNotThrow(() => check(source + '现场负责人执行放行。', row));
+});
+
+test('R15 放行所处环节和生产状态不能从未完成推断', () => {
+  const source = '只依据已给事实。' + handover;
+  for (const line of ['试制工作推进至放行条件确认环节。', '在试制放行评审环节，复测尚未完成。'])
+    assert.throws(() => check(source, line), /没有依据/);
+  assert.doesNotThrow(() => check(source, '建议在试制放行评审环节复核。尚未推进至放行阶段。'));
+  assert.doesNotThrow(() => check(source, '在放行评审环节前完成复测。'));
+  assert.throws(() => check('只依据已给事实。' + shift, '剩余200件尚未生产'), /开工/);
+  assert.doesNotThrow(() => check('只依据已给事实。' + shift, '剩余200件尚未完成'));
+});
+
+test('R15 部分待判可先处理，停机小时按时长核对', () => {
+  assert.throws(() => check(shift, '建议优先处理400件待判品'), /40件/);
+  assert.doesNotThrow(() => check(shift, '建议优先处理20件待判品'));
+  assert.throws(() => check(loss, '设备故障0.6小时'), /1小时/);
+  assert.doesNotThrow(() => check(loss, '设备故障1小时，A线停机合计1.67小时'));
+});
+
+test('R16 单独要求 PPTX 时不能登记 Markdown 替代件，多格式请求保留正文', async () => {
+  const conversation: GatewayTurnMessage[] = [], events: StreamEvent[] = [];
+  const run = (multi: boolean) => runCreateArtifactCall({
+    stepCount: 4, conversation, emit: e => events.push(e), params: {}, output: 'presentation',
+    outputs: multi ? ['presentation', 'markdown'] : ['presentation'],
+    call: { id: 'fallback', name: 'create_artifact', args: {
+      format: 'markdown', fileName: '班前会.pptx', title: '班前会', content: '班次尚未结束。'
+    } }, factSource: { prompt: shift, docs: [] }, pptxRequest: undefined,
+  });
+  assert.equal((await run(false)).emittedArtifact, false);
+  assert.equal(events.some(e => e.type === 'artifact'), false);
+  assert.match(JSON.stringify(conversation[0].toolResult), /pptx 格式/);
+  assert.equal((await run(true)).emittedArtifact, true);
+  assert.match(events.find(e => e.type === 'artifact')!.artifact.fileName, /\.md$/);
+});
+
+test('R17 剩余计划不表示未开工，计划占比不能作合格率下限', () => {
+  const source = '只依据已给事实。' + shift;
+  for (const text of ['剩余计划200件尚未开工。', '剩余200件计划尚未执行；'])
+    assert.throws(() => check(source, text), /开工/);
+  assert.throws(() => check(source, '全部不合格时合格率下限为计划量的76%'), /合格占计划/);
+  assert.doesNotThrow(() => check(source, '合格占计划76%，剩余计划200件尚未完成。'));
+});
+
+test('R17 结构损坏不能仅交摘要表，多余闭括号恢复后仍须审核', async () => {
+  const factSource = {prompt:'先交代背景，再写决定。只依据已给事实。' + handover, docs:[]};
+  await assert.rejects(createArtifactFile({format:'docx',title:'交接',factSource,sectionsJson:'[{}],bad',
+    content:'|事项|内容|\n|---|---|\n|状态|暂缓放行|'}), /摘要表/);
+  const run = (text:string) => runCreateArtifactCall({
+    stepCount:1, conversation:[], emit:()=>{}, params:{}, output:'word', outputs:['word'], factSource, pptxRequest:undefined,
+    call:{id:'word',name:'create_artifact',args:{format:'docx', title:'交接',sectionsJson:JSON.stringify([{paragraphs:[text]}])+'}'}},
+  });
+  assert.equal((await run('已推进至放行评审环节。'+handover)).emittedArtifact,false);
+  assert.equal((await run(handover)).emittedArtifact,true);
+});
+
+test('R18 快照不可补造统计日或在建议中预设合格率趋势', () => {
+  const strict = '只依据已给事实。';
+  assert.throws(() => check(strict + loss, 'A 线单日停机 100 分钟'), /停机统计日期/);
+  check(strict + '单日数据。' + loss, 'A线单日停机100分钟');
+  for (const phrase of ['复核合格率下滑原因（建议）', '建议分析合格率下降的根因'])
+    assert.throws(() => check(strict + shift, phrase), /变化依据/);
+  for (const phrase of ['建议核实合格率是否下降', '若合格率下降，分析合格率下降原因', '建议优先判定待判品'])
+    check(strict + shift, phrase);
+  check(strict + shift + '合格率下降。', '建议复核合格率下降原因');
+});
+
+test('R19 交接纪要不追加阶段、处置决定或执行权限', () => {
+  for (const claim of ['试制阶段基本完成', '转入放行评审', '样品维持现状封存', '复测不合格的，退回试制环节整改'])
+    assert.throws(() => check(tasks.docx, claim), /没有依据|处置决定/);
+  for (const claim of ['建议样品维持现状封存', '待试制阶段基本完成后再交接', '未转入放行评审'])
+    check(tasks.docx, claim);
+  check(tasks.docx + '样品封存。', '样品维持现状封存');
+  assert.throws(() => check(tasks.docx, '|试制件放行|制造运营现场执行|签字后|'), /读者身份/);
+  assert.throws(() => check(tasks.docx, '|放行|待质量主管签字后执行|暂缓|'), /责任人/);
+});
+
+test('R19 合格占计划不能改称合格率，完成量不说明进度符合计划', () => {
+  assert.throws(() => check(tasks.pptx, '合格760件，合格率达计划76%'), /分母/);
+  assert.throws(() => check(tasks.pptx, '按计划进度推进中'), /没有依据/);
+  check(tasks.pptx, '合格占计划76%，建议先核实是否按计划进度推进中');
+});
+
+test('R20 复测状态不能证明前序工序完成；同批待判不降低已确认占比', () => {
+  for (const text of ['端子压接等工序已完成，复测未完成', '初检已经完成'])
+    assert.throws(() => check(tasks.docx, text), /没有依据/);
+  check(tasks.docx + '装配工序已完成。', '装配工序已完成');
+  for (const text of ['工序已完成后再复测', '请核实初检是否已经完成', '尚未确认工序已完成', '若初检已经完成，请留存记录'])
+    check(tasks.docx, text);
+  assert.throws(() => check(tasks.pptx, '仅40件待判结果未知，合格率可能上浮或下修'), /确认合格占比/);
+  for (const text of ['待判结果不会让合格率下降', '待判不代表合格率下降', '待判转不合格，已判合格率可能下降', '待判结果影响班末预测，合格率可能下降'])
+    check(tasks.pptx, text);
+});
