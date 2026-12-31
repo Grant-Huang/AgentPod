@@ -199,3 +199,18 @@ it('演示页提炼失败时改用正文原句并说明，其他格式照常交�
   assert.match(r.said, /没能提炼要点，直接用了正文原句/);
   assert.match((await slideText(r.of('pptx').artifactId)).pages, /现状里共/);
 });
+
+it('“交付为、保存成、以某格式文件交付”都算交付格式；说的是别的文件时不算', () => {
+  const ask = (x: string) => documentOutputs('读取数据，写一份质量报告，' + x + '。要回答三个问题。');
+  for (const x of ['交付为 HTML 文件', '交付成HTML文件', '交付一份 HTML 文件', '交付：HTML', '交付物为 HTML 文件', '保存为 HTML 文件', '存成网页', '以 HTML 文件交付', '用 HTML 交付', '交付 HTML 文件'])
+    assert.deepEqual(ask(x), ['html'], x);
+  assert.deepEqual(ask('存成 Word 文件'), ['word']);
+  for (const x of ['不要交付为 HTML 文件', '原来交付为 HTML 的那份有错', '说明为什么上次交付为 HTML 文件']) assert.deepEqual(ask(x), [], x);
+});
+
+it('表格和演示页里开头的小数、正负号和大于号原样保留，不当成序号或列表标记', () => {
+  const table = '| 项目 | 值 | 变化 | 条件 |\n|---|---|---|---|\n| **合格率** | 91.63%[资料1] | -5 | >100 分钟 |\n| 单价 | 0.92 | +3.5% | 3.14 |';
+  assert.deepEqual(draftTables([table])[0].rows, [['合格率', '91.63%', '-5', '>100 分钟'], ['单价', '0.92', '+3.5%', '3.14']]);
+  assert.deepEqual(parseSlidePages({ pages: [{ title: '1. 结论', points: ['91.63% 合格', '- 返工 12 件', '-5 分钟'] }] }, '91.63% 12 5'),
+    [{ title: '结论', points: ['91.63% 合格', '返工 12 件', '-5 分钟'] }]);
+});

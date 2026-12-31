@@ -19,8 +19,12 @@ export interface ShiftRead { label: string; day?: string; product?: string; args
 /** 读到的一班；读失败时 data 为空 */
 export interface ShiftResult { read: ShiftRead; data?: Row }
 
-/** 一次最多读几班：两周、每天三班以内。更长的范围交给模型说明或缩小 */
-const MAX_READS = 42;
+/** 一次最多读几班：一个月、每天三班以内。更长的范围交给模型说明或缩小 */
+const MAX_READS = 96;
+/** 超过这个数，逐班的回包不进对话，只留按天、整段的合计：一个月逐班写要近两万词元 */
+const MAX_LISTED_READS = 14;
+/** 班次清单最多翻几页；还没翻完就不替模型决定 */
+const MAX_LIST_PAGES = 10;
 /** 超过这个数就只留每班的关键数。完整回包每班约 2,000 词元，本地模型读提示词可能超过首字等待上限 */
 const MAX_FULL_READS = 3;
 /** 问到这些才需要工单、小时、负荷等明细。只问产量时不给：实测模型会拿工单样本编出“其余 90 件待检” */
@@ -41,7 +45,7 @@ function ranges(dates: string[]): string {
  * 从班次清单回包里定出要读的班，以及没有班可读的日子。同一班只读一次，多个身份都写上；还没开始的班不读。
  * 多条产线、清单不全、状态不明，或提问点名了清单之外的对象（别的产线、工单）时返回空，交给模型处理。
  */
-export function shiftsToRead(result: Row | undefined, prompt: string): { reads: ShiftRead[]; missing: string[]; spans: DateSpan[] } {
+export function shiftsToRead(result: Row | undefined, prompt: string): { reads: ShiftRead[]; missing: string[]; spans: DateSpan[]; tooMany?: number } {
   const none = { reads: [], missing: [], spans: [] };
   const marks = result?.registered_shifts as { lines?: Array<{ line: string; previous_shift: Row | null }> } | undefined;
   const data = result?.data as Row | undefined;
@@ -80,7 +84,7 @@ export function shiftsToRead(result: Row | undefined, prompt: string): { reads: 
     return [{ label: `${roles.join('；')}（${date} ${r.shift}）`, ...(day ? { day: date } : {}), product: String(r.product ?? ''),
       args: { line, shift: String(r.shift), local_date: date } }];
   });
-  if (reads.length > MAX_READS) return none;
+  if (reads.length > MAX_READS) return { ...none, tooMany: reads.length };
   const why = (date: string) => (date > today ? `还没到，来源的站点日期是 ${today}` : wanted.some((r) => r.local_date === date) ? '班次还没开始' : '没有登记班次');
   const missing = scope.spans.flatMap((s) => {
     const byReason = new Map<string, string[]>();
@@ -101,12 +105,19 @@ function addUp(own: ShiftResult[]): Row | undefined {
     ...(plan ? { plan_quantity: plan, attainment_rate: Number((qualified / plan).toFixed(4)) } : {}) };
 }
 
+/** 各班次的合格数小计。实测模型自己按列相加会算错 */
+function byShift(own: ShiftResult[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of own) out[r.read.args.shift] = (out[r.read.args.shift] ?? 0) + (r.data!.qualified_quantity as number);
+  return out;
+}
+
 /** 按天合计 */
 export function dayTotals(read: ShiftResult[]): Row[] {
   return [...new Set(read.map((r) => r.read.day))].filter((d): d is string => !!d).sort().flatMap((date) => {
     const own = read.filter((r) => r.read.day === date);
     const total = addUp(own);
-    return total ? [{ date, shifts: own.map((r) => r.read.args.shift), ...total }] : [];
+    return total ? [{ date, by_shift: byShift(own), ...total }] : [];
   });
 }
 
@@ -119,7 +130,7 @@ export function periodTotals(read: ShiftResult[], spans: DateSpan[]): Row[] {
     const days = eachDay(s).length;
     const covered = new Set(own.map((r) => r.read.day)).size;
     return [{ period: `${s.name}（${s.from} 至 ${s.to}）`, days, days_with_data: covered,
-      ...(total ?? { unavailable: '有班次没读成、没有合格数或产品不同，不要给整段合计' }),
+      ...(total ? { ...total, by_shift: byShift(own) } : { unavailable: '有班次没读成、没有合格数或产品不同，不要给整段合计' }),
       ...(total && covered < days ? { partial: `只有 ${covered} 天有数据，不是完整的 ${days} 天，回答时要写明` } : {}) }];
   });
 }
@@ -153,18 +164,34 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
   const ops = asksDatedOutput(ctx.prompt) ? await shiftReadOperations(world_id) : {};
   if (!ops.list) return void restore();
   const listResult = await call('world_query', { world_id, operation: ops.list, arguments_json: '{}' });
+  // 丢掉刚写进对话的一次调用和它的回包：数据已由代码收下
+  const drop = () => run.conversation.splice(-2);
+  // 登记的班次多了会分页：后面几页也读完，否则既找不到早些的日子，也不知道有没有别的产线
+  let full = listResult;
+  for (let page = 1; page < MAX_LIST_PAGES && ops.listPages; page++) {
+    const data = full?.data as Row | undefined;
+    if (typeof data?.next_offset !== 'number' || !Array.isArray(data.items) || ctx.signal?.aborted) break;
+    const next = await call('world_query', { world_id, operation: ops.list, arguments_json: JSON.stringify({ offset: data.next_offset }) });
+    const more = next?.ok && !next.truncated ? next.data as Row | undefined : undefined;
+    if (!Array.isArray(more?.items) || more.next_offset === data.next_offset) break;
+    drop();
+    full = { ...full, data: { ...data, items: [...data.items, ...more.items], next_offset: more.next_offset } };
+  }
   restore();
-  const { reads, missing, spans } = shiftsToRead(listResult, ctx.prompt);
-  const annotate = (extra: Row, result: Row | undefined) => {
+  const { reads, missing, spans, tooMany } = shiftsToRead(full, ctx.prompt);
+  const annotate = (extra: Row) => {
     const last = run.conversation.at(-1);
-    if (last?.role === 'tool' && result) last.toolResult = { ...extra, ...result };
+    if (last?.role === 'tool') last.toolResult = { ...extra, ...(last.toolResult as Row) };
   };
+  // 对话里只有清单首页：后面几页读过、或范围太长没读，都要写明，免得模型再翻页或自己估
+  if (full !== listResult) annotate({ pages_note: '后面几页班次已由程序读完，不用再翻页' });
+  if (tooMany) annotate({ too_many_shifts: `问到的范围有 ${tooMany} 个班，超过一次能读的 ${MAX_READS} 个，没有读取产量。请让用户缩小到一个月以内，不要估算` });
   const asked = spans.length ? { asked_dates: askedDates(ctx.prompt, spans) } : {};
   if (missing.length) {
     // 来源从哪一刻才开始有数据：之前的日子是没有记录，不是没有生产
     const start = (listResult?.time_context as { anchor?: { anchor_local?: string } } | undefined)?.anchor?.anchor_local;
     const early = start && spans.some((s) => s.from <= start.slice(0, 10));
-    annotate({ ...asked, no_shift_to_read: `没有可读的班次：${missing.join('、')}。${early ? `来源从 ${start.slice(0, 16).replace('T', ' ')} 才开始有数据，更早是没有记录，不是产量为零。` : ''}如实说明，不要用其他日期代替` }, listResult);
+    annotate({ ...asked, no_shift_to_read: `没有可读的班次：${missing.join('、')}。${early ? `来源从 ${start.slice(0, 16).replace('T', ' ')} 才开始有数据，更早是没有记录，不是产量为零。` : ''}如实说明，不要用其他日期代替` });
   }
   if (!ops.attainment) return;
   const done: ShiftResult[] = [];
@@ -191,6 +218,8 @@ export async function prefetchPlant(ctx: HarnessContext, run: HarnessRun): Promi
     if (periods.length || totals.length) extra.totals_note = '由程序相加的合格数，待检另列、不计入；还没开始的班不在内。直接引用，不要重算';
     const last = run.conversation.at(-1);
     if (last?.role === 'tool' && shown) last.toolResult = { ...extra, ...shown };
+    // 读失败的那次留着，让模型知道哪一班没读到
+    if (reads.length > MAX_LISTED_READS && result?.ok && !finished) drop();
     if (result?.ok) run.prefetchedShifts.push(args.shift);
   }
 }
