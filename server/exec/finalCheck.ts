@@ -104,9 +104,9 @@ export function freshSentences(before: string, s: Section, sources: string[]): s
     !(/^\s*\|/.test(u.text) ? u.text.split('|').every(known) : known(u.text))).map((u) => u.text).slice(0, 40);
 }
 
-/** 从头写时，核对改写出来的新句子也要逐句找依据：一次带上各篇的，资料全文只发一遍 */
+/** 从头写时，核对改写出来的新句子也要逐句找依据：一次带上各篇的；source 可以只是相关段落 */
 export const freshRequest = (source: string, fresh: string[]) =>
-  '以下是资料全文。\n' + source + '\n\n新句子查依据：下面是改稿时刚写进去的句子，逐句在资料里找依据，每句一行，一句也不能漏。能找到的写“【依据】第 1 句｜逐字抄资料里能直接得出它的一句”；资料只说了大概、句子却写出具体内容的也算没有，写“【依据】第 1 句｜无”；只是过渡、概括前文或标明“本文判断”的写“【依据】第 1 句｜过渡”。\n' +
+  '以下是资料。\n' + source + '\n\n新句子查依据：下面是改稿时刚写进去的句子，逐句在资料里找依据，每句一行，一句也不能漏。能找到的写“【依据】第 1 句｜逐字抄资料里能直接得出它的一句”；资料只说了大概、句子却写出具体内容的也算没有，写“【依据】第 1 句｜无”；只是过渡、概括前文或标明“本文判断”的写“【依据】第 1 句｜过渡”。\n' +
   fresh.map((x, i) => '第 ' + (i + 1) + ' 句 ' + x).join('\n') + '\n只返回纯文本，不要 JSON、代码围栏和开场白，最后一行写“【完】”。';
 export function parseFresh(raw: string, fresh: number, sources: string[]): Review {
   const found = parseReview(raw, 0, fresh, sources);

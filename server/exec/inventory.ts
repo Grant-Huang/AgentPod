@@ -153,7 +153,10 @@ export function sourceLists(docs: UploadedDocumentContext[]): Candidate[] {
 }
 
 export const inventoryRequest = (source: string, prompt: string, candidates: Candidate[] = []) =>
-  '以下是资料全文。\n' + source + '\n\n必讲清单：从头到尾找出资料里成组出现、写成稿时读者会期待逐项讲到的并列项，例如几篇论文、几个方向、几种方法、几个模块、几个步骤。' +
+  '以下是资料全文。\n' + source + '\n\n' + inventoryTask(prompt, candidates);
+/** 不带资料全文的部分，供和别的步骤合成一次请求 */
+export const inventoryTask = (prompt: string, candidates: Candidate[] = []) =>
+  '必讲清单：从头到尾找出资料里成组出现、写成稿时读者会期待逐项讲到的并列项，例如几篇论文、几个方向、几种方法、几个模块、几个步骤。' +
   '返回单个 JSON 对象 {"lists":[{"title":"这一组是什么","items":["名称"]}]}。同一组分散在资料各处的合并成一组，一项都不能漏；items 只写名称，照资料里的写法逐字抄，中英文都有时写最常用的那个。' +
   '讲座或稿子本身的安排（系列有哪几场、各章标题、各场受众）不是内容，不列。只列与用户要求有关、对理解全文重要的，最多 ' + MAX_LISTS + ' 组；随口举的例子、只有一项的、一句话带过的不列。没有就返回空数组。' +
   (candidates.length ? '\n下面几组是代码从资料的表格、编号列表和成组的小标题里列出来的，名称不用再抄，也不要在 lists 里重复。逐组判断：按用户要求，读者会不会期待成稿逐项讲到？在同一个 JSON 对象里加上 "found":[{"n":1,"must":true,"title":"这一组是什么","why":"不必讲时写原因"}]，每组都要有一项。对照资料里前后文判断；后来被否定或替换掉的、随口举例的、讲稿子怎么安排的，must 写 false。\n' +

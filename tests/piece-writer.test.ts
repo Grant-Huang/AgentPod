@@ -16,7 +16,8 @@ import { copiedPassages, relisted, reassignLists, repeatedInside, saidAgain, sim
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { honestHeading, type SourceDoubt } from '../server/exec/sourceDoubts.ts';
-import { figureReply, groundingReply, isFigureCheck } from './grounding-fake.ts';
+import { pieceBudget, spendKind } from '../server/exec/pieceBudget.ts';
+import { figureReply, groundingReply, isFigureCheck, readingReply } from './grounding-fake.ts';
 import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import { withRedraw, withRework } from '../server/exec/rework.ts';
 
@@ -110,6 +111,8 @@ const prompt = '根据附件整理2个讲座，每个讲座不少于2000字，ht
 const mark = (i: number) => String.fromCharCode(0x4e00 + i * 7) + String.fromCharCode(0x5200 + i * 11);
 const filler = (tag: string, n: number) => Array.from({ length: n }, (_, i) => tag + mark(i) + '说明：甲方案先听，' + mark(i + 400) + tag + '再回答，' + mark(i + 600) + '较慢，叫作' + mark(i + 200) + '。').join('');
 
+/** 假服务报的用量，测预算时改 */
+let usageOf: (text: string) => number = () => 20;
 async function run(t: { after: (fn: () => void) => void }, own: (text: string) => string | undefined, draft?: string, ask = prompt, byModel: (model: string, text: string) => string | undefined = () => undefined, material = source) {
   const calls: { model: string; text: string }[] = [];
   const server = createServer(async (req, res) => {
@@ -120,7 +123,7 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
     const text = messages.at(-1).content as string;
     calls.push({ model, text });
     const names = [['方案', '延迟'], ['检验', '数据']];
-    const reply = byModel(model, text) ?? own(text) ?? groundingReply(text) ?? (text.includes('检查资料本身') ? '{"doubts":[]}'
+    const replyTo = (text: string): string => byModel(model, text) ?? own(text) ?? groundingReply(text) ?? (text.includes('检查资料本身') ? '{"doubts":[]}'
       : text.includes('确定分工：') ? JSON.stringify({ title: '两讲', parts: [{ title: '选方案', question: '怎么选', covers: ['两种方案'], leaves: '检验' }, { title: '做检验', question: '怎么验', covers: ['独立数据'], leaves: '' }] })
       : text.includes('列出要点：') ? pointsText(...names.map((x, i): [number, ReturnType<typeof chapter>[]] => [i + 1, x.map((h) => chapter(h))]))
       : text.includes('审核下面的大纲') ? '{"drop":[]}'
@@ -128,8 +131,9 @@ async function run(t: { after: (fn: () => void) => void }, own: (text: string) =
       : text.includes('校对下面的成稿') ? '{"typos":[]}'
       : text.includes('现在一次写完') ? names[Number(/现在一次写完整个讲座(\d)/.exec(text)![1]) - 1].map((h) => '## ' + h + '\n' + filler(h, 60) + '\n\n> 结论：' + h + '很重要。').join('\n\n')
       : '{}');
+    const reply = readingReply(text, replyTo) ?? replyTo(text);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: reply.endsWith('（截断）') ? 'length' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: reply.endsWith('（截断）') ? 'length' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: usageOf(text) } }));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -695,7 +699,10 @@ const verdicts = (x: string, bad: string) => [...x.matchAll(/^第 (\d+) 句 (.*)
 it('从头写也核对改稿时新写的句子：没有依据的由代码删掉，不再请模型改写', async (t) => {
   const { calls, saved, text, error } = await run(t, withInvented((x) => (x.includes('新句子查依据') ? verdicts(x, invented) : undefined)));
   assert.equal(error, undefined);
-  assert.equal(count(calls, '新句子查依据'), 1, '各篇合成一次，资料只发一遍');
+  const looked = calls.filter((c) => c.text.includes('新句子查依据'));
+  assert.equal(looked.length, 2, '各篇合成一次；先看相关段落，说没有的再对照全文确认');
+  assert.equal((looked[1].text.match(/^第 \d+ 句/gm) ?? []).length, 1, '只确认没找到的那句');
+  assert.ok(looked[1].text.includes(source.fullText.trim().split('\n').at(-1)!));
   assert.equal(count(calls, '上次的改写稿不能用'), 0);
   assert.ok(!saved.sections[0].paragraphs.join('').includes(invented));
   assert.doesNotMatch(text, /未达标/);
@@ -708,7 +715,7 @@ it('收尾时中断：重试接着收尾，不重做各篇核对', async (t) => 
   const rest = await run(t, (x) => (x.includes('新句子查依据') ? verdicts(x, invented) : undefined), middle);
   assert.equal(rest.error, undefined);
   assert.equal(count(rest.calls, '以下是待核对的成稿'), 0);
-  assert.equal(count(rest.calls, '新句子查依据'), 1);
+  assert.equal(count(rest.calls, '新句子查依据'), 2);
   assert.equal(count(rest.calls, '校对下面的成稿'), 2);
 });
 
@@ -991,4 +998,55 @@ it('按讲挑图：先写挑哪几处和理由，段落连续编号，画好后�
   const single = await run(t, (x) => (drawing(x) ? compare('单独重画') : undefined), withRedraw(saves.at(-1), [{ chapter: 2 }]), drawPrompt);
   assert.match(single.calls.find((c) => drawing(c.text))!.text, /为第 2 章/);
   assert.deepEqual(single.saved.sections[0].figures, saved.sections[0].figures);
+});
+
+it('动笔前三件事合成一次通读；有一件不可用只补那一件', async (t) => {
+  const good = await run(t, () => undefined);
+  assert.equal(good.calls.filter((c) => /检查资料本身|必讲清单：从头到尾找出|确定分工：/.test(c.text)).length, 1);
+  assert.equal(good.calls.filter((c) => c.text.includes('以下是资料全文') && !/现在一次写完|定稿核对/.test(c.text)).length, 2, '另一次是列要点');
+  let n = 0;
+  const part = await run(t, (x) => (x.includes('确定分工：') && !n++ ? '不是 JSON' : undefined));
+  assert.equal(part.error, undefined);
+  assert.equal(count(part.calls, '确定分工：'), 2);
+  assert.equal(count(part.calls, '检查资料本身'), 1);
+});
+
+it('软预算和硬上限按篇数、篇幅、资料量算：四讲、约 2 万 Token 附件为 40 万和 60 万', () => {
+  const four = { source: 21_000, words: 20_000, pieces: 4, visual: true };
+  assert.deepEqual(pieceBudget(four), { soft: 400_000, hard: 600_000 });
+  for (const less of [{ pieces: 2, words: 10_000 }, { source: 5_000 }, { visual: false }, { words: 8_000 }]) assert.ok(pieceBudget({ ...four, ...less }).soft < 400_000);
+  assert.equal(spendKind('撰写讲座1'), '写正文');
+  assert.equal(spendKind('通读资料：存疑、必讲清单和分工'), '读资料和定大纲');
+  assert.equal(spendKind('重写没采用的改法：讲座1'), '核对和校对');
+  assert.equal(spendKind('核对讲座1图示'), '画图');
+});
+
+it('预计超软预算时停可选步骤：每讲只画一张、不单独校对，正文、核对和每讲一张图照做；交付说明写用量和原因', async (t) => {
+  t.after(() => { usageOf = () => 20; });
+  usageOf = (x) => (x.includes('现在一次写完') ? 45_000 : 100);
+  const { calls, text, saved, error } = await run(t, (x) => (drawing(x) ? compare('两种方案') : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '校对下面的成稿'), 0);
+  assert.equal(count(calls, '以下是待核对的成稿'), 2);
+  assert.deepEqual(saved.sections.map((s: any) => s.figures.length), [1, 0, 1, 0]);
+  assert.match(text, /本次用量约 9(?:\.\d)? 万 Token（写正文 9 万/);
+  assert.match(text, /为控制用量没有做：[^\n]*错字校对[^\n]*讲座1的第二张图/);
+  assert.equal(pieceBudget({ source: 1000, words: 4000, pieces: 2, visual: true }).hard > 90_000, true);
+});
+
+it('到硬上限停下：交付写完的几讲，写明哪几讲没写；一讲都没写完才算失败', async (t) => {
+  t.after(() => { usageOf = () => 20; });
+  usageOf = (x) => (x.includes('现在一次写完') ? 400_000 : 100);
+  const { calls, text, saved, html, error } = await run(t, () => undefined);
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '现在一次写完'), 1);
+  assert.equal(saved.outline.length, 2);
+  assert.match(html!, /讲座一/);
+  assert.match(text, /未达标[^]*之后没有写：讲座2《做检验》，用量到了硬上限/);
+  assert.match(text, /到硬上限 [\d.]+ 万 停下，超出软预算/);
+  assert.match(text, /没有对照全文核对/);
+  assert.doesNotMatch(text, /审核连续失败/);
+  usageOf = () => 400_000;
+  const none = await run(t, () => undefined);
+  assert.match(String(none.error), /硬上限/);
 });

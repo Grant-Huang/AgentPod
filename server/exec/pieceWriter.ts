@@ -26,11 +26,17 @@ const OFFSTAGE = '资料里商量这份稿子怎么做的话（分几场、起�
 /** 每篇至多比规划多一章，避免切得太碎 */
 export const chapterLimit = (pieces: Pieces) => pieces.chapters + 1;
 
-export const splitRequest = (source: string, pieces: Pieces, process: boolean) =>
-  intro(source) + '确定分工：全文由 ' + pieces.count + ' 个' + pieces.name + '组成，每个约 ' + pieces.words + ' 字。先定每个' + pieces.name + '各讲什么，不列章节、不写正文。' +
+export const splitRequest = (source: string, pieces: Pieces, process: boolean) => intro(source) + splitTask(pieces, process);
+const splitTask = (pieces: Pieces, process: boolean) =>
+  '确定分工：全文由 ' + pieces.count + ' 个' + pieces.name + '组成，每个约 ' + pieces.words + ' 字。先定每个' + pieces.name + '各讲什么，不列章节、不写正文。' +
   (process ? '' : OFFSTAGE) +
   '每个' + pieces.name + '回答一个读者真会问的问题，内容合起来覆盖资料的重点，彼此不重复；同一个概念、研究或例子只归一个' + pieces.name + '。资料前后说法不同时，以后来确定的为准。\n' +
   '返回单个 JSON 对象，parts 必须正好 ' + pieces.count + ' 项：{"title":"全文标题","parts":[{"title":"不带序号的标题，不超过 30 字","question":"回答的问题","covers":["要讲的内容"],"leaves":"留给别的' + pieces.name + '讲的内容"}]}';
+
+/** 动笔前读一遍资料，把查存疑、列必讲清单、定分工一次做完；哪一件不可用，再单独请求那一件 */
+export const readingRequest = (source: string, tasks: { check: string; lists: string }, pieces: Pieces, process: boolean) =>
+  intro(source) + '一次做完下面三件事，互不影响，每件都要做完整。返回单个 JSON 对象 {"check":{…},"lists":{…},"split":{…}}，三个字段分别放三件事的结果；每件事里说的“单个 JSON 对象”，就是对应字段的内容。\n' +
+  '【check】' + tasks.check + '\n\n【lists】' + tasks.lists + '\n\n【split】' + splitTask(pieces, process);
 
 export function parseSplit(data: any, pieces: Pieces): { title: string; parts: PiecePart[] } {
   const title = str(data?.title, 60);

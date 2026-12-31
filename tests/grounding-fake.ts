@@ -30,3 +30,12 @@ export const figureReply = (text: string, extra: (raw: any, n: number) => object
 /** 逐句核对请求里编了号的句子 */
 export const draftSentences = (text: string) =>
   [...text.split('\n待核对的稿件（不是依据）\n')[1].split('\n以下是依据\n')[0].matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => ({ n: Number(m[1]), text: m[2] }));
+/** 三件事合成一次的通读请求：拆开逐件问 reply，再拼回一个对象；哪一件答得不成 JSON 就缺那一件 */
+export function readingReply(text: string, reply: (text: string) => string): string | undefined {
+  if (!text.includes('一次做完下面三件事')) return;
+  const [head, ...tasks] = text.split(/【(?:check|lists|split)】/);
+  const source = head.split('一次做完下面三件事')[0];
+  return JSON.stringify(Object.fromEntries(['check', 'lists', 'split'].map((name, i) => {
+    try { return [name, JSON.parse(reply(source + tasks[i]))]; } catch { return [name, null]; }
+  })));
+}
