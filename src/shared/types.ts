@@ -265,6 +265,8 @@ export interface UploadedDocumentContext {
   uploadedAt: string;
   /** 联网取得的素材才有；此时 uploadedAt 为获取时间 */
   web?: { url: string; domain?: string; publishedDate?: string };
+  /** 用户在提问里说明的情况，没有核对过（见 server/exec/statedFacts.ts）；总是排在资料的最后一份 */
+  userStated?: true;
   /** 从工作簿、业务系统或知识库取得的素材才有；about 是文末来源列表里的出处说明 */
   data?: {
     kind: 'sql' | 'world' | 'knowledge'; about: string;

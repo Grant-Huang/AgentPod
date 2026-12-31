@@ -16,7 +16,9 @@ export interface ChatInput {
   /** Private task persistence only. */
   checkpoint?: { docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; draft?: string; notes?: string;
     /** 取得的写作素材；重试和追问重做时沿用。含业务系统数据时不写进任务文件 */
-    materials?: import('./materials.ts').Materials };
+    materials?: import('./materials.ts').Materials;
+    /** 提问里说明的情况；排在素材后面，引用编号靠它对上 */
+    stated?: import('./statedFacts.ts').StatedFacts };
   attemptStartTokens?: number;
   /** 本任务留下或沿用的定稿（见 finalDraft.ts） */
   finalId?: string;

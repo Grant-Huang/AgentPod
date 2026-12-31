@@ -65,7 +65,7 @@ export function reusableDraft(
 ): string | undefined {
   if (!old?.draft?.startsWith(CHAPTERS)) return;
   // 取得的素材也算资料：重新取过就不能沿用旧要点
-  const all = (c: NonNullable<ChatInput['checkpoint']>): UploadedDocumentContext[] => [...c.docs, ...(c.materials?.docs ?? [])];
+  const all = (c: NonNullable<ChatInput['checkpoint']>): UploadedDocumentContext[] => [...c.docs, ...(c.materials?.docs ?? []), ...(c.stated?.doc ? [c.stated.doc] : [])];
   const before = all(old);
   const docs = all(next);
   if (before.length !== docs.length || before.some((d, i) => d.fullText !== docs[i].fullText)) return;
