@@ -54,7 +54,8 @@ import { recheckEvidence } from './evidencePack.ts';
 import { claimReason, evidenceRequest, figureClaims, judgeClaims, parseEvidence, type Evidence } from './figureEvidence.ts';
 import { allowedTypes, USE_COMPARE } from './figureQuotes.ts';
 import type { FigureType } from '../../src/shared/figureLayout.ts';
-import { FIGURE_TOKENS, QUOTE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
+import { applyCells, cellName, cellRequest, claimsAt, paragraphsFor, type CellFault } from './figureCells.ts';
+import { addDangling, type PendingCells, FIGURE_TOKENS, QUOTE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
   SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -3058,7 +3059,39 @@ export async function writeChapters(p: {
         bad: [...new Set([...result.wrong, ...pointed, ...(given.length ? result.unsure : [])])],
         hedged: result.hedged.filter((x) => !pointed.includes(x.claim)),
         stray: first.wrong.filter((x) => x.certainty || !claims.some((y) => y.id === x.id)),
+        why: new Map(first.wrong.filter((x) => x.id).map((x) => [x.id, x.text])),
+        // 同一格另有别的错的，不算只是读不通
+        soft: new Set(first.wrong.filter((x) => x.mixed && !result.wrong.concat(result.unsure).some((y) => y.id === x.id) && !first.wrong.some((y) => y.id === x.id && !y.mixed)).map((x) => x.id)),
       };
+    };
+    /** 只改点名的几格，改完只核这几格；返回新图和仍不对的格子，每格的结果都写进检查明细 */
+    const fixCells = async (i: number, { figure, faults }: PendingCells, texts: string[], takeaway: string): Promise<{ figure: PlacedFigure; left: CellFault[] }> => {
+      const table = figure.spec;
+      if (!('rows' in table)) return { figure, left: faults };
+      const label = '修改第 ' + (i + 1) + ' 章图示的 ' + faults.length + ' 格';
+      const log = (fault: CellFault, result: string) => state.reviewed.push('第 ' + (i + 1) + ' 章图「' + table.title + '」' + cellName(table, fault.claim) + '：' + fault.why + '；' + result);
+      const fixed = await optional(ask(strongDraw ?? stages.sections, label, cellRequest(table, faults, texts, takeaway), 600 + faults.length * 300,
+        (o) => applyCells(table, faults, o, texts, takeaway), () => undefined as ReturnType<typeof applyCells> | undefined), undefined);
+      if (!fixed) {
+        for (const x of faults) log(x, '没改成（没有得到可用的回答）');
+        return { figure, left: faults };
+      }
+      const claims = claimsAt(fixed.spec, fixed.done);
+      const near = paragraphsFor(fixed.done.flatMap((x) => x.quotes), texts);
+      const given = claims.length ? await optional(ask(sectionReviewer!, label + '（核对）', evidenceRequest(claims, near, takeaway, '这几格刚改过。'), 800 + claims.length * 150, parseEvidence, () => undefined as Evidence[] | undefined), undefined) : [];
+      const verdict = judgeClaims(claims, given ?? [], [...texts, takeaway]);
+      const wrong = [...verdict.wrong, ...verdict.unsure, ...verdict.hedged.map((x) => x.claim)];
+      const left = [...fixed.left];
+      let spec = fixed.spec;
+      for (const x of fixed.done) {
+        const [, r, c] = x.fault.claim.at;
+        if (!wrong.some((y) => String(y.at) === String(x.fault.claim.at))) { log(x.fault, '改成「' + x.text + '」'); continue; }
+        // 核对没过的换回原来的字，按仍不对处理
+        spec = { ...spec, rows: spec.rows.map((y, k) => (k === r ? { ...y, cells: y.cells.map((z, m) => (m === c ? x.fault.claim.value : z)) } : y)) };
+        left.push({ claim: x.fault.claim, why: '改后核对仍没有依据' });
+      }
+      for (const x of left) log(faults.find((y) => y.claim === x.claim)!, '没改成（' + x.why + '）');
+      return { figure: { ...figure, spec }, left };
     };
     for (let i = 0; i < n; i++) {
       const section = draft.sections[i];
@@ -3122,7 +3155,10 @@ export async function writeChapters(p: {
             const drafts: any[] = Array.isArray(o?.figures) ? o.figures : [];
             const kinds = drafts.map((x) => String(x?.diagram?.type ?? ''));
             last = drafts.length ? { type: kinds.every((x) => x === 'compare') ? 'compare' : 'other', text: JSON.stringify(o) } : undefined;
-            return parseChapterFigures(o, texts, takeaway, attempt > 0, keep, types);
+            const gone: string[] = [];
+            const done = parseChapterFigures(o, texts, takeaway, attempt > 0, keep, types, gone);
+            if (gone.length) state.reviewed.push('第 ' + (i + 1) + ' 章图示由代码整理：' + gone.join('；'));
+            return done;
           },
           (reason) => { error = reason; return undefined; },
         ), undefined);
@@ -3131,7 +3167,17 @@ export async function writeChapters(p: {
           const review = await checkFigures('核对第 ' + (i + 1) + ' 章图示', sectionReviewer, figures.map((x) => x.spec), texts, takeaway, { note: job?.note, strange: figures.flatMap((x) => unfamiliar(x.spec, chapterText)) });
           if (!review.checked) alertUser('第 ' + (i + 1) + ' 章', '第 ' + (i + 1) + ' 章的图没能逐处核对依据，请对照正文看一遍');
           if (review.minor) state.reviewed.push('第 ' + (i + 1) + ' 章图示措辞与正文略有出入，仍采用：' + review.minor);
-          const mended = mendFigures(figures, review, chapterText);
+          const whole = state.whole ? addDangling(review) : review;
+          const mended = mendFigures(figures, whole, chapterText, Boolean(state.whole));
+          for (const x of mended.pending) {
+            const at = mended.figures.indexOf(x.figure);
+            const fixed = await fixCells(i, x, texts, takeaway);
+            // 改不成的格子才删行列
+            const rest = fixed.left.length ? mendFigures([fixed.figure], { checked: true, claims: [], bad: fixed.left.map((y) => ({ ...y.claim, figure: 0 })), hedged: [], stray: [], hedges: [], minor: '', soft: whole.soft }, chapterText) : { figures: [fixed.figure], failed: [], notes: [] };
+            mended.figures.splice(at, 1, ...rest.figures);
+            mended.failed.push(...rest.failed);
+            mended.notes.push(...rest.notes);
+          }
           if (mended.notes.length) state.reviewed.push('第 ' + (i + 1) + ' 章图示由代码修补：' + mended.notes.join('；'));
           if (mended.doubts.length) alertUser('第 ' + (i + 1) + ' 章', '第 ' + (i + 1) + ' 章的图可能漏了限定，请对照正文看一眼：' + mended.doubts.join('；'));
           if (mended.failed.length) {
@@ -3139,8 +3185,8 @@ export async function writeChapters(p: {
             const wrong = mended.failed.join('；');
             error = '图与正文不一致：' + wrong;
             if (error.includes(USE_COMPARE)) avoid = USE_COMPARE;
-            // 还有合格的图就用它；修不成的只重画一次，再画多半又带进新错
-            const again = !mended.figures.length && !spare && misreads < 2;
+            // 还有合格的图就用它；修不成的重画；整篇写作里逐格改过仍不行的，最多画三次
+            const again = !mended.figures.length && !spare && misreads < (state.whole ? 3 : 2);
             state.reviewed.push('第 ' + (i + 1) + ' 章图示与正文不一致，' + (mended.figures.length ? '只留合格的 ' + mended.figures.length + ' 张' : spare ? '沿用前一张' : again ? '重画一次' : '不采用') + '：' + wrong);
             if (!mended.figures.length) {
               figures = undefined;

@@ -919,7 +919,7 @@ it('核对点错的一格由代码去掉，不重画；一篇一张合格的图�
   assert.doesNotMatch(mended.text, /一张合格的图都没有/);
   const none = await run(t, (x) => (drawing(x) ? compare('两种方案') : isCheck(x) ? figureReply(x, /章图示|两种方案/.test(x) ? [{ type: 'owner', figure: 1, text: '整张图标反了' }] : []) : undefined), undefined, drawPrompt);
   assert.match(none.text, /未达标[^]*讲座1一张合格的图都没有/);
-  assert.ok(none.calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章')).length === 2, '修不成的只重画一次');
+  assert.ok(none.calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章')).length === 3, '修不成的最多画三次');
   const redrawn = await run(t, (x) => (drawing(x) ? compare('两种方案') : undefined), withRedraw(none.saves.at(-1), [1, 2, 3, 4].map((chapter) => ({ chapter }))), drawPrompt);
   assert.doesNotMatch(redrawn.text, /一张合格的图都没有/, '全部重画之后重新算');
   assert.deepEqual(redrawn.saved.sections.map((s: { paragraphs: string[] }) => s.paragraphs), none.saved.sections.map((s: { paragraphs: string[] }) => s.paragraphs));
@@ -992,4 +992,22 @@ it('退回重画时带上一稿，只改点名的地方；要换图型的不带'
   assert.doesNotMatch(asks[0].text, /上一稿/);
   assert.match(asks[1].text, /成熟常用（没有抄原句）[^]*上一稿：\{"figures"[^]*只改上面点名的地方/);
   assert.equal(saved.sections[0].figures.length, 1);
+});
+
+it('一格不对时只请模型改这一格，不整张重画，改没改成都写进检查明细；改不成又撑不起表的才重画', async (t) => {
+  const isCheck = (x: string) => x.includes('核对图示与正文');
+  const wrong = (x: string) => figureReply(x, [], (claim) => (claim.includes('「延迟」×「甲方案」这一格：较慢') ? { verdict: 'no', source: '' } : undefined));
+  const go = (cells: (x: string) => string, draft: (x: string) => string | undefined = () => undefined) => run(t, (x) => draft(x) ?? (drawing(x) ? compare('两种方案') : x.includes('只改这几格') ? cells(x) : isCheck(x) ? wrong(x) : x.includes('这几格刚改过') ? figureReply(x, [], () => undefined) : undefined), undefined, drawPrompt);
+  const drawn = (r: { calls: { text: string }[] }) => r.calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章')).length;
+  const draft = (x: string) => (x.includes('现在一次写完整个讲座1') ? '## 方案\n甲方案先听完再回答。' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。' : undefined);
+  const text = '先听完再回答';
+  const good = await go(() => JSON.stringify({ cells: [{ id: 1, text, sources: ['甲方案先听完再回答'] }] }), draft);
+  assert.equal(good.error, undefined);
+  assert.equal(drawn(good), 1, '不整张重画');
+  assert.deepEqual(good.saved.sections[0].figures[0].spec.rows.map((r: { cells: string[] }) => r.cells), [['先听', '再回答'], [text, '叫作']]);
+  assert.match(good.saved.reviewed.join('\n'), /第 1 章图「两种方案」「延迟」×「甲方案」：正文里没有对应的依据；改成「/);
+  assert.equal(good.calls.filter((c) => c.text.includes('这几格刚改过')).length, 1, '改过的格子只单独核对一次');
+  const bad = await go(() => '{"cells":[{"id":1,"text":"","sources":[]}]}');
+  assert.equal(drawn(bad), 3);
+  assert.match(bad.saved.reviewed.join('\n'), /「延迟」×「甲方案」：正文里没有对应的依据；没改成（正文没说这一格）/);
 });

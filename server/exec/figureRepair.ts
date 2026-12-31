@@ -37,6 +37,29 @@ function tableMiscounts(text: string, spec: Table, rows: number, cols: number): 
     return isRow ? rows !== n : byCol && cols !== n;
   });
 }
+/** 副标题说的数量，或并列点到的维度，和表里的行列对不上：副标题可有可无，直接去掉 */
+export function fitSubtitle(spec: FigureSpec): FigureSpec {
+  if (!('rows' in spec) || !spec.subtitle) return spec;
+  const names = [...spec.columns, ...spec.rows.map((r) => r.title)].map(normalizeQuote);
+  const known = (x: string) => names.some((y) => y.includes(normalizeQuote(x)) || normalizeQuote(x).includes(y) || sharedIn(x, y) > 0.5);
+  const sizes = [spec.rows.length, spec.columns.length];
+  const lists = spec.subtitle.split(/[，。；：:]/).filter((x) => x.includes('、')).map((x) => x.split(/[、和与及]/).map((y) => y.replace(/^(?:按照?|从|在|对照|比较|看)/, '').replace(/(?:等|[一二两三四五六七八九十\d]+个?(?:方面|维度|项)|对照|比较|的?(?:差别|不同|区别)).*$/, '').trim()).filter((y) => y.length >= 2));
+  const off = countsIn(spec.subtitle).some((n) => !sizes.includes(n)) || lists.some((x) => x.some(known) && !x.every(known));
+  return off ? { ...spec, subtitle: '' } : spec;
+}
+/** 修补前后少了哪些行、列和副标题，写进检查明细 */
+export function droppedParts(was: FigureSpec, now: FigureSpec): string {
+  if (!('rows' in was) || !('rows' in now)) return '';
+  const rows = was.rows.map((r) => r.title).filter((x) => !now.rows.some((r) => r.title === x));
+  const cols = was.columns.filter((x) => !now.columns.includes(x));
+  return [rows.length ? '去掉行「' + rows.join('」「') + '」' : '', cols.length ? '去掉列「' + cols.join('」「') + '」' : '', was.subtitle && !now.subtitle ? '去掉副标题「' + was.subtitle + '」' : ''].filter(Boolean).join('，');
+}
+/** 去掉开头也读得通的“这”“它”“又”：后面直接跟着谓语 */
+export const tidyCell = (cell: string): string => cell.replace(/^(?:这|它|又|也|还)(?=(?:解释|说明|表明|意味着|能|会|可以|需要|要求|适合|依赖).{2,})/, '');
+/** 半句话，或开头的“这”“它”不知道指什么；“这类”“其他”“它山之石”“又快又准”不算 */
+export const danglingCell = (cell: string): boolean =>
+  /^(?:这(?![类种样里])|它(?!山)|又(?!.{1,6}又)|并(?:且|能|会|把|将|可)|而且|但(?!求)|却|因此|所以|从而|以及|以便)/.test(cell) || /(?:[，、：；]|以及|而且|因为|但是|例如|比如|包括)$/.test(cell);
+
 /** 去掉几行几列，让剩下的表里没有 hole 指的格子，并且留下的格子最多；撑不起两行两列、或图名的数量对不上时返回空 */
 export function dropHoles(spec: Table, hole: (row: number, col: number) => boolean): Table | undefined {
   let best: { rows: number[]; cols: number[] } | undefined;

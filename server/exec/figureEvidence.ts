@@ -69,16 +69,33 @@ export function figureClaims(specs: Drawn[]): Claim[] {
 /** 请求里的编号清单与回答格式 */
 export const claimLines = (claims: Claim[]): string =>
   'checks 逐条回答下面每个编号，一条不漏：source 逐字抄正文里说明这一处的原句，不改写、不概括；要几句合起来才说得清的（例如一格概括了几项），几句都抄，用“……”隔开。verdict 三选一：' +
-  'yes：原句合起来说明了这一处，换了说法、缩写、概括都算；hedge：内容对，只是漏了“可能”“理论上”“多数”这类限定，new 写补上限定后的整处文字，别的字不动；no：找不到原句，或原句说的是别的对象、别的方面。' +
+  'yes：原句合起来说明了这一处，换了说法、缩写、概括都算；hedge：内容对，只是漏了“可能”“理论上”“多数”这类限定，new 写补上限定后的整处文字，别的字不动，副标题已经注明是假设的，格子仍要保留限定；no：找不到原句，或原句说的是别的对象、别的方面。' +
   '先看问的是谁的哪一方面，再看原句说的是不是它：「甲」×「边界」问的是甲的边界，原句说的是乙，或说的是甲的原理、背景，都写 no；' +
   '原句说的是“甲与乙的关系”，这一处只写了甲或只写了乙，意思就变了，写 no；行名、列名是“原因”“方法”“条件”这类的，内容要真的是原因、方法、条件，填的是结果、评价或研究主题也写 no；' +
   '连线只问这两者有没有这个关系，线上的说明另有编号，说明不对不影响连线写 yes；“之后是”“又回到”和连线，要原句写明这个先后、回流或关系，只是两件事都提到了不算，两种情形各用一种做法也不是先后。图名、副标题里的“每个”“都”“全部”，有一项不成立就写 no；副标题还要拿图里的内容逐项对照，与图里任何一格矛盾的写 no。' +
   '写着“' + UNSAID + '”的格子，正文确实没说就写 yes，source 留空；正文其实说了的写 no。\n' +
   claims.map((x) => x.id + '. ' + '图 ' + (x.figure + 1) + ' ' + x.text).join('\n') + '\n';
 
+const HEDGED = /(?<!不)可能(?!性)|理论上|或许|有时|往往|通常/;
+/**
+ * 这一格的原句带着“可能”这类限定，格子却没有。按分句比：限定的是别的分句时不算。
+ * 模型抄原句时也会漏掉限定，所以回正文里找那一句
+ */
+export function lostHedge(cell: string, source: string, paragraphs: string[]): { word: string; clause: string } | undefined {
+  if (HEDGED.test(cell) || /多数|未必|不一定|推测|有望|大约/.test(cell)) return undefined;
+  for (const clause of paragraphs.flatMap((x) => x.split(/[，。！？；：\n]/))) {
+    const word = HEDGED.exec(clause)?.[0];
+    if (!word) continue;
+    const bare = clause.replace(word, '');
+    if (normalizeQuote(bare).length < 4 || !source.split(/…+|[，。！？；：\n]/).some((x) => normalizeQuote(x).length >= 4 && (sharedIn(bare, x) >= 0.75 || sharedIn(clause, x) >= 0.75))) continue;
+    if (Math.max(sharedIn(cell, bare), sharedIn(bare, cell)) >= 0.5) return { word, clause };
+  }
+  return undefined;
+}
+
 /** 上次没答到，或抄的依据在正文里找不到的，单独再问一次 */
-export const evidenceRequest = (claims: Claim[], paragraphs: string[], takeaway: string): string =>
-  '为图示的这几处补上正文依据。返回单个 JSON 对象 {"checks":[{"id":1,"source":"正文里的原句","verdict":"yes","new":""}]}。上次这几条没有回答，或抄的原句在正文里找不到。' +
+export const evidenceRequest = (claims: Claim[], paragraphs: string[], takeaway: string, lead = '上次这几条没有回答，或抄的原句在正文里找不到。'): string =>
+  '为图示的这几处补上正文依据。返回单个 JSON 对象 {"checks":[{"id":1,"source":"正文里的原句","verdict":"yes","new":""}]}。' + lead +
   claimLines(claims) + '正文\n' + paragraphs.join('\n') + '\n结论：' + takeaway;
 
 /** 没有写 checks 的返回 undefined，算作没有核对 */
@@ -107,6 +124,11 @@ export function judgeClaims(claims: Claim[], given: Evidence[], paragraphs: stri
     if (answer?.verdict === 'no') wrong.push(claim);
     else if (!answer || (claim.kind !== 'blank' && !inChapter(answer.source, paragraphs))) unsure.push(claim);
     else if (answer.verdict === 'hedge') hedged.push({ claim, next: answer.next, source: answer.source });
+    else if (claim.at[0] === 'cell' && claim.kind === 'text') {
+      // 核对模型说有依据，但原句里的限定丢了
+      const lost = lostHedge(claim.value, answer.source, paragraphs);
+      if (lost) hedged.push({ claim, next: '', source: lost.clause });
+    }
   }
   return { wrong, unsure, hedged };
 }

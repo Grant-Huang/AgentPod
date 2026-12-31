@@ -7,7 +7,7 @@
 import type { FigureProblem, Hedge } from './acceptance.ts';
 import { claimReason, EVERY, inChapter, UNSAID, type Claim } from './figureEvidence.ts';
 import { checkQuotes, quoteGuide, QuoteError, solidTable, RETURNS, USE_COMPARE, wrongType } from './figureQuotes.ts';
-import { dropHoles, repairFigure, sameCells } from './figureRepair.ts';
+import { danglingCell, droppedParts, dropHoles, fitSubtitle, repairFigure, sameCells, tidyCell } from './figureRepair.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 import { voiced } from './polish.ts';
@@ -105,7 +105,7 @@ function diagramOf(item: any): unknown {
  * 校验一章的配图。有问题时抛错，让模型带着原因改一次；
  * final 为真（已经改过一次）时尽量保住能用的图：位置不对的放到章末，不合格或多出来的去掉。
  */
-export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false, /** 只重画其中一张时，留下不动的那张 */ kept: PlacedFigure[] = [], /** 给了 types 的，别的图型不收，并逐处比对正文原句 */ types?: FigureType[]): PlacedFigure[] {
+export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false, /** 只重画其中一张时，留下不动的那张 */ kept: PlacedFigure[] = [], /** 给了 types 的，别的图型不收，并逐处比对正文原句 */ types?: FigureType[], /** 代码去掉了哪些行列，写进检查明细 */ notes: string[] = []): PlacedFigure[] {
   const most = MAX_FIGURES - kept.length;
   if (data?.skip === true) return [];
   // 模型偶尔省掉外层，直接给一张图：没有位置信息，放到章末
@@ -125,8 +125,8 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       const turned = types ? wrongType(parsed, types) : '';
       if (turned) throw new QuoteError(turned);
       const settled = settleBlanks(withoutFalseGates(parsed, chapter));
-      const tidy = types ? plainSubtitle(settled, chapter) : settled;
-      const spec = types ? checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway]) : tidy;
+      const tidy = types ? plainSubtitle('rows' in settled ? { ...settled, rows: settled.rows.map((r) => ({ ...r, cells: r.cells.map(tidyCell) })) } : settled, chapter) : settled;
+      const spec = types ? fitSubtitle(checkQuotes(solidTable(tidy), raw, [...paragraphs, takeaway])) : tidy;
       const poor = missingItems(spec) || falseCycle(spec, raw?.back ?? item?.back, [...paragraphs, takeaway]) || sameStages(spec) || falseFeedback(spec) || tangled(spec) || sameTable(spec, paragraphs, Boolean(types)) || invented(spec, chapter) || figureTalk(spec, chapter) || (final ? '' : twinRows(spec));
       if (poor) throw Error(poor);
       // 段落在提示里写作 [10]，模型常照抄成 "[10]"
@@ -138,7 +138,11 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
       // 两张图之间至少要有一段正文，小标题不算
       const crowded = [...kept, ...placed].some((x) => paragraphs.slice(Math.min(x.after, after), Math.max(x.after, after)).every(bareHeading));
       if (crowded) errors.push(label + '和另一张图挨在一起，请放到不同的内容后面，或只留一张');
-      else placed.push({ after, spec });
+      else {
+        placed.push({ after, spec });
+        const gone = types ? droppedParts(parsed, spec) : '';
+        if (gone) notes.push('「' + spec.title + '」' + gone);
+      }
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       if (e instanceof QuoteError) unquoted++;
@@ -162,7 +166,7 @@ const shortNames = (paragraphs: string[]): string[] => [...new Set(paragraphs.fl
 const META = /正文(?:里|中)?(?:所|已|没有?|未)?(?:举|提到?|给出?|说|写|讲|列)|正文(?:里|中)?的(?:例子|说法|内容)|本章(?!程)|本讲(?!义)|这一章|上文|前文|(?:资料|附件|原文)(?:里|中(?!心))/;
 /** 只有副标题在谈稿子的，去掉副标题就行，不必退回整张图 */
 const plainSubtitle = (spec: FigureSpec, chapter: string): FigureSpec => (spec.subtitle && figureTalk(spec, chapter) && !figureTalk({ ...spec, subtitle: '' }, chapter) ? { ...spec, subtitle: '' } : spec);
-function figureTalk(spec: FigureSpec, chapter: string): string {
+export function figureTalk(spec: FigureSpec, chapter: string): string {
   const own = new Set([...chapter.matchAll(new RegExp(META, 'g'))].map((m) => m[0]));
   const talk = figureTexts(spec).filter((x) => x !== UNSAID).flatMap((x) => { const hit = META.exec(x)?.[0]; return (hit && !own.has(hit)) || voiced(x).some((y) => !chapter.includes(y)) ? [x] : []; });
   return talk.length ? '图里在谈稿子或资料本身：「' + talk.slice(0, 4).join('」「') + '」。改成直接写内容' : '';
@@ -289,14 +293,24 @@ export function placeHedge(old: string, word: string, sources: string[]): string
   }
   return '';
 }
+/** 半句话、指代不清的格子由代码挑出来，和审核指出的一起改 */
+export function addDangling(review: FigureReview): FigureReview {
+  const found = review.claims.filter((x) => x.at[0] === 'cell' && x.kind === 'text' && !review.bad.includes(x) && danglingCell(x.value));
+  if (!found.length) return review;
+  return { ...review, bad: [...review.bad, ...found], why: new Map([...(review.why ?? []), ...found.map((x) => [x.id, '是半句话，或开头的字不知道指什么'] as const)]), soft: new Set([...(review.soft ?? []), ...found.map((x) => x.id)]) };
+}
 /** 一次核对的结果：claims 是编了号的各处，bad 是没有依据的几处，stray 是没有编号、说整张图的问题 */
-export type FigureReview = { checked: boolean; claims: Claim[]; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string };
+export type FigureReview = { checked: boolean; claims: Claim[]; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string; /** 编号对应的错因 */ why?: Map<number, string>; /** 只是读不通的编号：改不成、去不掉时保留 */ soft?: Set<number> };
+/** 还等着逐格改的一张表 */
+export type PendingCells = { figure: PlacedFigure; faults: { claim: Claim; why: string }[] };
 /**
  * 按核对结果修图：漏了限定的补字，没有依据的去掉那一处，都不再请模型。
  * 修不成的放进 failed，由调用方决定要不要重画；没被点到的图原样留下
  */
-export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapter: string): { figures: PlacedFigure[]; failed: string[]; notes: string[]; /** 说漏了限定、但对不上是哪一处的，请用户看一眼 */ doubts: string[] } {
+export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapter: string, /** 只有少数格子不对的表先不删行列，交给调用方逐格改 */ byCell = false): { pending: PendingCells[]; figures: PlacedFigure[]; failed: string[]; notes: string[]; /** 说漏了限定、但对不上是哪一处的，请用户看一眼 */ doubts: string[] } {
   const notes: string[] = [];
+  const pending: PendingCells[] = [];
+  const why = new Map(review.why);
   const failed: string[] = [];
   const bad = [...review.bad];
   const stray = review.stray.filter((x) => !x.certainty);
@@ -318,9 +332,13 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
   for (const { claim, next, source } of review.hedged) {
     // 模型没写好补法时，把原句里的限定放到最前面
     const word = LEADING.find((w) => source.includes(w) && !claim.value.includes(w));
-    if (!claim.value || !patch(claim.value, [natural(claim.value, next, [source, ...near(claim.value)]), word && claim.kind !== 'subtitle' ? placeHedge(claim.value, word, [source, ...near(claim.value)]) : ''])) bad.push(claim);
+    if (!claim.value || !patch(claim.value, [natural(claim.value, next, [source, ...near(claim.value)]), word && claim.kind !== 'subtitle' ? placeHedge(claim.value, word, [source, ...near(claim.value)]) : ''])) {
+      bad.push(claim);
+      why.set(claim.id, '正文带着限定（' + (word ?? '见原句') + '），这一格写成了确定的：' + source);
+    }
   }
-  for (const x of review.hedges) if (!patch(x.old, [natural(x.old, x.next, near(x.old))])) {
+  // 编号清单里已经处理过的同一处不再补一遍
+  for (const x of review.hedges) if (!review.hedged.some((y) => y.claim.value === x.old) && !patch(x.old, [natural(x.old, x.next, near(x.old))])) {
     const k = figures.findIndex((y) => figureTexts(y.spec).includes(x.old));
     // 编号清单已经逐处问过，这里对不上位置的只记下来
     if (k >= 0) stray.push({ id: 0, figure: k, text: x.text || x.old + ' 应为 ' + x.next });
@@ -337,7 +355,7 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
     const word = LEADING.find((w) => x.text.includes(w) && chapter.includes(w));
     // 原来的字已经带着限定，说明审核说的不是这一处
     if (HEDGES.some((w) => spot.value.includes(w))) doubts.push(x.text);
-    else if (!word || !patch(spot.value, [placeHedge(spot.value, word, [...near(spot.value), x.text.replace(/「[^」]*」/g, '')])])) bad.push(spot);
+    else if (!word || !patch(spot.value, [placeHedge(spot.value, word, [...near(spot.value), x.text.replace(/「[^」]*」/g, '')])])) { bad.push(spot); why.set(spot.id, x.text); }
   }
   const about = (x: FigureProblem, k: number) => {
     if (x.figure >= 0 && x.figure < figures.length) return x.figure === k;
@@ -352,12 +370,31 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
     const spots = bad.filter((x) => x.figure === k);
     if (fatal.length) { failed.push(fatal.map((x) => x.text).join('；')); return []; }
     if (!spots.length && !minor.length) return [{ after, spec }];
-    const next = repairFigure(minor.length ? { ...spec, subtitle: '' } : spec, spots);
+    const base = minor.length ? { ...spec, subtitle: '' } : spec;
     const said = [...spots.map((x) => x.text), ...minor.map((x) => x.text)].join('；');
+    // 少数格子不对：先只改这几格。超过一半的整张重画更省事
+    const cells = spots.filter((x) => x.at[0] === 'cell');
+    if (byCell && 'rows' in base && cells.length && cells.length * 2 <= base.rows.length * base.columns.length) {
+      const rest = repairFigure(base, spots.filter((x) => !cells.includes(x)));
+      if (typeof rest !== 'string') {
+        const figure = { after, spec: rest };
+        pending.push({ figure, faults: cells.map((claim) => ({ claim, why: why.get(claim.id) ?? '正文里没有对应的依据' })) });
+        return [figure];
+      }
+    }
+    let next = repairFigure(base, spots);
+    const hard = spots.filter((x) => !review.soft?.has(x.id));
+    if (typeof next === 'string' && hard.length < spots.length) {
+      // 只是读不通的格子去不掉就保留，不因此作废
+      next = hard.length ? repairFigure(base, hard) : base;
+      if (typeof next !== 'string') notes.push('读着不够清楚，去掉后撑不起一张表，仍保留：' + spots.filter((x) => !hard.includes(x)).map((x) => x.text).join('；'));
+      if (!hard.length && !minor.length) return [{ after, spec }];
+    }
     try {
       if (typeof next === 'string') throw Error(next);
+      next = fitSubtitle(next);
       const done = { after, spec: parseChapterFigure(next, chapter) };
-      notes.push('去掉没有依据的内容：' + said);
+      notes.push('去掉不对的内容：' + said + (droppedParts(spec, next) ? '（' + droppedParts(spec, next) + '）' : ''));
       return [done];
     } catch (e) {
       // 关系写不出依据时，换个画法仍是关系图多半还不行
@@ -366,7 +403,7 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
       return [];
     }
   });
-  return { figures: kept, failed, notes, doubts };
+  return { figures: kept, failed, notes, doubts, pending };
 }
 
 /** 对照表的各行（或各列）就是正文里某张表的各行：等于把表重画一遍 */

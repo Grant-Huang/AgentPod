@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { figureCheckRequest, parseFigureCheck } from '../server/exec/acceptance.ts';
+import { applyCells, cellRequest } from '../server/exec/figureCells.ts';
+import { danglingCell, droppedParts, fitSubtitle, tidyCell } from '../server/exec/figureRepair.ts';
+import { lostHedge } from '../server/exec/figureEvidence.ts';
 import { addHedges, placeHedge, figureRequest, figureSvg, mendFigures, parseChapterFigures, stepsHtml, unfamiliar } from '../server/exec/chapterFigure.ts';
 import { visualLength, wrap } from '../src/shared/diagramLayout.ts';
 import { claimReason, evidenceRequest, figureClaims, inChapter, judgeClaims, parseEvidence, UNSAID } from '../server/exec/figureEvidence.ts';
@@ -412,4 +415,57 @@ it('补“可能”时按原句放回原来的位置，找不到位置的不补�
   const source = '旧的联想可能干扰当前的判断';
   const out = mendFigures([{ after: 1, spec }], { checked: true, claims, bad: [], hedged: [{ claim, next: '可能联想干扰当前判断', source }], stray: [], hedges: [], minor: '' }, source + '。');
   assert.match(JSON.stringify(out.figures), /联想可能干扰当前判断/);
+});
+
+const cellBody = ['甲方案先听完再回答。它适合正式场合。', '乙方案边听边想。旧的联想可能干扰当前的判断。'];
+const cellTable = (cells: [string, string][] = [['先听完再回答', '边听边想'], ['适合正式场合', '开口更早更热闹']], over = {}) => parseFigureSpec({ ...table(['甲方案', '乙方案'], [['做法', cells[0]], ['场合', cells[1]]]), ...over }) as any;
+const faultAt = (spec: any, at: string, why = '说的是别的方面') => ({ claim: figureClaims([spec]).find((x) => String(x.at) === at)!, why });
+
+it('只改点名的格子：别的格子原样，编的原句、半句话、漏限定的不收', () => {
+  const spec = cellTable();
+  const fault = faultAt(spec, 'cell,1,1');
+  const go = (text: string, sources: string[]) => applyCells(spec, [fault], { cells: [{ id: 1, text, sources }] }, cellBody, '');
+  const ok = go('联想干扰当前判断', ['旧的联想可能干扰当前的判断']);
+  assert.deepEqual([ok.left.length, ok.spec.rows[1].cells], [0, ['适合正式场合', '联想可能干扰当前判断']]);
+  assert.deepEqual(ok.spec.rows[0], spec.rows[0]);
+  assert.match(go('联想可能干扰判断', ['乙方案在各地都已普及']).left[0].why, /正文里没有/);
+  assert.match(go('但联想可能干扰判断', ['旧的联想可能干扰当前的判断']).left[0].why, /半句话/);
+  assert.match(go('', []).left[0].why, /正文没说/);
+  assert.match(cellRequest(spec, [fault], cellBody, ''), /「场合」×「乙方案」，现在写的是「开口更早更热闹」。问题：说的是别的方面。同一行其他格子：「甲方案」适合正式场合[^]*旧的联想可能干扰/);
+});
+
+it('少数格子不对的表先交出来逐格改；只是读不通的，去不掉就保留', () => {
+  const spec = cellTable();
+  const fault = faultAt(spec, 'cell,1,1');
+  const review = { checked: true, claims: figureClaims([spec]), bad: [fault.claim], hedged: [], stray: [], hedges: [], minor: '', why: new Map([[fault.claim.id, '填错了对象']]) };
+  const first = mendFigures([{ after: 1, spec }], review, cellBody.join('\n'), true);
+  assert.deepEqual([first.failed, first.pending[0].faults[0].why, first.pending[0].figure === first.figures[0]], [[], '填错了对象', true]);
+  assert.equal(mendFigures([{ after: 1, spec }], review, '').failed.length, 1, '改不成又去不掉的仍退回');
+  const soft = mendFigures([{ after: 1, spec }], { ...review, soft: new Set([fault.claim.id]) }, '');
+  assert.deepEqual([soft.failed, soft.figures.length], [[], 1]);
+  assert.match(soft.notes.join(), /仍保留/);
+});
+
+it('漏了“可能”由代码逐格比对，抄原句时漏掉的也查得出；限定的是别的分句时不算', () => {
+  assert.equal(lostHedge('联想干扰当前判断', '旧的联想干扰当前的判断', cellBody)?.word, '可能');
+  assert.equal(lostHedge('联想可能干扰判断', '旧的联想可能干扰当前的判断', cellBody), undefined);
+  assert.equal(lostHedge('边听边想', '乙方案边听边想', ['乙方案边听边想，听的人可能走神']), undefined);
+  assert.equal(lostHedge('两者同时成立', '两者不可能同时成立', ['两者不可能同时成立']), undefined);
+});
+
+it('指代不清、半句话的格子挑得出来；“这类”“其他”“它山之石”“又快又准”不误拦', () => {
+  for (const x of ['它与前者不同', '又沿着线索往下', '但开口较慢', '先听完，']) assert.ok(danglingCell(x), x);
+  for (const x of ['这类做法较慢', '其他场合', '它山之石', '又快又准', '并行处理', '先听完再回答']) assert.ok(!danglingCell(x), x);
+  assert.equal(tidyCell('这解释了延迟的来源'), '解释了延迟的来源');
+  assert.equal(tidyCell('它与前者不同'), '它与前者不同');
+});
+
+it('副标题的数量或点到的维度和表对不上时去掉，并留下记录', () => {
+  const fit = (subtitle: string) => fitSubtitle({ ...cellTable(), subtitle } as any) as any;
+  assert.equal(fit('从做法、场合两方面对照').subtitle, '从做法、场合两方面对照');
+  assert.equal(fit('从做法、场合、费用对照').subtitle, '');
+  assert.equal(fit('按三项对照').subtitle, '');
+  assert.equal(fit('先听与先想的取舍').subtitle, '先听与先想的取舍');
+  const spec = cellTable();
+  assert.equal(droppedParts({ ...spec, subtitle: '旧' }, { ...spec, rows: spec.rows.slice(1), subtitle: '' }), '去掉行「做法」，去掉副标题「旧」');
 });

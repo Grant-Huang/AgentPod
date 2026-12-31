@@ -20,7 +20,7 @@ export const RETURNS = /回到|返回|回流|反馈|循环|闭环|反复|周而�
 
 /** 只列允许的图型时，说明怎样附原句 */
 export const quoteGuide = (types: FigureType[]) => '只能用上面列出的图型，别的不收。\n' +
-  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文；一格概括了几句的，这一项写成数组，每句一条，最多 4 句，都要是说这一格的；格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；每一行每一列都要有行名、列名以外的内容，有一格正文没说的维度就不要放；' +
+  '每一处都要附正文原句，由代码核对，对不上的不收：compare 每行加 "sources"，与 cells 一一对应，逐字抄写着这一格内容的那句正文；一格概括了几句的，这一项写成数组，每句一条，最多 4 句，都要是说这一格的；格子尽量用原句里的词，正文没说的格子 sources 留空；原句说的必须是这一行、这一列的对象，格子里的数字要在原句里；每一行每一列都要有行名、列名以外的内容，有一格正文没说的维度就不要放；同一行各格说同一件事，每格单独读也完整，不写半句话，不以“这”“它”“又”开头，不把行名、列名换个说法再说一遍；副标题点到的维度都要在表里；' +
   (types.includes('relation') ? 'relation 每条 edges 加 "source"，逐字抄写明这个关系的那句正文，句子里要同时提到起点和终点，label 用句子里的词；每个节点都要有连线，要么每条线都写 label，要么都不写。抄不出原句的连线，说明不该画 relation。' : '') + '原句不改写、不概括，太长的只抄相关的一句。\n';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -44,7 +44,7 @@ const digitsMissing = (cell: string, quote: string) => (cell.match(/\d+(?:\.\d+)
 /** 一格最多交几句原句；再多，凑字就容易了 */
 const MAX_QUOTES = 4;
 /** 一格的原句拆成一句一条：可以是数组，也可以是用句号或省略号连着写的一串 */
-const quotesOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map(str).flatMap((x) => x.split(/[。！？；\n]|…+|\.{3,}/)).map((x) => x.trim()).filter((x) => normalizeQuote(x));
+export const quotesOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map(str).flatMap((x) => x.split(/[。！？；\n]|…+|\.{3,}/)).map((x) => x.trim()).filter((x) => normalizeQuote(x));
 /** 这一格的原句。行列可能对调过，名称列也可能被去掉，所以按名称找 */
 function sourceOf(raw: any, row: string, column: string): string[] {
   const names: string[] = (Array.isArray(raw?.columns) ? raw.columns : []).map(str);
@@ -56,7 +56,7 @@ function sourceOf(raw: any, row: string, column: string): string[] {
   return [];
 }
 /** 一格的原句有什么问题；没有问题时为空。几句原句都要在正文里、都不是说别的对象，合起来和格子比对 */
-function cellProblem(cell: string, quotes: string[], row: string, column: string, names: string[], paragraphs: string[]): string {
+export function cellProblem(cell: string, quotes: string[], row: string, column: string, names: string[], paragraphs: string[]): string {
   if (!quotes.length) return '没有抄原句';
   if (quotes.length > MAX_QUOTES) return '原句超过 ' + MAX_QUOTES + ' 句';
   // 太短的半句单独看不出出处，连同别的句子一起要求

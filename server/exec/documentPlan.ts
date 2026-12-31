@@ -380,14 +380,14 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
   const audit = plan.audit ? { tokens: Math.round(plan.audit * (rescan ? 5 : 3.5)) + (rescan ? 245_000 : 185_000) + 100_000 + plan.maxChapters * 73_000, ms: (rescan ? 1_800_000 : 1_500_000) + plan.maxChapters * 210_000 } : { tokens: 0, ms: 0 };
   // 读者验收另通读成稿至多两次
   // 交付前验收：通读成稿至多三次，补写并核对的章节算进每章的份额
-  // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
+  // 每章另配图（至多两张，一次请求）：带本章正文输入，含重试、核对和逐格修改；实测整份平均每章 1.1～1.5 万
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
   const slides = plan.slides ? plan.maxChapters : 0;
   return {
     // 通读每段约 8000 字符输入加要点输出
-    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 12_000 + slides * 6_000,
-    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 60_000 + slides * 30_000,
+    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 20_000 + slides * 6_000,
+    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 75_000 + slides * 30_000,
   };
 }
 
@@ -409,7 +409,7 @@ export function estimateWriting(
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 9_000 + chapters * 1200 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
   // 整篇写作（pieceWriter.ts）：动笔前带四遍全文；每篇写、核对各带一遍，约半数要整篇重写；成稿另作后面各篇和核对的输入
   const whole = plan.pieces && plan.audit && !plan.gather
-    ? docChars * 0.7 * (4 + plan.pieces.count * 2.5) + plan.words * 1.3 * (2 + plan.pieces.count / 2) + 12_000 + output + (plan.visual ? chapters * 2500 + plan.words * 0.7 : 0) : 0;
+    ? docChars * 0.7 * (4 + plan.pieces.count * 2.5) + plan.words * 1.3 * (2 + plan.pieces.count / 2) + 12_000 + output + (plan.visual ? chapters * 13_000 + plan.words * 0.7 : 0) : 0;
   const tokens = whole || perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
