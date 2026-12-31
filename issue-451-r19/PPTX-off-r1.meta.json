@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 74947,
  "sha256": "54ed5cd7e537a7899c7a6d30722d40b6e5d01149957ded0408df776daa3f21b1",
- "artifactId": "78326e34-79de-4ebe-b739-0e9311038ac5",
  "fileName": "班前会进度简报.pptx",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "bf9bafa57102"
 }

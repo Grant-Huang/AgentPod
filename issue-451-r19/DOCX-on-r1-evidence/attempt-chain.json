@@ -1,0 +1,72 @@
+{
+ "conversationRef": "[conv-13]",
+ "traceCodes": [
+  "9d3340aa90",
+  "a7761aec2f"
+ ],
+ "sequence": [
+  {
+   "stage": "artifact.download",
+   "outcome": "ok",
+   "code": "",
+   "path": "",
+   "traceCode": "9d3340aa90"
+  },
+  {
+   "stage": "artifact.arguments",
+   "outcome": "ok",
+   "code": "",
+   "path": "full",
+   "traceCode": "a7761aec2f"
+  },
+  {
+   "stage": "artifact.create",
+   "outcome": "error",
+   "code": "FAILED",
+   "path": "full",
+   "traceCode": "a7761aec2f"
+  },
+  {
+   "stage": "artifact.arguments",
+   "outcome": "ok",
+   "code": "",
+   "path": "full",
+   "traceCode": "a7761aec2f"
+  },
+  {
+   "stage": "artifact.register",
+   "outcome": "ok",
+   "code": "",
+   "path": "",
+   "traceCode": "a7761aec2f"
+  },
+  {
+   "stage": "artifact.create",
+   "outcome": "ok",
+   "code": "",
+   "path": "full",
+   "traceCode": "a7761aec2f"
+  },
+  {
+   "stage": "artifact.arguments",
+   "outcome": "ok",
+   "code": "",
+   "path": "full",
+   "traceCode": "a7761aec2f"
+  },
+  {
+   "stage": "artifact.register",
+   "outcome": "ok",
+   "code": "",
+   "path": "",
+   "traceCode": "a7761aec2f"
+  },
+  {
+   "stage": "artifact.create",
+   "outcome": "ok",
+   "code": "",
+   "path": "full",
+   "traceCode": "a7761aec2f"
+  }
+ ]
+}

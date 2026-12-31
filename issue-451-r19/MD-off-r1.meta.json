@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 593,
  "sha256": "5419a57e5495eb2f5b627991f09eb795cf3fa8d3807e91de2f144f653be48834",
- "artifactId": "4cc3972b-a6f4-4ce7-8bf6-7f3a830636ca",
  "fileName": "交付月报_按期率分析.md",
  "route": null,
  "proxyEntries": 4,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "c742aa48aff3"
 }

@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 77765,
  "sha256": "56d908bbd0cc08c1f969592412416e8ad79359f48ccf1477f4ebabb88d8c7e7c",
- "artifactId": "dfd9f8e2-bf6e-43fd-b653-a9aac0728cf3",
  "fileName": "banqianhui_briefing.pptx",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "6c1e5543683a"
 }

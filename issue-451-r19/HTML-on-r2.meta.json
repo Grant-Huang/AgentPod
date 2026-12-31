@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 1638,
  "sha256": "cb0e9efdba9397102959c32adf86e955e7d7878d667ae164cb97d3bf699e903f",
- "artifactId": "28f4d94b-4ecb-4dbe-8bb1-649adea58862",
  "fileName": "downtime-brief-a-line.html",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "283eb7a0cfaa"
 }

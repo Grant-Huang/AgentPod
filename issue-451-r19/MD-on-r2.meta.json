@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 582,
  "sha256": "d269d137c98b9be191d91d32fb473f8c25430ca275b879b0de34fc2d89bb7a58",
- "artifactId": "33c160ee-bd8c-4fe1-8a89-d2370065ae63",
  "fileName": "delivery-monthly-report.md",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "d4f769e40802"
 }

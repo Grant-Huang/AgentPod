@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 69207,
  "sha256": "8e5d03be42d8665f3f6b1cfd2d39d2ae9a69de6fb55db8952d70794ba0837b84",
- "artifactId": "5fc30504-dc64-47fe-8b1a-d0df91ea7a10",
  "fileName": "班前会简报_进度与风险.pptx",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "64f4f284d557"
 }

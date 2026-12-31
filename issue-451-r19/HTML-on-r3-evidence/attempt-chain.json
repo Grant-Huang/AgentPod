@@ -1,0 +1,37 @@
+{
+ "conversationRef": "[conv-11]",
+ "traceCodes": [
+  "0d21a11ebc",
+  "80b9d4c0f8"
+ ],
+ "sequence": [
+  {
+   "stage": "artifact.download",
+   "outcome": "ok",
+   "code": "",
+   "path": "",
+   "traceCode": "80b9d4c0f8"
+  },
+  {
+   "stage": "artifact.arguments",
+   "outcome": "ok",
+   "code": "",
+   "path": "brief",
+   "traceCode": "0d21a11ebc"
+  },
+  {
+   "stage": "artifact.register",
+   "outcome": "ok",
+   "code": "",
+   "path": "",
+   "traceCode": "0d21a11ebc"
+  },
+  {
+   "stage": "artifact.create",
+   "outcome": "ok",
+   "code": "",
+   "path": "brief",
+   "traceCode": "0d21a11ebc"
+  }
+ ]
+}

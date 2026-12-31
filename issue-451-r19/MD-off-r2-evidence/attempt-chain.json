@@ -1,0 +1,51 @@
+{
+ "conversationRef": "[conv-4]",
+ "traceCodes": [
+  "6751d5ea3f",
+  "7faa2d28c4"
+ ],
+ "sequence": [
+  {
+   "stage": "artifact.download",
+   "outcome": "ok",
+   "code": "",
+   "path": "",
+   "traceCode": "6751d5ea3f"
+  },
+  {
+   "stage": "artifact.arguments",
+   "outcome": "ok",
+   "code": "",
+   "path": "brief",
+   "traceCode": "7faa2d28c4"
+  },
+  {
+   "stage": "artifact.create",
+   "outcome": "error",
+   "code": "FAILED",
+   "path": "brief",
+   "traceCode": "7faa2d28c4"
+  },
+  {
+   "stage": "artifact.arguments",
+   "outcome": "ok",
+   "code": "",
+   "path": "brief",
+   "traceCode": "7faa2d28c4"
+  },
+  {
+   "stage": "artifact.register",
+   "outcome": "ok",
+   "code": "",
+   "path": "",
+   "traceCode": "7faa2d28c4"
+  },
+  {
+   "stage": "artifact.create",
+   "outcome": "ok",
+   "code": "",
+   "path": "brief",
+   "traceCode": "7faa2d28c4"
+  }
+ ]
+}

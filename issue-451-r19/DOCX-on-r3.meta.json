@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 10694,
  "sha256": "7b182a01b8fd496dbbcf45377a341374aaf7bfb98899e0e9836d22f5037bee4c",
- "artifactId": "b87e8f0f-8b94-4f10-bbf6-d4319ecb26c5",
  "fileName": "线束试制交接纪要.docx",
  "route": null,
  "proxyEntries": 6,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "3ceb5445396b"
 }

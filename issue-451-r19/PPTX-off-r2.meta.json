@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 76243,
  "sha256": "84160cc44d9a91fb2f05de18818d161a996181a1e39a5b2f05670830415917ee",
- "artifactId": "f19ac3c2-a7ba-4179-a557-7044a0f98203",
  "fileName": "班前会简报_班次进度与待判风险.pptx",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "509d672d4e6d"
 }

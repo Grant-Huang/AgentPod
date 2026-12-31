@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 1594,
  "sha256": "072cdacb5c7a6ff8582bbbbf150a90d5a26b941479b0f4cd0f47ea25375205e6",
- "artifactId": "c60efe44-6740-4a02-9be6-d92ead7f11a1",
  "fileName": "停机损失简报.html",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "a2713e08504d"
 }

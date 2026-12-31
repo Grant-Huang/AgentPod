@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 630,
  "sha256": "bf382752ed023c5c32628a17b0a318e452b79e02eab4a055b7474715fc90b2ac",
- "artifactId": "2f1e83f4-f56c-43a5-83ea-8c90bf53c826",
  "fileName": "交付月报-按期率未达标.md",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "be212646b7df"
 }

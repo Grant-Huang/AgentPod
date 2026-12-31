@@ -6,9 +6,9 @@
  "delivered": true,
  "size": 79992,
  "sha256": "28740ae61f027908a3c451444ad900a6cecb0c8b93a526ecc5f05d0d59ea377b",
- "artifactId": "7a689b89-1705-49c0-ae54-0339ee2b9b3e",
  "fileName": "banqianhui_jianbao.pptx",
  "route": null,
  "proxyEntries": 2,
- "serverEntries": 0
+ "serverEntries": 0,
+ "artifactCode": "dd84ee2034f2"
 }
