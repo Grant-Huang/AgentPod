@@ -173,7 +173,8 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
       artifactPath: call.argsError ? 'unknown' : call.args.brief != null ? 'brief' : 'full' };
     const svgs = await traceStage('artifact.arguments', () => {
       if (call.argsError) throw new Error(call.argsError);
-      if (output === 'html' && format !== 'html' && outputs.length < 2) throw new Error('请按要求使用 html 格式生成文件');
+      if (outputs.length < 2 && (output === 'html' || output === 'presentation') && format !== FILE_FORMAT[output])
+        throw new Error('请按要求使用 ' + FILE_FORMAT[output] + ' 格式生成文件');
       const figures = parseInlineSvgsArg(call.args.svgs);
       if (call.args.brief != null && (!plan || ctx.factSource.external || !output || FILE_FORMAT[output] !== format ||
         call.args.content || call.args.sectionsJson || pptxToolInput(call.args) || figures?.length)) {
@@ -183,6 +184,13 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
     }, attempt);
     let content = typeof call.args.content === 'string' ? call.args.content : undefined;
     let sectionsJson = typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined;
+    // 仅容忍数组后多出的一个闭括号。完整解析后仍走原有审核与事实核对。
+    if (format === 'docx' && sectionsJson && /\]\s*}\s*$/.test(sectionsJson)) {
+      const candidate = sectionsJson.trimEnd().slice(0, -1);
+      try {
+        if (Array.isArray(JSON.parse(candidate))) sectionsJson = candidate;
+      } catch { /* 保留原参，由渲染器报告结构错误 */ }
+    }
     let slidesJson: unknown = pptxToolInput(call.args);
     if (ctx.review) {
       // Collect only visible fields so a slide or HTML document shares the same batch budget.
