@@ -6,7 +6,7 @@
  * 来源已登记每个班次的状态和站点日期，该读哪几班、每天和整段合计多少都可以由代码确定。
  * 读取全部走模型同一套工具（授权、核对、审计不变），结果按模型自己调用工具的样子写进对话。
  */
-import { addDays, eachDay, type DateSpan } from '../world/outputDates.ts';
+import { addDays, eachDay, hasOtherPeriod, type DateSpan } from '../world/outputDates.ts';
 import { asksDatedOutput, outputScope } from '../world/planAnswer.ts';
 import { shiftReadOperations } from '../world/tools.ts';
 import type { HarnessContext } from './context.ts';
@@ -127,7 +127,8 @@ export function periodTotals(read: ShiftResult[], spans: DateSpan[]): Row[] {
 /** 写明提问说的是哪几天。实测模型会把“上周一共”读成“上周一”，再答当天产量为 0 */
 export function askedDates(prompt: string, spans: DateSpan[]): string {
   const dates = spans.map((s) => (s.from === s.to ? `${s.name}（${s.from}）` : `${s.name}（${s.from} 至 ${s.to}，共 ${eachDay(s).length} 天）`)).join('、');
-  return `提问说的日子是${dates}${/(?:周|星期|礼拜)一共/.test(prompt) ? '。“周一共”是整周一共，不是周一' : ''}`;
+  return `提问说的日子是${dates}${/(?:周|星期|礼拜)一共/.test(prompt) ? '。“周一共”是整周一共，不是周一' : ''}${
+    hasOtherPeriod(prompt) ? '。提问里还有别的时间范围没有读，请另行查询，查不到就如实说明，不要漏答' : ''}`;
 }
 
 /** 先做能确定的读取。只有一个可用外部系统时才往下读；读到达成数据才算本轮查过业务 */

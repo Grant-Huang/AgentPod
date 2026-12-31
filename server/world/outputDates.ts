@@ -28,13 +28,13 @@ const WEEK = '(?:周|星期|礼拜)';
 /** 只写“24号”时，后面要像在说日期，免得把“3号线”“2号机”当成日子 */
 const DAY_ONLY_TAIL = '(?=\\s*(?:$|[的到至和与、，,~～—–-]|产|达成|一共|总共|共|做|生产|完成|合格|多少|以来|开始|起))';
 const TOKEN = new RegExp([
-  '(?<ymd>(?<![\\w.-])(?<y>\\d{4})(?:[-/.](?<m1>\\d{1,2})[-/.](?<d1>\\d{1,2})(?![\\w-])|年(?<m2>\\d{1,2})月(?<d2>\\d{1,2})[日号]?))',
+  '(?<ymd>(?<![\\w.]|(?<!\\d)-)(?<y>\\d{4})(?:[-/.](?<m1>\\d{1,2})[-/.](?<d1>\\d{1,2})(?!\\w|-(?!\\d{4}))|年(?<m2>\\d{1,2})月(?<d2>\\d{1,2})[日号]?))',
   '(?<md>(?<rel>去年|今年)?的?(?<!\\d)(?<m3>\\d{1,2})月(?:份的?)?(?<d3>\\d{1,2})(?:[日号]|(?!\\d)))',
   // 纯数字的 12/24、12-24：两边不能再连着数字、字母，后面不能是单位
   '(?<slash>(?<![\\w./-])(?<m4>\\d{1,2})[-/](?<d4>\\d{2})(?!\\s*(?:[\\w./%％:：-]|[点时件台套个人班月号])))',
-  `(?<dd>(?<![\\d第近前去连续月-])(?:(?<relm>上个?月|本月|这个?月)的?)?(?<d5>\\d{1,2})[日号]${DAY_ONLY_TAIL})`,
+  `(?<dd>(?<![\\d第近前去连续月]|(?<![日号])-)(?:(?<relm>上个?月|本月|这个?月)的?)?(?<d5>\\d{1,2})[日号]${DAY_ONLY_TAIL})`,
   // “上周一共”“上周五个班”说的是整周
-  `(?<wd>(?<rw>上+一?个?|[本这]一?个?)?(?<![下每])${WEEK}(?<w>[一二三四五六日天](?![共直起样个]|\\s*条)))`,
+  `(?<wd>(?<rw>上+一?个?|[本这]一?个?)?(?<![下每])${WEEK}(?<w>[一二三四五六日天](?![共直起样个均]|\\s*条)))`,
   `(?<wk>(?<rw2>上+一?个?|[本这]一?个?)${WEEK}(?!末))`,
   '(?<today>今[天日]|当班|这[一个]*班)', '(?<yday>昨[天日晚])', '(?<yday2>(?<!大)前[天日](?!气))',
   '(?<now>至今|到?目前(?:为止)?|到?现在(?:为止)?)',
@@ -72,6 +72,8 @@ export function parseDates(text: string, today: string): DateSpan[] {
       from = g.rel ? make(year - (g.rel === '去年' ? 1 : 0), mm, dd) : nearest([year - 1, year, year + 1].map((y) => make(y, mm, dd)), today);
     } else if (g.dd) {
       const day = +g.d5;
+      // “24、25号”“3到5号”前面还有一个没写“号”的日子：只认后一个会少算，整句都不认
+      if (/\d\s*(?:[、，,和与到至~～—–-])\s*$/.test(text.slice(last?.end ?? 0, start))) return [];
       // “12月24日到26日”的 26 日跟着前一个日子的年月
       const base = last && /^\s*(?:到|至|和|与|、|[~～—–-]+)\s*$/.test(gap!) ? last.to.split('-').map(Number) : undefined;
       if (g.relm) from = make(year, month - (g.relm.startsWith('上') ? 1 : 0), day);
@@ -108,6 +110,10 @@ export function parseDates(text: string, today: string): DateSpan[] {
   // 同一段说两遍只留一次
   return spans.filter((s, i) => spans.findIndex((o) => o.from === s.from && o.to === s.to) === i).map(({ name, from, to }) => ({ name, from, to }));
 }
+
+/** 提问里还有认不出的时间范围（“上周和上个月”的上个月） */
+export const hasOtherPeriod = (text: string) =>
+  /上个?月|本月|这个?月|下个?月|\d月|季度|[去今前明全]年|同期|近\s*[\d一二两三四五六七八九十几]|最近|过去|周末|大前[天日]|下个?(?:周|星期|礼拜)|截[至止]/.test(withoutDates(text));
 
 /** 去掉认得的日期写法后还剩什么 */
 export const withoutDates = (text: string) => text.replace(TOKEN, '');
