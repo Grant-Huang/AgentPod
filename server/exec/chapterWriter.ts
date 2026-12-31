@@ -38,7 +38,7 @@ import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, usesL
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { buildManifest } from './evidenceManifest.ts';
-import { answerCheckRequest, answerRequest, asksQuestion, parseAnswer, parseAnswerCheck, type Answer } from './directAnswer.ts';
+import { answerCheckRequest, answerRequest, asksQuestion, dropAnswered, parseAnswer, parseAnswerCheck, type Answer } from './directAnswer.ts';
 import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, placeRequest } from './coverage.ts';
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
@@ -1809,6 +1809,8 @@ export async function writeChapters(p: {
     const ready = checked?.sentences ?? [];
     if (ready.length) {
       const first = current.sections[0];
+      const repeated = dropAnswered(first, ready.join(''));
+      if (repeated) state.reviewed.push('第 1 章去掉 ' + repeated + ' 句与直接回答重复的数字罗列');
       first.paragraphs.unshift(...cite({ ...first, paragraphs: ['直接回答：' + ready.join('')], takeaway: '' }).paragraphs);
       // 只有答案站得住时，才去掉与它矛盾的句子
       for (const [i, s] of current.sections.entries()) {

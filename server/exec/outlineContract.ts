@@ -272,8 +272,8 @@ export function chapterContractText(d: Outline, i: number) {
   const lines = [
     c.ask && '读者带着这个问题来读：' + c.ask + (c.gain ? '；读完要能带走：' + c.gain : '') + '。每一段都要帮助回答它',
     c.claim && '本章必须论证出：' + c.claim,
-    d.structure === 'report' && i === 0 && '这是一页结论：依次写总判断、主要依据、最大风险、需要决定的事；直接给答案，不铺垫、不卖关子',
-    d.structure === 'report' && i > 0 && i === d.outline.length - 1 && '这是最后一章：前面各章的结论不再复述；写到行动时，资料里定了的照写，没有定的只写“待定”，不自拟预算、时间表和指标',
+    d.structure === 'report' && i === 0 && '这是一页结论：依次写总判断、主要依据、最大风险、需要决定的事；直接给答案，不铺垫、不卖关子。每个数字、判断和建议在本章只写一次：总判断里写过的，后面几段不再列，主要依据只写为什么可信、说明什么；数据限制只在最大风险里写一次；开头会另加对提问的直接回答，不用再逐题作答',
+    d.structure === 'report' && i > 0 && i === d.outline.length - 1 && '这是最后一章：前面各章的结论、数字和排序不再复述，需要时写“见第几章”；同一条建议只写一次；写到行动时，资料里定了的照写，没有定的只写“待定”，不自拟预算、时间表和指标',
     d.structure === 'report' && i > 0 && '第一段直接给出本章结论，再写依据；不写承上启下的话',
     c.answers?.length && d.topics?.length && '本章直接回答提问点名的：' + c.answers.flatMap((n) => d.topics![n - 1] ?? []).join('、'),
     c.must?.length && '必须逐项讲到，每项都说清是什么、有什么作用，不能只提名字：' + c.must.join('、'),

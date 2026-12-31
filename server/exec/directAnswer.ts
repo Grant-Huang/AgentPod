@@ -88,3 +88,36 @@ export function parseAnswerCheck(data: any, found: Answer, docs: UploadedDocumen
     conflicts: found.conflicts.filter((_, i) => wrong.has('ABCDEFGH'[i])),
   };
 }
+
+/** 具体的数字和对象编号；日期、出处标注不算 */
+const figuresIn = (s: string) => new Set(s.replace(/\[(?:资料|数据)?\d+\]|\d{4}-\d\d-\d\d\S*/g, '').match(/[A-Z]{2,}-[A-Z\d]+(?:-[A-Z\d]+)*|\d+(?:\.\d+)?%?/g) ?? []);
+/** 讲原因、转折、判断或建议的句子有自己的作用，数字重复也保留 */
+const REASONED = /因|所以|说明|意味|但|而|不(?:是|等于|代表|能|宜|参加)|并非|建议|判断|风险|应|先|需/;
+/**
+ * 直接回答是第一章写完后加在最前面的，正文里照样列着同一组数字。
+ * 只列数字、而且数字和编号全在回答里的句子去掉，返回去掉几句；有新数字、讲原因或给建议的保留
+ */
+export function dropAnswered(section: { paragraphs: string[] }, answer: string): number {
+  const told = figuresIn(answer);
+  let removed = 0;
+  const paragraphs = section.paragraphs.map((p) => {
+    if (/^\s*(?:`{3,}|~{3,}|\|)/.test(p)) return p;
+    return p.split('\n').flatMap((line) => {
+      if (/^\s*(?:\||#{1,6}\s|>|\d+[.、]|[-*+]\s)/.test(line) || !line.trim()) return [line];
+      const kept = (line.match(/[^。！？]+(?:[。！？]+(?:\[(?:资料|数据)?\d+\])*|$)/g) ?? [line]).filter((x, i, all) => {
+        // 后一句还在指代这一句的，删掉就读不通
+        const next = all[i + 1]?.trim() ?? '';
+        if (/^(?:这|其|它|该|此|上述|前者|后者|与之)|与之/.test(next)) return true;
+        const own = figuresIn(x);
+        const drop = own.size >= 2 && [...own].every((f) => told.has(f)) && !REASONED.test(x) && (x.match(/\*\*/g) ?? []).length % 2 === 0;
+        if (drop) removed++;
+        return !drop;
+      }).join('');
+      return kept.trim() ? [kept] : [];
+    }).join('\n');
+  }).filter((p) => p.trim());
+  // 不能删到只剩小标题
+  if (!removed || !paragraphs.some((p) => !/^\s*#{1,6}\s[^\n]*$/.test(p))) return 0;
+  section.paragraphs = paragraphs;
+  return removed;
+}
