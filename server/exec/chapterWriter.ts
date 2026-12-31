@@ -50,7 +50,7 @@ import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, pl
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
 import { claimReason, evidenceRequest, figureClaims, judgeClaims, parseEvidence, type Evidence } from './figureEvidence.ts';
-import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
+import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, mendFigures, USE_COMPARE, unfamiliar, parseChapterFigures, repeatedFigure, type DrawnFigure, type FigureReview, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
   SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -2998,7 +2998,7 @@ export async function writeChapters(p: {
       const cap = Math.min(7000, 1500 + claims.length * 110);
       const first = await optional(ask(stage, label, figureCheckRequest(specs, texts, takeaway, more), cap,
         (o) => ({ ...parseFigureCheck(o), given: parseEvidence(o) }), () => null as (ReturnType<typeof parseFigureCheck> & { given?: Evidence[] }) | null), null);
-      if (!first) return { checked: false, bad: [], hedged: [], stray: [], hedges: [], minor: '' };
+      if (!first) return { checked: false, claims, bad: [], hedged: [], stray: [], hedges: [], minor: '' };
       const paragraphs = [...texts, takeaway];
       let given = first.given ?? [];
       let result = judgeClaims(claims, given, paragraphs);
@@ -3007,13 +3007,13 @@ export async function writeChapters(p: {
         given = [...given, ...(more2 ?? [])];
         result = judgeClaims(claims, given, paragraphs);
       }
-      const pointed = first.wrong.flatMap((x) => claims.find((y) => y.id === x.id) ?? []);
+      const pointed = first.wrong.flatMap((x) => (x.certainty ? [] : claims.find((y) => y.id === x.id) ?? []));
       return {
         // 两次都没有给出任何依据：是核对没做成，不是图有错
-        checked: given.length > 0, minor: first.minor, hedges: first.hedges,
+        checked: given.length > 0, claims, minor: first.minor, hedges: first.hedges,
         bad: [...new Set([...result.wrong, ...pointed, ...(given.length ? result.unsure : [])])],
         hedged: result.hedged.filter((x) => !pointed.includes(x.claim)),
-        stray: first.wrong.filter((x) => !claims.some((y) => y.id === x.id)),
+        stray: first.wrong.filter((x) => x.certainty || !claims.some((y) => y.id === x.id)),
       };
     };
     for (let i = 0; i < n; i++) {
@@ -3036,6 +3036,8 @@ export async function writeChapters(p: {
       const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figures ?? []).map((x) => ({ chapter: k + 1, spec: x.spec }))).concat(keep.map((x) => ({ chapter: i + 1, spec: x.spec })));
       /** 图意思不对、又修不成的次数 */
       let misreads = 0;
+      /** 重画要换图型时，后面每次重试都带上 */
+      let avoid = '';
       let byStrong = false;
       // 本章负责的各份清单各成一组；同一份分给几章时只画本章那几项
       const must = draft.outline[i].must ?? [];
@@ -3048,7 +3050,7 @@ export async function writeChapters(p: {
       // 强模型只是 JSON 没写完整的，再给它一次
       let brokenJson = false;
       // 直接请强模型的章也要能带着原因改一次
-      const tries = () => light() + (strongDraw && !spare ? (hard ? 2 : 1) : 0) + (brokenJson ? 1 : 0);
+      const tries = () => light() + (strongDraw && !spare ? (hard ? 2 : 1) : 0) + (brokenJson ? 1 : 0) + (misreads && strongDraw && !hard ? 1 : 0);
       for (let attempt = 0; attempt < tries() && !figures; attempt++) {
         if (attempt && asked >= turn * CHAPTER_DRAWS && !brokenJson) break;
         // JSON 没写完整补给的一次不占后面各章的次数
@@ -3060,7 +3062,7 @@ export async function writeChapters(p: {
         figures = await optional(ask(
           strongTurn ? strongDraw : stages.sections,
           '绘制第 ' + (i + 1) + ' 章图示' + (strongTurn ? '（强模型）' : attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
-          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error, again),
+          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.parallel ? [] : section.flow.map(stripCitations), drawn, error && avoid && !error.includes(avoid) ? error + '。' + avoid : error, again),
           FIGURE_TOKENS,
           (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0, keep),
           (reason) => { error = reason; return undefined; },
@@ -3072,10 +3074,12 @@ export async function writeChapters(p: {
           if (review.minor) state.reviewed.push('第 ' + (i + 1) + ' 章图示措辞与正文略有出入，仍采用：' + review.minor);
           const mended = mendFigures(figures, review, chapterText);
           if (mended.notes.length) state.reviewed.push('第 ' + (i + 1) + ' 章图示由代码修补：' + mended.notes.join('；'));
+          if (mended.doubts.length) alertUser('第 ' + (i + 1) + ' 章', '第 ' + (i + 1) + ' 章的图可能漏了限定，请对照正文看一眼：' + mended.doubts.join('；'));
           if (mended.failed.length) {
             misreads++;
             const wrong = mended.failed.join('；');
             error = '图与正文不一致：' + wrong;
+            if (wrong.includes(USE_COMPARE)) avoid = USE_COMPARE;
             // 还有合格的图就用它；修不成的只重画一次，再画多半又带进新错
             const again = !mended.figures.length && !spare && misreads < 2;
             state.reviewed.push('第 ' + (i + 1) + ' 章图示与正文不一致，' + (mended.figures.length ? '只留合格的 ' + mended.figures.length + ' 张' : spare ? '沿用前一张' : again ? '重画一次' : '不采用') + '：' + wrong);

@@ -58,7 +58,9 @@ export function figureClaims(specs: Drawn[]): Claim[] {
     } else {
       const names = new Map(spec.zones.flatMap((z) => [[z.id, z.title] as const, ...z.nodes.map((n) => [n.id, n.title] as const)]));
       spec.zones.flatMap((z) => z.nodes).forEach((x, i) => says(['detail', i], x.title, x.detail));
-      spec.edges.forEach((e, i) => add(['edge', i], '连线「' + names.get(e.from) + '」→「' + names.get(e.to) + '」' + (e.label ? '，说明是「' + e.label + '」' : '') + (e.kind === 'feedback' ? '（结果回到前面的环节）' : ''), e.label));
+      spec.edges.forEach((e, i) => add(['edge', i], '连线「' + names.get(e.from) + '」→「' + names.get(e.to) + '」' + (e.kind === 'feedback' ? '（结果回到前面的环节）' : '')));
+      // 关系和说明分开问：只是说明没有依据时去掉说明，连线留着
+      spec.edges.forEach((e, i) => { if (e.label) add(['label', i], '连线「' + names.get(e.from) + '」→「' + names.get(e.to) + '」上的说明：' + e.label, e.label); });
     }
   });
   return out;
@@ -69,7 +71,7 @@ export const claimLines = (claims: Claim[]): string =>
   'checks 逐条回答下面每个编号，一条不漏：source 逐字抄正文里说明这一处的原句，不改写、不概括；要几句合起来才说得清的（例如一格概括了几项），几句都抄，用“……”隔开。verdict 三选一：' +
   'yes：原句合起来说明了这一处，换了说法、缩写、概括都算；hedge：内容对，只是漏了“可能”“理论上”“多数”这类限定，new 写补上限定后的整处文字，别的字不动；no：找不到原句，或原句说的是别的对象、别的方面。' +
   '先看问的是谁的哪一方面，再看原句说的是不是它：「甲」×「边界」问的是甲的边界，原句说的是乙，或说的是甲的原理、背景，都写 no；' +
-  '“之后是”“又回到”和连线，要原句写明这个先后、回流或关系，只是两件事都提到了不算，两种情形各用一种做法也不是先后。图名、副标题里的“每个”“都”“全部”，有一项不成立就写 no；副标题还要拿图里的内容逐项对照，与图里任何一格矛盾的写 no。' +
+  '连线只问这两者有没有这个关系，线上的说明另有编号，说明不对不影响连线写 yes；“之后是”“又回到”和连线，要原句写明这个先后、回流或关系，只是两件事都提到了不算，两种情形各用一种做法也不是先后。图名、副标题里的“每个”“都”“全部”，有一项不成立就写 no；副标题还要拿图里的内容逐项对照，与图里任何一格矛盾的写 no。' +
   '写着“' + UNSAID + '”的格子，正文确实没说就写 yes，source 留空；正文其实说了的写 no。\n' +
   claims.map((x) => x.id + '. ' + '图 ' + (x.figure + 1) + ' ' + x.text).join('\n') + '\n';
 

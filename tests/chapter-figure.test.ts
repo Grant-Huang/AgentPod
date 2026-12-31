@@ -169,7 +169,7 @@ it('核对图时逐格、逐条连线要正文依据，由代码查依据在不�
   const claims = figureClaims([parseFigureSpec(table(['甲', '乙'], [['延迟', ['较高', UNSAID]], ['边界', ['先听完再回答', '边说边想']]])), relation]);
   assert.deepEqual(claims.map((x) => [x.figure, x.kind, x.text]), [
     [0, 'text', '「延迟」×「甲」这一格：较高'], [0, 'blank', '「延迟」×「乙」这一格：' + UNSAID], [0, 'text', '「边界」×「甲」这一格：先听完再回答'], [0, 'text', '「边界」×「乙」这一格：边说边想'],
-    [1, 'subtitle', '副标题：两种方案'], [1, 'text', '「听完」：延迟较高'], [1, 'text', '连线「听完」→「回答」，说明是「然后」'],
+    [1, 'subtitle', '副标题：两种方案'], [1, 'text', '「听完」：延迟较高'], [1, 'text', '连线「听完」→「回答」'], [1, 'text', '连线「听完」→「回答」上的说明：然后'],
   ]);
   assert.match(figureCheckRequest([relation], chapter, ''), /3\. 图 1 连线「听完」→「回答」/);
   const given = parseEvidence({ checks: [
@@ -179,7 +179,7 @@ it('核对图时逐格、逐条连线要正文依据，由代码查依据在不�
   ] })!;
   const { wrong, unsure } = judgeClaims(claims, given, chapter);
   assert.deepEqual(wrong.map((x) => x.id), [3], '原句是真的，但说的不是边界');
-  assert.deepEqual(unsure.map((x) => x.id), [4, 7], '依据是编的，或没有回答');
+  assert.deepEqual(unsure.map((x) => x.id), [4, 7, 8], '依据是编的，或没有回答');
   assert.match(claimReason(wrong), /「边界」×「甲」/);
   assert.match(evidenceRequest(unsure, chapter, ''), /^4\. [^]*^7\. /m);
   assert.equal(parseEvidence({ problems: [] }), undefined);
@@ -244,7 +244,7 @@ it('核对结果分三种：漏了限定的补字，没有依据的去掉，另�
   const given = parseEvidence({ checks: claims.map((x) => ({ id: x.id, source: text, verdict: x === find('「快慢」×「甲」') ? 'hedge' : x === find('「费用」×「乙」') ? 'no' : 'yes', new: '' })) })!;
   const { wrong, unsure, hedged } = judgeClaims(claims, given, [text]);
   assert.deepEqual([wrong.length, unsure.length, hedged.length], [1, 0, 1]);
-  const review = { checked: true, bad: wrong, hedged, stray: [{ id: 0, figure: 0, text: '副标题说两个都慢，与表里矛盾' }], hedges: [], minor: '' };
+  const review = { checked: true, claims, bad: wrong, hedged, stray: [{ id: 0, figure: 0, text: '副标题说两个都慢，与表里矛盾' }], hedges: [], minor: '' };
   const done = mendFigures([one, two], review, text);
   const spec = done.figures[0].spec as any;
   assert.deepEqual([spec.rows.map((r: any) => r.title), spec.rows[0].cells[0], spec.subtitle], [['快慢', '稳定'], '理论上能更快回答', '']);
@@ -258,4 +258,40 @@ it('有空格子的行去掉后仍撑得起时，成品里不写“正文未说�
   const text = ['甲快，乙慢，甲不稳，乙稳定，甲费用高，乙费用低，两种做法都要专人值守。'];
   const spec = place(table(['甲', '乙'], [['快慢', ['快', '慢']], ['稳定', ['不稳', '稳定']], ['费用', ['费用高', '费用低']], ['边界', ['', '慢']], ['值守', ['都要专人值守', '都要专人值守']]]), text)[0].spec as any;
   assert.deepEqual(spec.rows.map((r: any) => r.title), ['快慢', '稳定', '费用']);
+});
+
+it('同一处漏限定在两栏里各写一遍时只补一次，不退整张；对不上位置的只提示', () => {
+  const text = '甲方案理论上能更快回答，不稳。乙方案较慢，稳定。甲方案可能省钱，乙方案费用低。';
+  const fig = { after: 1, spec: parseFigureSpec(table(['甲', '乙'], [['快慢', ['能更快回答', '较慢']], ['稳定', ['不稳', '稳定']], ['费用', ['比较省钱', '费用低']]])) };
+  const claims = figureClaims([fig.spec]);
+  const at = (part: string) => claims.find((x) => x.text.includes(part))!;
+  const parsed = (text: string, id = 0) => parseFigureCheck({ problems: [{ type: 'certainty', figure: 1, id, text }] }).wrong;
+  const go = (stray: ReturnType<typeof parsed>, hedged = [{ claim: at('「快慢」×「甲」'), next: '理论上能更快回答', source: text }]) => mendFigures([fig], { checked: true, claims, bad: [], hedged, stray, hedges: [], minor: '' }, text);
+  const cell = (r: ReturnType<typeof go>, row: number) => (r.figures[0].spec as any).rows[row].cells[0];
+  const twice = go(parsed('图里写「能更快回答」，正文是理论上'));
+  assert.deepEqual([twice.failed, twice.doubts, cell(twice, 0)], [[], [], '理论上能更快回答']);
+  assert.equal(go(parsed('整体把推测画成确定')).figures.length, 1, '没写是哪一处也不退整张');
+  const other = go(parsed('图里写「比较省钱」，正文是可能省钱'), []);
+  assert.deepEqual([other.failed, cell(other, 2)], [[], '可能比较省钱'], '对得上具体一处的补那一处');
+  assert.equal(go(parsed('漏了限定', at('「费用」×「甲」').id), []).figures[0].spec.title, '图名');
+  const vague = go(parsed('整体把推测画成确定'), []);
+  assert.deepEqual([vague.figures.length, vague.doubts.length], [1, 1]);
+  assert.equal(go(parseFigureCheck({ problems: [{ type: 'owner', figure: 1, text: '两列标反了' }] }).wrong).failed.length, 1, '标错对象的仍不能用');
+});
+
+it('只有连线说明没有依据时清空说明、保留连线；主干去掉一半以上、图名说的节点没了都算修不成，重画改用对照表', () => {
+  const chain = (title: string) => parseFigureSpec({ type: 'relation', title, zones: [{ id: 'a', title: '上', nodes: [{ id: 'n1', title: '董事长' }, { id: 'n2', title: '高管' }] }, { id: 'b', title: '下', nodes: [{ id: 'n3', title: '部门负责人' }, { id: 'n4', title: '执行人员' }] }], edges: [['n1', 'n2'], ['n2', 'n3'], ['n3', 'n4']].map(([from, to]) => ({ from, to, label: '六种误差', kind: 'main' })) }) as any;
+  const spec = chain('误差逐级累积');
+  const claims = figureClaims([spec]);
+  assert.equal(claims.length, 6, '连线和说明分开问');
+  const plain = repairFigure(spec, claims.filter((x) => x.at[0] === 'label')) as any;
+  assert.deepEqual([plain.edges.length, plain.edges.map((e: any) => e.label), plain.zones[0].nodes.length], [3, ['', '', ''], 2]);
+  const edges = claims.filter((x) => x.at[0] === 'edge');
+  assert.match(repairFigure(spec, edges.slice(0, 2)) as string, /一半以上/);
+  const boss = chain('董事长的话怎样走样');
+  assert.match(repairFigure(boss, figureClaims([boss]).filter((x) => x.at[0] === 'edge').slice(0, 1)) as string, /「董事长」不在图里/);
+  const failed = mendFigures([{ after: 1, spec }], { checked: true, claims, bad: edges, hedged: [], stray: [], hedges: [], minor: '' }, '').failed;
+  assert.match(failed[0], /这次用 compare/);
+  const wide = parseFigureSpec({ ...table(['甲', '乙', '丙'], [['快慢', ['快', '慢', '中']], ['稳定', ['差', '好', '中']]]), title: '丙为什么折中' });
+  assert.match(repairFigure(wide, spots(wide, '「快慢」×「丙」')) as string, /撑不起/, '图名点到的列不能去掉');
 });

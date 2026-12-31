@@ -256,17 +256,21 @@ export function addHedges(figures: PlacedFigure[], hedges: Hedge[], chapter: str
 }
 const HEDGES = ['可能', '理论上', '或许', '有时', '往往', '通常', '多数', '未必', '不一定', '推测', '有望', '如果', '大约', '部分'];
 
-/** 一次核对的结果：bad 是没有依据的几处，stray 是没有编号、说整张图的问题 */
-export type FigureReview = { checked: boolean; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string };
+/** 先后、连线没有依据时，重画要换成对照表 */
+export const USE_COMPARE = '这次用 compare 逐项对照正文写明的内容，不要再画关系图、阶段图或循环图';
+
+/** 一次核对的结果：claims 是编了号的各处，bad 是没有依据的几处，stray 是没有编号、说整张图的问题 */
+export type FigureReview = { checked: boolean; claims: Claim[]; bad: Claim[]; hedged: { claim: Claim; next: string; source: string }[]; stray: FigureProblem[]; hedges: Hedge[]; minor: string };
 /**
  * 按核对结果修图：漏了限定的补字，没有依据的去掉那一处，都不再请模型。
  * 修不成的放进 failed，由调用方决定要不要重画；没被点到的图原样留下
  */
-export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapter: string): { figures: PlacedFigure[]; failed: string[]; notes: string[] } {
+export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapter: string): { figures: PlacedFigure[]; failed: string[]; notes: string[]; /** 说漏了限定、但对不上是哪一处的，请用户看一眼 */ doubts: string[] } {
   const notes: string[] = [];
   const failed: string[] = [];
   const bad = [...review.bad];
-  const stray = [...review.stray];
+  const stray = review.stray.filter((x) => !x.certainty);
+  const doubts: string[] = [];
   let all = figures;
   const patch = (old: string, tries: string[]): boolean => tries.some((next) => {
     if (!next || next === old) return false;
@@ -287,6 +291,19 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
     if (k >= 0) stray.push({ id: 0, figure: k, text: x.text || x.old + ' 应为 ' + x.next });
   }
   const quoted = (text: string) => [...text.matchAll(/「([^」]{2,})」/g)].map((m) => m[1]);
+  // 同一处漏限定常在两栏里各写一遍：补过的不再算；没补过的补字，补不成只去掉那一处，不退整张
+  const settled = new Set(review.hedged.map((x) => x.claim.id));
+  for (const x of review.stray.filter((y) => y.certainty)) {
+    const spot = review.claims.find((y) => y.id === x.id) ?? review.claims.find((y) => (x.figure < 0 || y.figure === x.figure) && y.value.length >= 4
+      && (quoted(x.text).some((q) => q.length >= 4 && (y.value.includes(q) || q.includes(y.value))) || x.text.includes(y.value)));
+    if (!spot) { if (notes.length) notes.push('审核另提到：' + x.text); else doubts.push(x.text); continue; }
+    if (settled.has(spot.id) || bad.includes(spot) || review.hedges.some((y) => y.old === spot.value)) continue;
+    settled.add(spot.id);
+    const word = HEDGES.find((w) => x.text.includes(w) && chapter.includes(w));
+    // 原来的字已经带着限定，说明审核说的不是这一处
+    if (HEDGES.some((w) => spot.value.includes(w))) doubts.push(x.text);
+    else if (!word || !patch(spot.value, [word + spot.value])) bad.push(spot);
+  }
   const about = (x: FigureProblem, k: number) => {
     if (x.figure >= 0 && x.figure < figures.length) return x.figure === k;
     const hits = figures.flatMap((y, i) => (quoted(x.text).some((q) => figureTexts(y.spec).some((t) => t.includes(q))) ? [i] : []));
@@ -308,11 +325,13 @@ export function mendFigures(figures: PlacedFigure[], review: FigureReview, chapt
       notes.push('去掉没有依据的内容：' + said);
       return [done];
     } catch (e) {
-      failed.push([claimReason(spots), e instanceof Error ? e.message : String(e)].filter(Boolean).join('。'));
+      // 关系写不出依据时，换个画法仍是关系图多半还不行
+      const turn = spots.some((x) => ['edge', 'order'].includes(x.at[0])) ? USE_COMPARE : '';
+      failed.push([claimReason(spots), e instanceof Error ? e.message : String(e), turn].filter(Boolean).join('。'));
       return [];
     }
   });
-  return { figures: kept, failed, notes };
+  return { figures: kept, failed, notes, doubts };
 }
 
 /** 对照表的各行（或各列）就是正文里某张表的各行：等于把表重画一遍 */

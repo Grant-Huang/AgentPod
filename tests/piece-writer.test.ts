@@ -955,3 +955,14 @@ it('归别的章、那一章已经讲到的表格行，本章重复的可以删�
   const only = await go('常见故障后面再说。');
   assert.match(only.html!, /按基准块重新标定原点/, '别处没讲到，删了就全文都没有');
 });
+
+it('连线没有依据的图重画时要求改用对照表，格式出错再试时仍带着这个要求', async (t) => {
+  const graph = JSON.stringify({ figures: [{ after: 1, diagram: { type: 'relation', title: '两种方案', zones: [{ id: 'a', title: '前', nodes: [{ id: 'n1', title: '甲方案' }] }, { id: 'b', title: '后', nodes: [{ id: 'n2', title: '乙方案' }] }], edges: [{ from: 'n1', to: 'n2', label: '', kind: 'main' }] } }] });
+  let drawn = 0;
+  const { saved, calls, error } = await run(t, (x) => (drawing(x) ? (/为第 1 章/.test(x) ? [graph, '{"figures":[{"after":1,"diagram":{"type":"没有这种"}}]}'][drawn++] : undefined) ?? compare('两种方案')
+    : x.includes('核对图示与正文') ? figureReply(x, [], (claim) => (claim.includes('连线「') ? { verdict: 'no', source: '' } : undefined)) : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  const asks = calls.filter((c) => drawing(c.text) && c.text.includes('为第 1 章'));
+  assert.deepEqual(asks.map((c) => c.text.includes('这次用 compare')), [false, true, true]);
+  assert.equal(saved.sections[0].figures[0].spec.type, 'compare');
+});

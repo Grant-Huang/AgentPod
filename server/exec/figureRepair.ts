@@ -31,6 +31,8 @@ export function dropHoles(spec: Table, hole: (row: number, col: number) => boole
     const cols = spec.columns.flatMap((_, i) => (mask & (1 << i) ? [i] : []));
     const rows = spec.rows.flatMap((_, r) => (cols.some((c) => hole(r, c)) ? [] : [r]));
     if (rows.length < 2 || cols.length < 2 || miscounts(spec.title, spec.rows.length, rows.length) || miscounts(spec.title, spec.columns.length, cols.length)) continue;
+    // 图名点到的对象不能去掉
+    if (spec.columns.some((x, i) => !cols.includes(i) && spec.title.includes(x)) || spec.rows.some((x, i) => !rows.includes(i) && spec.title.includes(x.title))) continue;
     const size = rows.length * cols.length;
     const top = best ? best.rows.length * best.cols.length : 0;
     // 一样多时少去掉一列：列是比较的对象，行只是维度
@@ -64,10 +66,16 @@ function dropEdges(spec: Extract<FigureSpec, { edges: unknown }>, gone: number[]
   if (!gone.length) return spec;
   const edges = spec.edges.filter((_, i) => !gone.includes(i));
   if (!edges.length) return '去掉不对的连线后没有关系可画';
+  // 主干没了一半，剩下的图已经说明不了图名
+  const main = (list: typeof edges) => list.filter((e) => e.kind === 'main').length;
+  if ((main(spec.edges) - main(edges)) * 2 >= main(spec.edges) && main(spec.edges)) return '不对的主干连线占了一半以上，去掉后说明不了图名';
   const linked = (id: string, list: typeof edges) => list.some((e) => e.from === id || e.to === id);
   const zones = spec.zones.map((z) => ({ ...z, nodes: z.nodes.filter((n) => linked(n.id, edges) || linked(z.id, edges) || !(linked(n.id, spec.edges) || linked(z.id, spec.edges))) }))
     .filter((z) => z.nodes.length);
   const next = { ...spec, zones, edges };
+  const left = new Set(zones.flatMap((z) => z.nodes.map((n) => n.id)));
+  const lost = spec.zones.flatMap((z) => z.nodes).find((n) => !left.has(n.id) && spec.title.includes(n.title));
+  if (lost) return '去掉不对的连线后，图名说的「' + lost.title + '」不在图里了';
   if (pieces(next) > pieces(spec)) return '去掉不对的连线后，图断成了几块';
   const nodes = (x: typeof next) => x.zones.reduce((n, z) => n + z.nodes.length, 0);
   const changes: [number, number][] = [[nodes(spec), nodes(next)], [spec.zones.length, zones.length], ...spec.zones.map((z): [number, number] => [z.nodes.length, zones.find((y) => y.id === z.id)?.nodes.length ?? 0])];
@@ -93,5 +101,7 @@ export function repairFigure(spec: FigureSpec, bad: Claim[]): FigureSpec | strin
   }
   if ('steps' in base) return { ...base, steps: base.steps.map((s, i) => (hit('detail', i) ? { ...s, detail: '' } : s)), center: at('center').length ? '' : base.center };
   const ids = base.zones.flatMap((z) => z.nodes.map((n) => n.id));
-  return dropEdges({ ...base, zones: base.zones.map((z) => ({ ...z, nodes: z.nodes.map((n) => (hit('detail', ids.indexOf(n.id)) ? { ...n, detail: '' } : n)) })) }, at('edge').map((x) => x.at[1] as number));
+  // 说明没有依据的只清空说明，连线留着
+  const edges = base.edges.map((e, i) => (hit('label', i) ? { ...e, label: '' } : e));
+  return dropEdges({ ...base, edges, zones: base.zones.map((z) => ({ ...z, nodes: z.nodes.map((n) => (hit('detail', ids.indexOf(n.id)) ? { ...n, detail: '' } : n)) })) }, at('edge').map((x) => x.at[1] as number));
 }
