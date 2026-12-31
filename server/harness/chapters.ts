@@ -9,7 +9,7 @@ import { CONTINUE, heldMessage, withoutContinue } from '../exec/heldMaterials.ts
 import { gatherSmallMaterials, matchWriting, smallStages } from '../exec/small/flow.ts';
 import { writeChapters as writeSmallChapters } from '../exec/small/chapterWriter.ts';
 import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
-import { gatherStated } from '../exec/statedFacts.ts';
+import { correctStated, gatherStated, type StatedChange } from '../exec/statedFacts.ts';
 import { reusableDraft } from '../exec/reuse.ts';
 import { stagesFromDag } from '../exec/sourceDag.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
@@ -34,9 +34,11 @@ export async function exportFinalDraft(
   // 含业务系统数据的定稿不落盘，重启后重试会走到这里
   if (!checkpoint?.draft) throw new Error('上一份定稿已失效，请重新发送原来的写作要求');
   const [format, ...extras] = exportAs;
-  const sourceDocs = [...docs, ...(checkpoint.materials?.docs ?? []), ...(checkpoint.stated?.doc ? [checkpoint.stated.doc] : [])];
+  const statedAt = docs.length + (checkpoint.materials?.docs.length ?? 0);
+  let sourceDocs = [...docs, ...(checkpoint.materials?.docs ?? []), ...(checkpoint.stated?.doc ? [checkpoint.stated.doc] : [])];
   let draft = checkpoint.draft;
   let editNote: string | undefined;
+  let corrected: StatedChange[] | undefined;
   if (params.editFinal) {
     const edited = await editFinal({ prompt, history, draft, docs: sourceDocs, confirmed: params.editFinal.confirmed, settings, endpoint: run.baseEndpoint,
       emit, signal, record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u) });
@@ -49,7 +51,7 @@ export async function exportFinalDraft(
       run.emitDone(1);
       return;
     }
-    ({ draft, note: editNote } = edited);
+    ({ draft, note: editNote, corrected } = edited);
   }
   if (isPage(draft)) {
     emit({ type: 'route', intent: 'artifact_creation', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
@@ -64,6 +66,9 @@ export async function exportFinalDraft(
   const plan = { ...JSON.parse(draft.slice(draft.indexOf('\n') + 1)).plan, format, extras };
   emit({ type: 'route', intent: 'artifact_creation', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
     reason: editNote ? '在上一份定稿上局部修改' : '沿用上一份定稿，只换格式', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+  const stated = corrected && checkpoint.stated ? correctStated(checkpoint.stated, corrected) : undefined;
+  // 引用来源列的也是更正后的说明
+  if (stated?.doc) sourceDocs = sourceDocs.map((d, i) => (i === statedAt ? stated.doc! : d));
   // 改过的定稿等文件出来之后才写回断点：中途失败重试时，仍从没改过的定稿开始
   let latest = draft;
   const steps = await writeChapters({
@@ -72,6 +77,7 @@ export async function exportFinalDraft(
     remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - run.totalUsage.totalTokens,
     record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u),
   });
+  if (stated) Object.assign(checkpoint, { stated, corrected });
   if (editNote) params.saveDraft?.(latest);
   run.emitDone(steps);
 }
