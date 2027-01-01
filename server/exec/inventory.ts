@@ -193,14 +193,19 @@ export function parseInventory(data: any, docs: UploadedDocumentContext[], candi
   return { lists: out, skipped, extra };
 }
 
-/** 超出上限的组归内容最相近的一章；一项都对不上的不派 */
+/**
+ * 超出上限的组归内容最相近的一章：先看大纲里逐字提到几项，都没提到的再看用词相近程度。
+ * 不派就没有哪一章会收到“必须讲”的要求（实测：两组因此整组漏写）；用词也毫不相干的才不派
+ */
 export function assignExtras(outline: { heading: string; points?: string[] }[], extras: SourceList[]): SourceList[][] {
   const texts = outline.map((c) => normalizeQuote([c.heading, ...(c.points ?? [])].join('\n')));
   const out: SourceList[][] = outline.map(() => []);
   for (const x of extras) {
     const score = texts.map((t) => x.items.filter((v) => t.includes(normalizeQuote(v))).length + (t.includes(normalizeQuote(x.title)) ? 2 : 0));
     const best = Math.max(0, ...score);
-    if (best) out[score.indexOf(best)].push(x);
+    const near = best ? score : texts.map((t) => sharedIn(x.title, t) * 2 + x.items.reduce((n, v) => n + sharedIn(v, t), 0) / x.items.length);
+    const most = Math.max(0, ...near);
+    if (most > 0) out[near.indexOf(most)].push(x);
   }
   return out;
 }

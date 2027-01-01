@@ -98,7 +98,10 @@ it('资料里的表格和编号列表由代码列出，模型只判断要不要�
   const many = Array.from({ length: 18 }, (_, i) => ({ title: '组' + i, items: ['项' + i + '甲', '项' + i + '乙'], table: true }));
   const full = parseInventory({ lists: [], found: [] }, [doc], many);
   assert.deepEqual([full.lists.length, full.extra.map((x) => x.title)], [16, ['组16', '组17']]);
-  assert.deepEqual(assignExtras([{ heading: '甲章' }, { heading: '乙章', points: ['讲项17甲'] }], full.extra).map((x) => x.map((y) => y.title)), [[], ['组17']]);
+  assert.deepEqual(assignExtras([{ heading: '甲章' }, { heading: '乙章', points: ['讲项17甲'] }], full.extra).map((x) => x.map((y) => y.title)), [[], ['组16', '组17']]);
+  const tools = [{ id: 1, title: '工具的四种延伸作用', items: ['缓存念头', '摊开比较'] }];
+  assert.deepEqual(assignExtras([{ heading: '停机原因' }, { heading: '黑板', points: ['说明工具的延伸作用'] }, { heading: '工具' }], tools).map((x) => x.length), [0, 1, 0], '没逐字提到的按用词相近派');
+  assert.deepEqual(assignExtras([{ heading: '停机原因' }], tools).map((x) => x.length), [0]);
   assert.deepEqual(missingItems(full.extra[1], '这里讲了项 17 甲。'), ['项17乙']);
   assert.deepEqual(missingItems({ id: 1, title: '甲', items: ['边听边说 / 边想边说', '只听 / 不说'] }, '边想边说与边听边说不同，也有人只听。'), ['只听 / 不说']);
   // 小标题：前文写明有几个、实际也正好有几个才收；转义编号去掉，网页残留的“# %”不打断，整句正文不当组名
