@@ -398,7 +398,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── desktopEquipment.ts    # 设备总览的只读快照（仿真与实时来源同一条路径）
 │   ├── desktopEvidence.ts     # 固化前预览证据的签发与校验
 │   ├── desktopThrottle.ts     # 桌面读调用的服务端频率限制
-│   ├── queryPages.ts          # 列表区块按游标读完后续页（同一水位、有上限）
+│   ├── queryPages.ts          # 桌面列表区块和写作取材按游标读完后续页（同一水位、有上限）
 │   ├── upstreamArgs.ts        # 引用型必填参数从上游接口带入（试读与页面运行时共用）
 │   ├── pageScriptCheck.ts     # 桌面页面内联脚本语法检查（只解析不执行，固化前闸门）
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由

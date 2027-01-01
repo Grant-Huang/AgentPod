@@ -1,0 +1,110 @@
+/** 写作取材的翻页、时间段比对和接收时间。来源是函数桩和真实的 stdio 假服务，不验证真实 MOM-MCP。 */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, it } from 'node:test';
+import { readToEnd, windowGap, windowOf } from '../server/exec/worldPages.ts';
+
+type Row = Record<string, unknown>;
+const context = (at = '2026-01-02T00:00:00Z') => ({ business_as_of: at, watermark: { kind: 'run_commit', event_position: 1 } });
+const page = (ids: number[], next: Row, extra: Row = {}) => ({
+  ok: true, page_limit: 2, time_context: context(), data: { groups: [{ total: 5 }], items: ids.map((id) => ({ id })), ...next }, ...extra,
+});
+const ids = (r: Row) => ((r.data as Row).items as { id: number }[]).map((x) => x.id);
+
+const params = (...names: string[]) => names.map((name) => ({ name }));
+
+it('读到末页：明细拼齐，汇总不重复，带上来源要求的水位，不再说“本页最多几条”', async () => {
+  const asked: Row[] = [];
+  const first = page([1, 2], { next_offset: 2, business_cursor: 7 });
+  const r = await readToEnd(first, { line: 'L1' }, params('line', 'offset', 'at_business_cursor'), async (a) => {
+    asked.push(a);
+    return a.offset === 2 ? page([3, 4], { next_offset: 4 }) : page([5], { next_offset: null });
+  });
+  assert.deepEqual(ids(r), [1, 2, 3, 4, 5]);
+  assert.deepEqual(asked, [2, 4].map((offset) => ({ line: 'L1', offset, at_business_cursor: 7 })));
+  assert.deepEqual((r.data as Row).groups, [{ total: 5 }]);
+  assert.equal(r.page_limit, undefined);
+  assert.match(String(r.pages_note), /读到末页，共 3 页 5 行/);
+});
+
+it('只有一页、来源没声明续页参数时原样返回；模型自己指定了位置时不续读', async () => {
+  const never = async () => assert.fail('不应续读');
+  const one = page([1], { next_offset: null });
+  const more = page([1, 2], { next_offset: 2 });
+  assert.equal(await readToEnd(one, {}, params('offset'), never), one);
+  assert.equal(await readToEnd(more, {}, params('line'), never), more);
+  assert.deepEqual(ids(await readToEnd(more, { offset: 0 }, params('offset'), never)), [1, 2]);
+});
+
+it('没有读完时保留已读到的并写明原因', async () => {
+  const cases: [string, () => Promise<Row>, RegExp][] = [
+    ['失败', async () => ({ ok: false, error: '断开' }), /只有前 2 行：后面的页没有读到/],
+    ['变了', async () => page([3], {}, { time_context: context('2026-01-02T00:01:00Z') }), /只有前 2 行：读取期间来源数据变了/],
+    ['截断', async () => page([3], { next_offset: null }, { truncated: true }), /只有前 2 行$/],
+  ];
+  for (const [name, read, why] of cases) {
+    const r = await readToEnd(page([1, 2], { next_offset: 2 }), {}, params('offset'), read);
+    assert.deepEqual(ids(r), [1, 2], name);
+    assert.match(String(r.pages_note), why, name);
+    assert.equal((r.data as Row).next_offset, 2, name + '：仍标着后面还有');
+    assert.equal(r.page_limit, 2, name);
+  }
+});
+
+it('时间段：不同才提醒，差一两分钟算相同，来源没写明的不猜', () => {
+  const week = { title: '质量', window: windowOf({ data: { from: '2026-01-01T09:01:00-08:00', to: '2026-01-08T09:01:00-08:00' } }) };
+  const nearly = { title: '良率', window: windowOf({ data: { from: '2026-01-01T09:00:00-08:00', to: '2026-01-08T09:01:00-08:00' } }) };
+  const day = { title: '设备', window: windowOf({ data: {}, time_context: { coverage: { from: '2026-01-07T09:01:00-08:00', covered_to: '2026-01-08T09:01:00-08:00' } } }) };
+  const unknown = { title: '库存', window: windowOf({ data: { from: '昨天', to: '今天' } }) };
+  assert.equal(unknown.window, undefined);
+  const all = [week, nearly, day, unknown];
+  assert.equal(windowGap(week, [week, nearly, unknown]), undefined);
+  assert.equal(windowGap(unknown, all), undefined);
+  const gap = windowGap(week, all)!;
+  assert.match(gap, /这份是 2026-01-01T09:01:00-08:00～2026-01-08T09:01:00-08:00；「设备」是 2026-01-07T09:01:00-08:00/);
+  assert.doesNotMatch(gap, /良率|库存/);
+  assert.match(windowGap(day, all)!, /「质量」.*「良率」/);
+});
+
+const cwd = process.cwd();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worldpages-'));
+let llm: Server | undefined;
+after(async () => {
+  llm?.closeAllConnections(); llm?.close();
+  await (await import('../server/world/index.ts')).getWorldRegistry().close().catch(() => {});
+  process.chdir(cwd);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+it('取材走完整流程：班次清单不止一页时素材里有末页的行，接收时间逐次记录', async () => {
+  const fake = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
+  process.chdir(dir);
+  fs.writeFileSync('.agentpod_worlds.json', JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [fake], env: { CARD: 'on', QUERY: 'on', ATTAINMENT: 'on', SHIFTS: 'on', SHIFT_HISTORY: 'on' } }] }));
+  const { gatherWorld } = await import('../server/exec/dataMaterials.ts');
+  const { DEFAULT_GATEWAY_SETTINGS } = await import('../src/shared/types.ts');
+  let turn = 0;
+  const query = (id: string, operation: string, args: object) => ({ id, type: 'function', function: { name: 'world_query', arguments: JSON.stringify({ world_id: 'mes', operation, arguments_json: JSON.stringify(args) }) } });
+  llm = createServer(async (req, res) => {
+    for await (const _ of req) { /* 读完请求 */ }
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    // 第二轮晚一点再读，两次的接收时间应当不同
+    if (turn === 1) await new Promise((r) => setTimeout(r, 30));
+    const call = [query('a', 'mes.production.shifts', {}), query('b', 'mes.work_order.find', { order_number: 'WO-1' })][turn++];
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: call ? '' : '完成', ...(call ? { tool_calls: [call] } : {}) }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+  });
+  await new Promise<void>((r) => llm!.listen(0, '127.0.0.1', () => r()));
+  const endpoint = { provider: 'local' as const, modelId: 'm', baseUrl: 'http://127.0.0.1:' + (llm.address() as { port: number }).port + '/v1' };
+  const g = await gatherWorld({ prompt: '从MES读取班次写报告', docs: [], settings: DEFAULT_GATEWAY_SETTINGS, endpoint, toolEndpoint: endpoint, tables: [], disabledTables: [], schema: '', emit: () => {}, record: () => {} } as unknown as Parameters<typeof gatherWorld>[0]);
+  const shifts = g.docs[0].fullText;
+  const total = Number(shifts.match(/^total：(\d+)/m)![1]);
+  assert.ok(total > 25, '假服务应当不止一页');
+  assert.match(shifts, new RegExp('分页已由代码读到末页，共 \\d+ 页 ' + total + ' 行'));
+  assert.match(shifts, new RegExp('第' + total + '条'));
+  assert.doesNotMatch(shifts, /只算本次返回|结果已截断/);
+  const received = g.docs.map((d) => d.fullText.match(/本机接收 ([^；\s]+)/)![1]);
+  assert.ok(received[1] > received[0], received.join());
+});

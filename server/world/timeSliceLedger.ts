@@ -10,7 +10,7 @@ import {
 import { analysisClockNow } from './siteCalendar.ts';
 
 export class TimeSliceLedger {
-  /** 本轮分析固定的服务端当前时刻。同一轮里的班次和接收时间都用它。 */
+  /** 本轮分析固定的服务端当前时刻。同一轮里的班次判断都用它；接收时间按每次读取各自记录。 */
   readonly frozenAt: string;
   private readonly latest = new Map<string, CrossWorldTimeSlice>();
 
