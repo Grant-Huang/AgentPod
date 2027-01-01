@@ -118,8 +118,10 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
     ? operationsBrief({ prompt: ctx.prompt, docs: ctx.docs }, FILE_FORMAT[ctx.output], ctx.pptxRequest) : undefined;
   const fileSkill = (s: typeof promptSkills[number]) => s.builtIn && !s.overriddenBuiltIn &&
     (s.id === 'artifact-office-docs' || s.id === 'artifact-md-html');
-  // 资料、历史、自定义技能和重试均保留完整文件参数。
-  if (brief && (params.history.length || run.conversation.some(m => m.role === 'tool') ||
+  // 资料、历史、自定义技能和重试均保留完整文件参数。固定版式只差一句建议，首次退回后仍只要建议：
+  // 过早开放完整正文，模型会连同已核算好的事实一起重写。再次退回才开放，避免交付不了。
+  const attempts = run.conversation.filter(m => m.role === 'tool').length;
+  if (brief && (params.history.length || attempts > (brief.declaration.adviceIntro ? 1 : 0) ||
       promptSkills.some(s => !fileSkill(s)))) brief.declaration.compact = false;
   const compact = brief?.declaration.compact;
   const systemInstruction = buildHarnessSystemPrompt({
