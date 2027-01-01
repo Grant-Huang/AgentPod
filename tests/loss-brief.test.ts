@@ -15,6 +15,8 @@ test('缺报限制由代码写，建议逐条列在事实之后，成稿无提�
   const content = page(prompt, ['优先排查A线设备故障根因', '要求B线今日补报<停机>数据']);
   assert.match(content, /<h1>A线停机合计 100 分钟，设备故障占60%<\/h1><p>以上仅为A线已上报的停机时长。B线未上报，不能视为零，也无法判断全厂停机总量。<\/p>/);
   assert.match(content, /建议（不属于事实）<ul><li>建议优先排查A线设备故障根因<\/li><li>建议要求B线今日补报&lt;停机&gt;数据<\/li><\/ul>/);
+  // 句中已写“建议”的不重复加前缀
+  assert.match(page(prompt, ['B线未上报，建议催报']), /　B线未上报，建议催报</);
   // 页内标题取自提问，不用模型可能擅加日期的标题
   assert.match(content, /<header>停机损失简报<\/header>/);
   // 横条按最大项等比例

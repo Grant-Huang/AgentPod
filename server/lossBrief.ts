@@ -28,7 +28,7 @@ export function lossBrief(source: ArtifactSource, figure: BriefFigure) {
   const limit = `以上仅为${line}已上报的停机时长。${missing.join('、')}未上报，不能视为零，也无法判断全厂停机总量。`;
   return {
     declaration: { hint: headline + '。' + limit, format: 'html', compact: true,
-      adviceIntro: '生成可下载的停机简报。系统已核算并排好停机合计、最大项和缺报限制，brief 只写建议，不新增事实或判断。' },
+      adviceIntro: '生成可下载的停机简报。系统已核算并排好停机合计、最大项和缺报限制，brief 只写建议，不新增事实或判断。提问没有给统计日期，标题不要加日期。' },
     render(raw: unknown, _title: string): BriefContent {
       const rows = figure.parts.map(([label, value]) => ({ label, value: value + ' ' + figure.unit }));
       return { content: briefHtml(title, headline, limit, rows, adviceList(raw, source), figure.basis, '建议（不属于事实）') };

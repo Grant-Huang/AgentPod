@@ -19,6 +19,6 @@ export function adviceList(raw: unknown, source: ArtifactSource): string[] {
   if (!list.length) throw Error('brief 需要 suggestions（至少一条建议），或改用完整正文');
   // 先核对模型原句：补上“建议”后，状态断言会被当成建议而漏过
   for (const s of list) checkArtifactFacts(source, s, false);
-  // 每条都明确标成建议，避免脱离标题后被当成决定
-  return list.map(s => /^建议/.test(s) ? s : '建议' + s);
+  // 每条都明确标成建议，避免脱离标题后被当成决定；句中已写“建议”的不再重复
+  return list.map(s => s.includes('建议') ? s : '建议' + s);
 }
