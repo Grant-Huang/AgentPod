@@ -191,13 +191,15 @@ function ratioOf(rows: Row[], ratio: string, numbers: string[]): [string, string
 const varied = (known: number[]) => new Set(known).size > 1 && known.some((v) => v !== 0 && v !== 1);
 
 /** 一张清单的合计行；每行都能单独引用。total 是已剔除的来源汇总行数，partial 表示来源分页或截断过 */
-function summarize(name: string, rows: Row[], around: Row, units: Record<string, string>, totals: Set<number>, partial: boolean): string[] {
+function summarize(name: string, rows: Row[], around: Row, units: Record<string, string>, meanings: Record<string, string>, totals: Set<number>, partial: boolean, lead: Set<string>): string[] {
   const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const { texts, numbers, empty } = shape(rows, columns);
   const pair = interval(columns);
   const spans = durations(rows, around, pair);
   const title = '合计 ' + (name || '清单') + (partial ? '（只算本次返回的 ' + rows.length + ' 行，不是全部）' : '');
   const unitOf = (c: string) => units[(name ? name + '.' : '') + c] ?? '';
+  // 排名行常常就是提问的答案，但字段名多是英文，说明又在别处：把来源写的含义直接跟在字段名后面
+  const named = (c: string) => { const m = meanings[(name ? name + '.' : '') + c]; return m ? c + '（' + m + '）' : c; };
   const minutes = (c: string) => MINUTES.test(unitOf(c)) || /(?:_min(?:utes)?|分钟|[（(]min[）)])$/i.test(c);
   const ratios = new Map(numbers.filter((c) => !unitOf(c) || RATIO.test(unitOf(c)) || /[/每]|\bper\b/i.test(unitOf(c))).flatMap((c) => { const p = ratioOf(rows, c, numbers); return p ? [[c, p] as const] : []; }));
   /** 占比类的数字写成百分数：来源写明是比率，或由单位相同的两列相除 */
@@ -303,7 +305,9 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   for (const c of numbers.filter((x) => spread(x) > 1 && !pair?.includes(x)).sort((a, b) => Number(isRatio(b)) - Number(isRatio(a)) || spread(b) - spread(a)).slice(0, MAX_RANKS)) {
     const items = rows.flatMap((r, i) => (blank(r[c]) ? [] : [{ name: label(i), value: Number(r[c]) }]));
     const low = items.some((x) => x.value < 0) ? '；从小到大：' + ranking(items, write(c), 3, true) : '';
-    lines.push(title + ' ' + c + ' 从大到小：' + ranking(items, write(c), isRatio(c) ? MAX_GROUPS : MAX_RANKED) + low + (items.length < rows.length ? '。另有 ' + (rows.length - items.length) + ' 条空值，不参加排名' : ''));
+    const line = title + ' ' + named(c) + ' 从大到小：' + ranking(items, write(c), isRatio(c) ? MAX_GROUPS : MAX_RANKED) + low + (items.length < rows.length ? '。另有 ' + (rows.length - items.length) + ' 条空值，不参加排名' : '');
+    lines.push(line);
+    if (id && isRatio(c)) lead.add(line);
   }
   // 只给一部分合计时，模型会以为题目要的都在这里，不再自己算其余的，所以写明哪些列没有合计
   const comparable = sameUnits(rows.map((_, i) => i));
@@ -351,26 +355,30 @@ function listsOf(value: unknown) {
 
 /**
  * facts 是代码算好的合计，lines 是清单以外的值和逐行明细。没有清单时 facts 为空。
- * partial：来源分页或截断过，合计要写明不是全部。units：来源写明的字段单位，键是“清单名.字段名”。
+ * partial：来源分页或截断过，合计要写明不是全部。units：来源写明的字段单位，键是“清单名.字段名”；meanings 同样取键，是来源写明的含义，跟在排名行的字段名后面。
+ * 返回的 lead 是逐个对象的比率排名，篇幅不够时先留：问“哪个最差”时它就是答案，汇总行代替不了。
  */
-export function digestData(value: unknown, { partial = false, units = {} }: { partial?: boolean; units?: Record<string, string> } = {}): { facts: string[]; lines: string[] } {
+export function digestData(value: unknown, { partial = false, units = {}, meanings = {} }: { partial?: boolean; units?: Record<string, string>; meanings?: Record<string, string> } = {}): { facts: string[]; lines: string[]; lead: Set<string> } {
   const { single, lists } = listsOf(value);
   const facts: string[] = [];
+  const lead = new Set<string>();
   // 清单以外的值（多是来源自己给的总数）排在明细前面，不会被截掉
   const lines = [...single];
   for (const { name, rows, around } of lists) {
     const totals = totalRows(rows, [...new Set(rows.flatMap((r) => Object.keys(r)))]);
     const detail = rows.filter((_, i) => !totals.has(i));
-    if (detail.length > 1) facts.push(...summarize(name, detail, around, units, totals, partial));
+    if (detail.length > 1) facts.push(...summarize(name, detail, around, units, meanings, totals, partial, lead));
     lines.push(...detailLines(name, rows, totals));
   }
-  return { facts, lines };
+  return { facts, lines, lead };
 }
 
 /** 合计最多占 limit 字，放不下的跳过，给明细留位置。写明略去的是汇总而不是记录，否则模型会以为数据缺了几条 */
-export function fitFacts(facts: string[], limit: number): string[] {
+export function fitFacts(facts: string[], limit: number, lead: ReadonlySet<string> = new Set()): string[] {
   let size = 0;
-  const kept = facts.filter((x) => size + x.length < limit && (size += x.length + 1));
+  const fits = (x: string) => size + x.length < limit && Boolean(size += x.length + 1);
+  const first = new Set(facts.filter((x) => lead.has(x) && fits(x)));
+  const kept = facts.filter((x) => first.has(x) || (!lead.has(x) && fits(x)));
   return kept.length === facts.length ? facts : [...kept, '合计：篇幅有限，另有 ' + (facts.length - kept.length) + ' 条分组或排名没有写出。这不表示数据缺了记录，需要时按明细计算'];
 }
 
