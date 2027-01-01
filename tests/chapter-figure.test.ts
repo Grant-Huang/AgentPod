@@ -311,19 +311,19 @@ it('标签超长只删字缩短，其余不动；换字、丢了否定或限定�
 });
 
 it('关系图的框只留名称；连线文字要照抄原句连同限定，抄不全只留线，落下否定的去掉；没有依据的可选线按普通线画', () => {
-  const body = ['质检结果可以调整排产计划。排产计划约束采购数量。', '采购数量不影响库存水位。'];
-  const raw = flow([{ ...link('q', 'p', '质检结果可以调整排产计划'), label: '调整' }, { ...link('p', 'c', '排产计划约束采购数量'), label: '约束', kind: 'optional' }, { ...link('c', 's', '采购数量不影响库存水位'), label: '不影响' }]);
+  const body = ['质检结果可以调整排产计划。排产计划约束采购数量。', '采购数量不决定库存水位。'];
+  const raw = flow([{ ...link('q', 'p', '质检结果可以调整排产计划'), label: '调整' }, { ...link('p', 'c', '排产计划约束采购数量'), label: '约束', kind: 'optional' }, { ...link('c', 's', '采购数量不决定库存水位'), label: '不决定' }]);
   (raw.zones[0].nodes[0] as any).detail = '每天出一次';
   assert.equal(takeDrafts({ figures: [{ after: 1, diagram: raw }] }, 1, body)[0].raw.zones[0].nodes[0].detail, undefined);
   const go = (edges: any[]) => settleFigure({ after: 1, raw: { ...raw, edges } }, verdict({ links: edges }), body, '');
   const done = go(raw.edges);
   const spec = done.figure!.spec as any;
-  assert.deepEqual(spec.edges.map((e: any) => [e.label, e.kind]), [['', 'main'], ['约束', 'main'], ['不影响', 'main']]);
+  assert.deepEqual(spec.edges.map((e: any) => [e.label, e.kind]), [['', 'main'], ['约束', 'main'], ['不决定', 'main']]);
   assert.equal(spec.zones[0].nodes[0].detail, '');
   assert.match(done.notes.join('\n'), /不写文字：「调整」[^]*按普通线画/);
   assert.match(done.notes.join('\n'), /的依据：前者影响后者/);
   assert.deepEqual((go([{ ...raw.edges[0], label: '可以调整' }, ...raw.edges.slice(1)]).figure!.spec as any).edges[0].label, '可以调整');
-  const reversed = go([...raw.edges.slice(0, 2), { ...raw.edges[2], label: '影响' }]);
+  const reversed = go([...raw.edges.slice(0, 2), { ...raw.edges[2], label: '决定' }]);
   assert.match(reversed.notes.join('\n'), /落下了原句里的否定/);
   assert.match(reversed.why, /没有任何连线/);
 });
@@ -349,4 +349,25 @@ it('文稿配图：一条直链不管怎么分区都竖排直连；名字留着�
   for (const title of ['', '组']) assert.ok(paths(figureSvg(chain(title), 'k-')).every(upright), title);
   assert.match(figureSvg(chain('组'), 'k-'), /组1/);
   assert.ok(figureSvg(chain('', [{ from: 'a', to: 'e', label: '', kind: 'main' }]), 'k-'));
+});
+
+it('表示不等于的连线不留没有字的箭头：换成原句写法，图上没写的补上，原句没说的整条线去掉', () => {
+  const body = ['实际顺序并不等于逻辑关系，也不等于讲述顺序。讲述顺序决定听众感受。', '不是天气，而是保养决定了寿命。'];
+  const [first, second] = ['实际顺序并不等于逻辑关系', '实际顺序……也不等于讲述顺序'];
+  const zones = [{ id: 'z', title: '', nodes: [['a', '实际顺序'], ['b', '逻辑关系'], ['c', '讲述顺序'], ['d', '听众感受']].map(([id, title]) => ({ id, title })) }];
+  const go = (label: string, quote = second) => {
+    const edges = [{ ...link('a', 'b', first), label: '并不等于' }, { ...link('a', 'c', quote), label }, { ...link('c', 'd', '讲述顺序决定听众感受'), label: '决定' }];
+    return settleFigure({ after: 1, raw: { type: 'relation', title: '几种顺序', zones, edges } }, verdict({ links: edges }), body, '');
+  };
+  const labels = (x: ReturnType<typeof go>) => (x.figure!.spec as any).edges.map((e: any) => e.label);
+  assert.deepEqual(labels(go('并不等于')), ['并不等于', '也不等于', '决定']);
+  assert.deepEqual(labels(go('')), ['并不等于', '也不等于', '决定'], '原句否定了终点，图上没写');
+  const gone = go('并非', '讲述顺序决定听众感受');
+  assert.match(gone.notes.join('\n'), /「并非」表示否定，原句里没有这样说/);
+  assert.deepEqual(labels(gone), ['并不等于', '决定']);
+  // “不是甲，而是乙”里的否定说的不是终点，不补
+  const wear = [{ id: 'z', title: '', nodes: [{ id: 'p', title: '保养' }, { id: 'q', title: '寿命' }] }];
+  const edges = [{ ...link('p', 'q', body[1]), label: '' }];
+  const plain = settleFigure({ after: 2, raw: { type: 'relation', title: '寿命由什么决定', zones: wear, edges } }, verdict({ links: edges }), body, '');
+  assert.equal(labels(plain)[0], '');
 });
