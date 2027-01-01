@@ -11,7 +11,7 @@ import {
   resolveWorldRelativeWindow,
   timeContextToWire,
 } from '../../src/shared/worldTime.ts';
-import { lookupCalendarForWorld } from './siteCalendar.ts';
+import { analysisClockNow, lookupCalendarForWorld } from './siteCalendar.ts';
 import type { TimeSliceLedger } from './timeSliceLedger.ts';
 import { describeScope, type EvidenceSource, type PublicScope, type ReadEvidence } from '../../src/shared/worldEvidence.ts';
 /**
@@ -177,13 +177,14 @@ export function worldReadDetail(name: WorldToolName, result: Record<string, unkn
 }
 
 /** 读结果上的时间字段：透传 time_context，并盖本机接收时间（只读刷新不推进仿真）。 */
-function timeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeContext?: WorldTimeContext }, now = new Date()) {
+function timeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeContext?: WorldTimeContext }) {
   return {
     ...(r.timeBase ? { time_base: r.timeBase } : {}),
     ...(r.asOf ? { as_of: r.asOf } : {}),
     ...(r.clock !== undefined ? { clock: r.clock } : {}),
     ...(r.timeContext ? { time_context: timeContextToWire(r.timeContext) } : {}),
-    received_at: now.toISOString(),
+    // 每次读取各记各的：同一轮共用开始时刻的话，后读的会显得比来源采集还早
+    received_at: analysisClockNow().toISOString(),
   };
 }
 
@@ -481,11 +482,11 @@ const sourceLabelOf = (card: WorldCard) => (card.source.instance ? `${card.sourc
 
 /** 命名查询的结果都带的“出处与可信度”字段 */
 function queryHead(worldId: string, op: CardOperation | undefined, sourceLabel: string | null,
-  r: ReadEvidence & { operation: string; truncated?: boolean; timeBase?: string; asOf?: string; timeContext?: WorldTimeContext }, ctx: WorldToolContext) {
+  r: ReadEvidence & { operation: string; truncated?: boolean; timeBase?: string; asOf?: string; timeContext?: WorldTimeContext }) {
   const mode = op?.freshness?.mode;
   return {
     ...evidence(r),
-    ...timeFields(r, analysisNow(ctx)),
+    ...timeFields(r),
     ok: true as const,
     world_id: worldId,
     operation: r.operation,
@@ -511,7 +512,7 @@ export async function packResult(p: {
   const source = card ? sourceLabelOf(card) : null;
   const op = card?.operations.find((o) => o.kind === 'query' && o.id === p.operation);
   return {
-    ...queryHead(p.worldId, op, source, { ...p.evidence, ...p }, ctx),
+    ...queryHead(p.worldId, op, source, { ...p.evidence, ...p }),
     ...(await sessionTimeFields(p.worldId, { source: source ?? undefined, truncated: p.truncated, timeContext: p.timeContext }, ctx)),
     data: p.data,
   };
@@ -643,7 +644,7 @@ export async function runWorldTool(
       const op = opBefore ?? card?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const sourceLabel = card ? sourceLabelOf(card) : null;
       // 各类查询共用的"出处与可信度"字段
-      const head = queryHead(worldId, op, sourceLabel, r, ctx);
+      const head = queryHead(worldId, op, sourceLabel, r);
       if (op?.produces === APPROVED_ROUTE || op?.produces === SIM_ROUTE) {
         const spec = processRoute(worldId, r, simulation);
         if (!spec || parsed.value.route_id !== r.data.route_id ||
@@ -773,7 +774,7 @@ export async function runWorldTool(
         ...evidence(r),
         ...(sourceLabel ? { source: sourceLabel } : {}),
         ...(unverified ? { maturity: usedOps[0].maturity ?? 'unknown', maturity_note: '该读取尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
-        ...timeFields(r, analysisNow(ctx)),
+        ...timeFields(r),
         ...sessionTime,
         consistency: r.consistency,
         cursor: r.cursor,
@@ -803,12 +804,12 @@ export async function runWorldTool(
     }, ctx);
     if (truncated) {
       return {
-        ok: true, world_id: worldId, ...evidence(r), ...timeFields(r, analysisNow(ctx)), ...sessionTime, count: kept.length, truncated: true,
+        ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), ...sessionTime, count: kept.length, truncated: true,
         next_cursor: String(args.cursor), events: kept,
         note: '结果过长已截断；next_cursor 保持不变，请减小 limit 后重读，避免丢事件。',
       };
     }
-    return { ok: true, world_id: worldId, ...evidence(r), ...timeFields(r, analysisNow(ctx)), ...sessionTime, count: kept.length, next_cursor: r.nextCursor, events: kept };
+    return { ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), ...sessionTime, count: kept.length, next_cursor: r.nextCursor, events: kept };
   } catch (e) {
     if (e instanceof WorldError) return { ok: false, code: e.code, error: e.message };
     return { ok: false, code: 'WORLD_UNAVAILABLE', error: '世界调用失败' };
