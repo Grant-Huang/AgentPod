@@ -1,7 +1,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { countSlips, nearlyQuoted } from '../server/exec/looseQuote.ts';
-import { parseFresh, parseRevise } from '../server/exec/finalCheck.ts';
+import { checkHints, parseFresh, parseRevise } from '../server/exec/finalCheck.ts';
 import { withoutArrangement } from '../server/exec/finalSweep.ts';
 import { unquoteUnverified, normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
@@ -13,6 +13,10 @@ it('抄的依据差一两个字仍算数；数字、否定不同或差得多的�
   assert.ok(nearlyQuoted('班组长先确认故障代码，然后通知维修人员到场处理', all));
   assert.ok(!nearlyQuoted('再通知维修人员到场处理，平均需要 25 分钟', all), '数字不同');
   assert.ok(!nearlyQuoted('润滑不足会立刻停机并报警提示', all), '少了否定');
+  const hedged = [normalizeQuote('长期缺少润滑可能导致轴承在高速运转时过热')];
+  assert.ok(!nearlyQuoted('长期缺少润滑导致轴承在高速运转时过热', hedged), '漏了“可能”');
+  assert.ok(nearlyQuoted('长期缺少润滑可能导致轴承高速运转时过热', hedged));
+  assert.ok(!nearlyQuoted('导致轴承在高速运转的时候过热', hedged), '限定漏在开头');
   assert.ok(!nearlyQuoted('操作工先检查油位再联系设备厂家派人', all));
   assert.deepEqual(parseFresh('【依据】第 1 句｜班组长先确认故障代码，然后通知维修人员到场处理', 1, [source]).silent, []);
 });
@@ -45,6 +49,11 @@ it('去掉谈安排的定语后只剩几个字的整句删；补上漏掉的几�
   assert.equal(withoutArrangement('这是后面两章要展开的主线。'), '');
   assert.equal(withoutArrangement('前面已经分析过，此处不再重复。'), '');
   assert.equal(withoutArrangement('这就是本篇的主张。'), '');
+  assert.equal(withoutArrangement('到这里，就可以回答本篇标题中的核心问题了。'), '');
+  // 里面有别的内容的不删，作为线索交给定稿核对
+  const mixed = '前面已经分析过，此处不再重复；需要补充的是，润滑不足也会停机。';
+  assert.ok(withoutArrangement(mixed) !== '');
+  assert.match(checkHints([{ paragraphs: [mixed], takeaway: '' }], [0], '讲座', [], false, [{ heading: '甲', points: [], must: [] }]).join(), /前面已经分析过[^]*像在谈稿子/);
   assert.equal(withoutArrangement('回到本篇标题中的核心问题，停机要先确认故障代码。'), '停机要先确认故障代码。');
   assert.equal(withoutArrangement('前文讨论的六种误差都会影响结果判断。'), '六种误差都会影响结果判断。');
 });

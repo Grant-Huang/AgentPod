@@ -3,8 +3,10 @@
  */
 import { normalizeQuote } from './sourceFidelity.ts';
 
-/** 数字和否定一个字都不能差 */
-const STRICT = /[\d不没未无非]/g;
+/** 数字、否定和“可能”这类限定一个字都不能差 */
+const STRICT = /可能|可以|或许|未必|部分|[\d不没未无非]/g;
+/** 其中的限定词 */
+const WORDS = /可能|可以|或许|未必|部分/g;
 const strict = (s: string): string => (s.match(STRICT) ?? []).join('');
 
 /** x 与 text 里某一段最少差几个字（增、删、改都算一个），以及那一段从哪到哪 */
@@ -32,13 +34,15 @@ function closest(x: string, text: string): { off: number; from: number; to: numb
 }
 
 /**
- * 抄的依据与资料里的某一处只差几个字（每 8 个字最多差 1 个），数字和否定一致。all 是已归一化的资料全文。
+ * 抄的依据与资料里的某一处只差几个字（每 8 个字最多差 1 个），数字、否定和限定一致。all 是已归一化的资料全文。
  * 一字不差的由 proven 判断，这里只补看抄错、抄漏的
  */
 export function nearlyQuoted(quote: string, all: string[]): boolean {
   return quote.split(/…+|\.{3,}|[。；;\n]/).map((x) => normalizeQuote(x).slice(0, 80)).filter((x) => x.length >= 12).some((x) => all.some((t) => {
     const hit = closest(x, t);
-    return hit.off <= Math.floor(x.length / 8) && strict(x) === strict(t.slice(hit.from, hit.to));
+    // 限定漏在一头时不在对上的那一段里，往两边各多看一个词
+    const near = [t.slice(hit.from, hit.to), t.slice(Math.max(0, hit.from - 2), hit.to), t.slice(hit.from, hit.to + 2)];
+    return hit.off <= Math.floor(x.length / 8) && near.every((y) => (strict(y).match(WORDS) ?? []).join() === (strict(x).match(WORDS) ?? []).join()) && strict(near[0]) === strict(x);
   }));
 }
 
