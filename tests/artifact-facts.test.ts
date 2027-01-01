@@ -635,9 +635,11 @@ test('#451 R9 计划分母不能当成交付实绩，剩余数量不代表未开
   assert.doesNotMatch(check(shift,'剩余200件未完成。').join(), /是否已经开工/);
 });
 
-test('#485 指定顺序的交接不声明 brief，读者简称不自动获得执行权', async () => {
+test('#485 指定顺序的交接只向模型索要建议，读者简称不自动获得执行权', async () => {
   const { operationsBrief } = await import('../server/operationsBrief.ts');
-  assert.equal(operationsBrief({prompt: tasks.docx, docs: []}, 'docx'), undefined);
+  // R22 起改用固定版式（详见 handover-brief.test.ts）；带其他要求时仍不提供 brief
+  assert.equal(operationsBrief({prompt: tasks.docx, docs: []}, 'docx')?.declaration.handover, true);
+  assert.equal(operationsBrief({prompt: tasks.docx + '附责任表格。', docs: []}, 'docx'), undefined);
   for (const verb of ['已推进至', '已进行到'])
     assert.throws(() => check(tasks.docx, '试制' + verb + '放行判定环节。'), /没有依据/);
   for (const text of ['计划进入放行环节', '尚未进入放行阶段', '建议核对是否已进行到放行环节'])
@@ -979,4 +981,17 @@ test('R21 责任岗位需有依据，换型时长不能证明停机分类', () =
   assert.throws(() => check(report, '换型25分钟为计划性时间'), /分类依据/);
   check(report, '建议核实换型是否属于计划性停机');
   check(report + '换型属于计划性停机。', '换型25分钟为计划性时间');
+});
+
+test('R22 读者不自动承担跟踪任务，放行条件不扩大为生产指令', () => {
+  const source = '只依据已给事实。面向制造运营现场负责人。' + handover;
+  for (const line of ['责任落实：制造运营现场负责人跟踪复测进度，确保按期完成', '三、对现场负责人的执行要求\n- 跟踪王宁周三的复测进度', '面向制造运营现场负责人的执行要求\n不得放行。安排复测工位'])
+    assert.throws(() => check(source, line), /读者身份/);
+  assert.throws(() => check(source, '试制阶段完成首轮端子拉力检验'), /没有依据/);
+  assert.throws(() => check(source, '现场不得投产或流转'), /扩大/);
+  check(source, '对现场负责人的执行要求\n复测完成前不得放行。建议现场负责人跟踪复测进度。');
+  check(source + '现场负责人跟踪复测进度。', '责任落实：现场负责人跟踪复测进度。');
+  check(source + '现场不得投产。', '现场不得投产。');
+  assert.throws(() => check(tasks.pptx, '待判40件结果未定，合格率存在上下浮动空间'), /确认合格占比/);
+  check(tasks.pptx, '待判结果未知，班末合格率可能上下波动');
 });
