@@ -6,6 +6,7 @@ import { PPTX_ITEM_LIMITS } from './pptxLimits.ts';
 import type { PptxRequest } from './pptxRequest.ts';
 import { handoverBrief } from './handoverBrief.ts';
 import { shiftBrief } from './shiftBrief.ts';
+import { briefHtml, lossBrief } from './lossBrief.ts';
 
 /** 排好版的正文，字段与 createArtifactFile 的参数同名 */
 export interface BriefContent {
@@ -44,6 +45,9 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
   // 班前会 PPT 的提问能认全时，判断和限制也由代码写，模型只写建议
   const shift = compact && format === 'pptx' && figure && shiftBrief(source, figure);
   if (shift) return shift;
+  // 停机 HTML 简报同理：缺报的影响由代码写
+  const loss = compact && format === 'html' && figure && lossBrief(source, figure);
+  if (loss) return loss;
   return {
     declaration: { hint, format, compact, adviceIntro: '' },
     render(raw: unknown, title: string): BriefContent {
@@ -103,27 +107,7 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
       ].filter(Boolean).join('\n\n') };
       const headline = lead.length > 42 ? [caption, detail].filter(Boolean).join('，') : lead;
       return { content: briefHtml(title, headline, headline === lead ? context : [lead, limit].filter(Boolean).join('　'),
-        rows, action, figure.basis) };
+        rows, [action], figure.basis) };
     },
   };
-}
-
-const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-
-function briefHtml(title: string, lead: string, context: string, rows: { label: string; value: string }[], action: string, basis: string) {
-  const max = Math.max(...rows.map(row => parseFloat(row.value)));
-  const bars = rows.map(row => {
-    const value = parseFloat(row.value);
-    return `<div><span>${escape(row.label)}</span><b>${escape(row.value)}</b></div>
-      <i><em style="width:${100 * value / max}%;background:${value === max ? '#096655' : '#647e91'}"></em></i>`;
-  });
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title>
-<style>
-body{font:17px/1.55 system-ui,sans-serif;color:#173043;margin:4vh auto;padding:0 6vw;max-width:720px;overflow-wrap:anywhere}
-header,summary{color:#456071}h1{font-size:clamp(23px,4vw,34px);line-height:1.3;margin:.45em 0}
-p{font-weight:600}div{display:flex;justify-content:space-between;gap:12px}b{white-space:nowrap}
-i,em{display:block;height:14px;border-radius:3px}i{background:#edf1f4;margin:5px 0 16px}
-aside{border-left:4px solid #096655;padding:10px 16px;background:#eff8f6;margin:24px 0}summary{cursor:pointer}
-</style></head><body><header>${escape(title)}</header><main><h1>${escape(lead)}</h1><p>${escape(context)}</p>
-${bars.join('')}<aside>下一步　${escape(action)}</aside><details><summary>计算依据</summary>${escape(basis)}</details></main></body></html>`;
 }

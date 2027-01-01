@@ -162,6 +162,7 @@ const evidence = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451.zip'
 const tasks = JSON.parse(await evidence.file('tasks.json')!.async('text'));
 // 多一句固定版式认不出的内容，仍由模型写判断和限制（固定版式见 shift-brief.test.ts）
 const openShift = tasks.pptx + '现场已整理。';
+const openLoss = tasks.html + '现场已整理。';
 for (const draft of evidence.file(/^(on|off)-.*\.json$/)) {
   test('#451 不误退 ' + draft.name, async () => {
     const args = JSON.parse(await draft.async('text'));
@@ -211,7 +212,7 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
   const cases = [
     { format: 'markdown', prompt: delivery + '生成 MD 文件。', lead: '12 月交付按期率90%，未达标', action: '建议逐单核对延期原因', expected: /90%.*95%.*未达标/ },
     { format: 'html', prompt: tasks.html.replace('只依据已给事实，', ''), lead: '今日A线停机100分钟', action: '建议补报B线记录', expected: /今日A线停机/ },
-    { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
+    { format: 'html', prompt: openLoss, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
     { format: 'docx', prompt: tasks.docx.replace('本次要求先交代背景，再写决定。', ''), lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
     { format: 'pptx', prompt: openShift, lead: '剩余计划量 200 件', action: '建议明确判定时间，先集中判定待判品，根据结果核对合格数量，再由现场决定是否调整投产节奏', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间.*投产节奏/s },
   ];
@@ -475,7 +476,7 @@ test('行动、目标和差量不等同于实绩，推算也不能更换分母',
 
 test('缺报不能证明全厂损失被低估，单线事实与限制须保持可见', async () => {
   const { operationsBrief } = await import('../server/operationsBrief.ts');
-  const source = { prompt: tasks.html, docs: [] };
+  const source = { prompt: openLoss, docs: [] };
   const lead = '仅能确认已上报的生产线停机情况。设备故障是最大损失项，需要继续核对维修记录与原因，并请相关岗位补齐停机记录。';
   const body = operationsBrief(source, 'html')!.render({ lead, action: '建议补报' }, '停机简报').content!;
   assert.match(body, /<h1>A线停机合计 100 分钟，设备故障占60%<\/h1>/);
@@ -664,7 +665,7 @@ test('#485 不从完成率推断节奏或开工状态，保留来源确认、条
 
 test('#485 普通会话退回虚构停机时段，修订保留建议日期且仅登记一份', async () => {
   const events: StreamEvent[] = [], conversation: GatewayTurnMessage[] = [];
-  const factSource = { prompt: tasks.html, docs: [] };
+  const factSource = { prompt: openLoss, docs: [] };
   const { operationsBrief } = await import('../server/operationsBrief.ts');
   const run = (lead: string) => runCreateArtifactCall({
     stepCount: conversation.length + 1, conversation, emit: e => events.push(e), params: {},
@@ -1035,4 +1036,12 @@ test('R23 续页判断沿用完成量分母，建议也不能预设不合格', (
   assert.throws(() => check(strict + loss, '仅A线当班三项停机上报数据'), /时段/);
   assert.throws(() => check(strict + loss, '全厂损失被低估'), /偏差方向/);
   check(strict + loss, '无法判断全厂损失被低估与否');
+});
+
+test('R24 缺报后的对账限制不能抵消全厂偏差断言', () => {
+  const source = '只依据已给事实。' + loss;
+  for (const claim of ['全厂损失实际高于当前汇总', '全厂停机损失被低估'])
+    assert.throws(() => check(source, 'B线未上报，' + claim + '，无法精确对账'), /偏差方向/);
+  check(source, '无法确认全厂损失实际高于当前汇总。全厂损失可能更高。');
+  check(source + '全厂损失实际高于当前汇总。', '全厂损失实际高于当前汇总。');
 });

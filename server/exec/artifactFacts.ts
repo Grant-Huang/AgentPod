@@ -293,7 +293,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         basis: parts.map(p => p[2]).join(' + ') + ' = ' + total + ' 分钟',
       });
       // 只核算成稿明确列出的同线分项，不枚举组合，也不拿整线总量校验小计。
-      if (distinct) for (const m of text.matchAll(/(?:^|[，。；\n])([^，。；\n]{1,54})合计(?=\d+(?:\.\d+)?分钟)/g)) {
+      if (distinct) for (const m of text.matchAll(/(?:^|[，。；\n])(?:-?建议[:：]?)?([^，。；\n]{1,54}?)合计(?=\d+(?:\.\d+)?分钟)/g)) {
         const names = (scope && m[1].startsWith(scope) ? m[1].slice(scope.length) : m[1]).split(/[与和、]/);
         if (names.length < 2 || new Set(names).size !== names.length || !names.every(n => labels.includes(n))) continue;
         put(m[1] + '合计', '分钟', sumParts(names.map(n => +parts[labels.indexOf(n)][2])));
@@ -447,9 +447,16 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
       if (snapshot && rateCause.test(clause)
         && !/若|如果|是否|假设|可能|无法|不能|未见|并无|不代表|[?？]/.test(clause))
         throw Error('文件事实核对未通过：没有合格率变化依据，请先核实趋势再分析原因');
+      // 只看断言之前的限定语，后面的“无法对账”不能撤销先前的断言。
+      if (input.includes('未上报')) {
+        const direction = /全厂(?:停机)?损失(?:被[低高]估|实际[高低]于(?:当前|现有|已报)(?:汇总|合计|统计))/g;
+        for (const claim of clause.matchAll(direction)) {
+          if (!input.includes(claim[0]) && !/若|如果|是否|可能|假设|不能|无法|并非|不代表|不足以|不等于/.test(clause.slice(0, claim.index))
+            && !/^(?:吗|与否|[?？])/.test(clause.slice(claim.index + claim[0].length)))
+            throw Error('文件事实核对未通过：缺报不能确定全厂偏差方向');
+        }
+      }
       if (/建议|若|如果|是否|可能|假设|不能|无法|[?？]|并非|不代表|不足以|不等于/.test(clause)) continue;
-      if (input.includes('未上报') && !/被[低高]估/.test(input) && /全厂(?:停机)?损失被[低高]估/.test(clause))
-        throw Error('文件事实核对未通过：缺报不能确定全厂偏差方向');
       if (missingPeriod && !/班|时段/.test(input) && /当班(?:[一二三四五六七八九十0-9]+项)?停机/.test(clause))
         throw Error('文件事实核对未通过：未提供停机统计时段');
       if (deliveryReport && !input.includes('合同') && /合同(?:要求|约定|规定)/.test(clause))
