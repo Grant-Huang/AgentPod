@@ -1036,3 +1036,11 @@ test('R23 续页判断沿用完成量分母，建议也不能预设不合格', (
   assert.throws(() => check(strict + loss, '全厂损失被低估'), /偏差方向/);
   check(strict + loss, '无法判断全厂损失被低估与否');
 });
+
+test('R24 缺报后的对账限制不能抵消全厂偏差断言', () => {
+  const source = '只依据已给事实。' + loss;
+  for (const claim of ['全厂损失实际高于当前汇总', '全厂停机损失被低估'])
+    assert.throws(() => check(source, 'B线未上报，' + claim + '，无法精确对账'), /偏差方向/);
+  check(source, '无法确认全厂损失实际高于当前汇总。全厂损失可能更高。');
+  check(source + '全厂损失实际高于当前汇总。', '全厂损失实际高于当前汇总。');
+});
