@@ -3,7 +3,7 @@ import { checkArtifactFacts, type ArtifactSource } from './exec/artifactFacts.ts
 
 /** 只说明怎么写、不含业务事实的分句。固定版式不承接其他要求，认不出就退回一般写法 */
 const WRITING_RULES = [
-  /^面向[^，]{2,20}$/, /^生成可下载的(?:DOCX|Word|PPTX?)(?:格式)?(?:文件|文档)$/i,
+  /^面向[^，]{2,20}$/, /^生成可下载的(?:DOCX|Word|PPTX?|HTML)(?:格式)?(?:文件|文档)$/i,
   /^(?:只|仅)(?:依据|根据|基于)(?:已给|以上|所给|给定)(?:的)?事实$/, /^建议(?:与|和)事实分开$/,
 ];
 export const isWritingRule = (clause: string) => WRITING_RULES.some(re => re.test(clause));
