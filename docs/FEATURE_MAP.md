@@ -137,6 +137,7 @@
 | F-DATA-12 | 普通会话手绘条形图比例核对：HTML 内联 SVG 的横向条形按来源数值核对长短次序，画反时退回，带标签的条超出画布时提示；竖向柱图、折线、饼图和用了 transform 的图不判断。见[第十八轮云端批次复核](TASTE_WRITING_CONTRACT.md) | `server/exec/chartScale.ts`、`server/exec/artifactFacts.ts` | `tests/artifact-facts.test.ts` | A；历史原件离线回放；C（竖向柱图、折线和饼图不查） |
 | F-DATA-13 | 短交接纪要固定版式：要求“先背景，再决定”且提问能逐句认全时，背景、决定、责任和待确认由代码按原文排版，模型只写建议；认不全时用完整正文。见[交接纪要固定版式](TASTE_WRITING_CONTRACT.md#交接纪要固定版式) | `server/handoverBrief.ts`、`server/operationsBrief.ts`、`server/gateway.ts` | `tests/handover-brief.test.ts` | A；B（GLM 实测原题 6 次开发自测，R23 6 次）；C（其他题面和模型未测） |
 | F-DATA-14 | 班前会 PPT 固定版式：提问能逐句认全且限定事实来源时，进度、合格率区间和限制由代码核算排版，模型只写建议，首次退回仍只改建议；认不全时由模型写判断和限制。见[班前会 PPT 固定版式](TASTE_WRITING_CONTRACT.md#班前会-ppt-固定版式) | `server/shiftBrief.ts`、`server/briefAdvice.ts`、`server/operationsBrief.ts`、`server/gateway.ts` | `tests/shift-brief.test.ts` | A；LibreOffice 渲染；C（真实模型见 PR 说明，其他题面和模型未测） |
+| F-DATA-15 | 停机 HTML 简报固定版式：提问能逐句认全、限定事实来源且有线未上报时，合计、最大项和缺报限制由代码排版，模型只写建议；认不全时由模型写判断和限制。见[停机简报固定版式](TASTE_WRITING_CONTRACT.md#停机简报固定版式) | `server/lossBrief.ts`、`server/briefAdvice.ts`、`server/operationsBrief.ts` | `tests/loss-brief.test.ts` | A；Chromium 渲染 390 与 1366 宽；C（真实模型见 PR 说明，其他题面和模型未测） |
 
 ## 5. 技能、工具、DAG、治理
 

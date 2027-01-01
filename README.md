@@ -358,6 +358,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── operationsBrief.ts     # 普通会话制造运营短简报
 │   ├── briefAdvice.ts         # 固定版式共用：核对并标明模型的建议
 │   ├── shiftBrief.ts          # 班前会 PPT：进度、合格率区间和限制由代码核算，模型只写建议
+│   ├── lossBrief.ts           # 停机 HTML 简报：合计、最大项和缺报限制由代码写，模型只写建议；含横条网页排版
 │   ├── handoverBrief.ts       # 先背景后决定的短交接纪要：事实段按提问排版，模型只写建议
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
 │   ├── thinking.ts            # 模型 Thinking 能力声明匹配、降级与推理内容回传规则
