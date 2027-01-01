@@ -55,13 +55,15 @@ export function timeDisorder(spec: FigureSpec): string {
 }
 /** 说得有余地或表示否定的字：连线文字要连同它们一起抄 */
 const TIED = /可能|可以|理论上|或许|有时|往往|通常|未必|不一定|大多|部分|[不没未]/g;
+/** 只差“和”“的”“前述”这类不影响意思的字，也算照抄 */
+const loose = (x: string): string => normalizeQuote(x).replace(/前述|上述|所述|[和与及的了着]/g, '');
 /** 连线文字是照抄原句、限定也没落下的才留；落下否定的，留着线也会让人读反 */
 function labelState(label: string, quotes: string[]): 'ok' | 'blank' | 'reversed' {
-  const text = normalizeQuote(label);
-  const clauses = quotes.flatMap((x) => x.split(/[，,；;：:。]/)).filter((x) => text && normalizeQuote(x).includes(text));
+  const text = loose(label);
+  const clauses = quotes.flatMap((x) => x.split(/[，,；;：:。]/)).filter((x) => text && loose(x).includes(text));
   const lost = clauses.map((x) => (x.match(TIED) ?? []).filter((w) => !label.includes(w)));
   if (lost.some((x) => !x.length)) return 'ok';
-  return clauses.some((x) => new RegExp('(?:不|没有?|未)(?:会|能|再|直接)?' + escapeRe(text)).test(normalizeQuote(x))) ? 'reversed' : 'blank';
+  return clauses.some((x) => new RegExp('(?:不|没有?|未)(?:会|能|再|直接)?' + escapeRe(text)).test(loose(x))) ? 'reversed' : 'blank';
 }
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** 表示两端不同、没有关系的说法 */

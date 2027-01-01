@@ -129,6 +129,12 @@ export function unverifiedQuotes(output: string, docs: UploadedDocumentContext[]
 }
 
 /**
+ * 引号里有好几个分句、后面又接着同一句话的（比读一句“甲，乙”更重要），去掉引号就读不通，留着。
+ * 前面写明是谁说的、资料里怎么写的仍要去掉：那是在假称原话
+ */
+const embedded = (inner: string, text: string, at: number, size: number): boolean =>
+  /[，,；;。！？]/.test(inner.trim().slice(0, -1)) && /^[\p{Script=Han}A-Za-z]/u.test(text.slice(at + size)) && !/(?:说|说道|表示|指出|认为|写道|提到|写着|写的是|原话|原文|强调|称|[：:])[^，。；！？\n]{0,3}$/.test(text.slice(Math.max(0, at - 12), at));
+/**
  * 去掉“假引文”的引号，文字原样保留，按转述处理；能在原文找到的引文和短术语不动。
  * 返回处理后的文字和被去掉引号的内容，后者要写进交付说明。
  */
@@ -137,9 +143,11 @@ export function unquoteUnverified(output: string, docs: UploadedDocumentContext[
   if (!docs.length) return { text: output, removed };
   const missing = quoteChecker(docs);
   const strip = (s: string): string =>
-    s.replace(QUOTE, (whole, a?: string, b?: string) => {
-      const inner = a ?? b ?? '';
+    s.replace(QUOTE, (whole, ...rest) => {
+      const inner: string = rest[0] ?? rest[1] ?? '';
       if (!missing(inner.trim())) return whole;
+      const at = rest.findIndex((x) => typeof x === 'number');
+      if (embedded(inner, String(rest[at + 1]), Number(rest[at]), whole.length)) return whole;
       removed.push(inner.trim());
       // 外层引号去掉后，里面嵌套的另一种引号也要核对
       return strip(inner);

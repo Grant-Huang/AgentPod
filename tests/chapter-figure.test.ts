@@ -371,3 +371,13 @@ it('表示不等于的连线不留没有字的箭头：换成原句写法，图�
   const plain = settleFigure({ after: 2, raw: { type: 'relation', title: '寿命由什么决定', zones: wear, edges } }, verdict({ links: edges }), body, '');
   assert.equal(labels(plain)[0], '');
 });
+
+it('连线文字只差“和”“前述”这类字的保留，落下“可能”的仍清空', () => {
+  const body = ['质检结果经过理解、加工和重新表达才到排产计划。排产计划可能引入前述六种误差到采购数量。', '采购数量影响库存水位。'];
+  const go = (label: string) => {
+    const edges = [{ ...link('q', 'p', '质检结果经过理解、加工和重新表达才到排产计划'), label: '理解、加工、重新表达' }, { ...link('p', 'c', '排产计划可能引入前述六种误差到采购数量'), label }, { ...good[2], label: '影响' }];
+    return (settleFigure({ after: 1, raw: flow(edges) }, verdict({ links: edges }), body, '').figure!.spec as any).edges.map((e: any) => e.label);
+  };
+  assert.deepEqual(go('可能引入六种误差'), ['理解、加工、重新表达', '可能引入六种误差', '影响']);
+  assert.equal(go('引入六种误差')[1], '');
+});

@@ -11,7 +11,7 @@ import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
-import { askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, shareWords, pieceLacks, wordsIn, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
+import { pieceRequest, askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, shareWords, pieceLacks, wordsIn, splitPiece, splitRequest, type PiecePlan } from '../server/exec/pieceWriter.ts';
 import { copiedPassages, relisted, reassignLists, repeatedInside, saidAgain, similarPoints } from '../server/exec/overlap.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
@@ -1111,4 +1111,17 @@ it('新写的句子没核对成：再试一次，仍不成就如实写没有核�
   // 夹带章号的写法也认；一行写对了就不算格式不对
   assert.deepEqual(parseFresh('- 【依据】第 1 句（第 2 章）｜无\n【完】', 1, ['资料']).baseless, [0]);
   assert.throws(() => parseFresh('都有依据。', 1, ['资料']), /首行结构 …依据…/);
+});
+
+it('归给某章的成组内容写进请求并写明必讲；补写格式不对时真的重试一次', async (t) => {
+  const plans = [{ title: '甲', question: '', covers: [], leaves: '', chapters: [{ heading: '故障', ask: '', points: ['说明故障'], also: ['故障对策：过热（停机）、偏移（标定）'] }] }];
+  const ask = pieceRequest({ source: 'x', plans, pieces: { name: '讲座', count: 1, words: 1000 } as any, index: 0, words: 1000, must: [], written: '', cautions: '', visual: false, process: false });
+  assert.match(ask, /「故障」必须把下面每一组都讲到，一组也不能漏[^]*- 故障对策：过热（停机）、偏移（标定）/);
+  let n = 0;
+  const { calls, html, error } = await run(t, (x) => x.includes('必讲清单：从头到尾找出') ? '{"lists":[{"title":"方案","items":["甲方案","乙方案"]}]}'
+    : x.includes('现在一次写完整个讲座1') ? '## 方案\n甲方案先听完再回答，延迟较高。\n\n' + filler('方案', 60) + '\n\n> 结论：要选。\n\n## 延迟\n' + filler('延迟', 60) + '\n\n> 结论：要等。'
+    : x.includes('里这几项没有讲到对应的内容') ? (n++ ? '甲方案先听完再回答，延迟较高；乙方案边听边想，开口更早。\n【完】' : '【改写】没有写对') : undefined);
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '里这几项没有讲到对应的内容'), 2);
+  assert.match(html!, /乙方案边听边想，开口更早/);
 });

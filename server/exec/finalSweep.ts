@@ -97,7 +97,8 @@ const empty = (s: string) => !LIMIT.test(s) && normalizeQuote(s.replace(ALL_ARRA
  */
 export function withoutArrangement(sentence: string): string | undefined {
   const s = sentence.replace(MODIFIER, '').replace(/（[^（）]*）/g, (x) => (ARRANGE.test(x) && empty(x) ? '' : x));
-  if (!ARRANGE.test(s)) return s;
+  // 去掉定语后只剩几个字（“这是主线。”），没头没尾，整句删
+  if (!ARRANGE.test(s)) return s !== sentence && normalizeQuote(s).length < 8 && !LIMIT.test(s) ? '' : s;
   const end = /[。！？!?][”’」』）)]*$/.exec(s)?.[0] ?? '';
   const parts = s.slice(0, s.length - end.length).split(/(?<=[，,；;])/);
   const talk = parts.map((x) => ARRANGE.test(x));

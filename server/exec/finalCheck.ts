@@ -9,6 +9,7 @@ import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { proven, reviewTalk } from './factCheck.ts';
 import { sentenceUnits } from './grounding.ts';
 import { borrowed, copiedPassages, relisted, repeatedInside, saidAgain, type Owned } from './overlap.ts';
+import { countSlips, nearlyQuoted } from './looseQuote.ts';
 import { ARRANGE, bodyText, processTalk, voiced } from './polish.ts';
 import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
 
@@ -49,7 +50,8 @@ export function checkHints(sections: Section[], chapters: number[], name: string
     return /^(?:其中|上述|以上|这[些几两二三四五六七八九十])/.test(opening) ? ['第 ' + (i + 1) + ' 章第 ' + (k + 1) + ' 段在小标题后开头就说「' + opening.slice(0, 20) + '」，看前文有没有交代所指'] : [];
   }));
   const foreign = chapters.flatMap((i) => foreignWords(bodyText(sections[i]), sources).map((w) => '第 ' + (i + 1) + ' 章夹了英文词「' + w + '」：不是术语、论文名或产品名的，换成中文'));
-  return [...repeats, ...dangling, ...foreign, ...sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
+  const counts = chapters.flatMap((i) => countSlips(sections[i]).map((x) => '第 ' + (i + 1) + ' 章' + x));
+  return [...repeats, ...counts, ...dangling, ...foreign, ...sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
     if (!chapters.includes(i)) return [];
     const where = '第 ' + (i + 1) + ' 章「' + u.text.slice(0, 60) + '」';
     return [
@@ -92,7 +94,7 @@ export function parseReview(raw: string, notes: number, fresh: number, sources: 
       const quote = none(x[3].trim());
       if (!quote) found.baseless.push(n);
       // 抄的依据在资料里对不上，等于没有回答
-      if (!quote || quote === '过渡' || proven(quote, all)) answered.add(n);
+      if (!quote || quote === '过渡' || proven(quote, all) || nearlyQuoted(quote, all)) answered.add(n);
     }
   }
   found.silent = Array.from({ length: fresh }, (_, i) => i).filter((i) => !answered.has(i));
@@ -326,6 +328,11 @@ export function parseRevise(raw: string, count: number): Map<number, string> {
     const n = Number(/^【第\s*(\d+)\s*处】/.exec(block)?.[1]);
     const text = newText(block.replace(/^【[^】]*】/, ''));
     if (n >= 1 && n <= count && text) out.set(n - 1, text);
+  }
+  // 只有一处时，少写了标记也认得出是哪一处；说做不了的不算新稿
+  if (!out.size && count === 1 && !/^\s*\**【/m.test(raw.replace(/^[ \t]*\**【完】.*$/gm, ''))) {
+    const text = newText(raw.replace(/^[ \t]*\**【完】.*$/gm, ''));
+    if (text && !/^(?:抱歉|对不起|无法|不能|很遗憾|资料(?:中|里)?(?:没有|未))/.test(text)) out.set(0, text);
   }
   if (!out.size) throw Error('没有“【第 1 处】”');
   return out;
