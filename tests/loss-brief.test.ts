@@ -40,6 +40,14 @@ test('建议里的无依据断言仍退回', () => {
   assert.throws(() => page(prompt, []), /suggestions/);
 });
 
+test('加了“建议”前缀的分项小计照常核算，不当成整线合计', async () => {
+  const create = async (advice: string) => createArtifactFile({ format: 'html', title: '停机损失简报', factSource: { prompt, docs: [] }, content: page(prompt, ['先排查故障', advice]) });
+  // #548 开发自测的误报原句
+  assert.equal((await create('A线换型与待料合计40分钟，可评估SMED快速换型与物料预警机制。')).warnings, undefined);
+  await assert.rejects(create('建议A线换型与待料合计45分钟，可评估快速换型。'), /应为40分钟/);
+  await assert.rejects(create('A线停机合计40分钟，可评估快速换型。'), /应为100分钟/);
+});
+
 test('有认不出的内容、未限定事实来源或没有缺报时，仍由模型写判断', () => {
   for (const p of [prompt + '现场已整理。', prompt.replace('只依据已给事实，', ''), prompt.replace('B 线未上报。', ''),
     prompt.replace('B 线未上报', 'B线、C线未上报'), prompt.replace('B 线未上报', 'A 线未上报'), '今日' + prompt]) assert.ok(!fixed(p), p);

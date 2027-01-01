@@ -293,7 +293,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         basis: parts.map(p => p[2]).join(' + ') + ' = ' + total + ' 分钟',
       });
       // 只核算成稿明确列出的同线分项，不枚举组合，也不拿整线总量校验小计。
-      if (distinct) for (const m of text.matchAll(/(?:^|[，。；\n])([^，。；\n]{1,54})合计(?=\d+(?:\.\d+)?分钟)/g)) {
+      if (distinct) for (const m of text.matchAll(/(?:^|[，。；\n])(?:-?建议[:：]?)?([^，。；\n]{1,54}?)合计(?=\d+(?:\.\d+)?分钟)/g)) {
         const names = (scope && m[1].startsWith(scope) ? m[1].slice(scope.length) : m[1]).split(/[与和、]/);
         if (names.length < 2 || new Set(names).size !== names.length || !names.every(n => labels.includes(n))) continue;
         put(m[1] + '合计', '分钟', sumParts(names.map(n => +parts[labels.indexOf(n)][2])));
