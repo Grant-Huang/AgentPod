@@ -102,3 +102,8 @@ test('普通会话只向模型索要建议，首次调用即登记完整 Word，
     endpoint.close();
   }
 });
+
+test('R24 排版要求不作为交接行动', () => {
+  assert.throws(() => sections(prompt, ['按原文顺序保留「先背景、后决定」结构，避免读者跳读']), /现场行动/);
+  assert.doesNotThrow(() => sections(prompt, ['先核对复测背景，再决定是否增加复测频次']));
+});

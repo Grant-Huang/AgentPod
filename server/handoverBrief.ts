@@ -52,6 +52,8 @@ export function handoverBrief(source: ArtifactSource) {
       adviceIntro: '生成可下载的交接纪要。系统已按原文排好背景、决定、责任和待确认事项，brief 只写建议，不新增事实、决定或指派。' },
     render(raw: unknown, _title: string): BriefContent {
       const suggestions = adviceList(raw, source);
+      if (suggestions.some(s => /先(?:交代|写|说明|讲)?背景[、，,]?再?后?(?:交代|写|说明|讲)?决定/.test(s.replace(/\s/g, ''))))
+        throw Error('纪要已按要求排版，建议请写现场行动，不要重复背景和决定的写作顺序');
       return { sectionsJson: JSON.stringify([
         { heading: '一、背景', paragraphs: [statuses.map(s => s.text).join('，') + '，' + action + '条件尚未满足。'] },
         { heading: '二、决定', bullets: [
