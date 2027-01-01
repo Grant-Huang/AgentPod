@@ -26,6 +26,8 @@ export type ChapterContract = {
   gain?: string;
   /** 整篇写作时本章要讲的要点 */
   points?: string[];
+  /** 本章最难看懂的关系（figureChoice.ts 的名称），画图时据此筛选图型 */
+  relations?: string[];
   /** 归别的章展开、本章只能一句带过的内容（整篇写作） */
   brief?: string[];
   /** 由本章主讲的概念；其他章只能提名称，依据也只发给主讲章 */

@@ -9,12 +9,13 @@ import { countEffectiveWords } from '../dagEngine.ts';
 import { stripCitations } from './citations.ts';
 import type { Pieces } from './outlineContract.ts';
 import { similarPoints } from './overlap.ts';
+import { RELATION_RULE, readRelations } from './figureChoice.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 
 /** 一篇的分工：回答什么问题、讲什么、哪些留给别的篇 */
 export type PiecePart = { title: string; question: string; covers: string[]; leaves: string };
 /** brief：归别的章展开、本章只能一句带过的内容 */
-export type PieceChapter = { heading: string; ask: string; points: string[]; brief?: string[]; /** 必讲清单里分给本章的各项 */ must?: string[]; /** 清单放不下的组，讲到时要讲全 */ also?: string[] };
+export type PieceChapter = { heading: string; ask: string; points: string[]; /** 本章最难看懂的关系，画图时筛选图型用 */ relations?: string[]; brief?: string[]; /** 必讲清单里分给本章的各项 */ must?: string[]; /** 清单放不下的组，讲到时要讲全 */ also?: string[] };
 export type PiecePlan = PiecePart & { chapters: PieceChapter[] };
 type Section = { paragraphs: string[]; takeaway: string };
 
@@ -68,7 +69,7 @@ const partLines = (parts: PiecePart[], pieces: Pieces) => parts.map((x, i) =>
   pieces.name + (i + 1) + '《' + x.title + '》回答：' + x.question + '；讲：' + x.covers.join('、') + (x.leaves ? '；不讲：' + x.leaves : '')).join('\n');
 
 /** only：这次要列的篇（从 0 数）；done：已经列好的，供避免重复 */
-export const pointsRequest = (source: string, parts: PiecePart[], pieces: Pieces, only: number[], done: (PiecePlan | undefined)[], process: boolean, notes: string[]) =>
+export const pointsRequest = (source: string, parts: PiecePart[], pieces: Pieces, only: number[], done: (PiecePlan | undefined)[], process: boolean, notes: string[], /** 要配图时，每章多标一行关系 */ visual = false) =>
   intro(source) + '列出要点：分工已定，为' + only.map((i) => pieces.name + (i + 1)).join('、') + '各列 ' + pieces.chapters + ' 到 ' + chapterLimit(pieces) + ' 章，每章写清回答的问题和要讲的要点。' +
   (process ? '' : OFFSTAGE + '不要为它立章，也不要列进要点。') +
   '要点写具体：是什么、为什么、例子、数字、限定条件，都要出自资料。论文、方法、模块这类成组的内容逐项列出，一项不漏。不设介绍全系列或交代背景的开场章，不设只重复前文的总结章。\n分工\n' +
@@ -76,8 +77,8 @@ export const pointsRequest = (source: string, parts: PiecePart[], pieces: Pieces
   (done.some(Boolean) ? '已经列好的，不要重复其中的内容\n' + done.flatMap((x, i) => (x && !only.includes(i) ? [pieces.name + (i + 1) + '：' + x.chapters.map((c) => c.heading + '（' + c.points.join('、').slice(0, 200) + '）').join('；')] : [])).join('\n') + '\n' : '') +
   (notes.length ? '上次的问题，这次必须改掉：' + notes.join('；') + '\n' : '') +
   '每个' + pieces.name + '只能有 ' + pieces.chapters + ' 到 ' + chapterLimit(pieces) + ' 行“## ”，多一章整个作废。内容多就把相近的并进同一章，写成它的要点，不要另立一章；写完数一遍。\n' +
-  '只返回纯文本，不要 JSON、表格、代码围栏和开场白。每个' + pieces.name + '一行“# ”，每章一行“## ”，竖线前是不带序号的章名（不超过 30 字）、竖线后是本章回答的问题；每条要点单独一行，以“- ”开头，不分层级。格式如下：\n' +
-  only.map((i) => '# ' + pieces.name + (i + 1) + '\n## 章名 | 本章回答的问题\n- 要点\n- 要点').join('\n');
+  '只返回纯文本，不要 JSON、表格、代码围栏和开场白。每个' + pieces.name + '一行“# ”，每章一行“## ”，竖线前是不带序号的章名（不超过 30 字）、竖线后是本章回答的问题；每条要点单独一行，以“- ”开头，不分层级。' + (visual ? RELATION_RULE : '') + '格式如下：\n' +
+  only.map((i) => '# ' + pieces.name + (i + 1) + '\n## 章名 | 本章回答的问题\n' + (visual ? '关系：对照\n' : '') + '- 要点\n- 要点').join('\n');
 
 const DIGITS = '一二三四五六七八九十';
 const numberOf = (x: string) => (/^\d+$/.test(x) ? Number(x) : DIGITS.indexOf(x) + 1);
@@ -122,6 +123,9 @@ function readOutline(raw: string, only: number[], pieces: Pieces): { part: numbe
     }
     const chapter = own.chapters.at(-1);
     if (!chapter) continue;
+    const relation = /^\s*(?:[-*+•·]\s*)?(?:最难看懂的)?关系\s*[：:]\s*(.*)$/.exec(line);
+    // 认不出关系、又不是写“没有”的，当作普通要点，不丢内容
+    if (relation && !chapter.relations && !chapter.points.length && (readRelations(relation[1]).length || /^(?:没有|无)?[。.]?$/.test(relation[1].trim()))) { chapter.relations = readRelations(relation[1]); continue; }
     const ask = /^\s*(?:[-*+•·]\s*)?(?:本章)?(?:要?回答的?)?问题\s*[：:]\s*(.+)$/.exec(line);
     if (ask && !chapter.ask && !chapter.points.length) { chapter.ask = str(ask[1], 120); continue; }
     const point = /^(\s*)(?:[-•·]\s*|[*+]\s+|\d+(?:[.、)](?!\d))\s*)(\S.*)$/.exec(line);

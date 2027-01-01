@@ -3,7 +3,7 @@ import { PPTX_ITEM_LIMITS, PPTX_STEP_LIMIT } from './pptxLimits.ts';
 import { quotaExhausted, redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
-import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
+import { COMMON_FIGURES } from '../src/shared/figureLayout.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
 import { createHash } from 'node:crypto';
 import path from 'path';
@@ -1033,7 +1033,7 @@ export const DIAGRAM_SCHEMA = {
   description: 'Auto-laid-out figure. Pick type by content structure and fill only the fields of that type; never coordinates.',
   properties: {
     type: {
-      type: Type.STRING, enum: Object.keys(FIGURE_NAMES),
+      type: Type.STRING, enum: COMMON_FIGURES,
       description: 'timeline = staged progress (stages); compare = objects over the same dimensions (columns, rows, highlight); checks = pass/fail gates in order (checks, result); cycle = steps that repeat (steps, center); relation = branching, layers, architecture (zones, edges).',
     },
     title: FIGURE_TEXT, subtitle: FIGURE_TEXT,

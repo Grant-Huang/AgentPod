@@ -1,4 +1,6 @@
 import { forceReview } from './reviewHistory.ts';
+import { candidateFigures, choiceNote, extraFigure } from './figureChoice.ts';
+import { FIGURE_NAMES } from '../../src/shared/figureLayout.ts';
 import { chapterEvidence } from './chapterEvidence.ts';
 import { reviewVersion, verifySections } from './factReview.ts';
 import {
@@ -1589,7 +1591,7 @@ export async function writeChapters(p: {
       let why = notes;
       for (let k = 0; k < tries && left.length; k++) {
         const got = await ask({ ...strong, blocks: PART_START }, '列出各篇要点' + (k || notes.length ? '（重列第 ' + left.map((i) => i + 1).join('、') + ' 篇）' : ''),
-          pointsRequest(source, split.parts, pieces, left, plans, process, why), 2000 + left.length * 2500, (o) => parsePoints(o, left, pieces), (x) => ({ plans: new Map<number, PieceChapter[]>(), wrong: [x], shapes: [] as string[] }));
+          pointsRequest(source, split.parts, pieces, left, plans, process, why, Boolean(plan.visual)), 2000 + left.length * 2500, (o) => parsePoints(o, left, pieces), (x) => ({ plans: new Map<number, PieceChapter[]>(), wrong: [x], shapes: [] as string[] }));
         for (const [i, chapters] of got.plans) plans[i] = { ...split.parts[i], chapters };
         left = left.filter((i) => !got.plans.has(i));
         why = [...notes, ...got.wrong];
@@ -1659,7 +1661,7 @@ export async function writeChapters(p: {
       return next;
     };
     const chapters = (plans as PiecePlan[]).flatMap((x, i) => x.chapters.map((c): Chapter => ({
-      heading: honest(c), focus: c.ask || c.points[0], ask: c.ask, points: c.points, ...(c.brief ? { brief: c.brief } : {}), claim: c.points.join('；'), piece: i + 1, doc: 1, line: 1, cards: [],
+      heading: honest(c), focus: c.ask || c.points[0], ask: c.ask, points: c.points, ...(c.relations?.length ? { relations: c.relations } : {}), ...(c.brief ? { brief: c.brief } : {}), claim: c.points.join('；'), piece: i + 1, doc: 1, line: 1, cards: [],
     })));
     state.whole = true;
     state.points = undefined;
@@ -3164,6 +3166,11 @@ export async function writeChapters(p: {
       const roomy = !piece || affordable(6_000, groups.findIndex((g) => g.includes(i)));
       if (!roomy) skipped.add(where + '的第二张图');
       const most = roomy ? MAX_FIGURES - keep.length : 1;
+      // 整篇写作按大纲标的关系筛出候选图型；只重画一章时，仍看它所在的整篇
+      const marked = (groups.find((g) => g.includes(i)) ?? own).map((c) => current.outline[c].relations ?? []);
+      let types = state.whole ? candidateFigures(marked) : undefined;
+      if (types) state.reviewed.push(where + choiceNote(marked, types));
+      let need: unknown;
       const again = { note, most, quoted: true, ...(piece ? { piece: { name: where, starts: starts.map((at, c) => ({ at, heading: draft!.outline[own[c]].heading })) } } : {}) };
       // 引用标记不进图；段数不变，图的位置仍对得上
       const texts = parts.flatMap((x) => x.texts);
@@ -3176,13 +3183,22 @@ export async function writeChapters(p: {
       // 整篇写作不用正文原句拼图：等于把正文抄进方框
       const items = state.whole ? [] : figureItems(texts, [...mine, must.filter((v) => !mine.some((x) => x.includes(v)))].filter((x) => x.length > 1));
       // 画一次，再由审核模型对照正文核对一次、给出改好的图；仍不合格的那张不放，不影响另一张
-      const drafts = await twice(drawer, strongDraw ?? stages.sections, '绘制' + where + '图示', figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, piece || section.parallel ? [] : section.flow.map(stripCitations), drawn, '', again), FIGURE_TOKENS + QUOTE_TOKENS, (o): FigureDraft[] => {
+      const draw = (label: string) => twice(drawer, strongDraw ?? stages.sections, label, figureRequest(i + 1, draft!.outline[i].heading, texts, takeaway, piece || section.parallel ? [] : section.flow.map(stripCitations), drawn, '', { ...again, types }), FIGURE_TOKENS + QUOTE_TOKENS, (o): FigureDraft[] => {
+        need = o?.need;
         // 先挑哪几处、为什么画，写进检查明细
         const chosen: any[] = piece && Array.isArray(o?.plan) ? o.plan.slice(0, most) : [];
         const out = takeDrafts(o, most, texts);
         for (const x of chosen) state.reviewed.push(where + '挑图：' + String(x?.what ?? '').slice(0, 60) + '（' + String(x?.type ?? '') + '）；理由：' + String(x?.why ?? '').slice(0, 120) + '；原句：「' + String(x?.quote ?? '').slice(0, 80) + '」' + (inChapter(String(x?.quote ?? ''), [...texts, takeaway]) ? '' : '（正文里没有找到）'));
         return out;
       });
+      let drafts = await draw('绘制' + where + '图示');
+      // 候选都不合适的，按模型写明的关系补一种图型，只补一次
+      const extra = types && drafts && !drafts.length ? extraFigure(need, types) : undefined;
+      if (extra) {
+        types = [...types!, extra];
+        state.reviewed.push(where + '候选图型都不合适，要表达的是「' + String(need).slice(0, 20) + '」，补上' + FIGURE_NAMES[extra]);
+        drafts = await draw('绘制' + where + '图示（补一种图型）');
+      }
       if (drafts) {
         const verdicts = drafts.length && sectionReviewer && !auditStopped
           ? await twice(sectionReviewer, sectionReviewer, '核对' + where + '图示', reviewRequest(where, drafts, texts, takeaway, note), FIGURE_TOKENS + QUOTE_TOKENS, (o) => parseVerdicts(o, drafts.length)) : undefined;

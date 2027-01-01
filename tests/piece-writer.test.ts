@@ -1125,3 +1125,16 @@ it('归给某章的成组内容写进请求并写明必讲；补写格式不对�
   assert.equal(count(calls, '里这几项没有讲到对应的内容'), 2);
   assert.match(html!, /乙方案边听边想，开口更早/);
 });
+
+it('两步选图：大纲标的关系筛出候选；候选都不合适时按模型写明的关系补一种，只补一次', async (t) => {
+  const detour = JSON.stringify({ figures: [{ after: 1, diagram: { type: 'bypass', title: '直接开口', back: '甲方案先听完再回答，延迟较高', route: [{ title: '听' }, { title: '等' }, { title: '回答' }], detour: { from: 1, to: 3, title: '跳过等待', detail: '' } } }] });
+  const none = '{"plan":[],"figures":[],"need":"绕过"}';
+  const { calls, saved, error } = await run(t, (x) => (drawing(x) ? (/为讲座1配图/.test(x) ? (x.includes('- bypass：') ? detour : none) : none) : undefined), undefined, drawPrompt);
+  assert.equal(error, undefined);
+  assert.equal(count(calls, '为讲座1配图，只返回'), 2);
+  assert.equal(count(calls, '为讲座2配图，只返回'), 2, '补过一次仍不画的不再请求');
+  const notes = saved.reviewed.join('\n');
+  assert.match(notes, /讲座1大纲标的关系：[^\n]*候选图型：对照表、关系图/);
+  assert.match(notes, /讲座1候选图型都不合适，要表达的是「绕过」，补上旁路图/);
+  assert.match(saved.unmet.map((x: any) => x.text).join(), /讲座2一张合格的图都没有/);
+});

@@ -8,6 +8,10 @@
  *  - compare ：同一组维度下比较几个对象
  *  - checks  ：依次通过的检查，各关写不通过的去向，个别可留空
  *  - cycle   ：首尾相接、反复进行的环节
+ *  - parallel：几条横道并排，看出同时、交替或先后；只是示意，不画刻度
+ *  - layers  ：从下往上逐层叠
+ *  - bypass  ：主链直走，旁边一条线绕过中间几步
+ *  - tree    ：一个总类分几支
  *
  * 宽度随内容收缩：先按上限折行，再把框收到最长的一行，同类的框始终等宽。整张图不超过正文栏宽，
  * 字号各图型共用一套（SIZE），成品按原尺寸显示，所以各图的字看起来一样大。
@@ -22,15 +26,25 @@ export interface TimelineSpec extends Heading { type: 'timeline'; stages: Array<
 export interface CompareSpec extends Heading { type: 'compare'; columns: string[]; rows: Array<{ title: string; cells: string[] }>; highlight: string }
 export interface ChecksSpec extends Heading { type: 'checks'; checks: Array<{ title: string; detail: string; fail: string }>; result: string }
 export interface CycleSpec extends Heading { type: 'cycle'; steps: Array<{ title: string; detail: string }>; center: string }
-export type FigureSpec = DiagramSpec | TimelineSpec | CompareSpec | ChecksSpec | CycleSpec;
-export type FigureType = 'relation' | 'timeline' | 'compare' | 'checks' | 'cycle';
+/** from、to 是相对位置（从 1 数，含两端），只表示先后和重叠，不是时长 */
+export interface ParallelSpec extends Heading { type: 'parallel'; lanes: Array<{ title: string; bars: Array<{ from: number; to: number; text: string }> }> }
+/** 第一层在最下面 */
+export interface LayersSpec extends Heading { type: 'layers'; layers: Array<{ title: string; detail: string }> }
+/** detour 从第 from 步直接连到第 to 步，中间的被绕过 */
+export interface BypassSpec extends Heading { type: 'bypass'; route: Array<{ title: string; detail: string }>; detour: { from: number; to: number; title: string; detail: string } }
+export interface TreeSpec extends Heading { type: 'tree'; root: string; branches: Array<{ title: string; items: string[] }> }
+export type FigureSpec = DiagramSpec | TimelineSpec | CompareSpec | ChecksSpec | CycleSpec | ParallelSpec | LayersSpec | BypassSpec | TreeSpec;
+export type FigureType = 'relation' | 'timeline' | 'compare' | 'checks' | 'cycle' | 'parallel' | 'layers' | 'bypass' | 'tree';
 
 export const FIGURE_NAMES: Record<FigureType, string> = {
   relation: '关系图', timeline: '时间线', compare: '对照表', checks: '逐项检查', cycle: '循环图',
+  parallel: '并行时间图', layers: '分层图', bypass: '旁路图', tree: '树状分类图',
 };
+/** 对话、产物工具和看板向模型介绍的图型；后四种只在整篇写作里按内容筛选后使用 */
+export const COMMON_FIGURES: FigureType[] = ['relation', 'timeline', 'compare', 'checks', 'cycle'];
 
 /** 各图型的主字段 */
-export const MAIN_FIELD: Record<FigureType, string> = { relation: 'zones', timeline: 'stages', compare: 'rows', checks: 'checks', cycle: 'steps' };
+export const MAIN_FIELD: Record<FigureType, string> = { relation: 'zones', timeline: 'stages', compare: 'rows', checks: 'checks', cycle: 'steps', parallel: 'lanes', layers: 'layers', bypass: 'route', tree: 'branches' };
 
 export const figureType = (spec: FigureSpec): FigureType => ('type' in spec ? spec.type : 'relation');
 
@@ -45,11 +59,17 @@ export function figureTexts(spec: FigureSpec): string[] {
     case 'compare': return [...head, ...spec.columns, ...spec.rows.flatMap((r) => [r.title, ...r.cells])];
     case 'checks': return [...head, ...spec.checks.flatMap((c) => [c.title, c.detail, c.fail]), spec.result];
     case 'cycle': return [...head, ...spec.steps.flatMap((s) => [s.title, s.detail]), spec.center];
+    case 'parallel': return [...head, ...spec.lanes.flatMap((l) => [l.title, ...l.bars.map((b) => b.text)])];
+    case 'layers': return [...head, ...spec.layers.flatMap((l) => [l.title, l.detail])];
+    case 'bypass': return [...head, ...spec.route.flatMap((x) => [x.title, x.detail]), spec.detour.title, spec.detour.detail];
+    case 'tree': return [...head, spec.root, ...spec.branches.flatMap((b) => [b.title, ...b.items])];
   }
 }
 
 // ─────────────────────────── 输入校验 ───────────────────────────
 
+/** 并行时间图最多分成几段先后 */
+const SLOTS = 8;
 /** 说明类文字的硬上限。会自动换行，放得比提示里的建议长度宽：聊天里没有重试机会，略长不该整张画不出来 */
 export const PROSE = 60;
 
@@ -145,6 +165,50 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
       }),
       center: take(root.center, 24, 'center'),
     };
+  } else if (type === 'parallel') {
+    spec = {
+      type, ...head,
+      lanes: list(root.lanes, 2, 4, 'lanes（横道）').map((l, i) => {
+        const o = obj(l);
+        const at = `第 ${i + 1} 条横道的`;
+        const bars = list(o.bars, 1, 4, at + ' bars').map((b) => {
+          const x = obj(b);
+          const [from, to] = [Number(x.from), Number(x.to)];
+          if (!(Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to >= from && to <= SLOTS)) errors.push(`${at} from、to 要是 1–${SLOTS} 的整数，from 不大于 to`);
+          return { from, to, text: take(x.text, 20, at + ' text') };
+        }).sort((a, b) => a.from - b.from);
+        if (bars.some((b, k) => k > 0 && b.from <= bars[k - 1].to)) errors.push(at + '几段互相重叠；同时进行的事要分到不同横道');
+        return { title: take(o.title, 12, at + ' title', true), bars };
+      }),
+    };
+  } else if (type === 'layers') {
+    spec = {
+      type, ...head,
+      layers: list(root.layers, 2, 6, 'layers（从下往上的各层）').map((l, i) => {
+        const o = obj(l);
+        return { title: take(o.title, 16, `第 ${i + 1} 层的 title`, true), detail: take(o.detail, PROSE, `第 ${i + 1} 层的 detail`) };
+      }),
+    };
+  } else if (type === 'bypass') {
+    const route = list(root.route, 3, 7, 'route（主链各步）').map((s, i) => {
+      const o = obj(s);
+      return { title: take(o.title, 16, `第 ${i + 1} 步的 title`, true), detail: take(o.detail, 30, `第 ${i + 1} 步的 detail`) };
+    });
+    const o = obj(root.detour);
+    const [from, to] = [Number(o.from), Number(o.to)];
+    // 起点在被绕过的部分之前、终点在之后，中间至少隔一步，线就不会指进被绕过的部分
+    if (!(Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to <= route.length && to - from >= 2)) errors.push(`detour 的 from、to 是主链里第几步（1–${route.length}），中间至少隔一步`);
+    spec = { type, ...head, route, detour: { from, to, title: take(o.title, 24, 'detour 的 title', true), detail: take(o.detail, PROSE, 'detour 的 detail') } };
+  } else if (type === 'tree') {
+    spec = {
+      type, ...head,
+      root: take(root.root, 16, 'root（总类）', true),
+      branches: list(root.branches, 2, 6, 'branches（分支）').map((b, i) => {
+        const o = obj(b);
+        const at = `第 ${i + 1} 支的`;
+        return { title: take(o.title, 16, at + ' title', true), items: (o.items === undefined ? [] : list(o.items, 0, 5, at + ' items')).map((x) => take(x, 24, at + ' items')).filter(Boolean) };
+      }),
+    };
   } else {
     throw reject([`${label}不支持的图型「${type.slice(0, 20)}」，可用：${Object.keys(FIGURE_NAMES).join('、')}`]);
   }
@@ -205,7 +269,7 @@ const marker = (id: string, color: string): string =>
   `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`;
 
 /** 标题和主体内容合成一份 SVG；内容占横向 0–width，draw 从给定纵坐标开始画，返回底边 */
-function frame(spec: Heading, width: number, draw: (out: string[], top: number) => number): string {
+function frame(spec: Heading, width: number, draw: (out: string[], top: number) => number, /** 这种图型另用的箭头 */ defs = ''): string {
   const out: string[] = [];
   const mid = width / 2;
   const headingW = Math.max(width, HEADING_W);
@@ -221,7 +285,7 @@ function frame(spec: Heading, width: number, draw: (out: string[], top: number) 
   const h = Math.ceil(bottom + PAD * 2);
   return `<svg viewBox="${left} ${-PAD} ${w} ${h}" font-family="${FONT}">` +
     (spec.title ? `<title>${esc(spec.title)}</title>` : '') +
-    `<defs>${marker('arrow-main', MAIN.stroke)}${marker('arrow-fail', FAIL.stroke)}</defs>` +
+    `<defs>${marker('arrow-main', MAIN.stroke)}${marker('arrow-fail', FAIL.stroke)}${defs}</defs>` +
     `<rect x="${left}" y="${-PAD}" width="${w}" height="${h}" fill="#ffffff"/>${out.join('')}</svg>`;
 }
 
@@ -443,6 +507,135 @@ function layoutCycle(spec: CycleSpec): string {
   });
 }
 
+/** 画面上固定标注，免得把横道长短当成时长 */
+const SKETCH = '示意：只表示先后和重叠，不代表实际时长';
+
+/** 并行时间图：一行一件事，上下对齐的部分就是同时进行 */
+function layoutParallel(spec: ParallelSpec): string {
+  // 只留真正用到的先后位置：几条横道都空着的那几格没有意义
+  const cuts = [...new Set(spec.lanes.flatMap((l) => l.bars.flatMap((b) => [b.from, b.to + 1])))].sort((a, b) => a - b);
+  const lanes = spec.lanes.map((l) => ({ ...l, bars: l.bars.map((b) => ({ text: b.text, from: cuts.indexOf(b.from), to: cuts.indexOf(b.to + 1) })) }));
+  const slots = cuts.length - 1;
+  const titles = lanes.map((l) => wrap(l.title, SIZE.main, 112));
+  const first = widest(titles, SIZE.main) + 18;
+  // 每格的宽度让最长的一段文字尽量一行写完，又不超过正文栏宽
+  const most = (MAX_WIDTH - first) / slots;
+  // 下限让图下的“示意”说明能一行写完
+  const want = Math.max(72, (290 - first) / slots, ...lanes.flatMap((l) => l.bars.map((b) => (textWidth(b.text, SIZE.note) + 22) / (b.to - b.from))));
+  const w = Math.min(most, want, Math.max(140, 420 / slots));
+  const width = first + w * slots;
+  return frame(spec, width, (out, top) => {
+    let y = write(out, ['时间先后'], first, top, { size: SIZE.small, fill: MUTED }) + 8;
+    out.push(arrow(`M${f(first + 66)} ${f(top + 10)}L${f(width)} ${f(top + 10)}`, MAIN.stroke, 'arrow-main'));
+    lanes.forEach((l, i) => {
+      const texts = l.bars.map((b) => wrap(b.text, SIZE.note, (b.to - b.from) * w - 20));
+      const h = Math.max(heightOf(titles[i], SIZE.main), ...texts.map((t) => heightOf(t, SIZE.note)), 22) + 18;
+      write(out, titles[i], 0, y + (h - heightOf(titles[i], SIZE.main)) / 2, { size: SIZE.main, fill: INK, bold: true });
+      l.bars.forEach((b, k) => {
+        const [x, bw] = [first + b.from * w + 2, (b.to - b.from) * w - 4];
+        out.push(box(x, y, bw, h, MAIN.fill, MAIN.stroke));
+        write(out, texts[k], x + bw / 2, y + (h - heightOf(texts[k], SIZE.note)) / 2, { size: SIZE.note, fill: MAIN.text, middle: true });
+      });
+      y += h + 12;
+    });
+    return write(out, wrap(SKETCH, SIZE.small, width), 0, y, { size: SIZE.small, fill: MUTED });
+  });
+}
+
+/** 分层图：第一层画在最下面，序号从下往上数 */
+function layoutLayers(spec: LayersSpec): string {
+  const layers = spec.layers.map((l) => ({ title: wrap(l.title, SIZE.main, 176), detail: wrap(l.detail, SIZE.note, 360) }));
+  const first = 52 + widest(layers.map((l) => l.title), SIZE.main) + 16;
+  const detail = widest(layers.map((l) => l.detail), SIZE.note);
+  const width = Math.max(240, first + (detail ? detail + 20 : 0));
+  return frame(spec, width, (out, top) => {
+    let y = top;
+    for (const [i, l] of [...layers.entries()].reverse()) {
+      const h = Math.max(heightOf(l.title, SIZE.main), heightOf(l.detail, SIZE.note)) + 26;
+      out.push(box(0, y, width, h, i ? SOFT : MAIN.fill, i ? LINE : MAIN.stroke));
+      out.push(`<circle cx="26" cy="${f(y + h / 2)}" r="12" fill="${MAIN.stroke}"/>`);
+      write(out, [String(i + 1)], 26, y + h / 2 - 9, { size: SIZE.small, fill: '#ffffff', bold: true, middle: true });
+      write(out, l.title, 52, y + (h - heightOf(l.title, SIZE.main)) / 2, { size: SIZE.main, fill: INK, bold: true });
+      write(out, l.detail, first, y + (h - heightOf(l.detail, SIZE.note)) / 2, { size: SIZE.note, fill: MUTED });
+      y += h + 6;
+    }
+    return y - 6;
+  });
+}
+
+/** 旁路图：主链自上而下，旁边一条线从起点绕到终点；被绕过的几步用灰底 */
+function layoutBypass(spec: BypassSpec): string {
+  const maxW = 260;
+  const steps = spec.route.map((s) => ({ title: wrap(s.title, SIZE.main, maxW - 28), detail: wrap(s.detail, SIZE.note, maxW - 28) }));
+  const w = Math.max(128, 28 + Math.max(widest(steps.map((s) => s.title), SIZE.main), widest(steps.map((s) => s.detail), SIZE.note)));
+  const name = wrap(spec.detour.title, SIZE.main, 200);
+  const note = wrap(spec.detour.detail, SIZE.note, 200);
+  const line = w + 40;
+  const textX = line + 14;
+  return frame(spec, textX + Math.max(widest([name], SIZE.main), widest([note], SIZE.note)), (out, top) => {
+    const gap = 30;
+    const mids: number[] = [];
+    let y = top;
+    steps.forEach((s, i) => {
+      const h = heightOf(s.title, SIZE.main) + heightOf(s.detail, SIZE.note) + 22;
+      const skipped = i + 1 > spec.detour.from && i + 1 < spec.detour.to;
+      out.push(box(0, y, w, h, skipped ? '#f1f5f9' : MAIN.fill, skipped ? LINE : MAIN.stroke));
+      const ty = write(out, s.title, w / 2, y + 11, { size: SIZE.main, fill: skipped ? MUTED : INK, bold: true, middle: true });
+      write(out, s.detail, w / 2, ty, { size: SIZE.note, fill: MUTED, middle: true });
+      mids.push(y + h / 2);
+      if (i < steps.length - 1) out.push(`<path d="M${f(w / 2)} ${f(y + h)}L${f(w / 2)} ${f(y + h + gap - 2)}" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow-plain)"/>`);
+      y += h + gap;
+    });
+    const [a, b] = [mids[spec.detour.from - 1], mids[spec.detour.to - 1]];
+    out.push(arrow(`M${f(w)} ${f(a)}L${f(line)} ${f(a)}L${f(line)} ${f(b)}L${f(w + 2)} ${f(b)}`, MAIN.stroke, 'arrow-main'));
+    const textH = heightOf(name, SIZE.main) + heightOf(note, SIZE.note);
+    const textTop = Math.max(top, (a + b - textH) / 2);
+    write(out, note, textX, write(out, name, textX, textTop, { size: SIZE.main, fill: MAIN.text, bold: true }), { size: SIZE.note, fill: MUTED });
+    return Math.max(y - gap, textTop + textH);
+  }, marker('arrow-plain', '#94a3b8'));
+}
+
+/** 树状分类图：总类在左，各支自上而下，支下的各项写在右边 */
+function layoutTree(spec: TreeSpec): string {
+  const root = wrap(spec.root, SIZE.main, 132);
+  const rootW = widest([root], SIZE.main) + 28;
+  const branches = spec.branches.map((b) => ({ title: wrap(b.title, SIZE.main, 172), items: b.items.map((x) => wrap(x, SIZE.note, 300)) }));
+  const branchW = widest(branches.map((b) => b.title), SIZE.main) + 28;
+  const itemW = widest(branches.flatMap((b) => b.items), SIZE.note);
+  const gap = 44;
+  const bx = rootW + gap;
+  const ix = bx + branchW + 28;
+  return frame(spec, itemW ? ix + itemW + 30 : bx + branchW, (out, top) => {
+    const mids: number[] = [];
+    let y = top;
+    for (const b of branches) {
+      const titleH = heightOf(b.title, SIZE.main) + 20;
+      const itemsH = b.items.length ? b.items.reduce((h, x) => h + heightOf(x, SIZE.note) + 4, 0) + 12 : 0;
+      const h = Math.max(titleH, itemsH);
+      const mid = y + h / 2;
+      mids.push(mid);
+      out.push(box(bx, mid - titleH / 2, branchW, titleH, SOFT, LINE));
+      write(out, b.title, bx + branchW / 2, mid - titleH / 2 + 10, { size: SIZE.main, fill: INK, bold: true, middle: true });
+      if (itemsH) {
+        out.push(`<path d="M${f(bx + branchW)} ${f(mid)}L${f(ix)} ${f(mid)}M${f(ix)} ${f(mid - itemsH / 2)}L${f(ix)} ${f(mid + itemsH / 2)}" fill="none" stroke="${LINE}" stroke-width="1.5"/>`);
+        let ty = mid - itemsH / 2 + 8;
+        for (const x of b.items) {
+          out.push(`<circle cx="${f(ix + 15)}" cy="${f(ty + 10)}" r="2.5" fill="${MUTED}"/>`);
+          ty = write(out, x, ix + 25, ty, { size: SIZE.note, fill: MUTED }) + 4;
+        }
+      }
+      y += h + 16;
+    }
+    const rootH = heightOf(root, SIZE.main) + 22;
+    const mid = Math.max(top + rootH / 2, (mids[0] + mids.at(-1)!) / 2);
+    const trunk = rootW + gap / 2;
+    out.push(`<path d="M${f(rootW)} ${f(mid)}L${f(trunk)} ${f(mid)}M${f(trunk)} ${f(Math.min(mid, mids[0]))}L${f(trunk)} ${f(Math.max(mid, mids.at(-1)!))}${mids.map((m) => `M${f(trunk)} ${f(m)}L${f(bx)} ${f(m)}`).join('')}" fill="none" stroke="#94a3b8" stroke-width="1.5"/>`);
+    out.push(box(0, mid - rootH / 2, rootW, rootH, MAIN.fill, MAIN.stroke));
+    write(out, root, rootW / 2, mid - rootH / 2 + 11, { size: SIZE.main, fill: MAIN.text, bold: true, middle: true });
+    return Math.max(y - 16, mid + rootH / 2);
+  });
+}
+
 /** 排版并输出 SVG 源码（未净化）；调用方应接着走 sanitizeSvg */
 export function layoutFigure(spec: FigureSpec): string {
   if (!('type' in spec)) return layoutDiagram(spec);
@@ -451,6 +644,10 @@ export function layoutFigure(spec: FigureSpec): string {
     case 'compare': return layoutCompare(spec);
     case 'checks': return layoutChecks(spec);
     case 'cycle': return layoutCycle(spec);
+    case 'parallel': return layoutParallel(spec);
+    case 'layers': return layoutLayers(spec);
+    case 'bypass': return layoutBypass(spec);
+    case 'tree': return layoutTree(spec);
   }
 }
 

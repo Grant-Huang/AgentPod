@@ -17,7 +17,8 @@ export const countsIn = (s: string): number[] => [...s.matchAll(COUNTED)].map(([
 type Table = Extract<FigureSpec, { rows: unknown }>;
 /** 图里能数的各种数量：行列、阶段、检查项、步骤；关系图是分区、全部节点和每个分区的节点 */
 const sizesOf = (spec: FigureSpec): number[] => ('rows' in spec ? [spec.rows.length, spec.columns.length] : 'stages' in spec ? [spec.stages.length] : 'checks' in spec ? [spec.checks.length]
-  : 'steps' in spec ? [spec.steps.length] : [spec.zones.length, spec.zones.reduce((n, z) => n + z.nodes.length, 0), ...spec.zones.map((z) => z.nodes.length), spec.edges.length]);
+  : 'steps' in spec ? [spec.steps.length] : 'lanes' in spec ? [spec.lanes.length, spec.lanes.reduce((n, l) => n + l.bars.length, 0)] : 'layers' in spec ? [spec.layers.length]
+  : 'route' in spec ? [spec.route.length, spec.detour.to - spec.detour.from - 1] : 'branches' in spec ? [spec.branches.length, ...spec.branches.map((b) => b.items.length), spec.branches.reduce((n, b) => n + b.items.length, 0)] : [spec.zones.length, spec.zones.reduce((n, z) => n + z.nodes.length, 0), ...spec.zones.map((z) => z.nodes.length), spec.edges.length]);
 /** “四个层次”“三级加工”：数量加量词 */
 const CLAIM = /(?<![第\d.零一二三四五六七八九十])(\d{1,2}|十?[一二两三四五六七八九]|十)\s*(?:阶段|环节|[大个种类项条步关层点组方篇段级])/g;
 /** 图名或副标题说几个，图里就要有几个；正文也这么说不算理由，因为图可能没画全 */

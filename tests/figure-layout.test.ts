@@ -9,7 +9,7 @@ import { SVG_INLINE_BRIEF } from '../server/svgRules.ts';
 import { checkMarkdownSvgs } from '../server/svgSanitize.ts';
 import { createArtifactFile } from '../server/artifacts.ts';
 import { BODY, CANVAS_W, SIZE, textWidth, wrap } from '../src/shared/diagramLayout.ts';
-import { FIGURE_NAMES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
+import { COMMON_FIGURES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 const long = (n: number) => '把每次评审得到的结论沉淀为可以复用的规则并且持续校验它是否仍然有效直到下一次更新为止'.repeat(2).slice(0, n);
@@ -20,6 +20,10 @@ const makers: Record<string, { min: number; max: number; make: (n: number, full:
   compare: { min: 2, max: 7, make: (n, full) => ({ columns: full ? times(4, (i) => i + long(15)) : ['甲', '乙'], rows: times(n, () => ({ title: full ? long(12) : '维度', cells: times(full ? 4 : 2, () => (full ? long(60) : '值')) })), highlight: full ? '' : '乙' }) },
   checks: { min: 2, max: 8, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(60) : '', fail: long(full ? 60 : 4) })), result: long(full ? 60 : 4) }) },
   cycle: { min: 3, max: 6, make: (n, full) => ({ steps: times(n, () => ({ title: long(full ? 14 : 4), detail: full ? long(60) : '' })), center: full ? long(24) : '' }) },
+  parallel: { min: 2, max: 4, make: (n, full) => ({ lanes: times(n, (i) => ({ title: long(full ? 12 : 2), bars: full ? times(4, (k) => ({ from: k * 2 + 1, to: k * 2 + 1 + (i % 2), text: long(20) })) : [{ from: i + 1, to: i + 2, text: '做' }] })) }) },
+  layers: { min: 2, max: 6, make: (n, full) => ({ layers: times(n, () => ({ title: long(full ? 16 : 3), detail: full ? long(60) : '' })) }) },
+  bypass: { min: 3, max: 7, make: (n, full) => ({ route: times(n, () => ({ title: long(full ? 16 : 3), detail: full ? long(30) : '' })), detour: { from: 1, to: n, title: long(full ? 24 : 4), detail: full ? long(60) : '' } }) },
+  tree: { min: 2, max: 6, make: (n, full) => ({ root: long(full ? 16 : 3), branches: times(n, () => ({ title: long(full ? 16 : 3), items: full ? times(5, () => long(24)) : [] })) }) },
 };
 const errorsOf = (raw: unknown): string => {
   try { parseFigureSpec(raw); } catch (e) { assert.ok(e instanceof SvgRejectedError); return e.errors.join('\n'); }
@@ -148,9 +152,11 @@ describe('多图型排版', () => {
 
   it('聊天与产物：参数覆盖每种图型的全部字段；提示里的 JSON 示例结构可用；代码块和 svg 产物都能画', async () => {
     const props = DIAGRAM_SCHEMA.properties as Record<string, any>;
-    assert.deepEqual(props.type.enum, Object.keys(FIGURE_NAMES));
+    assert.deepEqual(props.type.enum, COMMON_FIGURES);
     for (const [type, m] of Object.entries(makers)) {
       const spec = { type, title: '图名', ...m.make(3, true) };
+      // 只在整篇写作里用的图型不进对话和产物的参数
+      if (!COMMON_FIGURES.includes(type as any)) continue;
       for (const [key, value] of Object.entries(spec)) {
         assert.ok(props[key], `${type}.${key}`);
         const first = Array.isArray(value) ? value[0] : null;
@@ -255,3 +261,16 @@ it('逐项检查：把待办清单画成关卡、用“无”填空的退回，�
   assert.throws(() => parseFigureSpec(spec(['无', '不适用', '—'])), /至少要有一项/);
   assert.equal(figureToSvg(parseFigureSpec(spec(['退回', '无', '停线', '报警']))).match(/不通过/g)?.length, 3);
 });
+
+it('新图型的输入检查：横道自相重叠、旁路中间没有隔步的退回；横道图固定注明只是示意', () => {
+  assert.match(errorsOf({ type: 'parallel', lanes: [{ title: '甲', bars: [{ from: 1, to: 3 }, { from: 2, to: 4 }] }, { title: '乙', bars: [{ from: 1, to: 9 }] }] }), /互相重叠[^]*1–8 的整数/);
+  const route = [{ title: '班组' }, { title: '车间' }, { title: '厂部' }];
+  assert.match(errorsOf({ type: 'bypass', route, detour: { from: 1, to: 2, title: '直报' } }), /中间至少隔一步/);
+  assert.match(figureToSvg({ type: 'parallel', lanes: [{ title: '甲', bars: [{ from: 1, to: 2 }] }, { title: '乙', bars: [{ from: 2, to: 3 }] }] }), /不代表实际时长/);
+  // 旁路的线从起点框右边出去、到终点框右边进来，不碰中间的框
+  const svg = figureToSvg({ type: 'bypass', title: '图', route: [...route, { title: '总部' }], detour: { from: 1, to: 4, title: '直报' } });
+  const [, x1, y1, x2, y2] = /d="M([\d.]+) ([\d.]+)L([\d.]+) [\d.]+L[\d.]+ ([\d.]+)L[\d.]+ [\d.]+" fill="none" stroke="#2563eb"/.exec(svg)!.map(Number);
+  const boxes = contentBoxesOf(svg);
+  assert.ok(x2 > x1 && y1 < boxes[1][1] && y2 > boxes[2][1] + boxes[2][3]);
+});
+const contentBoxesOf = (svg: string): number[][] => [...svg.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="8"/g)].map((m) => m.slice(1).map(Number));

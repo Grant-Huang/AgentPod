@@ -5,12 +5,13 @@
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
 import { EVERY, inChapter, UNSAID } from './figureEvidence.ts';
+import { RELATIONS } from './figureChoice.ts';
 import { dropHoles, sameCells, titleFits } from './figureRepair.ts';
 import { sharedIn } from './overlap.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 import { voiced } from './polish.ts';
 import { BODY, diagramCrossings, FONT, visualLength, SIZE, widest, wrap } from '../../src/shared/diagramLayout.ts';
-import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
+import { COMMON_FIGURES, FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec, type FigureType } from '../../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 
 /** 每章最多几张图；整篇写作按篇画时是每篇 */
@@ -36,10 +37,34 @@ export const FIGURE_GUIDE =
   '正文说有几条就画几条，不要合并或漏掉；超过上限时换一种放得下的图型，或者不画。\n' +
   'title 用一句话写出本章判断，不超过 24 字；各项标题不超过 10 字，说明不超过 20 字，可留空。';
 
-/** 大模型写作用的图型说明：关系图不再当作最后的选择，也画得更小 */
+/** 整篇写作才用的图型说明，按候选给 */
+const MORE_GUIDE: Partial<Record<FigureType, string>> = {
+  parallel: '- parallel：几件事同时进行、交替进行或互相重叠。{"type":"parallel","title":"","subtitle":"","lanes":[{"title":"谁或什么事","bars":[{"from":1,"to":2,"text":"做什么"}]}]}，2–4 条横道，每条 1–4 段；from、to 是先后位置（1–8 的整数，含两端），位置相同就是同时进行，只表示先后和重叠，不要按时长算，也不写正文没有的时间；同一条横道里的几段不能重叠。text 不超过 10 字',
+  layers: '- layers：正文明确说哪一层在下、哪一层在上。{"type":"layers","title":"","subtitle":"","layers":[{"title":"","detail":"这一层是什么"}]}，从最下面一层写起，2–6 层',
+  bypass: '- bypass：原来要一步步走，另有一条路跳过中间几步。{"type":"bypass","title":"","subtitle":"","route":[{"title":"","detail":""}],"detour":{"from":1,"to":4,"title":"旁路叫什么","detail":"怎样绕过"}}，route 按先后写原来的 3–7 步；from、to 是旁路从第几步出发、接到第几步，中间的就是被绕过的，至少隔一步',
+  tree: '- tree：正文明确说一类东西分成几种，或由几部分组成。{"type":"tree","title":"","subtitle":"","root":"总类","branches":[{"title":"","items":["这一支下的各项"]}]}，2–6 支，每支最多 5 项，没有就空',
+};
+/** 动笔画之前按内容选图型的一句话 */
+const WHEN: Record<FigureType, string> = {
+  compare: '几个对象在同样几个方面有什么不同，用 compare', relation: '谁影响谁、谁传给谁、原因怎样一层层变成结果，用 relation', timeline: '先做什么后做什么、分几个阶段，用 timeline',
+  cycle: '最后一步的结果又回到开头，用 cycle', checks: '一关一关通过才往下走，用 checks', parallel: '几件事同时或交替进行，用 parallel', layers: '一层叠在另一层上，用 layers', bypass: '跳过中间几步另走一条路，用 bypass', tree: '一个总类分几支，用 tree',
+};
+/** 这几种图型要正文写明是这种结构，抄出那句原文才能画 */
+export const PROOF: Partial<Record<FigureType, string>> = { cycle: '最后一步回到开头', parallel: '同时、交替或重叠进行', layers: '哪一层在下、哪一层在上', bypass: '绕过或跳过中间几步', tree: '分成几种或由几部分组成' };
+export const PROOF_RULE = Object.entries(PROOF).map(([type, x]) => type + ' 抄写明“' + x + '”的').join('，');
+
+/** 大模型写作用的图型说明：关系图不再当作最后的选择，也画得更小；只给候选的几种 */
+const quotedGuide = (types: FigureType[]): string => {
+  const rows = QUOTED_GUIDE.split('\n');
+  const isType = (l: string) => COMMON_FIGURES.some((t) => l.startsWith('- ' + t + '：'));
+  const [first, last] = [rows.findIndex(isType), rows.length - 1 - [...rows].reverse().findIndex(isType)];
+  const own = types.map((t) => MORE_GUIDE[t] ?? rows.find((l) => l.startsWith('- ' + t + '：'))!);
+  return [...rows.slice(0, first), ...own, ...rows.slice(last + 1)].join('\n').replace(COMMON_WHEN, types.map((t) => WHEN[t]).join('；') + '。');
+};
+const COMMON_WHEN = (['compare', 'relation', 'timeline', 'cycle', 'checks'] as const).map((t) => WHEN[t]).join('；') + '。';
 const QUOTED_GUIDE = FIGURE_GUIDE.replace('relation：以上都不合适的分流汇合、层级依赖', 'relation：谁影响谁、谁传给谁、原因一层层变成结果，以及分流汇合、层级依赖').replace('共 5–12 个节点', '共 4–8 个节点')
   .replace('"nodes":[{"id":"n1","title":"","detail":""}]', '"nodes":[{"id":"n1","title":""}]') +
-  '\n选图型前先判断要画的内容在讲什么：几个对象在同样几个方面有什么不同，用 compare；谁影响谁、谁传给谁、原因怎样一层层变成结果，用 relation；先做什么后做什么、分几个阶段，用 timeline；最后一步的结果又回到开头，用 cycle；一关一关通过才往下走，用 checks。' +
+  '\n选图型前先判断要画的内容在讲什么：' + COMMON_WHEN +
   '内容讲的是传递、因果、先后或往复时，不要拆成表格；内容本来就是逐项对照的，也不要为了变化硬画别的。relation 只画主干，每条连线都是正文写明的，不求画全；每个框都要有连线，框里只写名称，不写说明，解释留给正文；名称本身就要让人看懂是哪一样东西，不要只写“编码”“传输”；分区名只写类别，不写结论。正文说每一处都会发生的，不要只标在其中一条线或一个框上，标不全就不画。' +
   '连线的 label 逐字抄 source 里的用词，“可以”“可能”“不”这类字一起抄；抄不全就留空，只留线。箭头表示走向：两样东西“不等于”“不同于”“不是”的，不要用箭头，改用 compare；表示绕过某一部分的线，要从那部分之前直接连到之后，不能指进被绕过的部分。不是正文写明可选的，不用 optional。\n' +
   'timeline 不写实验、测试得到的数字（延迟、准确率、倍数等），只写做了什么、改变了什么；写了年份或月份的，按时间先后排。\n' +
@@ -49,7 +74,7 @@ const QUOTED_GUIDE = FIGURE_GUIDE.replace('relation：以上都不合适的分�
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
 export type DrawnFigure = { chapter: number; spec: FigureSpec };
 
-export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** note 是重画时用户的意见；most 是还能画几张；quoted 为大模型写作：图型说明更细，要附正文原句 */ again: { note?: string; most?: number; quoted?: boolean; /** 整篇一次规划：篇名，以及各章从第几段开始（从 0 数）、叫什么 */ piece?: { name: string; starts: { at: number; heading: string }[] } } = {}): string {
+export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** note 是重画时用户的意见；most 是还能画几张；quoted 为大模型写作：图型说明更细，要附正文原句 */ again: { note?: string; most?: number; quoted?: boolean; /** 筛选过的候选图型；不写就是常用的五种 */ types?: FigureType[]; /** 整篇一次规划：篇名，以及各章从第几段开始（从 0 数）、叫什么 */ piece?: { name: string; starts: { at: number; heading: string }[] } } = {}): string {
   const most = again.most ?? MAX_FIGURES;
   const piece = again.piece;
   const rules = (
@@ -59,13 +84,15 @@ export function figureRequest(n: number, heading: string, paragraphs: string[], 
       : '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
         '先通读本章，找出读者只看文字难以看清的地方，在那里配图，' + (most === 1 ? '只画 1 张。' : '全章 1–' + most + ' 张，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。')) +
     'after 是正文里方括号中的段落编号，图会紧跟在那一段后面：选图所解释的内容刚讲完的那一段，不要一律放到章末；概括全章的图可以写 0，放在正文之前作导读。每张图只画它附近那部分内容。\n' +
-    (again.quoted ? QUOTED_GUIDE : FIGURE_GUIDE + '\n') +
+    (again.quoted ? (again.types ? quotedGuide(again.types) : QUOTED_GUIDE) : FIGURE_GUIDE + '\n') +
+    (again.types ? '只能用上面这几种图型。都表达不了要画的关系时，返回 {"plan":[],"figures":[],"need":"关系"}，need 只能写' + RELATIONS.map((x) => x.name).join('、') + '中的一种，会换一种合适的图型再画。\n' : '') +
     (drawn.length
       ? '前面各章已经画过：' + drawn.map((d) => '第 ' + d.chapter + ' 章 ' + figureType(d.spec) + '「' + d.spec.title + '」').join('；') +
         '。不要重复同样的内容' + (again.quoted ? '' : '；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型') + '。\n'
       : '') +
     (again.note ? '用户对这一章的图提了意见，必须照做，但意见里的措辞不要写进图里：' + again.note + '\n' : '') +
-    ('画 cycle 时，在 diagram 里另写 "back"：逐字抄正文里写明“最后一步回到第一步”的那句原文；抄不出就不要画 cycle。\n') +
+    (again.types?.some((t) => PROOF[t]) ? '画 ' + again.types.filter((t) => PROOF[t]).join('、') + ' 时，在 diagram 里另写 "back"：逐字抄正文里写明这种结构的那句原文，' + again.types.filter((t) => PROOF[t]).map((t) => t + ' 抄写明“' + PROOF[t] + '”的').join('，') + '；抄不出就不要用这种图型。\n'
+      : '画 cycle 时，在 diagram 里另写 "back"：逐字抄正文里写明“最后一步回到第一步”的那句原文；抄不出就不要画 cycle。\n') +
     '原因、动力、结果这类因果，只写正文明说的，不要自己归因。图里直接写内容，不写“正文举的例子”“本章”“资料中”这类谈稿子的话。只用本章正文里的内容和数字，不补充新事实：正文只说几类对象应当不同、没说各自怎样的，不要替它填出来，换别的内容画。正文已有表格的，不要把同一张表再画一遍。正文写“理论上”“可能”的，图里保留。不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。' + (again.quoted ? '本章逐项讲了几篇、几种或几个方向，彼此又没有写明关系的，用 compare 按同一组维度对照。' : '本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。') + '图名和副标题里说几个、几层、几级的，要和图里画出来的数量一致。缩写后意思要与正文一致，不要写成相反的意思。' + (piece ? '' : '实在没有可画的内容才返回 {"figures":[]}。') + '\n'
   );
   // 规则里说的“本章”，按篇画时指整篇
