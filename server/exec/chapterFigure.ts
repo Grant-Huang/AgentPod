@@ -74,7 +74,7 @@ const QUOTED_GUIDE = FIGURE_GUIDE.replace('relation：以上都不合适的分�
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
 export type DrawnFigure = { chapter: number; spec: FigureSpec };
 
-export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** note 是重画时用户的意见；most 是还能画几张；quoted 为大模型写作：图型说明更细，要附正文原句 */ again: { note?: string; most?: number; quoted?: boolean; /** 筛选过的候选图型；不写就是常用的五种 */ types?: FigureType[]; /** 整篇一次规划：篇名，以及各章从第几段开始（从 0 数）、叫什么 */ piece?: { name: string; starts: { at: number; heading: string }[] } } = {}): string {
+export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = '', /** note 是重画时用户的意见；most 是还能画几张；quoted 为大模型写作：图型说明更细，要附正文原句 */ again: { note?: string; most?: number; quoted?: boolean; /** 筛选过的候选图型；不写就是常用的五种 */ types?: FigureType[]; /** 各章标过的关系，见 markedNote */ marked?: string; /** 整篇一次规划：篇名，以及各章从第几段开始（从 0 数）、叫什么 */ piece?: { name: string; starts: { at: number; heading: string }[] } } = {}): string {
   const most = again.most ?? MAX_FIGURES;
   const piece = again.piece;
   const rules = (
@@ -85,7 +85,7 @@ export function figureRequest(n: number, heading: string, paragraphs: string[], 
         '先通读本章，找出读者只看文字难以看清的地方，在那里配图，' + (most === 1 ? '只画 1 张。' : '全章 1–' + most + ' 张，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。')) +
     'after 是正文里方括号中的段落编号，图会紧跟在那一段后面：选图所解释的内容刚讲完的那一段，不要一律放到章末；概括全章的图可以写 0，放在正文之前作导读。每张图只画它附近那部分内容。\n' +
     (again.quoted ? (again.types ? quotedGuide(again.types) : QUOTED_GUIDE) : FIGURE_GUIDE + '\n') +
-    (again.types ? '只能用上面这几种图型。都表达不了要画的关系时，返回 {"plan":[],"figures":[],"need":"关系"}，need 只能写' + RELATIONS.map((x) => x.name).join('、') + '中的一种，会换一种合适的图型再画。\n' : '') +
+    (again.types ? '只能用上面这几种图型。都表达不了要画的关系时，返回 {"plan":[],"figures":[],"need":"关系"}，need 只能写' + RELATIONS.map((x) => x.name).join('、') + '中的一种，会换一种合适的图型再画。\n' + (again.marked ?? '') : '') +
     (drawn.length
       ? '前面各章已经画过：' + drawn.map((d) => '第 ' + d.chapter + ' 章 ' + figureType(d.spec) + '「' + d.spec.title + '」').join('；') +
         '。不要重复同样的内容' + (again.quoted ? '' : '；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型') + '。\n'

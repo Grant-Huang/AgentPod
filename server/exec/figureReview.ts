@@ -84,6 +84,36 @@ function denialLabel(label: string, quotes: string[], target: string): string | 
   const same = found.filter((x) => coreOf(x.text) === coreOf(said));
   return (same.find((x) => x.near) ?? same[0])?.text ?? null;
 }
+/** 图名说成了一圈 */
+const LOOP = /循环(?:依赖|引用|往复)|闭环|(?:互相|相互)依赖|首尾相[接连]|绕[成回]?了?一?个?圈/;
+/** 说的是没有、要避免这一圈，不要求图里有 */
+const NO_LOOP = /没有|并非|不是|不再|打破|避免|消除|防止|切断/;
+/** 名称里的每个字母代号（“模块 E”的 E）或整个名称在这句话里出现 */
+const mentions = (text: string, name: string): boolean => {
+  const codes = name.match(/[A-Za-z0-9]+/g) ?? [];
+  return text.includes(name) || (codes.length > 0 && codes.every((x) => new RegExp('(?<![A-Za-z0-9])' + x + '(?![A-Za-z0-9])').test(text)));
+};
+/** 沿连线走得回原处；连到整个分区的，算连到分区里每个框 */
+function hasLoop(graph: Extract<FigureSpec, { edges: unknown }>): boolean {
+  const inside = (id: string) => graph.zones.find((z) => z.id === id)?.nodes.map((n) => n.id) ?? [id];
+  const next = new Map<string, string[]>();
+  for (const e of graph.edges) for (const a of inside(e.from)) next.set(a, [...(next.get(a) ?? []), ...inside(e.to)]);
+  return [...next.keys()].some((start) => {
+    const seen = new Set<string>();
+    const queue = [...next.get(start)!];
+    for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+      if (id === start) return true;
+      if (!seen.has(id)) { seen.add(id); queue.push(...(next.get(id) ?? [])); }
+    }
+    return false;
+  });
+}
+/** 去掉几条连线后，图名（或副标题）说的关系图里还有没有；cut 是去掉的连线两端的名称 */
+function unsupported(text: string, graph: Extract<FigureSpec, { edges: unknown }>, cut: { from: string; to: string }[]): string {
+  if (LOOP.test(text) && !NO_LOOP.test(text) && !hasLoop(graph)) return '「' + text + '」说成了一圈，图里的连线没有回到原处';
+  const gone = cut.find((x) => mentions(text, x.from) && mentions(text, x.to) && !graph.edges.some((e) => titleOf(graph, e.from) === x.from && titleOf(graph, e.to) === x.to));
+  return gone ? '「' + text + '」说的「' + gone.from + '」→「' + gone.to + '」已经去掉' : '';
+}
 /** 正文写明是可选的 */
 const OPTIONAL = /可选|可以选|也可以|也可|或者|备选|必要时|按需|选用|视情况/;
 
@@ -279,12 +309,13 @@ export function settleFigure(draft: FigureDraft, verdict: FigureVerdict | undefi
       // 每条连线都要有正文里真有的原句；没有的去掉。原句说不说得清这个关系，由核对的模型判断
       const used = new Set<any>();
       const graph = spec;
+      // 短句（“B 依赖 D”）也是完整的依据，只要与正文逐字相同
       const edges = graph.edges.flatMap((e) => {
         const line = name + '连线「' + titleOf(graph, e.from) + '」→「' + titleOf(graph, e.to) + '」';
         const link = links.find((x) => !used.has(x) && str(x?.from) === e.from && str(x?.to) === e.to);
         used.add(link);
         const quotes = quotesOf(link?.source ?? link?.sources);
-        const real = quotes.length && inChapter(quotes.join('……'), own);
+        const real = quotes.length && inChapter(quotes.join('……'), own, 4);
         // 核对时说不出这句原文怎样支持这条线的，也去掉
         if (real && (!verdict || link?.means)) {
           if (link?.means) notes.push(line + '的依据：' + link.means);
@@ -303,7 +334,14 @@ export function settleFigure(draft: FigureDraft, verdict: FigureVerdict | undefi
         return [];
       });
       if (!edges.length) throw Error('没有一条连线有正文依据');
-      spec = { ...graph, edges };
+      const next = { ...graph, edges };
+      // 同一对框之间可能有几条线，按还剩不剩判断
+      const cut = graph.edges.map((e) => ({ from: titleOf(graph, e.from), to: titleOf(graph, e.to) })).filter((x) => !edges.some((e) => titleOf(graph, e.from) === x.from && titleOf(graph, e.to) === x.to));
+      const wrong = unsupported(next.title, next, cut);
+      if (wrong) throw Error('图名与图对不上：' + wrong);
+      const sub = next.subtitle && unsupported(next.subtitle, next, cut);
+      if (sub) notes.push(name + '去掉副标题：' + sub);
+      spec = sub ? { ...next, subtitle: '' } : next;
     }
     // 循环、并行、分层、旁路和分类，都要正文写明是这种结构
     const proof = PROOF[figureType(spec)];

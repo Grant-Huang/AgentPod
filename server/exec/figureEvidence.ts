@@ -28,11 +28,11 @@ export function lostHedge(cell: string, source: string, paragraphs: string[]): {
   return undefined;
 }
 
-/** 依据是否真的在正文里。允许标点出入和抄漏个别字；用省略号隔开的几句，每句都要找得到 */
-export function inChapter(source: string, paragraphs: string[]): boolean {
+/** 依据是否真的在正文里。允许标点出入和抄漏个别字；用省略号隔开的几句，每句都要找得到。least 是至少要有一句满几个字：太短的到处都有，证明不了什么 */
+export function inChapter(source: string, paragraphs: string[], least = 6): boolean {
   const pieces = source.replace(/^\s*(?:结论|\[\d+\])[：:]?\s*/, '').split(/…+|\.{3,}|\n/).map(normalizeQuote).filter(Boolean);
   const own = paragraphs.map(normalizeQuote);
-  return pieces.length > 0 && pieces.some((x) => x.length >= 6)
+  return pieces.length > 0 && pieces.some((x) => x.length >= least)
     && pieces.every((x) => own.some((p) => p.includes(x) || (x.length >= 12 && sharedIn(x, p) >= 0.9)));
 }
 

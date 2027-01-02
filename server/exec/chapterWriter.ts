@@ -1,5 +1,5 @@
 import { forceReview } from './reviewHistory.ts';
-import { candidateFigures, choiceNote, extraFigure } from './figureChoice.ts';
+import { candidateFigures, markedNote, choiceNote, extraFigure } from './figureChoice.ts';
 import { FIGURE_NAMES } from '../../src/shared/figureLayout.ts';
 import { chapterEvidence } from './chapterEvidence.ts';
 import { reviewVersion, verifySections } from './factReview.ts';
@@ -3183,7 +3183,7 @@ export async function writeChapters(p: {
       // 整篇写作不用正文原句拼图：等于把正文抄进方框
       const items = state.whole ? [] : figureItems(texts, [...mine, must.filter((v) => !mine.some((x) => x.includes(v)))].filter((x) => x.length > 1));
       // 画一次，再由审核模型对照正文核对一次、给出改好的图；仍不合格的那张不放，不影响另一张
-      const draw = (label: string) => twice(drawer, strongDraw ?? stages.sections, label, figureRequest(i + 1, draft!.outline[i].heading, texts, takeaway, piece || section.parallel ? [] : section.flow.map(stripCitations), drawn, '', { ...again, types }), FIGURE_TOKENS + QUOTE_TOKENS, (o): FigureDraft[] => {
+      const draw = (label: string) => twice(drawer, strongDraw ?? stages.sections, label, figureRequest(i + 1, draft!.outline[i].heading, texts, takeaway, piece || section.parallel ? [] : section.flow.map(stripCitations), drawn, '', { ...again, types, marked: types && markedNote((groups.find((g) => g.includes(i)) ?? own).map((c) => ({ heading: draft!.outline[c].heading, relations: draft!.outline[c].relations ?? [] })), types) }), FIGURE_TOKENS + QUOTE_TOKENS, (o): FigureDraft[] => {
         need = o?.need;
         // 先挑哪几处、为什么画，写进检查明细
         const chosen: any[] = piece && Array.isArray(o?.plan) ? o.plan.slice(0, most) : [];

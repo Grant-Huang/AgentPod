@@ -48,6 +48,15 @@ export function extraFigure(need: unknown, types: FigureType[]): FigureType | un
   return type && !types.includes(type) ? type : undefined;
 }
 
+/** 哪一章标了专门的关系、对应哪种图型：画图时先考虑，不强迫用。对照和因果传递始终在候选里，不用提醒 */
+export const markedNote = (chapters: { heading: string; relations: string[] }[], types: FigureType[]): string => {
+  const rows = chapters.flatMap((c) => c.relations.flatMap((name) => {
+    const type = RELATIONS.find((x) => x.name === name)?.type;
+    return type && !ALWAYS.includes(type) && types.includes(type) ? ['「' + c.heading + '」最难看懂的是' + name + '，对应 ' + type] : [];
+  }));
+  return rows.length ? '列大纲时标过：' + rows.join('；') + '。先对照正文看这几处：正文确实写明了这种关系的，用对应的图型；正文没写明、或有更值得画的，可以不用，在 plan 的 why 里写明为什么不用它。\n' : '';
+};
+
 /** 写进检查明细 */
 export const choiceNote = (marked: string[][], types: FigureType[]): string =>
   '大纲标的关系：' + ([...new Set(marked.flat())].join('、') || '没有') + '；候选图型：' + types.map((x) => FIGURE_NAMES[x]).join('、');

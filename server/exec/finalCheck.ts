@@ -8,7 +8,7 @@
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import { proven, reviewTalk } from './factCheck.ts';
 import { sentenceUnits } from './grounding.ts';
-import { borrowed, copiedPassages, relisted, repeatedInside, saidAgain, type Owned } from './overlap.ts';
+import { borrowed, copiedPassages, relisted, repeatedInside, saidAgain, sharedIn, type Owned } from './overlap.ts';
 import { countSlips, nearlyQuoted } from './looseQuote.ts';
 import { ARRANGE, bodyText, processTalk, voiced } from './polish.ts';
 import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
@@ -49,9 +49,12 @@ export function checkHints(sections: Section[], chapters: number[], name: string
     const opening = HEADING.test(first) ? rest.join('') : k && HEADING.test(all[k - 1]) && !all[k - 1].includes('\n') ? p : '';
     return /^(?:其中|上述|以上|这[些几两二三四五六七八九十])/.test(opening) ? ['第 ' + (i + 1) + ' 章第 ' + (k + 1) + ' 段在小标题后开头就说「' + opening.slice(0, 20) + '」，看前文有没有交代所指'] : [];
   }));
+  // 指着表格说，前后却没有表格：去重或改写时把表改没了
+  const tables = chapters.flatMap((i) => (sections[i].paragraphs.some(hasTable) ? [] : sentenceUnits(sections[i]).filter((u) => /这(?:一)?张表|[上下]表(?![示明达现述演])|表(?:格)?[中里](?:的)?(?:前|后|第|最后)/.test(u.text)).map((u) =>
+    '第 ' + (i + 1) + ' 章「' + u.text.slice(0, 60) + '」在说一张表，本章没有表格：按资料补上，或改成直接说内容')));
   const foreign = chapters.flatMap((i) => foreignWords(bodyText(sections[i]), sources).map((w) => '第 ' + (i + 1) + ' 章夹了英文词「' + w + '」：不是术语、论文名或产品名的，换成中文'));
   const counts = chapters.flatMap((i) => countSlips(sections[i]).map((x) => '第 ' + (i + 1) + ' 章' + x));
-  return [...repeats, ...counts, ...dangling, ...foreign, ...sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
+  return [...repeats, ...counts, ...tables, ...dangling, ...foreign, ...sections.flatMap((s, i) => sentenceUnits(s).flatMap((u): string[] => {
     if (!chapters.includes(i)) return [];
     const where = '第 ' + (i + 1) + ' 章「' + u.text.slice(0, 60) + '」';
     return [
@@ -71,7 +74,7 @@ export function foreignWords(text: string, sources: string[]): string[] {
 }
 
 const RULES = '前后段已经说过的话不要写进来，也不要替下一段开头。改写整段：text 是代替这几段的完整新稿，段内没有问题的句子照抄，长度与原来相近（repeat，以及意见要求删掉的、没有依据的，可以变短；gap、count 补全缺的各项时可以写长，几项各有对应内容的用表格逐行列全）；改完要接得上前后段，不说半句话。只用资料里有的内容，不加资料里没有的数字、例子和引语，保留“可能”“只是类比”这类限定。' +
-  'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场，也不交代章节安排（“暂不展开”“后文会讲”“前一章说过”）。段首有“### 小标题”的保留。';
+  'text 是给读者看的，不写“原文没有”“资料未说明”这类核对的话，不提讲座、听众和现场，也不交代章节安排（“暂不展开”“后文会讲”“前一章说过”）。段首有“### 小标题”的保留。有表格的，后文还说“这张表”“前几行”时，表格必须留着，只改有问题的行。';
 
 /** 返修后复查要逐条作答：只看“这一章改过”会把没落实的当成改好 */
 const verdictRules = ({ complaints, fresh }: { complaints: string[]; fresh: string[] }) =>
@@ -79,8 +82,8 @@ const verdictRules = ({ complaints, fresh }: { complaints: string[]; fresh: stri
   '读者提过的意见，看现在的稿子落实没有，每条一行“【意见】第 1 条｜已落实”或“【意见】第 1 条｜没落实｜还差什么”：\n' + complaints.map((x, i) => '  第 ' + (i + 1) + ' 条 ' + x).join('\n') + '\n' +
   (fresh.length ? '刚写进稿子的句子，逐句在资料里找依据，每句一行“【依据】第 1 句｜逐字抄资料里能直接得出它的一句”；资料只说了大概、句子却写出具体内容的也算没有，写“【依据】第 1 句｜无”；只是过渡或概括前文的写“【依据】第 1 句｜过渡”：\n' + fresh.map((x, i) => '  第 ' + (i + 1) + ' 句 ' + x).join('\n') + '\n' : '');
 export type Review = { /** 意见（从 0 数）→ 还差什么；空字符串是已落实 */ notes: Map<number, string>; /** 没有依据的新句子，从 0 数 */ baseless: number[]; /** 没有回答，或抄的依据在资料里对不上的 */ silent: number[] };
-/** 句号后面夹带的“（第 3 章）”、前面的列表符号都放过 */
-const REPLY = /^\s*(?:[-*]\s+)?\**【(意见|依据)】\**\s*第\s*(\d+)\s*[条句][^｜|：:]{0,20}[｜|：:]\s*([^｜|]*)(?:[｜|]\s*(.*))?$/;
+/** 句号后面夹带的“（第 3 章）”，前面的列表符号、照抄的“第 1 句 ……”都放过；哪一句以【依据】后面的编号为准 */
+const REPLY = /^\s*(?:[-*]\s+)?(?:\**第\s*\d+\s*[条句][^【\n]*)?\**【(意见|依据)】\**\s*第\s*(\d+)\s*[条句][^｜|：:]{0,20}[｜|：:]\s*([^｜|]*)(?:[｜|]\s*(.*))?$/;
 export function parseReview(raw: string, notes: number, fresh: number, sources: string[]): Review {
   const found: Review = { notes: new Map(), baseless: [], silent: [] };
   const answered = new Set<number>();
@@ -111,7 +114,7 @@ export function freshSentences(before: string, s: Section, sources: string[]): s
 /** 从头写时，核对改写出来的新句子也要逐句找依据：一次带上各篇的；source 可以只是相关段落 */
 export const freshRequest = (source: string, fresh: string[]) =>
   '以下是资料。\n' + source + '\n\n新句子查依据：下面是改稿时刚写进去的句子，逐句在资料里找依据，每句一行，一句也不能漏。能找到的写“【依据】第 1 句｜逐字抄资料里能直接得出它的一句”；资料只说了大概、句子却写出具体内容的也算没有，写“【依据】第 1 句｜无”；只是过渡、概括前文或标明“本文判断”的写“【依据】第 1 句｜过渡”。\n' +
-  fresh.map((x, i) => '第 ' + (i + 1) + ' 句 ' + x).join('\n') + '\n只返回纯文本，不要 JSON、代码围栏和开场白，最后一行写“【完】”。';
+  fresh.map((x, i) => '第 ' + (i + 1) + ' 句 ' + x).join('\n') + '\n只返回纯文本，不要 JSON、代码围栏和开场白。每一行都直接以“【依据】”开头，前面不写编号，也不重抄句子；最后一行写“【完】”。';
 export function parseFresh(raw: string, fresh: number, sources: string[]): Review {
   // 一行都没写对才算格式不对；写对了但抄的依据对不上的，按没能确认处理。失败原因只留首行的结构，不带内容
   if (!raw.split('\n').some((l) => REPLY.exec(l)?.[1] === '依据')) throw Error('没有写对“【依据】第 1 句｜……”，首行结构 ' + (raw.trim().split('\n')[0] ?? '').slice(0, 60).replace(/[^【】｜|：:（）()\d第句章依据无过渡]/g, '·').replace(/·+/g, '…'));
@@ -124,7 +127,7 @@ export function finalCheckRequest(p: { source: string; headings: string[]; secti
     (p.notes?.length ? '\n\n按意见返修：读者通读后提了下面的意见，每条都要对照资料改到，把所在段落重写；意见没点到的段落不动。意见与资料不符时以资料为准，在“【核对】”里写明。编号按现在的稿子，意见里的段号可能已经变了，按内容找。\n' + p.notes.map((x) => '  ' + x).join('\n') + '\n改动只归入下面几类，各类的要求也要遵守：\n' :
     '\n\n定稿核对：只有这一次机会，下面几类一次查全，有问题的把所在段落重写。') +
     '措辞喜好不报，标明“本文判断”的个人看法不算没有依据。\n' +
-    '- fact：数字、时间、因果、归属与资料不符，或资料里没有依据；资料前后说法不同时以后来确定的为准。\n' +
+    '- fact：数字、时间、因果、归属与资料不符，或资料里没有依据；资料前后说法不同时以后来确定的为准。给几样东西起的总名、排的次序、说的谁在两端谁居中，也要资料里有，并与稿子前后列出的次序和成员一致，不然改成直接列出来。\n' +
     '- repeat：把前面定稿内容或本篇别处讲过的研究、原因、例子又完整讲一遍，换了说法也算。线索里写明归哪一章的，改不归它的那一章；其余先出现的保留，改后出现的。先把重复的压成一句带过，再用下面“本篇要点”里资料有依据、还没讲透的内容把这一段写充实；没有可写的就只留那一句，不要凑字。' + p.room + '一两句的回扣、术语、论文名和必要的限定说明不算。\n' +
     (p.process ? '' : '- voice：谈稿子、资料、讲座本身或章节安排的话，例如“这里暂不展开”“后文会回答”“这场讲座的讲者”“对听众来说”“资料提到”，也包括拿这份稿子自己的安排或讲法当论据；改成直接讲内容。给读者自己做的小练习不算，但不要说成在现场做。\n') +
     '- unclear：“这个框架”“第四条主线”“其中第二层”在前文找不到所指；人物、产品没交代是谁、是什么；没说是谁的个人经历。\n' +
@@ -183,9 +186,24 @@ function parseFix(block: string, sections: Section[], chapters: number[]): Fix |
       if (!at.at) own.to = 0;
     } else if (!valid) return undefined;
   }
+  const text = start ? newText(detail.slice(start.index + start[0].length)) : '';
+  const bad = field('问题句').split(/[｜|]/).map((y) => y.trim()).filter(Boolean).slice(0, 6);
+  const type = (Object.keys(TYPES) as Kind[]).find((x) => head.includes(x)) ?? 'unclear';
+  // 段号和原文都对得上，问题句却在别的段：以问题句为准，否则改了没问题的段，问题还留着
+  const old = textAt({ ...own! } as Fix, sections[own!.chapter]);
+  const here = normalizeQuote(old);
+  const keys = bad.map(normalizeQuote).filter((x) => x.length >= 8);
+  const elsewhere = keys.length && !keys.some((x) => here.includes(x)) ? bad.map((x) => locate(x, sections, chapters)).find(Boolean) : undefined;
+  let moved = false;
+  if (elsewhere) {
+    const there = { chapter: elsewhere.chapter, from: elsewhere.at, to: elsewhere.at };
+    // 新稿是照原来那一段写的，不能放到这里；留空后会按问题重写这一段
+    moved = sharedIn(old, text) > sharedIn(textAt(there as Fix, sections[there.chapter]), text);
+    own = there;
+  }
   return {
-    ...own!, type: (Object.keys(TYPES) as Kind[]).find((x) => head.includes(x)) ?? 'unclear',
-    why: field('问题').slice(0, 200), ...(field('问题句') ? { bad: field('问题句').split(/[｜|]/).map((y) => y.trim()).filter(Boolean).slice(0, 6) } : {}), evidence: none(field('依据')), text: start ? newText(detail.slice(start.index + start[0].length)) : '',
+    ...own!, type,
+    why: field('问题').slice(0, 200), ...(bad.length ? { bad } : {}), evidence: none(field('依据')), text: moved ? '' : text,
   };
 }
 /** 位置不存在的不要，数出来记进明细；一项核对都没有，说明没按要求做 */
@@ -226,6 +244,16 @@ const talkIn = (text: string, name: string, sources: string[]) => text.split('\n
 /** 同一分句里把同一个词说了两遍，多半是改了一半（“确实是……确实强”） */
 const STUTTER = /(确实|其实|的确|仍然|依然|因此|所以|但是)[^，,。.；;：:！!？?、\n]{1,14}\1/;
 
+const hasTable = (text: string) => text.split('\n').some((l) => /^\s*\|/.test(l));
+/** 指着表格说的话：“这张表里”“表中前四行”“只有后两行” */
+const TABLE_TALK = /(?:这|上面?|前面?|该)(?:一)?(?:张|个)?表(?:格)?(?![示明达现述演])|(?<![代外图仪发列报手钟量])表(?:格)?[中里]|(?:前|后|最后|第)\s*[\d一二两三四五六七八九十]+\s*行/;
+/** 后面哪一句还在指着这张表；再往后有了别的表，就当说的是那一张 */
+function pointsAtTable(after: string[]): string {
+  const end = after.findIndex(hasTable);
+  for (const p of end < 0 ? after : after.slice(0, end)) for (const t of p.split(/(?<=[。！？\n])/)) if (TABLE_TALK.test(t)) return t.trim();
+  return '';
+}
+
 /** 改写稿自带的小标题，前后文里已经有的去掉：小标题常单独成段，核对时只改它下面那段 */
 function withoutDoubleHeading(x: Fix, s: Section): string {
   if (!x.from) return x.text;
@@ -246,6 +274,9 @@ function unusable(x: Fix, sections: Section[], docs: UploadedDocumentContext[], 
   if (FENCE.test(old)) return '这一段是代码';
   const still = leeway.banned?.find((y) => normalizeQuote(x.text).includes(normalizeQuote(y)));
   if (still) return '「' + still.slice(0, 40) + '」是意见要求去掉的，还在';
+  const kept = (x.bad ?? []).filter((y) => normalizeQuote(y).length >= 8 && normalizeQuote(old).includes(normalizeQuote(y))).map((y) => ({ y, still: normalizeQuote(x.text).includes(normalizeQuote(y)) }));
+  // 标了“已改”而那句话原样还在，等于没改；事实问题有时只改几句中的一句，全都没动才算
+  if (kept.some((y) => y.still) && (x.type === 'voice' || (x.type === 'fact' && kept.every((y) => y.still)))) return '问题句「' + kept.find((y) => y.still)!.y.slice(0, 40) + '」原样还在';
   if (!x.from && x.text.includes('\n')) return '结论只写一句';
   if (x.type === 'fact' && x.evidence && !proven(x.evidence, docs.map((d) => normalizeQuote(d.fullText)))) return '引用的依据在资料里找不到';
   const had = new Set(unsourcedNumbers(old, docs, prompt));
@@ -309,7 +340,8 @@ export function applyFinalCheck(fixes: Fix[], sections: Section[], docs: Uploade
     // 下面紧跟着这一段自己的表格：新内容不能插在中间
     const table = (l = '') => /^\s*\|/.test(l);
     const splits = x.from && table(s.paragraphs[x.to]) && table(x.text.trim().split('\n').at(-1)) && !table(oldText(x, s).trim().split('\n').at(-1));
-    const reason = splits ? '下一段是这一段说明的那张表，新的表格不要插在中间' : allowed(x.chapter, next);
+    const pointing = x.from && hasTable(oldText(x, s)) && !hasTable(x.text) ? pointsAtTable(s.paragraphs.slice(x.to)) : '';
+    const reason = pointing ? '后文还在说「' + pointing.slice(0, 40) + '」，这张表不能去掉' : splits ? '下一段是这一段说明的那张表，新的表格不要插在中间' : allowed(x.chapter, next);
     if (reason) { rejected.push({ ...x, reason }); continue; }
     Object.assign(s, next);
     done.push(x);
