@@ -75,6 +75,10 @@ it('新句核对：行首多抄了编号或句子也认', () => {
   const source = ['润滑不足会让轴承过热。'];
   const got = parseFresh('第 1 句 【依据】第 1 句｜过渡\n**第 2 句** 某句话【依据】第 2 句｜无\n【依据】第 3 句｜润滑不足会让轴承过热\n【完】', 4, source);
   assert.deepEqual([got.baseless, got.silent], [[1], [3]]);
+  const one = (answer: string) => { const x = parseFresh('第 1 句 某句话【依据】第 1 句｜' + answer, 1, source); return x.baseless.length ? '无' : x.silent.length ? '没确认' : '认'; };
+  for (const x of ['过渡', '过渡（概括前文）', '过渡。', '过渡句', '“过渡”', '过渡（承接上段', '过渡 (概括)。']) assert.equal(one(x), '认', x);
+  for (const x of ['无', '无。', '无（资料只说了大概）', '没有', '没有依据']) assert.equal(one(x), '无', x);
+  for (const x of ['过渡期要先停机再换件', '无油润滑的轴承更耐用', '没有润滑时轴承会发热']) assert.equal(one(x), '没确认', x + '：是抄来的句子，资料里又找不到');
 });
 
 it('标了专门关系的章，画图时先考虑对应图型，不用要写原因', () => {

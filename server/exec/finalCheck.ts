@@ -84,6 +84,8 @@ const verdictRules = ({ complaints, fresh }: { complaints: string[]; fresh: stri
 export type Review = { /** 意见（从 0 数）→ 还差什么；空字符串是已落实 */ notes: Map<number, string>; /** 没有依据的新句子，从 0 数 */ baseless: number[]; /** 没有回答，或抄的依据在资料里对不上的 */ silent: number[] };
 /** 句号后面夹带的“（第 3 章）”，前面的列表符号、照抄的“第 1 句 ……”都放过；哪一句以【依据】后面的编号为准 */
 const REPLY = /^\s*(?:[-*]\s+)?(?:\**第\s*\d+\s*[条句][^【\n]*)?\**【(意见|依据)】\**\s*第\s*(\d+)\s*[条句][^｜|：:]{0,20}[｜|：:]\s*([^｜|]*)(?:[｜|]\s*(.*))?$/;
+/** 只回答了这个词，后面最多跟标点和括号说明 */
+const plainAnswer = (s: string, word: string) => new RegExp('^[“"「]?(?:' + word + ')[”"」]?\\s*(?:[（(][^（）()]*[）)]?)?\\s*[。.，,；;]?$').test(s);
 export function parseReview(raw: string, notes: number, fresh: number, sources: string[]): Review {
   const found: Review = { notes: new Map(), baseless: [], silent: [] };
   const answered = new Set<number>();
@@ -94,7 +96,9 @@ export function parseReview(raw: string, notes: number, fresh: number, sources: 
     const n = Number(x[2]) - 1;
     if (x[1] === '意见' && n >= 0 && n < notes) found.notes.set(n, /^已落实/.test(x[3].trim()) ? '' : (x[4]?.trim() || '没落实').slice(0, 120));
     if (x[1] === '依据' && n >= 0 && n < fresh) {
-      const quote = none(x[3].trim());
+      // “过渡（概括前文）”“无。”“没有依据”这类带说明的写法也认；后面接着别的字的是抄来的原句
+      const said = x[3].trim();
+      const quote = plainAnswer(said, '无|没有(?:依据)?') ? '' : plainAnswer(said, '过渡(?:句|性?概括)?') ? '过渡' : said;
       if (!quote) found.baseless.push(n);
       // 抄的依据在资料里对不上，等于没有回答
       if (!quote || quote === '过渡' || proven(quote, all) || nearlyQuoted(quote, all)) answered.add(n);
