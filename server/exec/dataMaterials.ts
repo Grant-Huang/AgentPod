@@ -509,11 +509,17 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
       }
       const parsed = parseQueryArguments(before);
       if (!parsed.ok) continue;
-      const args = { world_id: before.world_id, operation: before.operation, arguments_json: JSON.stringify(windowArgs(parsed.value, compared[index].window!, window)) };
+      let args = before;
       const traceId = 'world_window_' + Date.now() + '_' + index;
       const t0 = Date.now();
-      emit({ type: 'tool_call', step: 0, traceId, tool: 'world_query', purpose: '统一时间段重读「' + args.world_id + '」' + String(args.operation).slice(0, 60) });
-      const whole = await readWhole('world_query', args);
+      emit({ type: 'tool_call', step: 0, traceId, tool: 'world_query', purpose: '统一时间段重读「' + before.world_id + '」' + String(before.operation).slice(0, 60) });
+      let whole: Record<string, unknown> = {};
+      for (const next of windowArgs(parsed.value, compared[index].window!, window)) {
+        args = { world_id: before.world_id, operation: before.operation, arguments_json: JSON.stringify(next) };
+        whole = await readWhole('world_query', args);
+        // 只有参数被拒才换一个起点再试；别的失败再试也没有用
+        if (whole.code !== 'INVALID_ARGUMENT') break;
+      }
       const res = capForModel(whole);
       const read = reached(whole, window) ? worldRecord('world_query', args, res) : undefined;
       emit({ type: 'tool_result', step: 0, traceId, tool: 'world_query', ok: Boolean(read), durationMs: Date.now() - t0,
@@ -578,11 +584,10 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
         let whole = await readWhole(tool, args);
         const given = parseQueryArguments(args);
         if (tool === 'world_query' && whole.ok !== true && whole.code === 'INVALID_ARGUMENT' && given.ok && !mentionsPeriod(c.prompt)) {
-          const again = acceptedArgs(given.value, compared.filter((_, i) => reads[i].args.world_id === args.world_id).map((x) => x.window));
-          if (again) {
+          for (const again of acceptedArgs(given.value, compared.filter((_, i) => reads[i].args.world_id === args.world_id).map((x) => x.window))) {
             const next = { world_id: args.world_id, operation: args.operation, arguments_json: JSON.stringify(again) };
             const retried = await readWhole(tool, next);
-            if (retried.ok === true) { whole = retried; used = next; }
+            if (retried.ok === true) { whole = retried; used = next; break; }
           }
         }
         // 素材用完整结果；交给规划模型的和留给追问复用的不放宽

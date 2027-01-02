@@ -159,14 +159,17 @@ it('统一时间段：取用得最多的，一样多取长的；模型自己指�
   assert.deepEqual(picked([read(week), read(day), read(day)]), [[0, day.from]]);
   for (const more of [{ own: true }, { adjustable: false }, { source: 'erp' }]) assert.deepEqual(picked([read(week), read(undefined), read(day, more)]), []);
   assert.deepEqual(picked([read(week), read(week)]), []);
+  // 同一段里起点差一分钟时照最晚的，来源才不会拒绝
+  const early = { ...week, from: '2026-01-01T09:00:00-08:00' };
+  assert.deepEqual(picked([read(early), read(week), read(early), read(day)]), [[3, week.from]]);
   // 终点一致时不填 to；不一致才填
-  assert.deepEqual(windowArgs({ limit: 100 }, day, week), { limit: 100, from: week.from });
-  assert.deepEqual(windowArgs({}, day, { from: week.from, to: day.from }), { from: week.from, to: day.from });
+  assert.deepEqual(windowArgs({ limit: 100 }, day, week), [{ limit: 100, from: week.from }, { limit: 100, from: '2026-01-01T17:02:00.000Z' }, { limit: 100, from: '2026-01-01T17:03:00.000Z' }]);
+  assert.deepEqual(windowArgs({}, day, { from: week.from, to: day.from }), [{ from: week.from, to: day.from }]);
   // 起止时间被来源拒绝：取整过的起点换回来源的原值，差得远的改用默认时间段
-  assert.deepEqual(acceptedArgs({ limit: 5, from: '2026-01-01T09:00:00-08:00', to: week.to }, [undefined, week]), { limit: 5, from: week.from });
-  assert.deepEqual(acceptedArgs({ from: '2025-12-01T00:00:00-08:00' }, [week]), {});
-  assert.deepEqual(acceptedArgs({ from: '2026-01-01' }, []), {});
-  assert.equal(acceptedArgs({ limit: 5 }, [week]), undefined);
+  assert.deepEqual(acceptedArgs({ limit: 5, from: '2026-01-01T09:00:00-08:00', to: week.to }, [undefined, early, week]), [{ limit: 5, from: week.from }, { limit: 5 }]);
+  assert.deepEqual(acceptedArgs({ from: '2025-12-01T00:00:00-08:00' }, [week]), [{}]);
+  assert.deepEqual(acceptedArgs({ from: '2026-01-01' }, []), [{}]);
+  assert.deepEqual(acceptedArgs({ limit: 5 }, [week]), []);
   // 来源没按要求给时不采用
   assert.ok(reached({ ok: true, data: week }, week));
   assert.ok(!reached({ ok: true, data: day }, week));
