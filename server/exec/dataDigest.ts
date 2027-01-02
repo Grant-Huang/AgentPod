@@ -303,9 +303,13 @@ function summarize(name: string, rows: Row[], around: Row, units: Record<string,
   const spread = (c: string) => new Set(rows.map((r) => show(r[c]))).size;
   const isRatio = (c: string) => ratios.has(c) || share(c);
   for (const c of numbers.filter((x) => spread(x) > 1 && !pair?.includes(x)).sort((a, b) => Number(isRatio(b)) - Number(isRatio(a)) || spread(b) - spread(a)).slice(0, MAX_RANKS)) {
-    const items = rows.flatMap((r, i) => (blank(r[c]) ? [] : [{ name: label(i), value: Number(r[c]) }]));
+    const parts = ratios.get(c);
+    // 比率后面附上分子分母：10÷20 和 1000÷2000 都是 50%，只写百分数看不出样本有多小
+    const counts = (r: Row) => (parts && parts.every((x) => numeric(r[x])) ? '（' + parts.map((x) => round(Number(r[x]))).join('÷') + '）' : '');
+    const items = rows.flatMap((r, i) => (blank(r[c]) ? [] : [{ name: label(i) + counts(r), value: Number(r[c]) }]));
     const low = items.some((x) => x.value < 0) ? '；从小到大：' + ranking(items, write(c), 3, true) : '';
-    const line = title + ' ' + named(c) + ' 从大到小：' + ranking(items, write(c), isRatio(c) ? MAX_GROUPS : MAX_RANKED) + low + (items.length < rows.length ? '。另有 ' + (rows.length - items.length) + ' 条空值，不参加排名' : '');
+    const line = title + ' ' + named(c) + ' 从大到小：' + ranking(items, write(c), isRatio(c) ? MAX_GROUPS : MAX_RANKED) + low + (items.length < rows.length ? '。另有 ' + (rows.length - items.length) + ' 条空值，不参加排名' : '') +
+      (parts ? '。括号里是 ' + parts.map(named).join('÷') + '，写某一个的比率时一并写出' : '');
     lines.push(line);
     if (id && isRatio(c)) lead.add(line);
   }

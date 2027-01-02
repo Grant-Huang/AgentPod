@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, it } from 'node:test';
-import { readToEnd, windowGap, windowOf } from '../server/exec/worldPages.ts';
+import { acceptedArgs, mentionsPeriod, reached, windowArgs, windowsToAlign, readToEnd, windowGap, windowOf } from '../server/exec/worldPages.ts';
 
 type Row = Record<string, unknown>;
 const context = (at = '2026-01-02T00:00:00Z') => ({ business_as_of: at, watermark: { kind: 'run_commit', event_position: 1 } });
@@ -143,4 +143,32 @@ it('有明确提问时核对一次：列出没读过的查询和字段，缺的�
   const plain = await run('从MES取数写一份周报');
   assert.deepEqual(plain.reads, ['mes.work_order.find']);
   assert.ok(!plain.asked.some((x) => x.includes('先不要结束')));
+});
+
+it('提问有没有说时间', () => {
+  for (const x of ['近7天的良率', '最近一周停机多少', '昨天夜班产量', '2026-01-03 的缺陷', '写一份周报', '过去 24 小时', '目前哪台停着']) assert.ok(mentionsPeriod(x), x);
+  for (const x of ['哪台设备的质量表现最差？约3000字', '哪台设备接近满负荷', '哪个班次的产量最低', '分 5 章写，html 格式']) assert.ok(!mentionsPeriod(x), x);
+});
+
+it('统一时间段：取用得最多的，一样多取长的；模型自己指定的、不能指定起点的、别的来源的不动', () => {
+  const week = { from: '2026-01-01T09:01:00-08:00', to: '2026-01-08T09:01:00-08:00' };
+  const day = { from: '2026-01-07T09:01:00-08:00', to: '2026-01-08T09:01:00-08:00' };
+  const read = (window: typeof week | undefined, more = {}) => ({ title: '', window, source: 'mes', own: false, adjustable: true, ...more });
+  const picked = (list: ReturnType<typeof read>[]) => windowsToAlign(list).map((x) => [x.index, x.window.from]);
+  assert.deepEqual(picked([read(week), read(day)]), [[1, week.from]]);
+  assert.deepEqual(picked([read(week), read(day), read(day)]), [[0, day.from]]);
+  for (const more of [{ own: true }, { adjustable: false }, { source: 'erp' }]) assert.deepEqual(picked([read(week), read(undefined), read(day, more)]), []);
+  assert.deepEqual(picked([read(week), read(week)]), []);
+  // 终点一致时不填 to；不一致才填
+  assert.deepEqual(windowArgs({ limit: 100 }, day, week), { limit: 100, from: week.from });
+  assert.deepEqual(windowArgs({}, day, { from: week.from, to: day.from }), { from: week.from, to: day.from });
+  // 起止时间被来源拒绝：取整过的起点换回来源的原值，差得远的改用默认时间段
+  assert.deepEqual(acceptedArgs({ limit: 5, from: '2026-01-01T09:00:00-08:00', to: week.to }, [undefined, week]), { limit: 5, from: week.from });
+  assert.deepEqual(acceptedArgs({ from: '2025-12-01T00:00:00-08:00' }, [week]), {});
+  assert.deepEqual(acceptedArgs({ from: '2026-01-01' }, []), {});
+  assert.equal(acceptedArgs({ limit: 5 }, [week]), undefined);
+  // 来源没按要求给时不采用
+  assert.ok(reached({ ok: true, data: week }, week));
+  assert.ok(!reached({ ok: true, data: day }, week));
+  assert.ok(!reached({ ok: false, data: week }, week));
 });
