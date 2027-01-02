@@ -109,38 +109,57 @@ it('取材走完整流程：班次清单不止一页时素材里有末页的行�
   assert.ok(received[1] > received[0], received.join());
 });
 
-it('有明确提问时核对一次：列出没读过的查询和字段，缺的可以补读；没有提问就不核对', async () => {
+it('有明确提问时逐个写明依据：没读过的补读，补不到的写进问题；没有提问就不核对', async () => {
   process.chdir(dir);
   // 沿用上一项写好的来源配置
   const { gatherWorld } = await import('../server/exec/dataMaterials.ts');
   const { DEFAULT_GATEWAY_SETTINGS } = await import('../src/shared/types.ts');
   const call = (operation: string, args: object) => [{ id: operation, type: 'function', function: { name: 'world_query', arguments: JSON.stringify({ world_id: 'mes', operation, arguments_json: JSON.stringify(args) }) } }];
-  const run = async (prompt: string) => {
+  const first = [call('mes.work_order.find', { order_number: 'WO-1' }), '完成'];
+  const shift = { question: '哪个班次的产量最低', operation: 'mes.production.shifts', object: 'shift', field: 'line' };
+  const answers = (...list: object[]) => JSON.stringify({ answers: list });
+  const run = async (prompt: string, replies: (string | ReturnType<typeof call>)[]) => {
     const asked: string[] = [];
-    // 首轮只读一份就说完成；被要求核对后才补读第二份
-    const replies = [call('mes.work_order.find', { order_number: 'WO-1' }), undefined, call('mes.production.shifts', {}), undefined];
     const server = createServer(async (req, res) => {
       let body = '';
       for await (const chunk of req) body += chunk;
       if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
       asked.push(JSON.stringify(JSON.parse(body).messages.at(-1)));
-      const tool_calls = replies.shift();
+      const reply = replies.shift() ?? '完成';
+      const message = typeof reply === 'string' ? { content: reply } : { content: '', tool_calls: reply };
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: tool_calls ? '' : '完成', ...(tool_calls ? { tool_calls } : {}) }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...message }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const endpoint = { provider: 'local' as const, modelId: 'm', baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
     try {
       const g = await gatherWorld({ prompt, docs: [], settings: DEFAULT_GATEWAY_SETTINGS, endpoint, toolEndpoint: endpoint, tables: [], disabledTables: [], schema: '', emit: () => {}, record: () => {} } as unknown as Parameters<typeof gatherWorld>[0]);
-      return { asked, reads: g.reads!.map((r) => r.args.operation) };
+      return { asked, reads: g.reads!.map((r) => r.args.operation), problems: g.problems };
     } finally { server.closeAllConnections(); server.close(); }
   };
-  const question = await run('从MES取数写报告，要回答：哪个班次的产量最低？');
-  assert.deepEqual(question.reads, ['mes.work_order.find', 'mes.production.shifts']);
-  const check = question.asked.find((x) => x.includes('先不要结束'))!;
-  assert.match(check, /还没有读过的查询和各自的字段：.*mes\.production\.shifts /);
-  assert.doesNotMatch(check, /mes\.work_order\.find /);
-  const plain = await run('从MES取数写一份周报');
+  const ask = '从MES取数写报告，要回答：哪个班次的产量最低？';
+  const filled = await run(ask, [...first, answers(shift), call('mes.production.shifts', {}), answers(shift)]);
+  assert.deepEqual(filled.reads, ['mes.work_order.find', 'mes.production.shifts']);
+  assert.deepEqual(filled.problems, []);
+  const check = filled.asked.find((x) => x.includes('先不要结束'))!;
+  assert.match(check, /mes\.work_order\.find [^：]*（已读）：/);
+  assert.match(check, /mes\.production\.shifts [^：（]*：/);
+  assert.match(filled.asked.find((x) => x.includes('还没有依据'))!, /哪个班次的产量最低：「列出班次」还没有读到/);
+  // 依据都读过了就不再追问
+  const ready = { question: '工单号', operation: 'mes.work_order.find', field: '不透明引用' };
+  const done = await run(ask, [...first, answers(ready)]);
+  assert.ok(!done.asked.some((x) => x.includes('还没有依据')));
+  assert.deepEqual(done.problems, []);
+  // 补读的一份仍不成立（只有一个对象），再追一轮
+  const single = { question: '哪个工单', operation: 'mes.work_order.find', object: '不透明引用', field: '不透明引用' };
+  const again = await run(ask, [...first, answers(single, shift), call('mes.production.shifts', {}), answers(single, shift), '完成']);
+  assert.equal(again.asked.filter((x) => x.includes('还没有依据')).length, 2);
+  // 模型被要求补读后仍然没读：如实写进交付说明
+  const skipped = await run(ask, [...first, answers(shift), '完成']);
+  assert.deepEqual(skipped.problems, ['提问「哪个班次的产量最低」没有找到能回答的数据：「列出班次」还没有读到']);
+  // 没按格式回复时不下结论
+  assert.deepEqual((await run(ask, [...first])).problems, []);
+  const plain = await run('从MES取数写一份周报', [...first]);
   assert.deepEqual(plain.reads, ['mes.work_order.find']);
   assert.ok(!plain.asked.some((x) => x.includes('先不要结束')));
 });
