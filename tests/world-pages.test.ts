@@ -150,6 +150,10 @@ it('有明确提问时逐个写明依据：没读过的补读，补不到的写�
   const done = await run(ask, [...first, answers(ready)]);
   assert.ok(!done.asked.some((x) => x.includes('还没有依据')));
   assert.deepEqual(done.problems, []);
+  // 补读的一份仍不成立（只有一个对象），再追一轮
+  const single = { question: '哪个工单', operation: 'mes.work_order.find', object: '不透明引用', field: '不透明引用' };
+  const again = await run(ask, [...first, answers(single, shift), call('mes.production.shifts', {}), answers(single, shift), '完成']);
+  assert.equal(again.asked.filter((x) => x.includes('还没有依据')).length, 2);
   // 模型被要求补读后仍然没读：如实写进交付说明
   const skipped = await run(ask, [...first, answers(shift), '完成']);
   assert.deepEqual(skipped.problems, ['提问「哪个班次的产量最低」没有找到能回答的数据：「列出班次」还没有读到']);

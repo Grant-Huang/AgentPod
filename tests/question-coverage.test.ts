@@ -53,6 +53,9 @@ it('问“哪个”时要有逐个对象的数据：对象和数值在同一组�
     assert.match(bad.why, /不到两个对象/);
     assert.equal(bad.missing, false, '只有一个对象也可能就是答案，不写给用户');
   }
+  // 指出还有哪些查询有同一种对象；没有同种对象的不提
+  const more = [...list, { id: 'c.devices', label: '设备总览', fields: [{ name: 'rows.device', meaning: '设备编号' }] }, { id: 'd.other', label: '物料', fields: [{ name: 'rows.item', meaning: '物料编号' }] }];
+  assert.match(sourceProblem(which('设备编号', '合格率'), more, reads({ id: 'A', rate: 0.5 }))!.why, /也有这种对象的查询：c\.devices 设备总览$/);
   // 还没取回的不下结论；没问“哪个”的不需要对象
   assert.equal(sourceProblem(which('设备编号', '合格率'), list, [{ operation: 'b.list' }]), undefined);
   assert.equal(sourceProblem({ ...which('', '总合格率'), question: '总体怎么样' }, list, two), undefined);

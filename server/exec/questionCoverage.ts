@@ -77,7 +77,12 @@ export function sourceProblem(x: QuestionSource, operations: QueryCard[], reads:
       const has = (row: unknown, name: string) => valuesAt(row, name.split('.').slice(group.length)).filter((v) => v !== null);
       return rows.length ? new Set(rows.filter((row) => has(row, n).length).flatMap((row) => has(row, o))).size : undefined;
     })));
-    if (counts.length && counts.every((n) => n !== undefined && n < 2)) return unsure(label + '的「' + x.field.slice(0, 40) + '」只有不到两个对象有数据，比不出是哪一个');
+    if (counts.length && counts.every((n) => n !== undefined && n < 2)) {
+      // 同一种对象的明细常在别的主题的查询里，直接指出来，模型自己找常常找不到
+      const kinds = new Set(op.fields.filter((f) => objects.includes(plain(f.name))).map((f) => shortMeaning(f.meaning)).filter(Boolean));
+      const others = operations.filter((o) => o !== op && o.fields?.some((f) => kinds.has(shortMeaning(f.meaning)))).map((o) => o.id + ' ' + o.label);
+      return unsure(label + '的「' + x.field.slice(0, 40) + '」只有不到两个对象有数据，比不出是哪一个' + (others.length ? '。也有这种对象的查询：' + others.slice(0, 10).join('、') : ''));
+    }
   }
   // 只有明确返回了空值才算缺；返回里找不到这个路径可能只是写法不同，不下结论
   const found = own.map((r) => (r.value === undefined ? undefined : names.flatMap((n) => valuesAt(r.value, n.split('.')))));

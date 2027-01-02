@@ -638,11 +638,15 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
     };
     await next(sourceRequest(c.prompt, queryDirectory(all, read), listed.length > 0), 3);
     sources = parseSources(answered) ?? [];
-    const mapped = { answered, listed: listed.length };
-    const missing = unsupported();
-    if (missing.length && drafts.length + listed.length < cap) {
+    // 补读的那份也可能不成立，再追一轮；没有读到新数据就不再追
+    for (let round = 0, before = -1; round < 2; round++) {
+      const mapped = { answered, listed: listed.length };
+      const missing = unsupported();
+      const count = drafts.length + listed.length;
+      if (!missing.length || count >= cap || count === before) break;
+      before = count;
       messages.push({ role: 'assistant', text: answered });
-      await next('下面的小问题还没有依据，现在补读，最多 ' + (cap - drafts.length - listed.length) + ' 份：\n' + missing.map((x) => '- ' + x.question + '：' + x.why).join('\n') +
+      await next('下面的小问题还没有依据，现在补读，最多 ' + (cap - count) + ' 份：\n' + missing.map((x) => '- ' + x.question + '：' + x.why).join('\n') +
         '\n读取失败的，按报错改好参数再试，时间照抄已返回的 from，没有必要就不填。没有这个字段的，改写字段名或换别的查询；全是空值的，空值本身就是答案时不用换，否则换别的查询；来源确实没有的不用再找。补完后' +
         '重新回复完整的 JSON 对象，格式和刚才一样，所有问题都要写。', 4);
       sources = parseSources(answered) ?? sources;
