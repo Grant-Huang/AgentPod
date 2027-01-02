@@ -108,3 +108,39 @@ it('取材走完整流程：班次清单不止一页时素材里有末页的行�
   const received = g.docs.map((d) => d.fullText.match(/本机接收 ([^；\s]+)/)![1]);
   assert.ok(received[1] > received[0], received.join());
 });
+
+it('有明确提问时核对一次：列出没读过的查询和字段，缺的可以补读；没有提问就不核对', async () => {
+  process.chdir(dir);
+  // 沿用上一项写好的来源配置
+  const { gatherWorld } = await import('../server/exec/dataMaterials.ts');
+  const { DEFAULT_GATEWAY_SETTINGS } = await import('../src/shared/types.ts');
+  const call = (operation: string, args: object) => [{ id: operation, type: 'function', function: { name: 'world_query', arguments: JSON.stringify({ world_id: 'mes', operation, arguments_json: JSON.stringify(args) }) } }];
+  const run = async (prompt: string) => {
+    const asked: string[] = [];
+    // 首轮只读一份就说完成；被要求核对后才补读第二份
+    const replies = [call('mes.work_order.find', { order_number: 'WO-1' }), undefined, call('mes.production.shifts', {}), undefined];
+    const server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+      asked.push(JSON.stringify(JSON.parse(body).messages.at(-1)));
+      const tool_calls = replies.shift();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: tool_calls ? '' : '完成', ...(tool_calls ? { tool_calls } : {}) }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const endpoint = { provider: 'local' as const, modelId: 'm', baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
+    try {
+      const g = await gatherWorld({ prompt, docs: [], settings: DEFAULT_GATEWAY_SETTINGS, endpoint, toolEndpoint: endpoint, tables: [], disabledTables: [], schema: '', emit: () => {}, record: () => {} } as unknown as Parameters<typeof gatherWorld>[0]);
+      return { asked, reads: g.reads!.map((r) => r.args.operation) };
+    } finally { server.closeAllConnections(); server.close(); }
+  };
+  const question = await run('从MES取数写报告，要回答：哪个班次的产量最低？');
+  assert.deepEqual(question.reads, ['mes.work_order.find', 'mes.production.shifts']);
+  const check = question.asked.find((x) => x.includes('先不要结束'))!;
+  assert.match(check, /还没有读过的查询和各自的字段：.*mes\.production\.shifts /);
+  assert.doesNotMatch(check, /mes\.work_order\.find /);
+  const plain = await run('从MES取数写一份周报');
+  assert.deepEqual(plain.reads, ['mes.work_order.find']);
+  assert.ok(!plain.asked.some((x) => x.includes('先不要结束')));
+});

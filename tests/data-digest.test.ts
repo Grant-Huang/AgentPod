@@ -55,7 +55,7 @@ it('写明单位的列才给总计；空值单独计数；像小计的行不混�
 
 it('合计放不下时跳过并说明还有几行；没有清单时没有合计', () => {
   assert.deepEqual(fitFacts(['12345', '678901234', 'abc'], 11), ['12345', 'abc', '合计：篇幅有限，另有 1 条分组或排名没有写出。这不表示数据缺了记录，需要时按明细计算']);
-  assert.deepEqual(digestData({ total: 3 }), { facts: [], lines: ['total：3'] });
+  assert.deepEqual(digestData({ total: 3 }), { facts: [], lines: ['total：3'], lead: new Set() });
 });
 
 it('按合计重算比率，不取各行平均；按天也能分组；换成没有含义的列名结果不变', () => {
@@ -189,4 +189,17 @@ it('没写单位、只有 0 和 1 或各行相同的列不相加，空值不算�
   }
   // 来源写明了单位的计数照常相加
   assert.match(text(rows([1, 0, 1, 1]), { 'items.cover': '件' }), /cover 合计 3/);
+});
+
+it('排名行带上来源写明的字段含义；篇幅不够时先留逐个对象的比率排名，顺序不变', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({ id: 'M' + i, site: i % 2 ? 'A' : 'B', good: 50 + i, total: 97, rate: (50 + i) / 97 }));
+  const { facts, lead } = digestData({ list: rows }, { meanings: { 'list.rate': '合格率' } });
+  const ranking = facts.find((x) => x.includes('rate（合格率） 从大到小'))!;
+  assert.ok(lead.has(ranking));
+  assert.ok(facts.indexOf(ranking) > 0);
+  const limit = ranking.length + facts[0].length + 10;
+  assert.ok(!fitFacts(facts, limit).includes(ranking), '不指定时按顺序放，排名会被挤掉');
+  const kept = fitFacts(facts, limit, lead);
+  assert.ok(kept.includes(ranking));
+  assert.deepEqual(kept.filter((x) => facts.includes(x)), facts.filter((x) => kept.includes(x)));
 });

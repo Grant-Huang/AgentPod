@@ -23,6 +23,7 @@ import { SnapshotLedger } from '../world/snapshotLedger.ts';
 import { TimeSliceLedger } from '../world/timeSliceLedger.ts';
 import { absentObjects, digestData, fitFacts, type Compared } from './dataDigest.ts';
 import { throwIfAborted } from './abort.ts';
+import { asksQuestion } from './directAnswer.ts';
 import { MATERIAL_CAPS } from './documentPlan.ts';
 import { digestOf, emptyColumns, emptyFields } from './evidenceManifest.ts';
 import { hasMore, readToEnd, windowGap, windowOf, type Windowed } from './worldPages.ts';
@@ -69,6 +70,8 @@ const backgroundNote = (c: DataContext) => (c.background ? '\n此前对话（只
 const SQL_ROWS = 50;
 const MAX_WORLD_TURNS = 8;
 const MAX_WORLD_CALLS = 14;
+/** 首轮最多留几份读取；其余名额留给核对提问后补读，否则首轮选错了查询就没有机会改 */
+const FIRST_WORLD_READS = 6;
 
 const cell = (v: unknown): string => (v === null || v === undefined ? '空值' : typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\s+/g, ' ');
 const row = (o: Record<string, unknown>) => Object.entries(o).map(([k, v]) => k + '=' + cell(v)).join('；');
@@ -124,10 +127,10 @@ function fit(head: string[], body: string[], limit: number, note = ''): string {
 const WHOLE_NOTE = '；上面“合计”开头的行按读回的全部行计算';
 
 /** 合计排在明细前面。整份放得下就全部列出；放不下时合计才让出一半篇幅给明细 */
-export function summaryFirst(head: string[], summary: string[], lines: string[], limit: number): string {
+export function summaryFirst(head: string[], summary: string[], lines: string[], limit: number, lead?: ReadonlySet<string>): string {
   const whole = fit([...head, ...summary], lines, limit);
   if (whole.length <= limit && !whole.includes(CUT_MARK)) return whole;
-  return fit([...head, ...fitFacts(summary, limit / 2)], lines, limit, summary.length ? WHOLE_NOTE : '');
+  return fit([...head, ...fitFacts(summary, limit / 2, lead)], lines, limit, summary.length ? WHOLE_NOTE : '');
 }
 
 /**
@@ -138,9 +141,9 @@ function withDigest(head: string[], data: unknown, partial: boolean, limit: numb
   const whole = fit(head, body, limit);
   const cut = whole.includes(CUT_MARK);
   const room = Math.floor(cut ? limit / 2 : Math.min(limit / 2, limit - whole.length - 100));
-  const { facts, lines } = digestData(data, { partial });
+  const { facts, lines, lead } = digestData(data, { partial });
   if (room < 200 || !facts.length) return whole;
-  return fit([...head, ...fitFacts(facts, room)], cut ? lines : body, limit, WHOLE_NOTE);
+  return fit([...head, ...fitFacts(facts, room, lead)], cut ? lines : body, limit, WHOLE_NOTE);
 }
 
 function material(kind: NonNullable<UploadedDocumentContext['data']>['kind'], n: number, title: string, about: string, text: string, trace: EvidenceTrace, tables?: DataTables): UploadedDocumentContext {
@@ -255,6 +258,31 @@ const WORLD_RULES =
   '有的查询会返回 listed：它已记入取数清单，等你说完成后一次取齐，数据不会显示给你，不需要分页，也不要再查。' +
   '清单里有内容时，最后不回复“完成”，改为只回复单个 JSON 对象 {"required":["R1"]}，列出缺了就无法回答写作要求的编号；其余是有更好、没有也能写的。';
 
+/** 字段含义的第一个分句；太长的不是名称，不取 */
+const shortMeaning = (meaning: string) => { const m = meaning.split(/[；;，,。：:（(]/)[0].trim(); return m.length <= 16 ? m : ''; };
+/** 一个业务系统的查询目录最多多少字 */
+const DIRECTORY_CHARS = 10_000;
+
+/**
+ * 还没有读过的查询各能给出哪些数据。规划时看到的能力卡片太长，只写字段个数，
+ * 模型只能凭查询名称猜，想不到同一类数据也放在别的主题的查询里。
+ */
+async function unreadDirectory(worldId: string, read: Set<string>): Promise<string> {
+  const { operations } = await getWorldRegistry().visibleOperations(worldId).catch(() => ({ operations: [] }));
+  const lines = operations.filter((o) => o.kind === 'query' && o.status === 'enabled' && !isKnowledgeOperation(o) && !read.has(worldId + ' ' + o.id))
+    .map((o) => o.id + ' ' + o.label + '：' + [...new Set((o.fields ?? []).map((f) => shortMeaning(f.meaning)).filter(Boolean))].join('、'));
+  if (!lines.length) return '';
+  // 放不下时每个查询都少写几个字段，不整条丢掉
+  const room = Math.floor(DIRECTORY_CHARS / lines.length);
+  const whole = lines.join('\n').length <= DIRECTORY_CHARS;
+  return worldId + ' 里还没有读过的查询和各自的字段：\n' + lines.map((x) => (whole || x.length <= room ? x : x.slice(0, room) + '…')).join('\n');
+}
+
+const coverageCheck = (prompt: string, directory: string) =>
+  '先不要结束，核对一遍。写作要求：' + prompt.slice(0, 1200) + '\n把里面的提问拆成一个个小问题，逐个找出由哪次读取的哪个字段回答。问“哪个、哪台、哪些”的，要有逐个对象的数据才算，只有总数或只有其中一个对象的不算。\n' +
+  (directory ? directory + '\n同一类数据可能放在别的主题的查询里，按上面的字段找，不要只看查询的名称。\n' : '') +
+  '还缺数据的小问题，现在补读，最多补 ' + (MATERIAL_CAPS.world.items - FIRST_WORLD_READS) + ' 份；读取失败的，按报错改好参数再试，时间照抄已返回的 from，没有必要就不填。不缺就不要再读。然后按原来的要求结束。';
+
 /** 业务知识写进素材的篇幅 */
 const KNOWLEDGE_CHARS = 4000;
 /** 写进素材的数据先取这么多再精简；给规划模型看的和留给追问复用的仍按工具层的默认上限 */
@@ -274,12 +302,15 @@ export function shareRoom(wanted: number[], total: number): number[] {
 }
 
 /** 素材里写明单位、含义和空值含义，写作时不必猜字段 */
-async function fieldNotes(tool: string, args: Record<string, unknown>): Promise<{ label?: string; fields: string; units?: Record<string, string> }> {
+async function fieldNotes(tool: string, args: Record<string, unknown>): Promise<{ label?: string; fields: string; units?: Record<string, string>; meanings?: Record<string, string> }> {
   try {
     const { operations } = await getWorldRegistry().visibleOperations(String(args.world_id ?? ''));
     const op = operations.find((o) => (tool === 'world_query' ? o.kind === 'query' && o.id === args.operation
       : o.kind === 'observe' && o.objectType === args.object_type && o.mode === (args.object_id ? 'get' : 'list')));
-    return { label: op?.label, units: Object.fromEntries((op?.fields ?? []).flatMap((f) => (f.unit ? [[f.name, f.unit]] : []))), fields: (op?.fields ?? []).map((f) =>
+    return { label: op?.label, units: Object.fromEntries((op?.fields ?? []).flatMap((f) => (f.unit ? [[f.name, f.unit]] : []))),
+      // 只取第一个分句：放在排名行里要短，完整说明仍在“字段说明”
+      meanings: Object.fromEntries((op?.fields ?? []).flatMap((f) => { const m = shortMeaning(f.meaning); return m ? [[f.name, m]] : []; })),
+      fields: (op?.fields ?? []).map((f) =>
       f.name + '：' + f.meaning + (f.unit ? '（单位 ' + f.unit + '）' : '') + (f.nullMeans ? '，空值表示' + f.nullMeans : '')).join('；').slice(0, 1500) };
   } catch {
     return { fields: '' };
@@ -300,7 +331,7 @@ function partialResult(r: Record<string, unknown>): boolean {
 /** 先备好内容，等各份素材都读完、篇幅分好后再截断成文 */
 async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>, r: Record<string, unknown>, n: number,
   pack?: PackRead['trace'], use = ''): Promise<(limit: number, comparison?: string[]) => UploadedDocumentContext> {
-  const { label, fields, units } = await fieldNotes(tool, args);
+  const { label, fields, units, meanings } = await fieldNotes(tool, args);
   const source = String(r.source ?? '业务系统') + ' [' + r.world_id + ']';
   const what = label ?? String(args.operation ?? args.object_type ?? '读取');
   const params = tool === 'world_query' ? String(args.arguments_json ?? '') || JSON.stringify(args.arguments ?? {}) : JSON.stringify({ ...args, world_id: undefined });
@@ -324,8 +355,8 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
     ...(fields ? ['字段说明：' + fields] : []),
   ];
   // 业务知识是文字，没有可算的内容；其余由代码精简并算好合计
-  const { facts, lines } = use ? { facts: [], lines: dataLines(r.data ?? r.objects) }
-    : digestData(r.data ?? r.objects, { partial: partialResult(r), units });
+  const { facts, lines, lead } = use ? { facts: [], lines: dataLines(r.data ?? r.objects), lead: undefined }
+    : digestData(r.data ?? r.objects, { partial: partialResult(r), units, meanings });
   const about = [source, what, time.business, time.site, time.received, scope === '范围未声明' ? scope : '范围：' + scope, r.truncated && '已截断', r.maturity_note && '未经来源侧验收'].filter(Boolean).join(' · ');
   const data = r.data ?? r.objects;
   const cut = [hasMore(data) && r.pages_note, r.truncated && '结果已截断', r.page_limit && '本页最多 ' + r.page_limit + ' 条'].filter(Boolean).join('；');
@@ -345,7 +376,7 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
   const tables = dataTables(r.data ?? r.objects, what, cut);
   return (limit, comparison) => {
     const summary = [...(comparison ?? []), ...facts];
-    return material('world', n, '业务系统：' + what, about, summaryFirst(head, summary, lines, limit), trace, tables);
+    return material('world', n, '业务系统：' + what, about, summaryFirst(head, summary, lines, limit, lead), trace, tables);
   };
 }
 
@@ -430,6 +461,8 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
   };
   const messages: GatewayTurnMessage[] = [{ role: 'user', text: '写作要求：' + c.prompt.slice(0, 2000) + backgroundNote(c) + '\n已连接的业务系统：' + JSON.stringify(worlds) }];
   let calls = 0;
+  /** 这一轮规划最多留到几份 */
+  let cap = FIRST_WORLD_READS;
   let stopped = '';
   let answered = '';
   /** 让模型规划并读取，直到它说完成或到达上限；补取时接着用同一段对话 */
@@ -474,7 +507,7 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
         if (item) {
           listed.push(item);
           answer({ ok: true, listed: item.key, note: '已记入取数清单，稍后一次取齐' });
-          if (drafts.length + taken + listed.length >= MATERIAL_CAPS.world.items || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
+          if (drafts.length + taken + listed.length >= cap || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
           continue;
         }
         const callId = 'world_material_' + Date.now() + '_' + calls;
@@ -509,13 +542,27 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
           drafts.push(draft);
           compared.push({ title: draft(Infinity).fileName, source: args.world_id + String(args.operation ?? args.object_type), value: whole.data ?? whole.objects, cut: partialResult(whole), window: windowOf(whole) });
         }
-        if (drafts.length + taken + listed.length >= MATERIAL_CAPS.world.items || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
+        if (drafts.length + taken + listed.length >= cap || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
       }
     }
     // 模型还没说完成，轮数就用完了：同样是没有取全
     stopped ||= '已达到规划轮数上限';
   };
   await plan(MAX_WORLD_TURNS);
+  // 模型常按系统和字段大类选查询，读满了才发现某个小问题没有数据；有明确提问时核对一次，缺了就补
+  if (asksQuestion(c.prompt) && drafts.length + listed.length) {
+    const before = { stopped, answered };
+    stopped = '';
+    answered = '';
+    cap = MATERIAL_CAPS.world.items;
+    calls = Math.min(calls, MAX_WORLD_CALLS - 4);
+    const read = new Set([...reads.map((x) => x.args.world_id + ' ' + x.args.operation), ...listed.map((x) => x.worldId + ' ' + x.operation)]);
+    const directory = (await Promise.all([...usable].map((id) => unreadDirectory(id, read)))).filter(Boolean).join('\n');
+    messages.push({ role: 'user', text: coverageCheck(c.prompt, directory) });
+    await plan(3);
+    // 核对这一步没有跑成：首轮没读全的说明要保留
+    if (!answered) { answered = before.answered; stopped ||= before.stopped; }
+  }
 
   const held: string[] = [];
   if (listed.length) {
@@ -582,13 +629,14 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
   }
   const comparisons = compared.map((x) => [windowGap(x, compared), absentObjects(x, compared)].filter((t): t is string => !!t));
   // 40：截断说明占的字数
-  const rooms = shareRoom(drafts.map((d, i) => d(Infinity, comparisons[i]).charCount + 40), MATERIAL_CAPS.world.chars);
+  const room = MATERIAL_CAPS.world.chars / MATERIAL_CAPS.world.items * Math.max(FIRST_WORLD_READS, drafts.length);
+  const rooms = shareRoom(drafts.map((d, i) => d(Infinity, comparisons[i]).charCount + 40), room);
   const docs = drafts.map((d, i) => d(rooms[i], comparisons[i]));
   // 只在有业务数据时附上：只有知识、没有数据，不能算取到了材料
   const missed: string[] = [];
   for (const worldId of new Set(reads.map((x) => String(x.args.world_id)))) {
     throwIfAborted(signal);
-    const found = await confirmedKnowledge(worldId, c.prompt, docs.length + 1, MATERIAL_CAPS.world.chars - docs.reduce((sum, d) => sum + d.charCount, 0));
+    const found = await confirmedKnowledge(worldId, c.prompt, docs.length + 1, room - docs.reduce((sum, d) => sum + d.charCount, 0));
     if (found.problem) missed.push(found.problem);
     if (found.doc && found.read) {
       recordQuery(c.queryLog, found.read);
