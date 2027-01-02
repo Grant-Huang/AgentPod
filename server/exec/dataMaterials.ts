@@ -29,6 +29,7 @@ import { digestOf, emptyColumns, emptyFields } from './evidenceManifest.ts';
 import { acceptedArgs, hasMore, mentionsPeriod, reached, readToEnd, windowArgs, windowGap, windowOf, windowsToAlign, type Windowed } from './worldPages.ts';
 import { fetchListed, isSourceGap, openAlignments, worthRepeating, type ListedRead, type PackRead, type ReadFailure } from './evidencePack.ts';
 import { modelObject } from './modelOutput.ts';
+import { parseSources, shortMeaning, sourceProblem, type QueryCard, type QuestionSource, type ReadValue } from './questionCoverage.ts';
 import { recordQuery, worldRecord, type QueryRecord, type WorldQueryRecord } from './queryReuse.ts';
 
 export interface SourceResult {
@@ -258,30 +259,28 @@ const WORLD_RULES =
   '有的查询会返回 listed：它已记入取数清单，等你说完成后一次取齐，数据不会显示给你，不需要分页，也不要再查。' +
   '清单里有内容时，最后不回复“完成”，改为只回复单个 JSON 对象 {"required":["R1"]}，列出缺了就无法回答写作要求的编号；其余是有更好、没有也能写的。';
 
-/** 字段含义的第一个分句；太长的不是名称，不取 */
-const shortMeaning = (meaning: string) => { const m = meaning.split(/[；;，,。：:（(]/)[0].trim(); return m.length <= 16 ? m : ''; };
-/** 一个业务系统的查询目录最多多少字 */
+/** 全部查询的目录最多多少字 */
 const DIRECTORY_CHARS = 10_000;
 
-/**
- * 还没有读过的查询各能给出哪些数据。规划时看到的能力卡片太长，只写字段个数，
- * 模型只能凭查询名称猜，想不到同一类数据也放在别的主题的查询里。
- */
-async function unreadDirectory(worldId: string, read: Set<string>): Promise<string> {
+/** 可以用来取数的查询；规划时看到的能力卡片太长，只写字段个数，核对提问时要看字段 */
+async function queryCards(worldId: string): Promise<(QueryCard & { worldId: string })[]> {
   const { operations } = await getWorldRegistry().visibleOperations(worldId).catch(() => ({ operations: [] }));
-  const lines = operations.filter((o) => o.kind === 'query' && o.status === 'enabled' && !isKnowledgeOperation(o) && !read.has(worldId + ' ' + o.id))
-    .map((o) => o.id + ' ' + o.label + '：' + [...new Set((o.fields ?? []).map((f) => shortMeaning(f.meaning)).filter(Boolean))].join('、'));
-  if (!lines.length) return '';
-  // 放不下时每个查询都少写几个字段，不整条丢掉
-  const room = Math.floor(DIRECTORY_CHARS / lines.length);
-  const whole = lines.join('\n').length <= DIRECTORY_CHARS;
-  return worldId + ' 里还没有读过的查询和各自的字段：\n' + lines.map((x) => (whole || x.length <= room ? x : x.slice(0, room) + '…')).join('\n');
+  return operations.filter((o) => o.kind === 'query' && o.status === 'enabled' && !isKnowledgeOperation(o)).map((o) => ({ id: o.id, label: o.label, fields: o.fields, worldId }));
 }
 
-const coverageCheck = (prompt: string, directory: string) =>
-  '先不要结束，核对一遍。写作要求：' + prompt.slice(0, 1200) + '\n把里面的提问拆成一个个小问题，逐个找出由哪次读取的哪个字段回答。问“哪个、哪台、哪些”的，要有逐个对象的数据才算，只有总数或只有其中一个对象的不算。\n' +
-  (directory ? directory + '\n同一类数据可能放在别的主题的查询里，按上面的字段找，不要只看查询的名称。\n' : '') +
-  '还缺数据的小问题，现在补读，最多补 ' + (MATERIAL_CAPS.world.items - FIRST_WORLD_READS) + ' 份；读取失败的，按报错改好参数再试，时间照抄已返回的 from，没有必要就不填。不缺就不要再读。然后按原来的要求结束。';
+/** 每个查询一行，写明各有哪些字段；放不下时先满足短的，不整条丢掉 */
+function queryDirectory(cards: (QueryCard & { worldId: string })[], read: Set<string>): string {
+  const lines = cards.map((o) => o.id + ' ' + o.label + (read.has(o.worldId + ' ' + o.id) ? '（已读）' : '') + '：' + [...new Set((o.fields ?? []).map((f) => shortMeaning(f.meaning)).filter(Boolean))].join('、'));
+  const rooms = shareRoom(lines.map((x) => x.length), DIRECTORY_CHARS);
+  return lines.map((x, i) => (x.length <= rooms[i] ? x : x.slice(0, rooms[i]) + '…')).join('\n');
+}
+
+const sourceRequest = (prompt: string, directory: string, listed: boolean) =>
+  '先不要结束，也先不要读取。写作要求：' + prompt.slice(0, 1200) + '\n把里面的提问逐句列出来，一个问句一条，问了两件事的拆成两条，没有问到的不要加。逐条写明由哪个查询的哪个字段回答，只回复单个 JSON 对象：\n' +
+  '{"answers":[{"question":"小问题","operation":"查询编号","object":"对象的名称或编号字段","field":"回答问题的字段"}]' + (listed ? ',"required":["R1"]' : '') + '}\n' +
+  '可选的查询和各自的字段：\n' + directory + '\n' +
+  '写最直接回答它的那个：来源自己已经给出判定或排名的，优先于拿别的数据推断。没读过的也可以写，随后会让你补读。同一类数据可能放在别的主题的查询里，按字段找，不要只看查询的名称。' +
+  '字段名称照抄，一格只写一个。问“哪个、哪台、哪些”的，object 写问的那种对象的编号或名称字段，要和 field 在同一个查询、同一组明细里；问设备就要有逐台设备的数据，问环节就要有逐个环节的，按别的东西分组的不算。其他问题 object 写空字符串。确实没有的，operation 写空字符串。';
 
 /** 业务知识写进素材的篇幅 */
 const KNOWLEDGE_CHARS = 4000;
@@ -616,17 +615,40 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
     stopped ||= '已达到规划轮数上限';
   };
   await plan(MAX_WORLD_TURNS);
-  // 模型常按系统和字段大类选查询，读满了才发现某个小问题没有数据；有明确提问时核对一次，缺了就补
+  // 模型常按系统和字段大类选查询，读满了才发现某个小问题没有数据。有明确提问时让它逐个写明依据，由代码核实，不成立的补读
+  let sources: QuestionSource[] = [];
+  let cards: QueryCard[] = [];
+  /** 依据不成立的小问题；清单里登记了、还没取回的按已读处理 */
+  const unsupported = () => {
+    const got: ReadValue[] = [...reads.map((x, i) => ({ operation: String(x.args.operation), value: compared[i].value })), ...listed.map((x) => ({ operation: x.operation }))];
+    return sources.flatMap((x) => { const bad = sourceProblem(x, cards, got); return bad ? [{ question: x.question, ...bad }] : []; });
+  };
   if (asksQuestion(c.prompt) && drafts.length + listed.length) {
     const before = { stopped, answered };
-    stopped = '';
-    answered = '';
-    cap = MATERIAL_CAPS.world.items;
-    calls = Math.min(calls, MAX_WORLD_CALLS - 4);
+    const all = (await Promise.all([...usable].map(queryCards))).flat();
     const read = new Set([...reads.map((x) => x.args.world_id + ' ' + x.args.operation), ...listed.map((x) => x.worldId + ' ' + x.operation)]);
-    const directory = (await Promise.all([...usable].map((id) => unreadDirectory(id, read)))).filter(Boolean).join('\n');
-    messages.push({ role: 'user', text: coverageCheck(c.prompt, directory) });
-    await plan(3);
+    cards = all;
+    const next = (text: string, turns: number) => {
+      stopped = '';
+      answered = '';
+      cap = MATERIAL_CAPS.world.items;
+      calls = Math.min(calls, MAX_WORLD_CALLS - 4);
+      messages.push({ role: 'user', text });
+      return plan(turns);
+    };
+    await next(sourceRequest(c.prompt, queryDirectory(all, read), listed.length > 0), 3);
+    sources = parseSources(answered) ?? [];
+    const mapped = { answered, listed: listed.length };
+    const missing = unsupported();
+    if (missing.length && drafts.length + listed.length < cap) {
+      messages.push({ role: 'assistant', text: answered });
+      await next('下面的小问题还没有依据，现在补读，最多 ' + (cap - drafts.length - listed.length) + ' 份：\n' + missing.map((x) => '- ' + x.question + '：' + x.why).join('\n') +
+        '\n读取失败的，按报错改好参数再试，时间照抄已返回的 from，没有必要就不填。没有这个字段的，改写字段名或换别的查询；全是空值的，空值本身就是答案时不用换，否则换别的查询；来源确实没有的不用再找。补完后' +
+        '重新回复完整的 JSON 对象，格式和刚才一样，所有问题都要写。', 4);
+      sources = parseSources(answered) ?? sources;
+      // 没有重新给出必需项：清单没有变时沿用刚才的，变了就全部按必需处理
+      if (!answered && mapped.listed === listed.length) answered = mapped.answered;
+    }
     // 核对这一步没有跑成：首轮没读全的说明要保留
     if (!answered) { answered = before.answered; stopped ||= before.stopped; }
   }
@@ -695,6 +717,8 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
       } else errors.push(f.listed.label + '：' + f.reason);
     }
   }
+  // 取齐以后再核一次：登记的可能没取回，取回的可能全是空值
+  const open = unsupported().filter((x) => x.missing);
   const comparisons = compared.map((x) => [windowGap(x, compared), absentObjects(x, compared)].filter((t): t is string => !!t));
   // 40：截断说明占的字数
   const room = MATERIAL_CAPS.world.chars / MATERIAL_CAPS.world.items * Math.max(FIRST_WORLD_READS, drafts.length);
@@ -713,7 +737,7 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
     }
   }
   const problems = docs.length
-    ? [...missed, errors.length ? '业务系统有 ' + errors.length + ' 次读取失败：' + errors[0] : '', stopped ? '业务系统取证达到读取上限，可能不完整' : ''].filter(Boolean)
+    ? [...missed, ...open.map((x) => '提问「' + x.question + '」没有找到能回答的数据：' + x.why), errors.length ? '业务系统有 ' + errors.length + ' 次读取失败：' + errors[0] : '', stopped ? '业务系统取证达到读取上限，可能不完整' : ''].filter(Boolean)
     : [held[0] ?? errors[0] ?? '没有读到相关数据'];
   return { docs, problems, reads, held: [...new Set(held)] };
 }
