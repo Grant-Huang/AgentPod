@@ -370,6 +370,15 @@ function query(a) {
     const next = offset + page.length < all.length ? offset + page.length : undefined;
     return reply({ ...base, orders: page, ...(next === undefined ? {} : { next_offset: next }) });
   }
+  // WINDOWS=on：设备损失默认统计近 1 天，质量良率默认近 7 天；起点早于 7 天前的拒绝，回包写明实际起止
+  if (process.env.WINDOWS === 'on' && /\.(equipment\.losses|quality\.yield)$/.test(op.id)) {
+    const to = Date.parse('2026-12-27T17:01:00Z');
+    const day = 24 * 3600_000;
+    const from = args.from ? Date.parse(args.from) : to - (op.id.endsWith('.losses') ? 1 : 7) * day;
+    if (!(from >= to - 7 * day)) return err('INVALID_ARGUMENT');
+    const week = from === to - 7 * day;
+    return reply({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), items: [{ id: 'M1', good: week ? 100 : 10, seen: week ? 120 : 20 }, { id: 'M2', good: week ? 281 : 39, seen: week ? 390 : 60 }] });
+  }
   if (op.id.endsWith('.equipment.losses')) {
     // 仿真按整分钟提交，截面那一分钟已经完整；实时来源只到截面时刻
     if (Date.parse(args.to) > Date.parse(at(committed + (TIME_KIND === 'run' ? 1 : 0)))) return err('INVALID_ARGUMENT');
