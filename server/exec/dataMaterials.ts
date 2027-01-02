@@ -26,7 +26,7 @@ import { throwIfAborted } from './abort.ts';
 import { asksQuestion } from './directAnswer.ts';
 import { MATERIAL_CAPS } from './documentPlan.ts';
 import { digestOf, emptyColumns, emptyFields } from './evidenceManifest.ts';
-import { hasMore, readToEnd, windowGap, windowOf, type Windowed } from './worldPages.ts';
+import { acceptedArgs, hasMore, mentionsPeriod, reached, readToEnd, windowArgs, windowGap, windowOf, windowsToAlign, type Windowed } from './worldPages.ts';
 import { fetchListed, isSourceGap, openAlignments, worthRepeating, type ListedRead, type PackRead, type ReadFailure } from './evidencePack.ts';
 import { modelObject } from './modelOutput.ts';
 import { recordQuery, worldRecord, type QueryRecord, type WorldQueryRecord } from './queryReuse.ts';
@@ -422,6 +422,17 @@ async function confirmedKnowledge(worldId: string, prompt: string, n: number, ro
   return { read, doc: (await worldMaterial('world_query', args, sorted, n, undefined, KNOWLEDGE_USE))(Math.max(MIN_KNOWLEDGE_CHARS, Math.min(KNOWLEDGE_CHARS, room))) };
 }
 
+/** 除了时间段和分页，两次查询的条件相同 */
+function sameScope(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const scope = (x: Record<string, unknown>) => {
+    const parsed = parseQueryArguments(x);
+    if (!parsed.ok) return;
+    const { from: _from, to: _to, limit: _limit, cursor: _cursor, offset: _offset, ...rest } = parsed.value;
+    return JSON.stringify(Object.entries(rest).sort(([m], [n]) => (m < n ? -1 : 1)));
+  };
+  return scope(a) !== undefined && scope(a) === scope(b);
+}
+
 export async function gatherWorld(c: DataContext): Promise<SourceResult> {
   const { emit, signal } = c;
   if (!hasConfiguredWorlds()) return { docs: [], problems: ['没有已连接的业务系统'] };
@@ -439,6 +450,8 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
   /** 读到的素材；篇幅等全部读完再分 */
   const drafts: ((limit: number, comparison?: string[]) => UploadedDocumentContext)[] = [];
   const reads: WorldQueryRecord[] = [];
+  /** 素材编号只增不减：统一时间段时可能去掉重复的一份，按份数编号会撞号 */
+  let docSerial = 0;
   /** 与 drafts 一一对应，取齐后互相比对有没有缺记录的对象 */
   const compared: (Compared & Windowed)[] = [];
   const errors: string[] = [];
@@ -465,6 +478,60 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
   let cap = FIRST_WORLD_READS;
   let stopped = '';
   let answered = '';
+  /** 读一份数据；普通查询有多页时接着读到末页 */
+  const readWhole = async (tool: WorldToolName, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const readOne = (a: Record<string, unknown>) => runWorldTool(tool, a, { ...ledgers, maxResultChars: FULL_RESULT_CHARS });
+    const first = await readOne(args);
+    const parsed = parseQueryArguments(args);
+    if (tool !== 'world_query' || !parsed.ok) return first;
+    return readToEnd(first, parsed.value, await parametersOf(args), (next) => {
+      throwIfAborted(signal);
+      return readOne({ world_id: args.world_id, operation: args.operation, arguments_json: JSON.stringify(next) });
+    });
+  };
+  const parametersOf = async (args: Record<string, unknown>) =>
+    (await getWorldRegistry().card(String(args.world_id)).catch(() => undefined))?.operations.find((o) => o.id === args.operation)?.parameters;
+  /** 提问没说时间时，把默认时间段不同的几份重读成同一段；读不成就保留原来的，素材里照旧写明时间段不同 */
+  const alignWindows = async () => {
+    const all = await Promise.all(reads.map(async (x, i) => {
+      const parsed = parseQueryArguments(x.args);
+      const names = (await parametersOf(x.args))?.map((p) => p.name) ?? [];
+      return { ...compared[i], source: String(x.args.world_id), own: !parsed.ok || 'from' in parsed.value || 'to' in parsed.value, adjustable: x.tool === 'world_query' && names.includes('from') };
+    }));
+    const repeated: number[] = [];
+    for (const { index, window } of windowsToAlign(all)) {
+      throwIfAborted(signal);
+      const before = reads[index].args;
+      // 模型已经按目标时间段读过同一个查询：默认时间段的那份是多余的，留着会让同一个数出现两种答案
+      if (reads.some((x, i) => i !== index && !repeated.includes(i) && x.args.world_id === before.world_id && x.args.operation === before.operation && sameScope(x.args, before) && reached({ ok: true, data: compared[i].window }, window))) {
+        repeated.push(index);
+        continue;
+      }
+      const parsed = parseQueryArguments(before);
+      if (!parsed.ok) continue;
+      let args = before;
+      const traceId = 'world_window_' + Date.now() + '_' + index;
+      const t0 = Date.now();
+      emit({ type: 'tool_call', step: 0, traceId, tool: 'world_query', purpose: '统一时间段重读「' + before.world_id + '」' + String(before.operation).slice(0, 60) });
+      let whole: Record<string, unknown> = {};
+      for (const next of windowArgs(parsed.value, compared[index].window!, window)) {
+        args = { world_id: before.world_id, operation: before.operation, arguments_json: JSON.stringify(next) };
+        whole = await readWhole('world_query', args);
+        // 只有参数被拒才换一个起点再试；别的失败再试也没有用
+        if (whole.code !== 'INVALID_ARGUMENT') break;
+      }
+      const res = capForModel(whole);
+      const read = reached(whole, window) ? worldRecord('world_query', args, res) : undefined;
+      emit({ type: 'tool_result', step: 0, traceId, tool: 'world_query', ok: Boolean(read), durationMs: Date.now() - t0,
+        detail: read ? worldReadDetail('world_query', res) : undefined, error: read ? undefined : '没有读成同一时间段，沿用原来的数据' });
+      if (!read) continue;
+      recordQuery(c.queryLog, read);
+      reads[index] = read;
+      drafts[index] = await worldMaterial('world_query', args, whole, ++docSerial);
+      compared[index] = { ...compared[index], value: whole.data ?? whole.objects, cut: partialResult(whole), window: windowOf(whole) };
+    }
+    for (const i of repeated.sort((a, b) => b - a)) for (const list of [reads, drafts, compared]) list.splice(i, 1);
+  };
   /** 让模型规划并读取，直到它说完成或到达上限；补取时接着用同一段对话 */
   const plan = async (turns: number) => {
     for (let turn = 0; turn < turns && !stopped; turn++) {
@@ -513,16 +580,15 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
         const callId = 'world_material_' + Date.now() + '_' + calls;
         const t0 = Date.now();
         emit({ type: 'tool_call', step: 0, traceId: callId, tool, purpose: '业务系统取证「' + args.world_id + '」' + String(args.operation ?? args.object_type ?? '').slice(0, 60) });
-        const readOne = (a: Record<string, unknown>) => runWorldTool(tool, a, { ...ledgers, maxResultChars: FULL_RESULT_CHARS });
-        let whole = await readOne(args);
-        const parsed = parseQueryArguments(args);
-        if (tool === 'world_query' && parsed.ok) {
-          const card = await getWorldRegistry().card(String(args.world_id)).catch(() => undefined);
-          const parameters = card?.operations.find((o) => o.id === args.operation)?.parameters;
-          whole = await readToEnd(whole, parsed.value, parameters, (next) => {
-            throwIfAborted(signal);
-            return readOne({ world_id: args.world_id, operation: args.operation, arguments_json: JSON.stringify(next) });
-          });
+        let used = args;
+        let whole = await readWhole(tool, args);
+        const given = parseQueryArguments(args);
+        if (tool === 'world_query' && whole.ok !== true && whole.code === 'INVALID_ARGUMENT' && given.ok && !mentionsPeriod(c.prompt)) {
+          for (const again of acceptedArgs(given.value, compared.filter((_, i) => reads[i].args.world_id === args.world_id).map((x) => x.window))) {
+            const next = { world_id: args.world_id, operation: args.operation, arguments_json: JSON.stringify(again) };
+            const retried = await readWhole(tool, next);
+            if (retried.ok === true) { whole = retried; used = next; break; }
+          }
         }
         // 素材用完整结果；交给规划模型的和留给追问复用的不放宽
         const res = capForModel(whole);
@@ -531,14 +597,15 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
           detail: ok ? (tool === 'world_describe' ? res.count + ' 项操作' : worldReadDetail(tool, res)) : undefined, error: ok ? undefined : res.code + '：' + res.error });
         // 时间段和前面读的不一样时当场告诉规划模型，它可以用同一时间段重读
         const gap = ok ? windowGap({ title: '', window: windowOf(whole) }, compared) : undefined;
-        answer(gap ? { ...res, window_note: gap + '。需要放在一起比较时，用相同的 from、to 重读其中一份' } : res);
+        answer({ ...res, ...(used !== args ? { arguments_note: '来源不接受原来填的起止时间，已改用 ' + used.arguments_json } : {}),
+          ...(gap ? { window_note: gap + '。需要放在一起比较时，用相同的 from、to 重读其中一份' } : {}) });
         if (!ok) errors.push(String(res.error));
         // 试算快照只给引用、不给内容，不能当素材
-        const read = worldRecord(tool, args, res);
+        const read = worldRecord(tool, used, res);
         if (read && (res.data || res.objects)) {
           recordQuery(c.queryLog, read);
           reads.push(read);
-          const draft = await worldMaterial(tool, args, whole, drafts.length + 1);
+          const draft = await worldMaterial(tool, used, whole, ++docSerial);
           drafts.push(draft);
           compared.push({ title: draft(Infinity).fileName, source: args.world_id + String(args.operation ?? args.object_type), value: whole.data ?? whole.objects, cut: partialResult(whole), window: windowOf(whole) });
         }
@@ -563,6 +630,7 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
     // 核对这一步没有跑成：首轮没读全的说明要保留
     if (!answered) { answered = before.answered; stopped ||= before.stopped; }
   }
+  if (!mentionsPeriod(c.prompt)) await alignWindows();
 
   const held: string[] = [];
   if (listed.length) {
@@ -615,7 +683,7 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
       if (!read) continue;
       recordQuery(c.queryLog, read);
       reads.push(read);
-      const draft = await worldMaterial('world_query', args, result, drafts.length + 1, trace);
+      const draft = await worldMaterial('world_query', args, result, ++docSerial, trace);
       drafts.push(draft);
       compared.push({ title: draft(Infinity).fileName, source: x.worldId + x.operation, value: result.data, cut: partialResult(result), window: windowOf(result) });
       for (const a of required.has(x.key) ? openAlignments(trace.alignments) : []) held.push('口径需要确认：' + x.label + '，' + alignmentText(a));
@@ -636,7 +704,7 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
   const missed: string[] = [];
   for (const worldId of new Set(reads.map((x) => String(x.args.world_id)))) {
     throwIfAborted(signal);
-    const found = await confirmedKnowledge(worldId, c.prompt, docs.length + 1, room - docs.reduce((sum, d) => sum + d.charCount, 0));
+    const found = await confirmedKnowledge(worldId, c.prompt, ++docSerial, room - docs.reduce((sum, d) => sum + d.charCount, 0));
     if (found.problem) missed.push(found.problem);
     if (found.doc && found.read) {
       recordQuery(c.queryLog, found.read);

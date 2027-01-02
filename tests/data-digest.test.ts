@@ -203,3 +203,11 @@ it('排名行带上来源写明的字段含义；篇幅不够时先留逐个对�
   assert.ok(kept.includes(ranking));
   assert.deepEqual(kept.filter((x) => facts.includes(x)), facts.filter((x) => kept.includes(x)));
 });
+
+it('比率排名写明每个对象的分子分母，样本大小看得出来；认不出由哪两列相除时不写', () => {
+  const rows = [['M1', 10, 20], ['M2', 281, 390], ['M3', 1000, 2000]].map(([id, good, seen]) => ({ id, good, seen, rate: Number(good) / Number(seen) }));
+  const line = (list: object[]) => digestData({ list }, { meanings: { 'list.good': '合格件数', 'list.seen': '检验件数' } }).facts.find((x) => x.includes('rate 从大到小'))!;
+  assert.match(line(rows), /M2（281÷390） 0\.721；M1（10÷20）、M3（1000÷2000） 并列 0\.5/);
+  assert.match(line(rows), /括号里是 good（合格件数）÷seen（检验件数），写某一个的比率时一并写出/);
+  assert.doesNotMatch(line(rows.map(({ id, rate }) => ({ id, rate }))), /÷|括号/);
+});

@@ -77,3 +77,61 @@ export function windowGap(target: Windowed, others: Windowed[]): string | undefi
   return '时间段不同：这份是 ' + span(own) + '；' + differ.slice(0, MAX_NAMED).map((x) => '「' + x.title + '」是 ' + span(x.window!)).join('；') +
     (differ.length > MAX_NAMED ? '；另有 ' + (differ.length - MAX_NAMED) + ' 份也不同' : '') + '。数量和比率不能直接相比或相加，放在一起写时要分别注明时间段';
 }
+
+/** 写作要求里有没有说时间。认得宽一些：说了就照用户的，代码不改时间段 */
+export const mentionsPeriod = (prompt: string) =>
+  /今[天日早晚年]|昨[天日晚]|前[天日]|[本上这当]个?[周月季年日班]|季度|[日周月季年]报|[早中晚夜白]班|最近|过去|截至|目前|当前|现在|实时|近\s*[\d一二两三四五六七八九十几半]|[\d一二两三四五六七八九十半]\s*个?(?:天|日|周|星期|月|小时|分钟)|20\d\d|\d{1,2}[:：]\d{2}/.test(prompt);
+
+/** 可以参加统一的一份读取：own 表示时间段是模型自己指定的，adjustable 表示这个查询能指定起点 */
+export type Alignable = Windowed & { source: string; own: boolean; adjustable: boolean };
+
+/**
+ * 提问没说时间时，各查询的默认时间段可能是一天，也可能是一周，同一个“最差”会得出不同答案。
+ * 同一来源里取用得最多的时间段（一样多时取长的），返回要按它重读的是哪几份；模型自己指定的不动。
+ */
+export function windowsToAlign(reads: Alignable[]): { index: number; window: ReadWindow }[] {
+  const length = (w: ReadWindow) => Date.parse(w.to) - Date.parse(w.from);
+  return [...new Set(reads.map((x) => x.source))].flatMap((source) => {
+    const groups: ReadWindow[][] = [];
+    for (const { window } of reads.filter((x) => x.source === source)) {
+      if (!window) continue;
+      const same = groups.find((g) => sameWindow(g[0], window));
+      if (same) same.push(window); else groups.push([window]);
+    }
+    if (groups.length < 2) return [];
+    const most = groups.sort((a, b) => b.length - a.length || length(b[0]) - length(a[0]))[0];
+    // 同一段里各查询的起点常差一两分钟，取最晚的：照最早的去读，别的查询会以“早于来源起点”拒绝
+    const target = most.reduce((a, b) => (Date.parse(b.from) > Date.parse(a.from) ? b : a));
+    return reads.flatMap((x, index) => (x.source === source && x.window && !x.own && x.adjustable && !sameWindow(x.window, target) ? [{ index, window: target }] : []));
+  });
+}
+
+/**
+ * 按目标时间段改参数，依次试到来源接受为止。先照抄别的查询返回的起点；终点本来就一致时不填，填了可能晚于来源的当前时刻而被拒。
+ * 各查询允许的最早起点可能差一两分钟，照抄会被拒，所以再试晚一两分钟的起点。
+ */
+export function windowArgs(args: Args, own: ReadWindow, target: ReadWindow): Args[] {
+  const slack = Math.max(Date.parse(own.to) - Date.parse(own.from), Date.parse(target.to) - Date.parse(target.from)) / 100;
+  if (Math.abs(Date.parse(own.to) - Date.parse(target.to)) > slack) return [{ ...args, from: target.from, to: target.to }];
+  // 只用作查询参数；报告里的时间仍照抄来源返回的值
+  const later = [1, 2].map((n) => Date.parse(target.from) + n * 60_000).filter((t) => t - Date.parse(target.from) <= slack);
+  return [{ ...args, from: target.from }, ...later.map((t) => ({ ...args, from: new Date(t).toISOString() }))];
+}
+
+/**
+ * 来源拒绝了模型自己填的起止时间时，换成能接受的再读一次。模型常把 09:01 取整成 09:00，正好早于来源的起点。
+ * 先照抄已读到的时间段里相近的起点（有几个时取最晚的），再不行就不填，用来源的默认时间段。依次试，没有填过起止时间的返回空。
+ */
+export function acceptedArgs(args: Args, known: (ReadWindow | undefined)[]): Args[] {
+  const { from, to: _to, ...rest } = args;
+  if (from === undefined && _to === undefined) return [];
+  const near = known.filter((w): w is ReadWindow => !!w && Math.abs(Date.parse(w.from) - Date.parse(String(from))) <= (Date.parse(w.to) - Date.parse(w.from)) / 100)
+    .sort((a, b) => Date.parse(b.from) - Date.parse(a.from))[0];
+  return near ? [{ ...rest, from: near.from }, rest] : [rest];
+}
+
+/** 重读的结果确实是目标时间段才采用 */
+export const reached = (r: Result, target: ReadWindow): boolean => {
+  const w = r.ok === true ? windowOf(r) : undefined;
+  return Boolean(w && sameWindow(w, target));
+};
