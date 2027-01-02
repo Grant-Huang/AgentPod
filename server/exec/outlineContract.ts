@@ -24,6 +24,12 @@ export type ChapterContract = {
   /** 读者带着什么问题来读这一章，读完能带走什么 */
   ask?: string;
   gain?: string;
+  /** 整篇写作时本章要讲的要点 */
+  points?: string[];
+  /** 本章最难看懂的关系（figureChoice.ts 的名称），画图时据此筛选图型 */
+  relations?: string[];
+  /** 归别的章展开、本章只能一句带过的内容（整篇写作） */
+  brief?: string[];
   /** 由本章主讲的概念；其他章只能提名称，依据也只发给主讲章 */
   defines?: string[];
   /** 负责讲全的必讲清单编号 */
@@ -58,12 +64,14 @@ export function parseChapterContract(c: any): ChapterContract {
   const answers = list(c?.answers).map(Number).filter(Number.isInteger);
   const defines = [...new Set(list(c?.defines).map((x) => text(x, 40)).filter(Boolean))].slice(0, 12);
   const must = [...new Set(list(c?.must).map((x) => text(x, 60)).filter(Boolean))].slice(0, 24);
+  const points = list(c?.points).map((x) => text(x, 240)).filter(Boolean).slice(0, 16);
   const lists = list(c?.lists).map(Number).filter(Number.isInteger);
   const piece = c?.piece === undefined || c?.piece === null || c?.piece === '' ? NaN : Number(c.piece);
   const out: ChapterContract = {
     answers: answers.length ? answers : undefined,
     must: must.length ? must : undefined,
     defines: defines.length ? defines : undefined,
+    points: points.length ? points : undefined,
     lists: lists.length ? lists : undefined,
     ask: text(c?.ask, 120), gain: text(c?.gain, 120),
     claim: text(c?.claim, 160), because: text(c?.because, 160), avoid: text(c?.avoid, 160),

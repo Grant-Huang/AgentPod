@@ -1,10 +1,16 @@
 import { forceReview } from './reviewHistory.ts';
+import { candidateFigures, markedNote, choiceNote, extraFigure } from './figureChoice.ts';
+import { FIGURE_NAMES } from '../../src/shared/figureLayout.ts';
 import { chapterEvidence } from './chapterEvidence.ts';
 import { reviewVersion, verifySections } from './factReview.ts';
+import {
+  askedWords, auditRequest, betterDraft, mergeSame, parseAudit, parsePoints, parseSplit, readingPart, readingRequest, READING_PART, type ReadingPart, pieceLacks, pieceRequest, pointsRequest, splitPiece, splitRequest, wordsIn, writtenText,
+  type PieceChapter, type PiecePart, type PiecePlan,
+} from './pieceWriter.ts';
 import { chapterReading, readingLayout, canResumeReading, readingAllowance } from './chapterReading.ts';
 import { writingForCall } from '../cognition.ts';
 import { randomUUID } from 'node:crypto';
-import { diagnostic, modelObject } from './modelOutput.ts';
+import { diagnostic, figureObject, modelObject } from './modelOutput.ts';
 import { nativeRuntime, resolveThinking } from '../thinking.ts';
 import { resolveContextWindow } from '../modelContext.ts';
 import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, storylineText, type Storyline } from './storyline.ts';
@@ -18,22 +24,29 @@ import {
   parseChapterContract, parseContract, structureRules, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
 import {
-  absentItems, acceptRequest, figureCheckRequest, figureItems, gapNote, keepKnown, linesAbout, MAX_REPAIRS, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairRequest, replaceBlocks,
+  absentItems, acceptRequest, figureItems, gapNote, keepKnown, linesAbout, MAX_REPAIRS, orderProblems, parseGaps, parseRepairs, repairRequest, replaceBlocks,
   repairOutcome, sameGap, type Shortfall,
 } from './acceptance.ts';
 import { isReaderGap, parseReader, readerRequest, stillThere, takeSkipped, wantsProcess } from './readerCheck.ts';
-import { assignConcepts, assignLists, belongsElsewhere, isArrangement, othersConcepts, inventoryRequest, inventoryText, listLine, parseInventory, unclaimed, type SourceList } from './inventory.ts';
-import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, tidyStructure, voiced, voiceRequest,
+import { asksLess, asksMore, banned, contentOf, mentions, reworkChapters, reworkLines, type RedrawNote, type Rework } from './rework.ts';
+import { parsePlaces, listPlaceRequest, rowLine, rowsFor, thinRows, unplaced, type Candidate, assignConcepts, assignExtras, assignLists, missingItems, belongsElsewhere, isArrangement, othersConcepts, inventoryRequest, inventoryTask, inventoryText, listLine, parseInventory, sourceLists, unclaimed, type SourceList } from './inventory.ts';
+import { ARRANGE, applyCuts, applyMends, nearRevised, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, tidyStructure, voiced, voiceRequest,
 } from './polish.ts';
 import {
   applySentences, applySupport, conclusionCheck, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict, isItem, nearestLines, quotesSource, parseTrims, trimRequest,
 } from './grounding.ts';
-import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, rewriteRequest } from './factCheck.ts';
+import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, reviewTalk, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
+import { alike, copiedPassages, relisted, reassignLists, repeatedInside, sharedIn, type Owned } from './overlap.ts';
+import { countSlips } from './looseQuote.ts';
+import { endOfTopic, type Leeway, applyFinalCheck, BLOCK, checkHints, foreignWords, freshSentences, parseReview, type Review, finalCheckRequest, freshRequest, parseFresh, fixNote, parseFinalCheck, parseRevise, relocate, reviseRequest, textAt, type Fix, type Rejected } from './finalCheck.ts';
+import { applyHeadings, headingsRequest, lacksHeadings, parseHeadings, splitLong, tidyStars } from './readable.ts';
+import { cutAll, dropArrangements, limited, looksBack, sweep, type Guard } from './finalSweep.ts';
+import { doubtCautions, doubtNotes, honestHeading, lostPhrases, parseSourceDoubts, sourceDoubtRequest, sourceDoubtTask, usesLost, type SourceDoubt } from './sourceDoubts.ts';
+import { isExtra, mustLeft, pieceBudget, sourceTokens, spendKind, spendNote, type PieceSize } from './pieceBudget.ts';
 import { STATED_RULES } from './statedFacts.ts';
 import { onlyAddsChapter } from './finalDraft.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
-import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, usesLost, type SourceDoubt } from './sourceDoubts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { buildManifest } from './evidenceManifest.ts';
@@ -41,7 +54,9 @@ import { answerCheckRequest, answerRequest, asksQuestion, parseAnswer, parseAnsw
 import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, placeRequest } from './coverage.ts';
 import { isStale, markStale, outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
-import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure , stepsHtml } from './chapterFigure.ts';
+import { inChapter } from './figureEvidence.ts';
+import { longTexts, parseShorter, shortenRequest, withShorter, crowded, parseVerdicts, parseSteps, reviewRequest, settleFigure, stepsRequest, takeDrafts, type FigureDraft } from './figureReview.ts';
+import { FIGURE_TOKENS, MAX_FIGURES, QUOTE_TOKENS, figureHtml, figureMarkdown, figureRequest, type DrawnFigure, type PlacedFigure, stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
   SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -88,6 +103,10 @@ export type Stages = { gist?: Stage; cards: Stage; relations?: Stage; storyline?
 const GIST_CHARS = 100_000;
 /** 按篇要求字数时最多扩写几轮 */
 const MAX_TOP_UPS = 3;
+/** 一次请求最多查多少句新写的句子；最多两次 */
+const FRESH_BATCH = 80;
+/** 拿不准的不超过这么多句时，预计超软预算也对照全文再查一遍 */
+const FEW_DOUBTS = 20;
 /** 审核连续失败这么多次，就认为不是偶然，停掉后面的同类步骤 */
 const MAX_AUDIT_FAILURES = 2;
 /** 分章写作在后台连续调用几十次，遇到限流多等一会儿，比丢掉后面的审核划算。没写等待时间时依次等 2、4、8、16 秒 */
@@ -415,6 +434,15 @@ function reviewProblems(data: any) {
   return strings(items, 400).slice(0, 8);
 }
 /** 审核意见常引用原文，字符串里夹着没转义的双引号会让 JSON 失效；首尾完整时按条目边界取出 */
+/** 大纲里一篇的起始行 */
+const PART_START = /^[ \t]*#[ \t]*(?!#)/gm;
+/** 正常结束的原样返回；被截断的去掉最后不完整的一块，前面的照用 */
+function wholeBlocks(raw: string, start: RegExp, finish?: string): string {
+  if (finish !== 'length') return raw;
+  const last = [...raw.matchAll(start)].at(-1)?.index;
+  if (!last) throw Error('输出被截断，没有一块是完整的');
+  return raw.slice(0, last);
+}
 function reviewObject(raw: string) {
   try {
     return modelObject(raw);
@@ -645,7 +673,7 @@ export function renderChapters(d: Draft, format: FileFormat, docs: UploadedDocum
   return (
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
     title +
-    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.diagram{width:min(1160px,94vw);margin:1.5em 0 1.5em 50%;transform:translateX(-50%);overflow-x:auto}.diagram svg{margin:auto}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{.diagram{width:100%;margin:1em 0;transform:none}.diagram svg{min-width:0!important}section{break-before:page}section>a{display:none}}</style><body id="top"><h1>' +
+    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.diagram{margin:1.5em 0;overflow-x:auto}.diagram svg{margin:auto}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{.diagram svg{min-width:0!important}section{break-before:page}section>a{display:none}}</style><body id="top"><h1>' +
     title +
     '</h1><nav>' +
     nav +
@@ -685,7 +713,9 @@ export async function writeChapters(p: {
   remaining: () => number;
   feedback?: (progress?: string) => string;
 }) {
-  const { plan, prompt, docs, settings, emit, signal } = p;
+  const { prompt, docs, settings, emit, signal } = p;
+  // 到硬上限时会去掉没写的篇，不改调用方的计划
+  const plan = { ...p.plan };
   const citing = needsCitations(docs);
   // 只换格式时，这句提问没有给报告添内容
   const manifestInput = { docs, citing, prompt: p.exportOnly && !p.editNote ? undefined : prompt };
@@ -700,6 +730,14 @@ export async function writeChapters(p: {
   // 本次运行里已经被思考占满过输出额度的模型：后面的调用直接降档，不再重复撞一次
   const overthinking = new Set<string>();
   let spent = 0;
+  /** 整篇写作的软预算和硬上限，只算本次运行；其他流程为空 */
+  let limits: { soft: number; hard: number } | undefined;
+  let size: PieceSize | undefined;
+  /** 因硬上限停过 */
+  let stopped = false;
+  const spentBy = new Map<string, number>();
+  let extraSpent = 0;
+  const remaining = () => Math.min(p.remaining(), limits ? limits.hard - spent : Infinity);
   /** 最近一次调用是不是因限流失败：停掉审核时据此说明原因 */
   let rateLimited = false;
   const modelKey = (e: ModelEndpointConfig) => e.provider + ':' + e.modelId + ':' + (e.baseUrl ?? '');
@@ -711,7 +749,8 @@ export async function writeChapters(p: {
     (p.rules ? '用户技能的写作要求（与上文冲突时仍按上文的输出格式）：\n' + p.rules.slice(0, 3000) + '\n' : '') +
     p.context;
   const ask = async <T>(
-    stage: Stage & { prose?: boolean },
+    /** raw：整篇稿子，不按单章解析 */
+    stage: Stage & { prose?: boolean; raw?: boolean; /** 返回分块的纯文本而不是 JSON；值是每块的起始行，截断时去掉最后一块 */ blocks?: RegExp },
     label: string,
     request: string,
     cap: number,
@@ -722,7 +761,12 @@ export async function writeChapters(p: {
     throwIfAborted(signal);
     const { tier } = stage;
     const endpoint: ModelEndpointConfig = overthinking.has(modelKey(stage.endpoint)) ? { ...stage.endpoint, thinking: 'off' } : stage.endpoint;
-    if (p.remaining() < 500) throw new TaskAbortedError('budget', '章节生成预算耗尽');
+    // 连输入都放不下的请求不发，免得一次就冲过硬上限
+    if (limits && limits.hard - spent < tokensOf(request.length) + 1500) {
+      stopped = true;
+      throw new TaskAbortedError('budget', '到整篇写作的用量硬上限');
+    }
+    if (remaining() < 500) throw new TaskAbortedError('budget', '章节生成预算耗尽');
     if (!retry) step++;
     const traceId = 'chapter_' + Date.now() + '_' + step + (retry ? '_retry' : '');
     const start = Date.now();
@@ -745,12 +789,12 @@ export async function writeChapters(p: {
       recover ? '用户对整篇成稿的要求（仅供了解，成稿由其他步骤完成）：' + prompt : prompt,
       request,
       p.feedback?.(label),
-      recover && '本步只返回上面要求的单个 JSON 对象，不要写讲稿正文或 HTML。',
+      recover && (stage.blocks ? '本步只返回上面要求的内容，格式照上面写，不要写整篇讲稿或 HTML。' : '本步只返回上面要求的单个 JSON 对象，不要写讲稿正文或 HTML。'),
     ].filter(Boolean).join('\n');
     const headroom = !thought || thought === 'off' ? 0 : thought === 'high' || thought === 'max' ? 12_000 : 8_000;
     const wanted = stage === stages.cards || stage === stages.gist
-      ? readingAllowance(system + user, cap + headroom, p.remaining)
-      : Math.min(cap + headroom, p.remaining());
+      ? readingAllowance(system + user, cap + headroom, remaining)
+      : Math.min(cap + headroom, remaining());
     // 知道窗口时，输出上限不超过窗口里剩下的部分
     const writing = stage.prose && !p.isolated && !p.exportOnly && !recover
       ? writingForCall(prompt, 'chapter', { budget: window ? Math.max(0, Math.min(480, window - tokensOf(system.length + user.length) - wanted - 500)) : 480 })
@@ -764,7 +808,7 @@ export async function writeChapters(p: {
         timeouts: settings.timeouts,
         ...RATE_LIMIT,
         allowTools: false,
-        jsonMode: Boolean(recover),
+        jsonMode: Boolean(recover) && !stage.blocks,
         maxOutputTokens,
         writing,
         systemInstruction: system,
@@ -774,9 +818,11 @@ export async function writeChapters(p: {
       usage = r.usage;
       p.record(usage, endpoint, tier);
       spent += usage?.totalTokens ?? 0;
+      spentBy.set(spendKind(label), (spentBy.get(spendKind(label)) ?? 0) + (usage?.totalTokens ?? 0));
+      if (isExtra(label)) extraSpent += usage?.totalTokens ?? 0;
       throwIfAborted(signal);
       // 思考占满了输出额度、一个字没给出来：降到最低思考重试一次（不能关闭思考的模型会取最低档）
-      if (!r.text.trim() && r.finishReason === 'length' && thought && thought !== 'off' && endpoint.thinking !== 'off' && p.remaining() >= 500) {
+      if (!r.text.trim() && r.finishReason === 'length' && thought && thought !== 'off' && endpoint.thinking !== 'off' && remaining() >= 500) {
         emit({
           type: 'step_done', traceId, usage, ok: false, durationMs: Date.now() - start,
           detail: label + ' · 思考占满了输出额度（上限 ' + maxOutputTokens + '），降低思考重试',
@@ -788,7 +834,7 @@ export async function writeChapters(p: {
       let detail = label;
       try {
         if (!recover && r.finishReason === 'length') throw Error('章节正文被截断');
-        value = validate(recover ? (label.startsWith('审核') ? reviewObject : /^核对第/.test(label) ? (x: string) => sentencesObject(x, modelObject) : modelObject)(r.text) : markdownChapter(r.text, plan.visual && !/svg/i.test(label)));
+        value = validate(stage.blocks ? wholeBlocks(r.text, stage.blocks, r.finishReason) : recover ? (label.startsWith('审核') ? reviewObject : /^(?:绘制|检查大纲)/.test(label) ? (x: string) => figureObject(x, r.finishReason) : /^核对第/.test(label) ? (x: string) => sentencesObject(x, modelObject) : modelObject)(r.text) : stage.raw ? r.text : markdownChapter(r.text, plan.visual && !/svg/i.test(label)));
         if (r.finishReason === 'length') detail += ' · 达到输出上限，已校验完整结构';
       } catch (error) {
         if (!recover || !['length', 'stop', 'end_turn', undefined].includes(r.finishReason)) {
@@ -805,7 +851,7 @@ export async function writeChapters(p: {
           if (
             !retry &&
             !recover &&
-            p.remaining() >= 500 &&
+            remaining() >= 500 &&
             ['length', 'stop', 'end_turn', undefined].includes(r.finishReason)
           ) {
             emit({
@@ -822,8 +868,8 @@ export async function writeChapters(p: {
               request + '\n上次问题 ' + reason + '。' +
                 // 数量、图示这类问题只需改局部：带上原稿改，不让模型重写而丢内容
                 (r.finishReason !== 'length' && /数量|图示|行号/.test(String(error))
-                  ? '请在下面的上次稿件上只改这些问题，其余内容、小标题和篇幅保持不变，输出完整的本章纯 Markdown，不要输出 JSON。\n上次稿件\n' + r.text
-                  : '请精简重写本章，用纯 Markdown，不要输出 JSON。'),
+                  ? '请在下面的上次稿件上只改这些问题，其余内容、小标题和篇幅保持不变，输出完整的' + (stage.raw ? '全部各章' : '本章') + '纯 Markdown，不要输出 JSON。\n上次稿件\n' + r.text
+                  : '请精简重写' + (stage.raw ? '，仍要写全各章' : '本章') + '，用纯 Markdown，不要输出 JSON。'),
               cap,
               validate,
               undefined,
@@ -849,8 +895,8 @@ export async function writeChapters(p: {
             : label.startsWith('全文核对') && label.includes('重试') ? '，本次核对未完成'
             : label.startsWith('建立逻辑关系') ? '，不使用逻辑关系'
             : label.startsWith('补齐大纲覆盖') || label.startsWith('按审核意见') ? '，沿用原大纲'
-            : !state.cards.length ? '，已使用本地分章计划'
-            : label.includes('重试') ? '，停止写作' : '，将重试一次');
+            : !state.cards.length && !state.whole ? '，已使用本地分章计划'
+            : label.includes('重试') ? (state.whole && !/规划|撰写|大纲/.test(label) ? '，这一步没有做成' : '，停止写作') : '，将重试一次');
       }
       emit({
         type: 'step_done',
@@ -890,9 +936,33 @@ export async function writeChapters(p: {
   const blocks = totalChars > 7500 || citing || stages.outline.review || stages.sections.review ? readingBlocks(docs, blockChars).filter((b) => !docs[b.doc - 1].userStated) : [];
   const priorReading = { ...recalled, ...checkpoint };
   const saved = !p.exportOnly && !canResumeReading(priorReading, blocks) ? {} : priorReading;
+  // 上次到硬上限只交付了几篇的，接着处理时按那几篇算
+  if (saved.whole && plan.pieces && saved.plan?.pieces?.count < plan.pieces.count) {
+    plan.pieces = { ...plan.pieces, count: saved.plan.pieces.count };
+    plan.words = plan.pieces.count * plan.pieces.words;
+  }
   const state = {
     factVersion: saved.factVersion as string | undefined,
     gist: text(saved.gist, 2000),
+    /** 整篇写作：强模型看着资料全文一次写完一篇（pieceWriter.ts） */
+    whole: Boolean(saved.whole),
+    /** 整篇写作时，写完并定下用哪一稿的篇、定稿核对过的篇（从 0 数） */
+    drafted: (saved.drafted ?? []) as number[],
+    checked: (saved.checked ?? []) as number[],
+    /** 按章返修（rework.ts）；reworked 是最近一次改动了哪几章，从 1 数 */
+    rework: saved.rework as Rework | undefined,
+    reworked: saved.reworked as number[] | undefined,
+    /** 核对改写之前各章的正文，用来找出改稿时新写的句子；查过依据就清空 */
+    origin: saved.origin as Record<number, string> | undefined,
+    /** 各篇都核对完、收尾还没做完：中断后接着收尾 */
+    finishing: Boolean(saved.finishing),
+    /** 补漏时模型对照后认为已经讲到的章：只提示，不算未达标 */
+    covered: (saved.covered ?? []) as number[],
+    /** 还要重画的图；redrawn 是已经重画过的章，从 1 数 */
+    redraw: saved.redraw as RedrawNote[] | undefined,
+    redrawn: saved.redrawn as number[] | undefined,
+    /** 整篇写作时，段落和小标题是否已整理 */
+    readable: Boolean(saved.readable),
     cards: (saved.cards ?? []) as Card[],
     layout: readingLayout(blocks),
     readDone: Number(saved.readDone) || 0,
@@ -903,6 +973,8 @@ export async function writeChapters(p: {
     rescanned: Boolean(saved.rescanned),
     /** 必讲清单；undefined 表示还没提取 */
     inventory: saved.inventory as SourceList[] | undefined,
+    /** 该讲但必讲清单放不下的组，由对应章节核对 */
+    extras: saved.extras as SourceList[] | undefined,
     /** 资料里商量稿子怎么策划的话，只给大纲参考 */
     planNotes: saved.planNotes as { doc: number; line: number; claim: string }[] | undefined,
     /** 是否已在开头写明直接回答 */
@@ -922,14 +994,20 @@ export async function writeChapters(p: {
     unmet: (saved.unmet ?? []) as { chapter: number; text: string }[],
     /** 资料自身的存疑处：只提示用户，不改正；undefined 表示还没查 */
     sourceDoubts: saved.sourceDoubts as SourceDoubt[] | undefined,
+    /** 整篇写作的分工，和已经列好的各篇要点（没列好的是空）：中断或失败后接着列，不重来 */
+    split: saved.split as { title: string; parts: PiecePart[] } | undefined,
+    points: saved.points as (PieceChapter[] | null)[] | undefined,
     /** 删掉的句子，等着检查上下文有没有断开；检查完清空 */
     dropped: (saved.dropped ?? []) as Dropped[],
+    /** 全文核对改过的句子（改后的样子），等着检查与前后句有没有矛盾、重复；检查完清空 */
+    revised: (saved.revised ?? []) as Dropped[],
     previous: saved.previous as Previous | undefined,
   };
   const old = state.previous;
   let draft: Draft | undefined;
   if (saved.outline) {
-    draft = outline(saved, plan, true);
+    // 整篇写作的章数由每篇自己定，不受全文章数上限约束
+    draft = outline(saved, saved.whole ? { ...plan, maxChapters: Infinity } : plan, true);
     draft.sections = saved.sections.map(body);
     draft.cards = state.cards;
   }
@@ -944,7 +1022,7 @@ export async function writeChapters(p: {
     p.cacheEvidence && !/重新(?:通读|阅读|分析|精读)|从头读/.test(prompt)
       ? JSON.stringify(['native', stages.cards.endpoint.provider, stages.cards.endpoint.modelId, stages.cards.tier]) : undefined);
   const { read, supplement } = chapterReading(docs, blocks, prompt, p.exportOnly ? undefined : evidenceLog.focus);
-  if (!p.exportOnly && draft && state.readDone < read.length) draft = undefined;
+  if (!p.exportOnly && draft && !state.whole && state.readDone < read.length) draft = undefined;
   /** 资料全文不超过 limit 时整份给出（带行号），写作和审核都不必猜没看到的部分 */
   const wholeText = (limit: number) => totalChars > limit ? '' : docs.map((d, i) =>
     docLabel(docs, i) + '\n' + d.fullText.split('\n').flatMap((line, k) => (line.trim() ? ['L' + (k + 1) + ' ' + line] : [])).join('\n')).join('\n\n');
@@ -960,10 +1038,28 @@ export async function writeChapters(p: {
     throwIfAborted(signal);
     return fallback;
   });
+  /** 必讲清单：表格和编号列表由代码列出，模型判断要不要讲，再补上散在正文里的。两次都不成时，表格照讲 */
+  /** 代码从表格和编号列表里列出的候选组 */
+  const listCandidates = () => sourceLists(docs).filter((x) => wantsProcess(prompt) || !isArrangement({ id: 0, title: x.title, items: x.items, listed: true }, undefined, []));
+  /** ready：已经在别的请求里一并取得的结果 */
+  const takeInventory = async (stage: Stage, source: string, ready?: ReturnType<typeof parseInventory>): Promise<SourceList[] | null> => {
+    // 讲稿怎么安排的表格先去掉，不交给模型判断；用户要的就是策划方案时保留
+    const candidates = listCandidates();
+    const attempt = (name: string) => optional(ask(stage, name, inventoryRequest(source, prompt, candidates), 2500 + candidates.length * 80, (o) => parseInventory(o, docs, candidates), () => null as ReturnType<typeof parseInventory> | null), null);
+    const found = ready ?? await attempt('提取必讲清单') ?? (candidates.length ? await attempt('提取必讲清单（重试）') : null);
+    if (found?.skipped.length) state.reviewed.push('资料里这几组判断为不必逐项讲：' + found.skipped.join('；'));
+    if (found?.extra.length) state.reviewed.push('必讲清单放不下的几组：' + found.extra.map(listLine).join('；'));
+    if (!found) alertUser('审核', '没能提取必讲清单，成组的内容（几篇、几个方向）是否讲全请核对');
+    // 两次都不成时表格照讲，放不下的几组同样留着查
+    const kept = found ?? (candidates.some((x) => x.table) ? parseInventory({ lists: [], found: [] }, docs, candidates) : null);
+    state.extras = kept?.extra ?? [];
+    return kept?.lists ?? null;
+  };
   /** 审核的熔断：连续失败说明是配置或模型的问题，逐章重试只会反复报错、白花 Token */
   let auditFailures = 0;
   let auditStopped = false;
   const audited = (ok: boolean) => {
+    if (!ok && stopped) return;
     auditFailures = ok ? 0 : auditFailures + 1;
     if (auditStopped || auditFailures < MAX_AUDIT_FAILURES) return;
     auditStopped = true;
@@ -1179,9 +1275,8 @@ export async function writeChapters(p: {
     }
     // 几篇论文、几个方向这类并列项，动笔前就定下来由哪一章负责
     if (scanner && state.cards.length && !state.inventory && !internal && (totalChars <= SHORT_SOURCE_CHARS || await canRescan(scanner))) {
-      const lists = await optional(ask(scanner, '提取必讲清单', inventoryRequest(plainSource(), prompt), 2500, (o) => parseInventory(o, docs), () => null as SourceList[] | null), null);
-      if (!lists) alertUser('审核', '没能提取必讲清单，成组的内容（几篇、几个方向）是否讲全请核对');
-      else if (lists.length) state.reviewed.push('必讲清单：' + lists.map(listLine).join('；'));
+      const lists = await takeInventory(scanner, plainSource());
+      if (lists?.length) state.reviewed.push('必讲清单：' + lists.map(listLine).join('；'));
       state.inventory = lists ?? [];
       save();
     }
@@ -1439,6 +1534,173 @@ export async function writeChapters(p: {
     state.reviewed.push('各章依据和目标字数：' + ready.outline.map((c, i) => '第 ' + (i + 1) + ' 章 ' + c.cards.length + ' 条' + (c.words ? '、约 ' + c.words + ' 字' : '')).join('；'));
     return ready;
   };
+  /** 整篇写作的前段：读一遍资料，查资料问题、列必讲清单、定分工 → 逐篇列要点 → 独立审核跑题和重复。格式由代码检查，只重列不合格的篇 */
+  const prepareWhole = async (strong: Stage): Promise<Draft> => {
+    const pieces = plan.pieces!;
+    const process = wantsProcess(prompt);
+    const source = plainSource();
+    // 三件事都要读全文，合成一次请求；哪一件不可用，下面再单独请求那一件
+    const candidates = listCandidates();
+    const bad: string[] = [];
+    /** 三段各自读取，坏一段只补那一段；明细只记结构，不记内容 */
+    const part = <T>(raw: string, name: ReadingPart, parse: (o: any) => T): T | undefined => {
+      const text = readingPart(raw, name);
+      try { return parse(figureObject(text)); } catch (e) {
+        bad.push(name + '（' + (e instanceof Error ? e.message : String(e)).slice(0, 100) + '，' + diagnostic(text) + '）');
+        return undefined;
+      }
+    };
+    const together = !state.sourceDoubts && !state.inventory && !state.split;
+    const read = together
+      ? await optional(ask({ ...strong, blocks: READING_PART }, '通读资料：存疑、必讲清单和分工', readingRequest(source, { check: sourceDoubtTask(source), lists: inventoryTask(prompt, candidates) }, pieces, process), 8000 + candidates.length * 80,
+        (o) => ({ doubts: part(o, 'check', (x) => parseSourceDoubts(x, docs)), lists: part(o, 'lists', (x) => parseInventory(x, docs, candidates)), split: part(o, 'split', (x) => parseSplit(x, pieces)) }), () => null), null) : null;
+    if (bad.length) state.reviewed.push('合在一起通读时，这几件没有写对，单独补做：' + bad.join('；'));
+    if (!state.sourceDoubts) {
+      const found = read?.doubts ?? await optional(ask(strong, '检查原文存疑处', sourceDoubtRequest(source), 3000, (o) => parseSourceDoubts(o, docs), () => null as SourceDoubt[] | null), null);
+      if (!found) alertUser('审核', '原文存疑检查未完成，资料自身的矛盾和错误没有查过');
+      state.sourceDoubts = found ?? [];
+      save();
+    }
+    const lost = state.sourceDoubts;
+    if (!state.inventory) {
+      const lists = await takeInventory(strong, source, read?.lists);
+      // 讲座怎么分场不算必讲；只剩名称的提法写不出内容
+      state.inventory = (lists ?? []).filter((x) => process || !isArrangement(x, pieces.name, []))
+        .map((x) => ({ ...x, items: x.items.filter((v) => !usesLost(v, lost)) })).filter((x) => x.items.length > 1);
+      state.extras = (state.extras ?? []).filter((x) => process || !isArrangement(x, pieces.name, [])).map((x) => ({ ...x, items: x.items.filter((v) => !usesLost(v, lost)) })).filter((x) => x.items.length > 1);
+      if (state.inventory.length) state.reviewed.push('必讲清单：' + state.inventory.map(listLine).join('；'));
+      save();
+    }
+    /** 带着上次的错误原因重试，三次都不行就停 */
+    const attempt = async <T>(label: string, request: (why: string) => string, cap: number, parse: (o: any) => T, tries = 3): Promise<T> => {
+      let why = '';
+      for (let k = 0; k < tries; k++) {
+        const got = await ask<T | undefined>(strong, label + (k ? '（重试）' : ''), request(why), cap, parse, (x) => { why = x; return undefined; });
+        if (got) return got;
+      }
+      save();
+      throw Error(label + '连续三次不可用（' + why + '），已停止写作。请重试或更换强推理模型');
+    };
+    const split = state.split?.parts.length === pieces.count ? state.split : read?.split ?? await attempt('确定各篇分工', (why) => splitRequest(source, pieces, process) + (why ? '\n上次输出不可用：' + why : ''), 2500, (o) => parseSplit(o, pieces), together ? 2 : 3);
+    state.split = split;
+    const plans: (PiecePlan | undefined)[] = split.parts.map((x, i) => (state.points?.[i] ? { ...x, chapters: state.points[i] } : undefined));
+    save();
+    /** 只列 only 里的篇；合格的收下，其余带着原因重列 */
+    const listPoints = async (only: number[], notes: string[], tries: number): Promise<number[]> => {
+      let left = only;
+      let why = notes;
+      for (let k = 0; k < tries && left.length; k++) {
+        const got = await ask({ ...strong, blocks: PART_START }, '列出各篇要点' + (k || notes.length ? '（重列第 ' + left.map((i) => i + 1).join('、') + ' 篇）' : ''),
+          pointsRequest(source, split.parts, pieces, left, plans, process, why, Boolean(plan.visual)), 2000 + left.length * 2500, (o) => parsePoints(o, left, pieces), (x) => ({ plans: new Map<number, PieceChapter[]>(), wrong: [x], shapes: [] as string[] }));
+        for (const [i, chapters] of got.plans) plans[i] = { ...split.parts[i], chapters };
+        left = left.filter((i) => !got.plans.has(i));
+        why = [...notes, ...got.wrong];
+        if (got.wrong.length) state.reviewed.push('要点第 ' + (k + 1) + ' 次不合格：' + got.wrong.map((x, i) => x.slice(0, 160) + (got.shapes[i] ? '（结构：' + got.shapes[i] + '）' : '')).join('；'));
+        // 合格的篇立刻存下，失败后重试只列剩下的。审核去掉跑题章后的重列不存，中断时从审核重新开始
+        if (!notes.length) { state.points = plans.map((x) => x?.chapters ?? null); save(); }
+      }
+      return left;
+    };
+    const failed = await listPoints(plans.flatMap((x, i) => (x ? [] : [i])), [], 3);
+    if (failed.length) throw Error('第 ' + failed.map((i) => i + 1).join('、') + ' 篇的要点连续三次不可用，已停止写作。请重试或更换强推理模型');
+    let ready = plans as PiecePlan[];
+    // 审核只看用户要求：大纲自己写的“本章回答什么”不能当成标准
+    const audit = (name: string) => optional(ask(strong, name, auditRequest(ready, pieces, process), 4000, (o) => ({ ...parseAudit(o, ready), same: mergeSame(o, ready) }), () => null as ReturnType<typeof parseAudit> & { same: ReturnType<typeof mergeSame> } | null), null);
+    // 只带大纲、不带资料全文，再试一次花不了多少
+    const checked = await audit('检查大纲跑题和重复') ?? await audit('检查大纲跑题和重复（重试）');
+    const found = checked?.drop;
+    if (!found) alertUser('审核', '大纲没有检查是否跑题或重复');
+    if (checked?.wrong.length) state.reviewed.push('大纲审核有几条意见自相矛盾，没有执行：' + checked.wrong.join('；'));
+    const redo: number[] = [];
+    const reasons: string[] = [];
+    for (const i of new Set((found ?? []).map((x) => x.part))) {
+      // 只有个别要点跑题的，去掉那几条，章留着
+      for (const x of found!.filter((y) => y.part === i && y.points.length)) {
+        const c = ready[i].chapters[x.chapter];
+        state.reviewed.push(pieces.name + (i + 1) + '「' + c.heading + '」去掉要点：' + x.points.map((n) => c.points[n]).join('；') + '（' + x.why + '）');
+        const points = c.points.filter((_, n) => !x.points.includes(n));
+        ready[i] = { ...ready[i], chapters: ready[i].chapters.map((y) => (y === c ? { ...c, points } : y)) };
+      }
+      const bad = found!.filter((x) => x.part === i && !x.points.length);
+      if (!bad.length) continue;
+      const keep = ready[i].chapters.filter((_, k) => !bad.some((x) => x.chapter === k));
+      const names = bad.map((x) => '「' + ready[i].chapters[x.chapter].heading + '」（' + x.why + '）').join('、');
+      state.reviewed.push(pieces.name + (i + 1) + ' 的大纲去掉跑题或重复的章：' + names);
+      // 去掉后章数不够的重列，免得一篇撑不起来
+      if (keep.length >= pieces.chapters) ready[i] = { ...ready[i], chapters: keep };
+      else { redo.push(i); reasons.push(pieces.name + (i + 1) + '不要再列这些章：' + names); }
+    }
+    if (checked?.same.kept.length) alertUser('大纲', '有重复的要点没能归并：' + checked.same.kept.join('；'));
+    // 讲同一内容的要点只留一处展开。先记下编号再去掉跑题的章，所以按原大纲算好，再套到留下的章上
+    if (checked?.same.merged.length) {
+      state.reviewed.push('大纲里重复的内容只留一处展开：' + checked.same.merged.join('；'));
+      const slim = checked.same.plans.flatMap((x) => x.chapters);
+      ready.forEach((x, i) => {
+        ready[i] = { ...x, chapters: x.chapters.map((c) => {
+          const next = slim.find((y) => y.heading === c.heading && y.ask === c.ask);
+          const points = next && c.points.filter((v) => next.points.includes(v));
+          return points?.length ? { ...c, points, brief: next!.brief } : c;
+        }) };
+      });
+    }
+    if (redo.length) {
+      const kept = redo.map((i) => ready[i]);
+      redo.forEach((i) => { plans[i] = undefined; });
+      for (const i of await listPoints(redo, reasons, 2)) {
+        plans[i] = kept[redo.indexOf(i)];
+        alertUser(pieces.name + (i + 1), '大纲里可能有跑题或重复的章，没能改好，请核对');
+      }
+    }
+    // 章名可能跨篇相同，加上篇名前缀后不会冲突
+    const known = [...state.inventory, ...(state.extras ?? [])].map((x) => x.title);
+    const honest = (c: PieceChapter) => {
+      const name = honestHeading(c.heading, lost, known);
+      if (name === c.heading) return name;
+      const next = name.length >= 4 ? name : (c.ask || c.points[0]).slice(0, 40).replace(/[？?。]$/, '');
+      state.reviewed.push('章名「' + c.heading + '」里有资料给不出内容的提法，改成「' + next + '」');
+      return next;
+    };
+    const chapters = (plans as PiecePlan[]).flatMap((x, i) => x.chapters.map((c): Chapter => ({
+      heading: honest(c), focus: c.ask || c.points[0], ask: c.ask, points: c.points, ...(c.relations?.length ? { relations: c.relations } : {}), ...(c.brief ? { brief: c.brief } : {}), claim: c.points.join('；'), piece: i + 1, doc: 1, line: 1, cards: [],
+    })));
+    state.whole = true;
+    state.points = undefined;
+    // 要点借 claim 参与清单归属的判断，用完去掉：本章结论由正文决定
+    // 大纲没提到的清单，按字面派多半派错，还会让不相干的一篇因为“漏讲”整篇重写：请大纲模型指定
+    const open = unplaced(state.inventory, chapters);
+    if (open.length) {
+      const places = await optional(ask(stages.outline, '安排必讲清单', listPlaceRequest(open, chapters), 400 + open.length * 40, (o) => parsePlaces(o, open, chapters.length), () => new Map<number, number>()), new Map<number, number>());
+      for (const [id, i] of places) chapters[i].lists = [...(chapters[i].lists ?? []), id];
+      // 请求没成、但大纲里多少提到过的，仍按字面派；一点都对不上的才降为提示
+      const outlineText = normalizeQuote(chapters.map((c) => [c.heading, ...(c.points ?? [])].join('\n')).join('\n'));
+      const lost = open.filter((x) => !places.has(x.id) && ![x.title, ...x.items].some((v) => outlineText.includes(normalizeQuote(v))) && !chapters.some((c) => [c.heading, ...(c.points ?? [])].some((v) => alike(x.title, v) >= 0.4)));
+      // 仍派不准的不算某一章漏讲，只提示用户
+      state.inventory = state.inventory.filter((x) => !lost.includes(x));
+      state.extras = [...(state.extras ?? []), ...lost];
+      state.reviewed.push('大纲没写明归哪章的清单 ' + open.length + ' 组，指定了 ' + places.size + ' 组');
+      for (const x of lost) alertUser('必讲内容', '资料里「' + x.title + '」没能确定归哪一章讲，请核对有没有讲到');
+    }
+    const assigned = assignLists(chapters, state.inventory, []).map((c) => ({ ...c, claim: undefined }));
+    return { title: split.title, outline: labelPieces(assigned, pieces), sections: [], cards: [], ...(plan.topics ? { topics: plan.topics } : {}) };
+  };
+  /** 部署方显式设了上限的以设置为准，软预算不超过它 */
+  const setLimits = () => {
+    if (!plan.pieces || limits) return;
+    size = { source: docs.reduce((n, d) => n + sourceTokens(d.fullText), 0), words: plan.pieces.count * plan.pieces.words, pieces: plan.pieces.count, visual: Boolean(plan.visual) };
+    const own = pieceBudget(size);
+    limits = process.env.AGENTPOD_NATIVE_MAX_TOKENS ? { soft: Math.min(own.soft, p.remaining()), hard: p.remaining() } : own;
+  };
+  if (state.whole) setLimits();
+  // 用户按篇要求、资料是附件、强模型读得下全文和成稿时，整篇写；其余仍按原流程分章写
+  const strong = stages.sections.review;
+  if (!draft && strong && plan.pieces && stages.outline.review && docs.length && !internal && !citing && !p.exportOnly && !old) {
+    const window = await resolveContextWindow(strong.endpoint, strong.tier);
+    if (window ? tokensOf(totalChars + plan.words * 1.3) + 20_000 <= window : totalChars <= GIST_CHARS) {
+      setLimits();
+      draft = await prepareWhole(strong);
+      save();
+    }
+  }
   if (!draft) {
     // 对照实验里前段配置与输入都相同时，两侧共用同一份大纲，差异才只来自写作阶段。
     // 进度提示（p.feedback：已用秒数和 Token）不进键：两侧几乎总不相同，放进来就会各做一遍
@@ -1482,7 +1744,7 @@ export async function writeChapters(p: {
     }
     save();
   }
-  const n = draft.outline.length;
+  let n = draft.outline.length;
   const current = draft;
   /** 本章要点、涉及的“后文修正前文”，以及取原文段落用的要点（含修正方，保证看得到最终说法） */
   const material = (i: number) => {
@@ -1544,7 +1806,7 @@ export async function writeChapters(p: {
     const manuscript = now
       ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
       : '';
-    const allowance = Math.floor(p.remaining() / Math.max(1, n - i));
+    const allowance = Math.floor(remaining() / Math.max(1, n - i));
     const { sources, points, fixes, cautions, skip, others: elsewhere } = material(i);
     const sectionWindow = await resolveContextWindow(stage.endpoint, stage.tier);
     const limit = Math.floor(Math.min(9000, allowance * 0.4) * scale(sectionWindow));
@@ -1632,6 +1894,84 @@ export async function writeChapters(p: {
     });
   };
   const sectionReviewer = stages.sections.review;
+  /** 整篇写作：每篇是哪几章，章名去掉篇名前缀 */
+  const groups = state.whole ? pieceGroups(plan.pieces, current.outline) ?? [] : [];
+  const bareHeading = (i: number) => current.outline[i].heading.replace(/^[^：:]*[：:]\s*/, '');
+  const mustOf = (group: number[]) => [...new Set(group.flatMap((i) => current.outline[i].must ?? []))];
+  const written = (list: number[]) => writtenText(list.map((i) => current.outline[i].heading), list.map((i) => current.sections[i]));
+  /** 资料里的表格，每次现取整行，不存断点 */
+  let sourceTables: Candidate[] | undefined;
+  const tables = () => (sourceTables ??= sourceLists(docs).filter((x) => x.rows));
+  /** 必讲项里来自表格的，带上整行 */
+  const rowsIn = (must: string[]) => (state.inventory ?? []).flatMap((x) => {
+    const rows = rowsFor(x.items, tables());
+    return rows ? x.items.filter((v) => must.includes(v)).map((v) => rowLine(v, rows)).filter((v) => v.endsWith('）')) : [];
+  });
+  const extras = assignExtras(current.outline, state.whole ? state.extras ?? [] : []);
+  const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
+  const canDraw = !p.editNote && Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
+  /** 还没做的必做步骤加上这一步，会不会超过软预算；会就不做可选步骤 */
+  const affordable = (cost: number, figuresDone = 0) => !limits || !size || spent + cost + mustLeft(size, {
+    write: groups.length - state.drafted.length, check: groups.length - state.checked.length, figures: canDraw ? groups.length - figuresDone : 0,
+  }) <= limits.soft;
+  /** 为控制用量没做的可选步骤 */
+  const skipped = new Set<string>();
+  for (const [k, group] of [...groups].entries()) {
+    if (state.drafted.includes(k)) continue;
+    const plans = groups.map((g, x): PiecePlan => ({
+      title: state.split?.parts[x]?.title ?? plan.pieces!.name + (x + 1), question: g.map((i) => current.outline[i].ask).filter(Boolean).join(' '), covers: [], leaves: state.split?.parts[x]?.leaves ?? '',
+      chapters: g.map((i) => ({ heading: bareHeading(i), ask: current.outline[i].ask ?? '', points: current.outline[i].points ?? [], brief: current.outline[i].brief, must: current.outline[i].must, also: extras[i].map((y) => y.title + '：' + y.items.map((v) => rowLine(v, rowsFor(y.items, tables()))).join('、')) })),
+    }));
+    const label = plan.pieces!.name + (k + 1);
+    const cautions = doubtCautions(state.sourceDoubts ?? []);
+    const words = askedWords(pieceFloor(plan), plan.pieces!.words);
+    const outputCap = Math.round(words * 1.8) + 2500;
+    const requestOf = (redo?: Parameters<typeof pieceRequest>[0]['redo']) => pieceRequest({ rows: rowsIn(mustOf(group)),
+      source: plainSource(), plans, pieces: plan.pieces!, index: k, words, must: mustOf(group), written: written(groups.slice(0, k).flat()),
+      cautions, visual: Boolean(plan.visual), process: wantsProcess(prompt), redo,
+    });
+    const split = (o: string) => splitPiece(o, plans[k].chapters).map((x) => unquote(body(markdownChapter(x, Boolean(plan.visual))), docs));
+    if (!group.every((i) => current.sections[i])) {
+      const parts = await ask({ ...sectionReviewer!, prose: true, raw: true }, '撰写' + label, requestOf(), outputCap, split).catch((e) => {
+        if (!stopped || !k) throw e;
+        return null;
+      });
+      if (!parts) {
+        // 到硬上限：只交付写完的几篇，没写的从大纲里去掉并写明
+        const gone = groups.slice(k).map((g, x) => plan.pieces!.name + (k + x + 1) + '《' + (state.split?.parts[k + x]?.title ?? bareHeading(g[0])) + '》');
+        n = group[0];
+        current.outline = current.outline.slice(0, n);
+        current.sections = current.sections.slice(0, n);
+        plan.pieces = { ...plan.pieces!, count: k };
+        plan.words = k * plan.pieces.words;
+        groups.length = k;
+        extras.length = n;
+        state.unmet.push({ chapter: n - 1, text: '之后没有写：' + gone.join('、') + '，用量到了硬上限' });
+        save();
+        break;
+      }
+      group.forEach((i, x) => { current.sections[i] = parts[x]; });
+      state.reviewed.push(label + ' 初稿 ' + wordsIn(parts) + ' 字，各章 ' + parts.map((x) => wordsIn([x])).join('、') + ' 字');
+      save();
+    }
+    // 写完当场数字数，不够才整篇重写一次：后面的篇看到的是定下来的一稿，也赶在核对之前。字数够、只缺几项的，由 fillGaps 在相关段落里补
+    const own = group.map((i) => current.sections[i]);
+    const lacks = pieceLacks(own, pieceFloor(plan), mustOf(group));
+    if (lacks?.words && !auditStopped) {
+      // 章数对不上时返回空，不再请求第二遍：重写一次就要带一遍资料全文
+      let unusable = '';
+      const parts = await optional(ask({ ...sectionReviewer!, prose: true, raw: true }, '重写' + label, requestOf({ sections: own, ...lacks }), outputCap, (o: string) => {
+        try { return split(o); } catch (e) { unusable = e instanceof Error ? e.message : String(e); return null; }
+      }).catch((e) => { unusable = String(e instanceof Error ? e.message : e).slice(0, 200); throw e; }), null);
+      const better = parts && betterDraft(own, parts, pieceFloor(plan), mustOf(group));
+      if (better) group.forEach((i, x) => { current.sections[i] = parts[x]; });
+      const why = ['原稿字数不够', lacks.missing.length ? '原稿没讲到' + lacks.missing.join('、') : ''].filter(Boolean).join('，');
+      state.reviewed.push(label + ' 整篇重写（' + why + '）：原稿 ' + wordsIn(own) + ' 字，' + (!parts ? '重写稿不可用（' + (unusable || '没有返回') + '），保留原稿'
+        : '重写稿 ' + wordsIn(parts) + ' 字，各章 ' + parts.map((x) => wordsIn([x])).join('、') + ' 字，' + (better ? '采用重写稿' : '更短或丢了必讲内容，保留原稿')));
+    }
+    state.drafted.push(k);
+    save();
+  }
   for (let i = 0; i < n; i++) {
     if (draft.sections[i]) continue;
     const keep = draft.outline[i].keep;
@@ -1673,7 +2013,7 @@ export async function writeChapters(p: {
     }
   };
   // 先补足再核对，扩写的内容同样要核对
-  if (!p.exportOnly && !state.reviewed.some((x) => /^s\d+$/.test(x)))
+  if (!p.exportOnly && !state.whole && !state.reviewed.some((x) => /^s\d+$/.test(x)))
     await topUp(async (i, reason, to) => {
       const first = current.sections[i];
       const before = wordsOf(i);
@@ -1830,6 +2170,342 @@ export async function writeChapters(p: {
       state.alerts.unshift({ where: '回答提问', text: note });
     }
   };
+  /** 每章归它讲的内容，判断重复时改哪一章 */
+  const owned = (): Owned[] => current.outline.map((c) => ({ heading: c.heading, points: c.points ?? [], must: c.must ?? [] }));
+  /** 这几章把资料表格的哪些行连同对应内容讲到了，写成“组名.名称” */
+  const coveredRows = (list: { paragraphs: string[]; takeaway: string }[]): Set<string> => {
+    const texts = list.flatMap((s) => [...s.paragraphs, s.takeaway]);
+    const all = normalizeQuote(texts.join('\n'));
+    return new Set([...(state.inventory ?? []), ...(state.extras ?? [])].flatMap((x) => {
+      const rows = rowsFor(x.items, tables());
+      return rows ? x.items.filter((v) => all.includes(normalizeQuote(v)) && !thinRows([v], rows, texts).length).map((v) => x.title + '.' + v) : [];
+    }));
+  };
+  /** 改完之后表格讲到的行是不是少了。归别的章讲、而且那一章现在真的讲到了的，本章可以删 */
+  const losesRows = (chapter: number, now: Parameters<typeof coveredRows>[0], then: Parameters<typeof coveredRows>[0]) => {
+    const [had, has] = [coveredRows(now), coveredRows(then)];
+    const gone = [...had].filter((x) => !has.has(x));
+    if (!gone.length) return false;
+    const elsewhere = current.sections.map((s, i) => (i === chapter ? new Set<string>() : coveredRows([s])));
+    const safe = (key: string) => elsewhere.some((x, i) => x.has(key) && (
+      (state.inventory ?? []).some((y) => y.items.some((v) => y.title + '.' + v === key && current.outline[i].must?.includes(v))) || extras[i].some((y) => key.startsWith(y.title + '.'))));
+    return gone.filter((x) => !safe(x)).length > [...has].filter((x) => !had.has(x)).length;
+  };
+  /** 换完之后不能掉到字数下限以下，也不能少了必讲内容 */
+  /** 模型改写时给最后删句留的余量（字） */
+  const SPARE = 100;
+  /** 删句时只看必讲项和表格行还在不在，不看字数：字数不够由交付说明如实写明 */
+  const guard: Guard = (chapter, next) => {
+    const group = groups.find((g) => g.includes(chapter)) ?? [chapter];
+    const now = group.map((i) => current.sections[i]);
+    const then = group.map((i) => (i === chapter ? next : current.sections[i]));
+    const lost = (own: typeof then) => pieceLacks(own, 0, mustOf(group))?.missing ?? [];
+    const missing = lost(then).filter((x) => !lost(now).includes(x));
+    return missing.length ? '里面有必须讲的' + missing.join('、') : losesRows(chapter, now, then) ? '里面有表格某一行的内容' : '';
+  };
+  /** 改写稿两次都不能用：删掉核对点名的那几句。返回仍没解决的，附上不能删的原因 */
+  const cutUnfixed = (left: Rejected[]): Rejected[] => left.filter((x) => {
+    // 漏讲的内容删不出来；引的依据在资料里找不到，说明这条意见本身就不可靠
+    if (x.type === 'gap' || /^引用的依据在资料里找不到/.test(x.reason)) return true;
+    const own = sentenceUnits({ paragraphs: (x.was ?? '').split('\n'), takeaway: '' }).filter((u) => !u.row).map((u) => u.text);
+    const quoted = [...x.why.matchAll(/「([^」]{8,})」/g)].map((m) => m[1]);
+    const asked = x.bad?.includes('整段') ? own : (x.bad ?? quoted).filter((y) => own.some((z) => normalizeQuote(z).includes(normalizeQuote(y)) || normalizeQuote(y).includes(normalizeQuote(z))));
+    if (!asked.length) return true;
+    // 口吻问题不值得丢掉必要的限定
+    if (x.type === 'voice' && asked.some(limited)) { x.reason += '；句子里有必要的限定，没有删'; return true; }
+    const result = cutAll(asked.map((text) => ({ chapter: x.chapter, text, why: fixNote(x) })), current.sections, guard);
+    if (result.cut.length) state.reviewed.push('改写稿不能用，删掉第 ' + (x.chapter + 1) + ' 章：' + result.cut.map((y) => '「' + y.text.slice(0, 60) + '」').join('、') + '（' + x.why + '）');
+    if (result.kept.length) x.reason += '；没有删：' + result.kept.map((y) => y.why).join('、');
+    return result.kept.length > 0;
+  });
+  const allowedIn = (group: number[]) => (chapter: number, next: { paragraphs: string[]; takeaway: string }) => {
+    const now = group.map((i) => current.sections[i]);
+    const then = group.map((i) => (i === chapter ? next : current.sections[i]));
+    const [a, b] = [wordsIn(now), wordsIn(then)];
+    const lost = (own: typeof then) => pieceLacks(own, 0, mustOf(group))?.missing ?? [];
+    const missing = lost(then).filter((x) => !lost(now).includes(x));
+    const kept = losesRows(chapter, now, then) ? '表格里讲到的行比原来少了，已经讲到的要保留' : '';
+    return missing.length ? '去掉了必须讲的' + missing.join('、') : kept || b < a && b < pieceFloor(plan) + SPARE ? kept || '改完全篇不足 ' + (pieceFloor(plan) + SPARE) + ' 字，要写得更充实' : '';
+  };
+  /** 按意见放宽长度，不管模型把改动归成哪一类：多讲了表格的几行、意见说缺内容的可以写长，意见要求删、没有依据的可以删短 */
+  const leeway = (x: Fix, old: string): Leeway => {
+    const notes = (state.rework?.notes ?? []).filter((y) => y.chapter - 1 === x.chapter || (y.moveTo ?? 0) - 1 === x.chapter);
+    return {
+      long: notes.some((y) => asksMore(y) && (y.moveTo ?? y.chapter) - 1 === x.chapter) || coveredRows([{ paragraphs: [x.text], takeaway: '' }]).size > coveredRows([{ paragraphs: [old], takeaway: '' }]).size,
+      short: Boolean(x.baseless) || notes.some((y) => y.chapter - 1 === x.chapter && (asksLess(y) || Boolean(y.moveTo))),
+      banned: notes.filter((y) => y.chapter - 1 === x.chapter).flatMap(banned),
+    };
+  };
+  /** 用户要的就是策划方案时，谈讲座本身是内容，不查口吻 */
+  const talkName = wantsProcess(prompt) ? undefined : plan.pieces?.name;
+  /** 每处改写落在哪、前后多长，出了问题能追到是哪一步；不记正文 */
+  const traceOf = (x: Fix, was: string, again: boolean) => '第 ' + (x.chapter + 1) + ' 章' + (x.from ? '第 ' + x.from + (x.to > x.from ? '-' + x.to : '') + ' 段' : '结论') + ' ' + x.type + ' ' + was.length + '→' + x.text.length + ' 字' + (again ? '（二次重写）' : '');
+  /** 带着原因重写一次；位置按现在的稿子算 */
+  const rewriteFixes = async (name: string, items: (Rejected & { was: string })[], group: number[], reviewer: NonNullable<Stage['review']>, movedTo?: (chapter: number) => number[]) => {
+    const asked = items.map((fix) => ({ fix, old: fix.was,
+      around: fix.from ? '前一段末尾「' + (current.sections[fix.chapter].paragraphs[fix.from - 2]?.slice(-200) ?? '无') + '」；后一段开头「' + (current.sections[fix.chapter].paragraphs[fix.to]?.slice(0, 200) ?? '无') + '」。只供衔接，不要写进新稿' : '本章结论' }));
+    // 要补表格的行时，把缺的整行一起给它
+    const rows = [...new Set(items.map((x) => x.chapter))].flatMap((i) => rowHints(i));
+    const attempt = (label: string) => optional(ask({ ...reviewer, blocks: BLOCK }, label, reviseRequest(asked, (rows.length ? rows.join('\n') + '\n' : '') + nearestLines(docs, asked.map((x) => x.old + x.fix.why), 5000)), Math.min(8192, 800 + (rows.length ? 1500 : 0) + asked.reduce((sum, x) => sum + x.old.length * 2, 0)),
+      (o) => parseRevise(o, asked.length), () => null as Map<number, string> | null), null);
+    // 格式不对、一处都没取到的重试一次
+    const texts = await attempt(name) ?? (stopped ? null : await attempt(name + '（重试）')) ?? new Map<number, string>();
+    const result = applyFinalCheck(items.map((x, i) => ({ ...x, evidence: '', text: texts.get(i) ?? '' })), current.sections, docs, prompt, allowedIn(group), talkName, movedTo, leeway);
+    return { ...result, trace: result.done.map((x) => traceOf(x, items.find((y) => y.chapter === x.chapter && y.from === x.from)?.was ?? '', true)) };
+  };
+  const knownLists = () => [...(state.inventory ?? []), ...(state.extras ?? [])].map((x) => x.title);
+  /** 章名说了正文没有的内容时可以改；带进资料里没有的数字、与别章同名的不收 */
+  const renameChapters = (titles: { chapter: number; text: string; why: string }[]) => {
+    for (const { chapter, text, why } of titles) {
+      const was = current.outline[chapter].heading;
+      const label = /^[^：:]*[：:]\s*/.exec(was)?.[0] ?? '';
+      const heading = label + text.replace(new RegExp('^' + plan.pieces!.name + '[^：:]{0,3}[：:]\\s*'), '');
+      const bad = text.length < 4 || text.length > 40 || (unsourcedNumbers(text, docs, prompt).length && !unsourcedNumbers(was, docs, prompt).length) || lostPhrases(text, state.sourceDoubts ?? [], knownLists()).length || current.outline.some((c) => c.heading === heading);
+      if (!bad) current.outline[chapter].heading = heading;
+      state.reviewed.push('第 ' + (chapter + 1) + ' 章章名「' + was + '」' + (bad ? '没有改成' : '改成') + '「' + text + '」：' + why);
+      if (bad) state.unmet.push({ chapter, text: '章名与正文不符：' + why + '（没能改好）' });
+    }
+  };
+  /** 清单里有、整行对应内容却像是没讲的，提示归它讲的那一章 */
+  const rowHints = (i: number) => [...(state.inventory ?? []).map((x) => ({ ...x, own: x.items.filter((v) => current.outline[i].must?.includes(v)) })), ...extras[i].map((x) => ({ ...x, own: x.items }))].flatMap((x) => {
+    const gone = x.own.length ? thinRows(x.own, rowsFor(x.items, tables()), current.sections.flatMap((s) => [...s.paragraphs, s.takeaway])) : [];
+    return gone.length ? ['第 ' + (i + 1) + ' 章：资料的表格「' + x.title + '」里这几行，名称以外的内容可能没讲到：' + gone.join('；') + '。换了说法讲到的不算漏；确实漏了的按 gap 在讲这一组的段落里逐行补全'] : [];
+  });
+  /** 整篇写作的定稿核对：一篇一次查完，按段改写；没采用的带着原因重写一次，仍不行的列为未达标。rework：只改 only 这几章；notes 是要处理的意见，complaints 是上一轮处理过、要再看一眼的意见 */
+  const checkPiece = async (k: number, piece: number[], reviewer: NonNullable<Stage['review']>, rework?: { only: number[]; notes?: string[]; complaints?: string[]; movedTo: (chapter: number) => number[] }) => {
+    const group = rework?.only ?? piece;
+    const label = plan.pieces!.name + (k + 1) + (rework ? (rework.notes ? '（返修）' : '（返修后复查）') : '');
+    const headings = current.outline.map((c) => c.heading);
+    const unread = () => alertUser(label, '没有对照全文核对，请自行核对依据、重复和口吻');
+    if (auditStopped) return unread();
+    const fresh = rework?.complaints ? group.flatMap((i) => freshSentences(state.rework!.before[i], current.sections[i], docs.map((d) => d.fullText)).map((text) => ({ i, text }))).slice(0, 40) : [];
+    const review = rework?.complaints && { complaints: rework.complaints, fresh: fresh.map((x) => '（第 ' + (x.i + 1) + ' 章）' + x.text) };
+    const hints = [...group.flatMap(rowHints), ...checkHints(current.sections, group, plan.pieces!.name, docs.map((d) => d.fullText), wantsProcess(prompt), owned()),
+      ...numberHints(current.sections), ...(state.settled ?? []).map((x) => settledBrief([x]).split('\n')[1].replace(/^- /, '最终说法 ')),
+      ...group.flatMap((i) => current.sections[i].paragraphs.flatMap(promises).slice(0, 3).map((x) => '第 ' + (i + 1) + ' 章「' + x + '」：数一数实际讲到几项')),
+      ...group.flatMap((i) => extras[i].flatMap((x) => {
+        const gone = missingItems(x, current.sections.map(bodyText).join('\n'));
+        return gone.length ? ['第 ' + (i + 1) + ' 章：资料里「' + x.title + '」共 ' + x.items.length + ' 项，正文没有出现' + gone.join('、') + '。换了说法讲到的不算漏；确实漏了又属于本章内容的，在讲这一组的段落里补全'] : [];
+      })),
+      ...group.flatMap((i) => [headings[i], ...bodyText(current.sections[i]).split('\n').filter((l) => /^\s*#{3,6}\s/.test(l))].flatMap((h) => lostPhrases(h, state.sourceDoubts ?? [], knownLists()).map((x) => '第 ' + (i + 1) + ' 章标题「' + h.replace(/^\s*#+\s*/, '') + '」提到' + x + '，资料里没有它的内容：章名按“章名”改，小标题连同所在段改写'))),
+      ...group.flatMap((i) => headingCountProblems(headings[i], bodyText(current.sections[i])).map((x) => '第 ' + (i + 1) + ' 章' + x + '（正文没有的就改章名）'))];
+    const request = finalCheckRequest({
+      source: plainSource() + '\n' + doubtCautions(state.sourceDoubts ?? []), headings, sections: current.sections, chapters: group,
+      earlier: written(rework ? current.outline.flatMap((_, i) => (group.includes(i) ? [] : [i])) : groups.slice(0, k).flat()), hints, process: wantsProcess(prompt), notes: rework?.notes, review,
+      points: group.map((i) => '- 第 ' + (i + 1) + ' 章：' + (current.outline[i].points ?? []).join('；')).join('\n'),
+      room: '本篇现有约 ' + wordsIn(piece.map((i) => current.sections[i])) + ' 字，改完不能少于 ' + (pieceFloor(plan) + SPARE) + ' 字。',
+    });
+    const attempt = (name: string) => optional(ask({ ...reviewer, blocks: BLOCK }, name, request, 8192, (o) => ({ ...parseFinalCheck(o, current.sections, group), review: review && parseReview(o, review.complaints.length, fresh.length, docs.map((d) => d.fullText)) }), () => null as (ReturnType<typeof parseFinalCheck> & { review?: Review }) | null), null);
+    // 定稿前只有这一轮，模型偶尔答非所问，值得再试一次
+    const found = await attempt('定稿核对：' + label) ?? await attempt('定稿核对：' + label + '（重试）');
+    audited(found !== null);
+    if (!found) return unread();
+    const { fixes, lost: misplaced, titles } = found;
+    // 新句子没有依据、又没有给出改法的，由代码补一条，走下面的二次重写
+    for (const n of found.review?.baseless ?? []) {
+      const { i, text } = fresh[n];
+      const s = current.sections[i];
+      const at = s.paragraphs.findIndex((x) => x.includes(text));
+      const from = at < 0 ? 0 : at + 1;
+      if (at < 0 && !s.takeaway.includes(text)) continue;
+      if (!fixes.some((x) => x.chapter === i && x.from <= from && x.to >= from)) fixes.push({ chapter: i, from, to: from, type: 'fact', why: '「' + text.slice(0, 60) + '」是返修时新写的，资料里没有依据，去掉或改成资料里有的说法', evidence: '', text: '', baseless: true });
+    }
+    renameChapters(titles);
+    if (misplaced.length) alertUser(label, '核对时有 ' + misplaced.length + ' 处问题没说清在哪一段，没有处理：' + misplaced.join('；'));
+    const before = group.map((i) => current.sections[i]).map((s) => ({ paragraphs: [...s.paragraphs], takeaway: s.takeaway }));
+    const old = (x: Fix) => textAt(x, before[group.indexOf(x.chapter)]);
+    const first = applyFinalCheck(fixes, current.sections, docs, prompt, allowedIn(piece), talkName, rework?.movedTo, leeway);
+    let done = first.done.length;
+    const trace = first.done.map((x) => traceOf(x, old(x), false));
+    let left: Rejected[] = first.rejected.filter((x) => x.reason !== '与原文相同' && x.reason !== '与另一处改写重叠');
+    // 按现在的稿子重新定位：同一段已被别的改写换掉的，不再处理
+    const again = left.flatMap((fix) => { const at = relocate(fix, old(fix), current.sections[fix.chapter]); return at ? [{ ...fix, ...at, was: old(fix) }] : []; });
+    if (again.length && !auditStopped) {
+      const second = await rewriteFixes('重写没采用的改法：' + label, again.map((x) => ({ ...x, was: textAt(x, current.sections[x.chapter]) })), piece, reviewer, rework?.movedTo);
+      trace.push(...second.trace);
+      done += second.done.length;
+      left = second.rejected;
+    } else left = again;
+    left = cutUnfixed(left);
+    for (const i of group) {
+      const s = current.sections[i];
+      const next = unquote(s, docs);
+      current.sections[i] = { ...next, unquoted: [...new Set([...(s.unquoted ?? []), ...(next.unquoted ?? [])])] };
+      splitLong(current.sections[i]);
+    }
+    for (const x of left) state.unmet.push({ chapter: x.chapter, text: '「' + (x.was ?? '').slice(0, 80) + '」' + fixNote(x) + '（没能改好）' });
+    state.reviewed.push(label + ' 定稿核对查出 ' + fixes.length + ' 处，采用改写稿 ' + done + ' 处' + (fixes.length ? '：' + fixes.map((x) => '第 ' + (x.chapter + 1) + ' 章' + fixNote(x)).join('；') : '') +
+      (first.rejected.length ? '。第一次没采用的原因：' + first.rejected.map((x) => x.reason).join('；') : '') + (left.length ? '。仍没改好的原因：' + left.map((x) => x.reason).join('；') : '') + (trace.length ? '。改动位置：' + trace.join('；') : ''));
+    if (review && rework) {
+      const answers = found.review!;
+      review.complaints.forEach((x, k) => {
+        const lacking = answers.notes.get(k);
+        // 说没落实之后又改过的，没有人再看，也不能算落实
+        const chapter = Number(/^第 (\d+) 章/.exec(x)![1]) - 1;
+        if (lacking && trace.some((y) => y.startsWith('第 ' + (chapter + 1) + ' 章'))) state.alerts.push({ where: '第 ' + (chapter + 1) + ' 章', text: '这条返修意见在最后一轮又改了一次，改完没有再复查，请看一眼：' + x.slice(0, 120) });
+        else if (lacking !== '') state.unmet.push({ chapter, text: '返修意见' + (lacking ? '没有落实：' : '没能确认有没有落实：') + x.slice(0, 120) + (lacking ? '（还差：' + lacking + '）' : '') });
+      });
+      const left = (list: number[]) => list.map((n) => fresh[n]).filter(({ i, text }) => contentOf(current.sections[i]).includes(text));
+      const [kept, unsure] = [left(answers.baseless), left(answers.silent)];
+      if (unsure.length) state.alerts.push({ where: label, text: '返修时新写的这几句没能确认依据，请核对：' + unsure.slice(0, 8).map(({ i, text }) => '第 ' + (i + 1) + ' 章「' + text.slice(0, 60) + '」').join('、') });
+      const latest = group.flatMap((i) => freshSentences(state.rework!.before[i], current.sections[i], docs.map((d) => d.fullText)).filter((text) => !fresh.some((x) => x.text === text)).map((text) => ({ i, text })));
+      for (const { i, text } of kept) state.unmet.push({ chapter: i, text: '返修时新写的「' + text.slice(0, 80) + '」没有找到资料依据' });
+      if (latest.length) state.alerts.push({ where: label, text: '这几句是最后一轮才写的，没有再核对依据：' + latest.slice(0, 8).map(({ i, text }) => '第 ' + (i + 1) + ' 章「' + text.slice(0, 60) + '」').join('、') });
+    }
+  };
+  const addUnmet = (x: { chapter: number; text: string }) => { if (!state.unmet.some((y) => y.chapter === x.chapter && y.text === x.text)) state.unmet.push(x); };
+  /** 清单放不下的一组里没讲到的各项：全文都算，换了说法讲到的也算，免得补成跨章重复 */
+  const goneOf = (x: SourceList): string[] => {
+    const texts = current.sections.flatMap((s) => [...s.paragraphs, s.takeaway]);
+    return missingItems(x, texts.join('\n')).filter((v) => !texts.some((p) => sharedIn(v, p) >= 0.7));
+  };
+  const basicallyUntaught = (x: SourceList) => goneOf(x).length * 2 >= x.items.length;
+  /**
+   * 补写接在哪一段后面：最相近的一段；它后面紧跟着自己的表格、列表或只是小标题、引出下文的，往后挪到讲完为止，
+   * 免得把新内容插在说明和表之间
+   */
+  const anchorIn = (chapters: number[], words: string[]) => {
+    const near = chapters.flatMap((chapter) => current.sections[chapter].paragraphs.map((p, k) => ({ chapter, k, score: words.reduce((sum, v) => sum + sharedIn(v, p), 0) })))
+      .filter((y) => !/^\s*(?:```|~~~)/.test(current.sections[y.chapter].paragraphs[y.k])).sort((a, b) => b.score - a.score)[0];
+    if (!near) return undefined;
+    return { chapter: near.chapter, paragraph: endOfTopic(current.sections[near.chapter].paragraphs, near.k) + 1 };
+  };
+  /** 放不下的一组归哪一章：大纲提到的那一章，没提到的看哪一章的正文最相近 */
+  const homeOf = (x: SourceList) => {
+    const owner = extras.findIndex((list) => list.some((y) => y.title === x.title));
+    return anchorIn(owner >= 0 ? [owner] : current.sections.map((_, i) => i), [x.title, ...x.items]);
+  };
+  /** 清单放不下的几组里，整组基本没讲的 */
+  const untaught = (): { chapter: number; paragraph: number; title: string; gone: string[]; total: number }[] => (state.extras ?? []).flatMap((x) => {
+    const near = basicallyUntaught(x) ? homeOf(x) : undefined;
+    return near ? [{ ...near, title: x.title, gone: goneOf(x).map((v) => rowLine(v, rowsFor(x.items, tables()))), total: x.items.length }] : [];
+  });
+  /** 必讲清单里仍没讲到的：名称没出现，或只提了名称、没讲表格那一行的内容 */
+  const lackingRows = (i: number) => {
+    const texts = current.sections.flatMap((s) => [...s.paragraphs, s.takeaway]);
+    const said = (v: string) => texts.some((p) => sharedIn(v, p) >= 0.7);
+    // 没放进大纲的表格也逐行查；整组没讲的由 untaught 处理
+    const loose = (state.extras ?? []).filter((x) => rowsFor(x.items, tables()) && !basicallyUntaught(x) && homeOf(x)?.chapter === i).map((x) => ({ ...x, own: x.items, loose: true }));
+    return [...(state.inventory ?? []).map((x) => ({ ...x, own: x.items.filter((v) => current.outline[i].must?.includes(v)), loose: false })), ...loose].flatMap((x) => {
+      if (!x.own.length) return [];
+      const names = missingItems({ ...x, items: x.own }, texts.join('\n')).filter((v) => !x.loose || !said(v));
+      const rows = rowsFor(x.items, tables());
+      const gone = [...names.map((v) => rowLine(v, rows)), ...thinRows(x.own.filter((v) => !names.includes(v)), rows, texts)];
+      return gone.length ? [{ title: x.title, own: x.own, gone }] : [];
+    });
+  };
+  /** 从头写时，改稿新写进来的句子逐句找依据；没有的由代码删掉，删不得的写进未达标。返修有自己的复查，不走这里 */
+  const checkFresh = async () => {
+    const sources = docs.map((d) => d.fullText);
+    const wrote = (before: Record<number, string>) => current.sections.flatMap((s, i) => freshSentences(before[i] ?? '', s, sources).map((text) => ({ i, text })));
+    const all = wrote(state.origin!);
+    const here = (x: { i: number; text: string }) => contentOf(current.sections[x.i]).includes(x.text);
+    const quote = (list: { i: number; text: string }[]) => list.slice(0, 8).map(({ i, text }) => '第 ' + (i + 1) + ' 章「' + text.slice(0, 60) + '」').join('、');
+    const baseless: typeof all = [];
+    const unsure: typeof all = all.slice(FRESH_BATCH * 2);
+    /** 根本没核对成的句数 */
+    let unread = unsure.length;
+    /** 先只给用词最接近的段落；在那里找不到的，再对着全文确认一遍才算没有依据，免得误删 */
+    const near = (batch: typeof all) => nearestLines(docs, batch.map((x) => x.text), 12_000).replace(/^(?:资料 \d+ )?L\d+ /gm, '');
+    const look = async (label: string, source: string, batch: typeof all) => {
+      const attempt = (name: string) => optional(ask({ ...sectionReviewer!, blocks: BLOCK }, name, freshRequest(source, batch.map((x) => x.text)), 8192,
+        (o) => parseFresh(o, batch.length, sources), () => null as Review | null), null);
+      const found = auditStopped ? null : await attempt(label) ?? (stopped ? null : await attempt(label + '（重试）'));
+      if (!stopped) audited(found !== null);
+      return found && { baseless: found.baseless.map((n) => batch[n]), silent: found.silent.map((n) => batch[n]) };
+    };
+    for (let from = 0; from < Math.min(all.length, FRESH_BATCH * 2); from += FRESH_BATCH) {
+      const batch = all.slice(from, Math.min(from + FRESH_BATCH, FRESH_BATCH * 2));
+      const first = await look('核对改稿时新写的句子', near(batch), batch);
+      if (!first) { unsure.push(...batch); unread += batch.length; continue; }
+      const doubtful = [...first.baseless, ...first.silent];
+      if (!doubtful.length) continue;
+      // 只剩少数几句时不省这一步：不查等于没核对
+      if (doubtful.length > FEW_DOUBTS && !affordable((size?.source ?? 0) + 3000)) {
+        // 只看过相关段落，不能断定全文没有：不删，写明没有确认
+        skipped.add('新写句子的全文复查');
+        unsure.push(...doubtful);
+        continue;
+      }
+      const second = await look('对照全文确认没找到依据的句子', plainSource(), doubtful);
+      baseless.push(...(second?.baseless ?? []));
+      unsure.push(...(second ? second.silent : doubtful));
+    }
+    const result = cutAll(baseless.filter(here).map(({ i, text }) => ({ chapter: i, text, why: '没有依据' })), current.sections, guard);
+    if (result.kept.length) state.reviewed.push('没有依据的新句子没能删掉的原因：' + result.kept.map((x) => x.why).join('；'));
+    const kept = baseless.filter(here);
+    for (const { i, text } of kept) addUnmet({ chapter: i, text: '改稿时新写的「' + text.slice(0, 80) + '」没有找到资料依据' });
+    if (unsure.some(here)) state.alerts.push({ where: '新写的句子', text: '改稿时新写的 ' + unsure.filter(here).length + ' 句没能确认依据，请核对' + (unsure.filter(here).length > 8 ? '（只列前 8 句）' : '') + '：' + quote(unsure.filter(here)) });
+    state.reviewed.push('改稿时新写了 ' + all.length + ' 句，' + (unread ? unread + ' 句没有核对成；' : '') + (unread < all.length ? '核对过的 ' + (all.length - unread) + ' 句里，' + baseless.length + ' 句没有依据，删掉 ' + (baseless.length - kept.length) + ' 句，' + (unsure.length - unread) + ' 句没能确认' : '是否有依据都不清楚'));
+    state.origin = undefined;
+    save();
+  };
+  /** 核对之前先把表格漏讲的行补上：补写的内容和初稿一样，要经过后面的核对和查依据 */
+  const fillGaps = async () => {
+    for (const [g, own] of groups.entries()) {
+      // 仍缺的行，补进提到这一组最多的那一段
+      const rows = own.flatMap((i) => lackingRows(i).flatMap((x) => {
+        const hits = current.sections[i].paragraphs.map((p) => x.own.filter((v) => normalizeQuote(p).includes(normalizeQuote(v))).length);
+        const best = Math.max(0, ...hits);
+        if (best) return [{ chapter: i, paragraph: hits.indexOf(best) + 1, title: x.title, gone: x.gone, whole: false }];
+        // 一项都没提到：接在本章最相近的一段后面写
+        const near = anchorIn([i], [x.title, ...x.own]);
+        return near ? [{ ...near, title: x.title, gone: x.gone, whole: true }] : [];
+      }));
+      const found = [...rows, ...untaught().filter((x) => own.includes(x.chapter)).map((x) => ({ ...x, whole: true }))];
+      // 落在同一段的几组合成一处，一次写完
+      const gaps = [...new Set(found.map((x) => x.chapter + '.' + x.paragraph))].map((key) => found.filter((x) => x.chapter + '.' + x.paragraph === key));
+      if (!gaps.length || auditStopped) continue;
+      const whole = '原段照抄，在后面空一行接着写，把没讲的那一组逐项讲清，超过三项的用列表或表格；只写资料里有的内容';
+      const partial = '对照资料的整行，把缺的逐项补进这一段，原有的内容保留，超过三项的用列表或表格；换了说法其实已经讲到的，照抄原段';
+      const again = await rewriteFixes('补全漏讲的内容：' + plan.pieces!.name + (g + 1), gaps.map((list) => ({
+        chapter: list[0].chapter, from: list[0].paragraph, to: list[0].paragraph, evidence: '', text: '', was: current.sections[list[0].chapter].paragraphs[list[0].paragraph - 1],
+        type: 'gap' as const, why: list.map((x) => '「' + x.title + '」' + (x.whole ? '这一组整组没有讲：' : '里这几项没有讲到对应的内容：') + x.gone.join('；').slice(0, 1200)).join('。'),
+        reason: [list.some((x) => !x.whole) ? partial : '', list.some((x) => x.whole) ? whole : ''].filter(Boolean).join('。'),
+      })), own, sectionReviewer!);
+      for (const x of again.rejected) if (x.reason === '与原文相同' && !x.why.includes('整组没有讲')) state.covered.push(x.chapter);
+      state.reviewed.push(plan.pieces!.name + (g + 1) + ' 有 ' + gaps.length + ' 组内容没讲全，核对前补了 ' + again.done.length + ' 段' + (again.trace.length ? '：' + again.trace.join('；') : '') + (again.rejected.length ? '。没采用的原因：' + again.rejected.map((x) => x.reason).join('；') : ''));
+      for (const i of own) splitLong(current.sections[i]);
+    }
+  };
+  /** 全部改完之后的收尾：删掉没有依据的新句子，再由代码统一查最后一遍，剩下的写进未达标。only 是返修的几章 */
+  const finish = async (only?: number[]) => {
+    const mine = (i: number) => !only || only.includes(i);
+    // 同一章里前后段说同样的话也算；改写最容易带进这种重复，所以放在全部改完之后再查
+    const repeats = () => [...copiedPassages(current.sections, owned()), ...repeatedInside(current.sections)].filter((x) => !only || only.includes(x.chapter) || only.includes(x.owner));
+    if (!only && state.origin) await checkFresh();
+    // 到这里不再有模型改正文，由代码对整稿统一查最后一遍
+    const swept = sweep(current.sections, current.sections.flatMap((_, i) => (mine(i) ? [i] : [])), owned(), guard, Boolean(talkName));
+    if (swept.cut.length || swept.split) state.reviewed.push('最后一遍检查删改 ' + swept.cut.length + ' 处，拆开 ' + swept.split + ' 段' + (swept.cut.length ? '：' + swept.cut.map((x) => '第 ' + (x.chapter + 1) + ' 章「' + x.text.slice(0, 40) + '」' + x.why).join('；') : ''));
+    // 重复没能删的，下面按段落统一写
+    for (const x of swept.kept.filter((y) => ARRANGE.test(y.text))) {
+      if (looksBack(x.text)) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: '这句话提到了别的章节，请看一眼：「' + x.text.slice(0, 80) + '」' });
+      else addUnmet({ chapter: x.chapter, text: '「' + x.text.slice(0, 80) + '」在谈章节安排，没能删掉：' + x.why });
+    }
+    // 每次收尾都重算：返修可能把清单改派到别的章，也可能已经补全
+    const lack = '」可能仍缺：';
+    state.unmet = state.unmet.filter((x) => !x.text.includes(lack));
+    // 返修的几章由返修那边逐行复查，不重复报
+    current.sections.forEach((_, i) => only?.includes(i) || lackingRows(i).forEach((x) => {
+      const text = '「' + x.title + lack + x.gone.join('；').slice(0, 400) + '（按字面比对）';
+      if (state.alerts.some((y) => y.text.includes('「' + x.title + lack))) return;
+      if (state.covered.includes(i)) state.alerts.push({ where: '第 ' + (i + 1) + ' 章', text: '核对时认为这几行已换了说法讲到，请看一眼：' + text });
+      else addUnmet({ chapter: i, text });
+    }));
+    if (!only) for (const x of untaught()) addUnmet({ chapter: x.chapter, text: '资料里「' + x.title + '」这一组共 ' + x.total + ' 项，基本没有讲到：' + x.gone.join('；').slice(0, 300) + '（按字面比对）' });
+    const left = repeats();
+    for (const [i, o] of new Map(left.map((x) => [x.chapter + '.' + x.owner, [x.chapter, x.owner] as const])).values()) {
+      const own = left.filter((x) => x.chapter === i && x.owner === o);
+      addUnmet({ chapter: i, text: '第 ' + own.map((x) => x.paragraph).sort((a, b) => a - b).join('、') + ' 段与' + (o === i ? '本章前面' : '第 ' + (o + 1) + ' 章') + '有 ' + own.reduce((n, x) => n + x.size, 0) + ' 字相同，没能改掉' });
+    }
+    const slips = current.sections.flatMap((s, i) => (mine(i) ? countSlips(s).map((x) => '第 ' + (i + 1) + ' 章' + x) : []));
+    if (slips.length) state.alerts.push({ where: '个数', text: '说的个数可能对不上，请看一眼：' + slips.join('；') });
+    const words = current.sections.flatMap((s, i) => (mine(i) ? foreignWords(bodyText(s), docs.map((d) => d.fullText)).map((w) => '第 ' + (i + 1) + ' 章「' + w + '」') : []));
+    if (words.length) state.alerts.push({ where: '用词', text: '这些英文词没有换成中文，不是术语的请改掉：' + words.join('、') });
+    if (!only) for (const x of extras.flatMap((list, i) => list.map((y) => ({ i, title: y.title, gone: missingItems(y, current.sections.map(bodyText).join('\n')) })))) if (x.gone.length) state.reviewed.push('第 ' + (x.i + 1) + ' 章「' + x.title + '」没有逐字出现：' + x.gone.join('、'));
+    for (const x of relisted(current.sections, owned())) if (mine(x.chapter))
+      addUnmet({ chapter: x.chapter, text: '第 ' + x.paragraphs.join('、') + ' 段又列了一遍归第 ' + (x.owner + 1) + ' 章讲的' + x.items.slice(0, 5).join('、') + '，没能改掉' });
+  };
   /** 逐章核对；中断续跑时按记录跳过 */
   const verifyAll = async () => {
     for (let i = 0; sectionReviewer && docs.length && i < n; i++) {
@@ -1839,11 +2515,100 @@ export async function writeChapters(p: {
       save();
     }
   };
-  await verifyAll();
+  // 整篇写作不逐句核对，由下面的定稿核对对照全文查
+  if (!state.whole) await verifyAll();
   if (draft.sections[0].pending) {
     draft.sections[0] = await writeSection(0);
     save();
     await verifyAll();
+  }
+  // 整篇写作：先把段落和小标题排好，再对照资料全文一次查完。之后不再改正文
+  if (state.whole && !p.editNote && !p.exportOnly) {
+    if (!state.readable) {
+      // 清单派错章的，按正文实际在哪一章讲更正；否则后面会把只讲过一次的内容当成重复
+      for (const x of reassignLists(current.sections, current.outline, state.inventory ?? [])) state.reviewed.push('必讲清单「' + x.title + '」原来归第 ' + (x.from + 1) + ' 章，正文只在第 ' + (x.to + 1) + ' 章讲了，改归第 ' + (x.to + 1) + ' 章');
+      const split = current.sections.reduce((sum, s) => sum + splitLong(s), 0);
+      if (split) state.reviewed.push('拆开了 ' + split + ' 个过长的段落');
+      const bare = lacksHeadings(current.sections);
+      if (bare.length) {
+        const heads = await optional(ask(stages.sections, '补小标题', headingsRequest(current.outline.map((c) => c.heading), current.sections, bare), 400 + bare.length * 200,
+          (o) => parseHeadings(o, current.sections, bare), () => null as ReturnType<typeof parseHeadings> | null), null);
+        for (const [i, list] of heads ?? []) applyHeadings(current.sections[i], list);
+        const left = lacksHeadings(current.sections);
+        if (left.length) state.alerts.push({ where: '第 ' + left.map((i) => i + 1).join('、') + ' 章', text: '小标题不足两个，没能补上' });
+      }
+      state.origin = Object.fromEntries(current.sections.map((s, i) => [i, contentOf(s)]));
+      // 初稿里谈安排的话先去掉，核对时看到的就是去掉之后的上下文
+      if (talkName) {
+        const { cut } = dropArrangements(current.sections, current.sections.map((_, i) => i), guard);
+        if (cut.length) state.reviewed.push('核对前去掉 ' + cut.length + ' 处谈章节安排的话：' + cut.map((x) => '第 ' + (x.chapter + 1) + ' 章「' + x.text.slice(0, 40) + '」').join('、'));
+      }
+      await fillGaps();
+      state.readable = true;
+      save();
+    }
+    for (const [k, group] of groups.entries()) {
+      if (state.checked.includes(k)) continue;
+      await checkPiece(k, group, sectionReviewer!);
+      state.checked.push(k);
+      if (k === groups.length - 1) state.finishing = true;
+      save();
+    }
+    if (state.finishing) {
+      await finish();
+      state.finishing = false;
+      save();
+    }
+    // 按章返修：先按意见改，再照常规复查一遍改过的章；每一步做完就存，中断后接着做
+    const rework = state.rework;
+    if (rework) {
+      const targets = reworkChapters(rework.notes);
+      const movedTo = (chapter: number) => rework.notes.filter((x) => x.moveTo === chapter + 1).map((x) => x.chapter - 1);
+      // 接收内容的篇先改：先压缩后补写的话，补写没做成就两头都没有了
+      const order = groups.map((group, k) => ({ k, group, only: group.filter((i) => targets.includes(i)) })).filter((x) => x.only.length)
+        .sort((a, b) => Number(b.only.some((i) => movedTo(i).length)) - Number(a.only.some((i) => movedTo(i).length)));
+      for (const round of [1, 2]) for (const { k, group, only } of order) {
+        const step = round + '.' + k;
+        if (rework.done.includes(step)) continue;
+        // 第二轮以这一次的结论为准，第一轮没改好的可能已经改好
+        if (round === 2) state.unmet = state.unmet.filter((x) => !only.includes(x.chapter));
+        const notes = reworkLines(rework.notes, only);
+        await checkPiece(k, group, sectionReviewer!, { only, movedTo, ...(round === 1 ? { notes } : { complaints: notes }) });
+        rework.done.push(step);
+        save();
+      }
+      await finish(targets);
+      const changed = targets.filter((i) => contentOf(current.sections[i]) !== rework.before[i]);
+      for (const i of changed) {
+        // 图和演示页是按旧正文做的，重做；代码画的步骤图也一样
+        const s = current.sections[i];
+        if (s.parallel) s.flow = [];
+        delete s.figures; delete s.parallel; delete s.slides;
+      }
+      for (const x of rework.notes) if (!changed.includes(x.chapter - 1) && !(x.moveTo && changed.includes(x.moveTo - 1))) addUnmet({ chapter: x.chapter - 1, text: '返修意见没有改动正文：' + x.issue.slice(0, 120) });
+      // 点名要去掉的说法还在，也不算落实
+      for (const x of rework.notes) for (const y of banned(x)) {
+        if (normalizeQuote(contentOf(current.sections[x.chapter - 1])).includes(normalizeQuote(y))) addUnmet({ chapter: x.chapter - 1, text: '返修意见要求去掉的「' + y.slice(0, 80) + '」还在' });
+      }
+      // 说缺内容的意见由代码再查一遍：缺的行还在缺，就不算落实
+      for (const x of rework.notes.filter(asksMore)) {
+        const lists = (state.inventory ?? []).filter((y) => mentions(x, y));
+        const lacking = lists.flatMap((list) => {
+          const own = current.sections[(x.moveTo ?? x.chapter) - 1];
+          const texts = [...own.paragraphs, own.takeaway];
+          const names = list.items.filter((v) => !normalizeQuote(texts.join('\n')).includes(normalizeQuote(v)));
+          const gone = [...names, ...thinRows(list.items.filter((v) => !names.includes(v)), rowsFor(list.items, tables()), texts)];
+          return gone.length ? ['返修后「' + list.title + '」仍缺：' + gone.join('；').slice(0, 400)] : [];
+        });
+        // 一行一行都查到了，比模型的回答可靠：去掉“没有落实”的记录
+        if (lists.length && !lacking.length) state.unmet = state.unmet.filter((y) => !(y.text.startsWith('返修意见没') && y.text.includes(x.issue.slice(0, 60))));
+        for (const text of lacking) addUnmet({ chapter: (x.moveTo ?? x.chapter) - 1, text });
+      }
+      state.reworked = changed.map((i) => i + 1);
+      state.reviewed.push('按 ' + rework.notes.length + ' 条意见返修第 ' + targets.map((i) => i + 1).join('、') + ' 章，' + (changed.length ? '改动了第 ' + changed.map((i) => i + 1).join('、') + ' 章' : '正文没有改动'));
+      state.rework = undefined;
+      save();
+    }
   }
   // 每句都有依据，仍可能答非所问：由审核模型对照资料写出答案，核对后由代码放到第一章开头
   if (sectionReviewer && !state.answered && !auditStopped && plan.structure === 'report' && internal && !locked(0) && asksQuestion(prompt)) {
@@ -1853,7 +2618,7 @@ export async function writeChapters(p: {
   }
   if (sectionReviewer) {
     // 全文核对：带着资料全文查跨段的误读、发言归属和各章不一致。查实的只改那一句，改不了的删掉或如实说明，不重写整章
-    if (!state.factsDone && docs.length && !auditStopped) {
+    if (!state.whole && !state.factsDone && docs.length && !auditStopped) {
       const source = plainSource();
       const size = source.length + draft.sections.reduce((sum, s) => sum + s.paragraphs.join('').length, 0);
       const factWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
@@ -1867,12 +2632,13 @@ export async function writeChapters(p: {
           // 逐句删改后，“五篇逐一说明”后面可能只剩两篇
           ...plain.flatMap((s, i) => s.paragraphs.flatMap(promises).slice(0, 3).map((x) => '第 ' + (i + 1) + ' 章「' + x + '」：说了几项的，数一数正文实际讲到几项；说见别处的，看那里有没有写。对不上的按实际情况改写这一句，evidence 抄正文里相关的一句')),
           ...plain.flatMap((s, i) => headingCountProblems(current.outline[i].heading, bodyText(s)).map((x) => '第 ' + (i + 1) + ' 章' + x + '（以资料为准；text 抄正文里数量不对的那一句）'))];
-        const attempt = (name: string) => optional(ask(
-          sectionReviewer, name, factRequest(source + '\n' + doubtCautions(state.sourceDoubts ?? []), current, current.sections, draft!.outline.map((_, i) => i), doubts, hints), 6000,
+        const attempt = (name: string, chapters: number[]) => optional(ask(
+          sectionReviewer, name, factRequest(source + '\n' + doubtCautions(state.sourceDoubts ?? []), current, current.sections, chapters, doubts, hints), 6000,
           (o) => parseFacts(o, current.sections, docs, doubts.length), () => null as FactResult | null,
         ), null);
         // 核对是定稿前最后一道，模型偶尔答非所问，值得再试一次
-        const found = await attempt('全文核对') ?? await attempt('全文核对（重试）');
+        const check = async (chapters: number[], label: string) => await attempt('全文核对' + label, chapters) ?? await attempt('全文核对' + label + '（重试）', chapters);
+        const found = await check(draft.outline.map((_, i) => i), '');
         audited(found !== null);
         if (!found) alertUser('审核', '全文核对未完成，关键论断没有对照全文复查');
         else {
@@ -1883,7 +2649,7 @@ export async function writeChapters(p: {
           const done: Record<'fixed' | 'removed' | 'marked' | 'stuck', FactResult['issues']> = { fixed: [], removed: [], marked: [], stuck: [] };
           // 标明的个人看法本来就不出自资料
           found.issues = found.issues.filter((x) => x.type !== 'unsupported' || !isOwnView(current.sections[x.chapter], x.text));
-          const usableFix = (x: FactResult['issues'][number]) => Boolean(x.next) && x.next.length <= x.text.length * 1.5 + 40 && !(strict && unsourcedNumbers(x.next, docs, prompt).length);
+          const usableFix = (x: FactResult['issues'][number]) => Boolean(x.next) && !reviewTalk(x) && x.next.length <= x.text.length * 1.5 + 40 && !(strict && unsourcedNumbers(x.next, docs, prompt).length);
           // 与原文冲突、却没给出可用改法的，删句前再要一次改法
           const unfixed = found.issues.filter((x) => x.type === 'conflict' && !x.coined && !x.listed && !locked(x.chapter) && !usableFix(x));
           if (unfixed.length) {
@@ -1895,7 +2661,7 @@ export async function writeChapters(p: {
             if (locked(chapter)) continue;
             const doomed = found.issues.filter((x) => x.chapter === chapter && !x.coined && !usableFix(x) && mustRemove(x));
             const trims = await trimItems(chapter, doomed.map((x) => x.text), sectionReviewer);
-            for (const x of doomed) x.next = trims.get(x.text) ?? x.next;
+            for (const x of doomed) x.next = trims.get(x.text) ?? (reviewTalk(x) ? '' : x.next);
           }
           for (const x of found.issues) {
             const section = current.sections[x.chapter];
@@ -1923,7 +2689,10 @@ export async function writeChapters(p: {
               if (!judged) state.alerts.push({ where, text: '「' + x.text + '」里的“' + x.wrong + '”在别处已改正，请核对是不是同一件事' });
               else if (judged.has(k)) {
                 const next = judged.get(k)!;
-                if (next && !locked(x.chapter) && replaceSentence(current.sections[x.chapter], x.text, next)) echoed++;
+                if (next && !locked(x.chapter) && replaceSentence(current.sections[x.chapter], x.text, next)) {
+                  echoed++;
+                  state.revised.push({ chapter: x.chapter, text: next });
+                }
                 else state.alerts.push({ where, text: '「' + x.text + '」里的“' + x.wrong + '”应改为：' + x.fixed });
               }
             });
@@ -1938,6 +2707,7 @@ export async function writeChapters(p: {
           for (const i of new Set(done.removed.map((x) => x.chapter)))
             if (concluded[i] && !/[\p{L}\p{N}]/u.test(current.sections[i].takeaway)) await reconclude(i, current.sections[i], done.removed.filter((x) => x.chapter === i).map((x) => x.text), sectionReviewer);
           state.dropped.push(...done.removed.map((x) => ({ chapter: x.chapter, text: x.text })));
+          state.revised.push(...done.fixed.map((x) => ({ chapter: x.chapter, text: x.next })));
           for (const x of done.marked) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: '原文没有列出「' + x.coined!.head + '」是哪些，名单已注明为本文归纳' });
           for (const x of done.stuck) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: factNote(x).replace(/^第 \d+ 章/, '') });
           // 名单已注明的、引用的句子刚被改掉或删掉的，不必再请用户核对
@@ -2013,30 +2783,36 @@ export async function writeChapters(p: {
       state.trimmed = true;
       save();
     }
-    // 删句由代码执行，不看上下文：删完让模型找出后文还在指代已删内容的句子，逐句改写
-    if (state.dropped.length && !auditStopped) {
-      const touched = [...new Set(state.dropped.map((x) => x.chapter))].sort((a, b) => a - b);
+    // 删句、改句都由代码执行，不看上下文：做完让模型找出还在指代已删内容的句子，以及与改过的句子矛盾或重复的句子，逐句改写
+    if ((state.dropped.length || state.revised.length) && !auditStopped) {
+      const touched = [...new Set([...state.dropped, ...state.revised].map((x) => x.chapter))].sort((a, b) => a - b);
+      const revised = (i: number) => state.revised.filter((x) => x.chapter === i);
       const mended = await optional(ask(
         sectionReviewer,
-        '修补删句后的断点',
-        '返回单个 JSON 对象 {"edits":[{"n":1,"old":"成稿里断开的那一句，逐字复制","new":"改写后的这一句"}]}。下面各章刚删掉了几句话，检查剩下的正文有没有断开：' +
+        state.revised.length ? '修补删改后的上下文' : '修补删句后的断点',
+        '返回单个 JSON 对象 {"edits":[{"n":1,"old":"成稿里断开的那一句，逐字复制","new":"改写后的这一句"}]}。下面各章刚删掉或改过几句话，检查剩下的正文有没有断开：' +
           '用“第三种”“这个二分法”“上述几点”“这是……”等指代已删内容的，承接词没有着落的，说有“三类”却只剩两类的，只有条件或补充、看不出在说哪件事的，都要处理。逐处看删除位置后面的两三句，只改写断开的那一句，让读者不看被删的话也能读懂；那一句离开被删内容就没有意义的，new 留空表示删掉。' +
+          (state.revised.length ? '标了“刚改过”的句子已经核对过，以它为准：前后句与它矛盾的（例如数目、归类对不上），改前后句；前后句与它说的是同一件事的，new 留空删掉那一句。' : '') +
           '不要恢复被删的内容，不加新的事实、数字、序号和引语，保留限定词；没有断开就返回空数组，最多 12 处。\n' +
-          touched.map((i) => '第' + (i + 1) + '章\n已删掉：' + state.dropped.filter((x) => x.chapter === i).map((x) => '「' + x.text + '」' + (x.after ? '（原来接在「' + x.after.slice(0, 60) + '」后面）' : '')).join('；') +
-            '\n现在的正文\n' + current.sections[i].paragraphs.join('\n')).join('\n\n'),
+          touched.map((i) => '第' + (i + 1) + '章' + (revised(i).length ? '\n刚改过：' + revised(i).map((x) => '「' + x.text + '」').join('；') : '') + (!state.dropped.some((x) => x.chapter === i) ? '' : '\n已删掉：' + state.dropped.filter((x) => x.chapter === i).map((x) => '「' + x.text + '」' + (x.after ? '（原来接在「' + x.after.slice(0, 60) + '」后面）' : '')).join('；')) +
+            // 只改过句子的章，看改动处前后就够
+            '\n现在的正文\n' + (state.dropped.some((x) => x.chapter === i) ? current.sections[i].paragraphs
+              : [...nearRevised(current.sections[i].paragraphs, revised(i))].sort((a, b) => a - b).map((k) => current.sections[i].paragraphs[k])).join('\n')).join('\n\n'),
         3000,
         (o) => {
           if (!Array.isArray(o.edits)) throw Error('缺少 edits');
           const next = copy();
-          return { changed: applyMends(o, next, state.dropped), sections: next };
+          return { asked: o.edits.length, changed: applyMends(o, next, state.dropped, state.revised), sections: next };
         },
-        () => null as { changed: number; sections: Body[] } | null,
+        () => null as { asked: number; changed: number; sections: Body[] } | null,
       ), null);
+      if (mended) state.reviewed.push('检查删改后的上下文：审核提出 ' + mended.asked + ' 处，采用 ' + mended.changed + ' 处' + (mended.asked > mended.changed ? '；其余对不上原句，或带进了新数字、引语，没有采用' : ''));
       if (mended?.changed) {
         draft.sections = mended.sections;
-        state.reviewed.push('修补了 ' + mended.changed + ' 处删句后断开的上下文');
-      } else if (!mended) state.alerts.push({ where: '第 ' + touched.map((i) => i + 1).join('、') + ' 章', text: '删过句子，上下文是否连贯未能检查，请通读' });
+        state.reviewed.push('修补了 ' + mended.changed + ' 处删改后断开、矛盾或重复的上下文');
+      } else if (!mended) state.alerts.push({ where: '第 ' + touched.map((i) => i + 1).join('、') + ' 章', text: '删改过句子，上下文是否连贯未能检查，请通读' });
       state.dropped = [];
+      state.revised = [];
       save();
     }
   }
@@ -2259,7 +3035,7 @@ export async function writeChapters(p: {
     }
   }
   // 整理口吻由代码找出来，合成一次请求只改那几句；业务数据报告要交代数据来源，不改
-  if (!p.exportOnly && sectionReviewer && docs.length && !internal && !auditStopped) {
+  if (!p.exportOnly && !state.whole && sectionReviewer && docs.length && !internal && !auditStopped) {
     const hits = current.sections.flatMap((s, i) => (locked(i) ? [] : [...s.paragraphs, s.takeaway].flatMap(voiced).map((text) => ({ i, text })))).slice(0, 30);
     if (hits.length) {
       const items = hits.map((x) => x.text);
@@ -2301,14 +3077,15 @@ export async function writeChapters(p: {
     }
     return found.map((x): Concern => ({ where: '第 ' + (i + 1) + ' 章', text: '写作备注已从正文去掉，归属请核对：' + x }));
   });
-  if (!p.exportOnly && docs.length) draft.sections.forEach((s, i) => {
+  // 整篇写作在定稿核对里按段改过；这里按分句删，会留下半句话
+  if (!p.exportOnly && !state.whole && docs.length) draft.sections.forEach((s, i) => {
     if (current.outline[i].keep !== undefined) return;
     const talk = dropProcessTalk(s, docs.map((d) => d.fullText));
     if (talk.length) state.reviewed.push('第 ' + (i + 1) + ' 章去掉交代写作过程的话：' + talk.map((x) => '「' + x.slice(0, 80) + '」').join('、'));
   });
-  if (!p.exportOnly && docs.length) dropAllRepeats();
+  if (!p.exportOnly && !state.whole && docs.length) dropAllRepeats();
   // 去重、去口吻都会减字，全部做完再核一次；只补差的那一点，写的内容照样逐句核对
-  if (!p.exportOnly && sectionReviewer && docs.length && !auditStopped && !p.editNote)
+  if (!p.exportOnly && !state.whole && sectionReviewer && docs.length && !auditStopped && !p.editNote)
     for (const { label, chapters, words } of pieceCounts(plan, current.outline, current.sections)) {
       const lack = pieceFloor(plan) - words;
       if (lack <= 0) continue;
@@ -2322,6 +3099,8 @@ export async function writeChapters(p: {
       state.reviewed.push('定稿前第 ' + (i + 1) + ' 章再补写约 ' + want + ' 字');
       save();
     }
+  // 改句、拆段都可能留下落单的星号，渲染不出来会原样显示
+  if (!p.exportOnly) for (const s of current.sections) tidyStars(s);
   if (notes.length) {
     state.alerts.push(...notes);
     save();
@@ -2331,8 +3110,9 @@ export async function writeChapters(p: {
     for (const text of headingCountProblems(current.outline[i].heading, bodyText(s)))
       if (!state.alerts.some((x) => x.text === text)) state.alerts.push({ where: '第 ' + (i + 1) + ' 章', text });
   });
+  // 整篇写作已逐篇对照全文核对；这一步每次只抽查 24 句，其余都记成“未能核实”，长文里全是误报
   const verificationStage = sectionReviewer ?? stages.sections;
-  if (!p.exportOnly && docs.length && !internal && (forceReview(prompt) ||
+  if (!p.exportOnly && !state.whole && docs.length && !internal && (forceReview(prompt) ||
     state.factVersion !== reviewVersion(docs, current.sections, verificationStage))) {
     const review = await verifySections({ ...p, writingSystem: settings.writingPromptOrder ? system : undefined },
       verificationStage, current.sections,
@@ -2344,74 +3124,128 @@ export async function writeChapters(p: {
     if (review.unresolved) state.alerts.push({ where: '交付核验', text: review.unresolved + ' 处事实未能核实，请对照原文。' });
     save();
   }
-  const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
   // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画
-  const canDraw = !p.editNote && Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
-  // —— 图示：正文全部定稿后逐章画，返工过的章节也用最终内容。失败时由代码画步骤图，不影响交付 ——
+  // —— 图示：正文全部定稿后画，分章写作逐章画，整篇写作每篇挑一两处画，返工过的章节也用最终内容。失败时由代码画步骤图，不影响交付 ——
   if (canDraw) {
-    let broken = 0;
+    const strongDraw = sectionReviewer && modelKey(sectionReviewer.endpoint) !== modelKey(stages.sections.endpoint) ? sectionReviewer : undefined;
+    /** 整篇写作请强模型画：轻量模型画的图常有意思走样、填错格子，用词又都在正文里，代码和核对都不易发现 */
+    const drawer = state.whole && strongDraw ? strongDraw : stages.sections;
+    /** 同一请求最多两次：只有 JSON 没写完整、或请求失败时才补一次，内容有错不重来 */
+    const twice = async <T>(stage: Stage, spare: Stage, label: string, request: string, cap: number, take: (o: any) => T): Promise<T | undefined> => {
+      for (const [k, by] of [stage, spare].entries()) {
+        if (remaining() < tokensOf(request.length) + cap + 1500) return undefined;
+        const got = await optional(ask(by, label + (k ? '（补一次）' : ''), request, cap, take, () => undefined as T | undefined), undefined);
+        if (got) return got;
+      }
+      return undefined;
+    };
+    const pieces = state.whole ? pieceGroups(plan.pieces, draft.outline) ?? [] : [];
+    const jobOf = (i: number) => state.redraw?.find((x) => x.chapter === i + 1);
+    /** 整篇一起挑图：第一次画，或一篇的各章都要整章重画。只重画其中一章、或返修后只有几章没有图的，仍按章画 */
+    const together = (own: number[]) => (state.redraw ? own.length > 1 && own.every((i) => jobOf(i) && !jobOf(i)!.figure) : !state.redrawn && own.every((i) => !draft!.sections[i].figures));
+    /** 这一轮已经按篇试过的章：没画成的不再逐章补画，续跑时才整篇重试 */
+    const tried = new Set<number>();
     for (let i = 0; i < n; i++) {
+      if (tried.has(i)) continue;
       const section = draft.sections[i];
-      if (section.figures) continue;
-      // 连续几章都不成，多半是模型不擅长：后面不再让模型画，但仍由代码画步骤图
-      const giveUp = broken >= MAX_AUDIT_FAILURES;
+      const job = jobOf(i);
+      // 指定重画时，别的章有没有图都不动
+      if (state.redraw || state.redrawn ? !job : section.figures) continue;
+      const k = pieces.findIndex((x) => x[0] === i && together(x));
+      /** 按篇画时是这一篇的各章，否则只有这一章 */
+      const own = k < 0 ? [i] : pieces[k];
+      const piece = k >= 0;
+      own.forEach((c) => tried.add(c));
+      const where = piece ? plan.pieces!.name + (k + 1) : '第 ' + (i + 1) + ' 章';
+      const parts = own.map((c) => ({ chapter: c, texts: draft!.sections[c].paragraphs.map(stripCitations), takeaway: stripCitations(draft!.sections[c].takeaway) }));
+      /** 各章从整篇的第几段开始 */
+      const starts = parts.map((_, c) => parts.slice(0, c).reduce((sum, x) => sum + x.texts.length, 0));
+      const keep = job?.figure ? (section.figures ?? []).filter((_, k) => k !== job.figure! - 1) : [];
+      const note = own.flatMap((c) => (jobOf(c)?.note ? [(piece ? '第 ' + (c + 1) + ' 章：' : '') + jobOf(c)!.note] : [])).join('；') || undefined;
+      // 预计要超软预算时每篇只画一张
+      const roomy = !piece || affordable(6_000, groups.findIndex((g) => g.includes(i)));
+      if (!roomy) skipped.add(where + '的第二张图');
+      const most = roomy ? MAX_FIGURES - keep.length : 1;
+      // 整篇写作按大纲标的关系筛出候选图型；只重画一章时，仍看它所在的整篇
+      const marked = (groups.find((g) => g.includes(i)) ?? own).map((c) => current.outline[c].relations ?? []);
+      let types = state.whole ? candidateFigures(marked) : undefined;
+      if (types) state.reviewed.push(where + choiceNote(marked, types));
+      let need: unknown;
+      const again = { note, most, quoted: true, ...(piece ? { piece: { name: where, starts: starts.map((at, c) => ({ at, heading: draft!.outline[own[c]].heading })) } } : {}) };
       // 引用标记不进图；段数不变，图的位置仍对得上
-      const texts = section.paragraphs.map(stripCitations);
-      const takeaway = stripCitations(section.takeaway);
-      let error = '';
+      const texts = parts.flatMap((x) => x.texts);
+      const takeaway = parts.map((x) => x.takeaway).filter(Boolean).join('\n');
       let figures: PlacedFigure[] | undefined;
-      // 合格但图型连续重复的图：请模型重选一次，重选不成仍用它
-      let spare: PlacedFigure[] | undefined;
-      const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figures ?? []).map((x) => ({ chapter: k + 1, spec: x.spec })));
-      let misread = false;
+      const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figures ?? []).map((x) => ({ chapter: k + 1, spec: x.spec }))).concat(keep.map((x) => ({ chapter: i + 1, spec: x.spec })));
       // 本章负责的各份清单各成一组；同一份分给几章时只画本章那几项
       const must = draft.outline[i].must ?? [];
       const mine = (state.inventory ?? []).map((x) => must.filter((v) => x.items.some((y) => normalizeQuote(y) === normalizeQuote(v))));
-      const items = figureItems(texts, [...mine, must.filter((v) => !mine.some((x) => x.includes(v)))].filter((x) => x.length > 1));
-      // 代码取不到像样的内容时，宁可请模型多画一次
-      const tries = () => (misread && !items.length ? 3 : 2);
-      for (let attempt = 0; attempt < tries() && !figures && !giveUp; attempt++) {
-        // 剩余额度不够时直接用步骤图示，不为画图耗尽预算
-        if (p.remaining() < tokensOf(texts.join('').length) + FIGURE_TOKENS + 1500) break;
-        figures = await optional(ask(
-          stages.sections,
-          '绘制第 ' + (i + 1) + ' 章图示' + (attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
-          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.flow.map(stripCitations), drawn, error),
-          FIGURE_TOKENS,
-          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0),
-          (reason) => { error = reason; return undefined; },
-        ), undefined);
-        const { wrong, minor } = figures?.length && sectionReviewer && !auditStopped ? await optional(ask(
-          sectionReviewer, '核对第 ' + (i + 1) + ' 章图示', figureCheckRequest(figures.map((x) => x.spec), texts, takeaway), 1500, parseFigureCheck, () => ({ wrong: '', minor: '' }),
-        ), { wrong: '', minor: '' }) : { wrong: '', minor: '' };
-        if (minor && !wrong) state.reviewed.push('第 ' + (i + 1) + ' 章图示措辞与正文略有出入，仍采用：' + minor);
-        if (wrong) {
-          misread = true;
-          figures = undefined;
-          error = '图与正文不一致：' + wrong;
-          state.reviewed.push('第 ' + (i + 1) + ' 章图示与正文不一致，' + (spare ? '沿用前一张' : attempt + 1 < tries() ? '重画' : '不采用') + '：' + wrong);
-          if (spare) break;
-          continue;
-        }
-        const repeated = figures && attempt === 0 ? repeatedFigure(figures, drawn) : '';
-        if (repeated) {
-          spare = figures;
-          figures = undefined;
-          error = repeated;
-        }
-        // 没有校验意见说明是调用本身失败，重试同样的请求没有意义
-        if (!figures && !error) break;
+      // 整篇写作不用正文原句拼图：等于把正文抄进方框
+      const items = state.whole ? [] : figureItems(texts, [...mine, must.filter((v) => !mine.some((x) => x.includes(v)))].filter((x) => x.length > 1));
+      // 画一次，再由审核模型对照正文核对一次、给出改好的图；仍不合格的那张不放，不影响另一张
+      const draw = (label: string) => twice(drawer, strongDraw ?? stages.sections, label, figureRequest(i + 1, draft!.outline[i].heading, texts, takeaway, piece || section.parallel ? [] : section.flow.map(stripCitations), drawn, '', { ...again, types, marked: types && markedNote((groups.find((g) => g.includes(i)) ?? own).map((c) => ({ heading: draft!.outline[c].heading, relations: draft!.outline[c].relations ?? [] })), types) }), FIGURE_TOKENS + QUOTE_TOKENS, (o): FigureDraft[] => {
+        need = o?.need;
+        // 先挑哪几处、为什么画，写进检查明细
+        const chosen: any[] = piece && Array.isArray(o?.plan) ? o.plan.slice(0, most) : [];
+        const out = takeDrafts(o, most, texts);
+        for (const x of chosen) state.reviewed.push(where + '挑图：' + String(x?.what ?? '').slice(0, 60) + '（' + String(x?.type ?? '') + '）；理由：' + String(x?.why ?? '').slice(0, 120) + '；原句：「' + String(x?.quote ?? '').slice(0, 80) + '」' + (inChapter(String(x?.quote ?? ''), [...texts, takeaway]) ? '' : '（正文里没有找到）'));
+        return out;
+      });
+      let drafts = await draw('绘制' + where + '图示');
+      // 候选都不合适的，按模型写明的关系补一种图型，只补一次
+      const extra = types && drafts && !drafts.length ? extraFigure(need, types) : undefined;
+      if (extra) {
+        types = [...types!, extra];
+        state.reviewed.push(where + '候选图型都不合适，要表达的是「' + String(need).slice(0, 20) + '」，补上' + FIGURE_NAMES[extra]);
+        drafts = await draw('绘制' + where + '图示（补一种图型）');
       }
-      if (spare && !figures?.length) figures = spare;
-      broken = figures ? 0 : misread ? broken : broken + 1;
-      if (figures) section.figures = figures;
+      if (drafts) {
+        const verdicts = drafts.length && sectionReviewer && !auditStopped
+          ? await twice(sectionReviewer, sectionReviewer, '核对' + where + '图示', reviewRequest(where, drafts, texts, takeaway, note), FIGURE_TOKENS + QUOTE_TOKENS, (o) => parseVerdicts(o, drafts.length)) : undefined;
+        figures = [];
+        for (const [k, x] of drafts.entries()) {
+          let done = settleFigure(x, verdicts?.[k], texts, takeaway);
+          // 只是文字超长的，请模型只删字缩短这几处，其余不动
+          const long = done.why ? longTexts(verdicts?.[k]?.raw ?? x.raw) : [];
+          if (long.length && verdicts?.[k]?.verdict !== 'drop') {
+            const label = '缩短' + where + '图示里过长的文字';
+            const cut = await twice(stages.sections, drawer, label, shortenRequest(long), 600 + long.length * 120, (o) => parseShorter(o, long));
+            if (cut?.size) {
+              const raw = withShorter(verdicts?.[k]?.raw ?? x.raw, cut);
+              const next = settleFigure({ ...x, raw }, verdicts?.[k] && { ...verdicts[k], raw: verdicts[k].raw ? raw : undefined }, texts, takeaway);
+              next.notes.push('缩短过长的文字：' + [...cut].map(([a, b]) => '「' + a + '」→「' + b + '」').join('、'));
+              done = next;
+            }
+          }
+          if (done.figure && crowded(done.figure.after, [...keep, ...figures], texts)) done.why = '「' + done.figure.spec.title + '」和另一张图挨在一起';
+          if (done.why) done.notes.push('不放这张图：' + done.why);
+          else figures.push(done.figure!);
+          if (done.notes.length) state.reviewed.push(where + '第 ' + (k + 1) + ' 张图：' + done.notes.join('；'));
+        }
+        state.reviewed.push(where + '画了 ' + drafts.length + ' 张图，合格 ' + figures.length + ' 张');
+        // 放进了成品却没核对过的才提示；一张都没放的，由后面的未达标或步骤图说明
+        if (figures.length && !verdicts) alertUser(where, where + '的图没能核对内容，请对照正文看一遍');
+        // 分章写作画了但都不合格的，按没画成处理，改用步骤图并说明
+        if (drafts.length && !figures.length && !state.whole && !job) figures = undefined;
+      }
+      if (figures || job) parts.forEach((x, c) => {
+        // 位置从整篇的段落编号换回本章的；章与章交界处的，跟在前一章末尾
+        const placed = (figures ?? []).filter((y) => (y.after > starts[c] || (c === 0 && y.after === 0)) && y.after <= starts[c] + x.texts.length)
+          .map((y) => ({ ...y, after: y.after - starts[c] }));
+        draft!.sections[x.chapter].figures = [...(piece ? [] : keep), ...placed].sort((a, b) => a.after - b.after);
+      });
+      // 按篇画的，一张不剩时由后面统一写进未达标
+      if (job && !piece && !figures?.length) state.unmet.push({ chapter: i, text: keep.length ? '第 ' + job.figure + ' 张图重画后仍不合格，已去掉' : '图重画后仍不合格' });
+      // 整篇写作不要求章章有图，也不放由正文拼成的备用图
+      if (state.whole) for (const c of own) if (!draft.sections[c].figures?.length) { draft.sections[c].flow = []; delete draft.sections[c].parallel; }
       // 没有关系图时由代码画：先用正文里“名称＋说明”的各项，都是核对过的原句；没有才用写作时给的步骤，要对照正文
-      if (!figures?.length) {
+      if (!state.whole && !section.figures?.length) {
         // 小节标题或只有序号的，不是步骤
         const headings = new Set(texts.flatMap((x) => x.split('\n')).flatMap((l) => /^\s*#{1,6}\s+(.+)$/.exec(l)?.[1] ?? []).map(normalizeQuote));
         const steps = section.flow.map(stripCitations).filter((x) => !headings.has(normalizeQuote(x)) && !/^[（(]?(?:[一二三四五六七八九十]+|\d+)[）)、.．]*$/.test(x.trim()));
+        // 步骤图只有一串文字，去掉一步前后就接不上，有错就不用
         const wrong = !items.length && steps.length > 1 && sectionReviewer && !auditStopped
-          ? await optional(ask(sectionReviewer, '核对第 ' + (i + 1) + ' 章步骤图', figureCheckRequest([{ steps }], texts, takeaway), 1000, (o) => parseFigureCheck(o).wrong, () => ''), '') : '';
+          ? (await optional(ask(sectionReviewer, '核对第 ' + (i + 1) + ' 章步骤图', stepsRequest(steps, texts, takeaway), 800, parseSteps, () => [] as string[]), [] as string[])).join('；') : '';
         if (items.length) {
           section.flow = items;
           section.parallel = true;
@@ -2421,8 +3255,17 @@ export async function writeChapters(p: {
           if (wrong) state.reviewed.push('第 ' + (i + 1) + ' 章步骤图与正文不一致，改用问题和结论画图：' + wrong);
         } else section.flow = steps;
       }
+      if (job) {
+        state.redraw = state.redraw!.filter((x) => !own.includes(x.chapter - 1));
+        state.redrawn = [...(state.redrawn ?? []), ...own.map((c) => c + 1)];
+      }
       save();
     }
+    // 每篇至少要有一张合格的图；重画之后按现在的结果重新算
+    const bare = '一张合格的图都没有';
+    state.unmet = state.unmet.filter((x) => !x.text.endsWith(bare));
+    for (const [k, own] of groups.entries()) if (own.length && !own.some((i) => current.sections[i].figures?.length)) state.unmet.push({ chapter: own[0], text: plan.pieces!.name + (k + 1) + bare });
+    save();
   }
   throwIfAborted(signal);
   /** 演示页由定稿压缩而来；放在主文件交付之后，超时或失败都不影响已交付的文稿 */
@@ -2432,7 +3275,7 @@ export async function writeChapters(p: {
       const section = current.sections[i];
       if (section.slides) continue;
       const chapter = stripCitations(section.paragraphs.join('\n\n') + (section.takeaway ? '\n结论：' + section.takeaway : ''));
-      if (p.remaining() < tokensOf(chapter.length) + SLIDE_TOKENS + 1500) break;
+      if (remaining() < tokensOf(chapter.length) + SLIDE_TOKENS + 1500) break;
       const pages = await optional(ask(
         stages.sections, '提炼第 ' + (i + 1) + ' 章演示页', slideRequest(i + 1, current.outline[i].heading, chapter), SLIDE_TOKENS,
         (o): SlidePage[] | undefined => parseSlidePages(o, chapter), () => undefined,
@@ -2443,6 +3286,18 @@ export async function writeChapters(p: {
     }
   };
   const outputNotes: string[] = [];
+  // 一张图排不出来只去掉这一张，不能让整篇交不出去
+  current.sections.forEach((s, i) => {
+    const fine = (draw: () => string) => {
+      try { return Boolean(draw()); } catch (e) {
+        state.unmet.push({ chapter: i, text: '有一张图排版出错，已去掉' });
+        state.reviewed.push('第 ' + (i + 1) + ' 章的图排版出错：' + String(e).slice(0, 200));
+        return false;
+      }
+    };
+    if (s.figures?.length) s.figures = s.figures.filter((x) => fine(() => figureHtml(x.spec, 'check')));
+    else if (canDraw && s.flow.length > 1 && !fine(() => stepsHtml(s.flow.map(stripCitations), 'check', s.parallel))) s.flow = [];
+  });
   // 有附件的分章路径沿用原审核。原样导出不重新解释用户问题。
   const factSource = p.exportOnly || docs.length ? undefined : { prompt, docs };
   /** 同一份定稿转成一种格式 */
@@ -2509,7 +3364,7 @@ export async function writeChapters(p: {
     }
     const story = state.storyline;
     // 从草稿统计，断点续写的章节也算在内
-    const missing = plan.visual
+    const missing = plan.visual && !(state.whole && canDraw)
       ? draft.sections.flatMap((s, i) => (!s.figures?.length && s.flow.length < 2 ? [i + 1] : []))
       : [];
     const simple = canDraw
@@ -2517,7 +3372,8 @@ export async function writeChapters(p: {
       : [];
     // 交付前复查全文；能机械判定的问题照实写出来
     const report = fidelityReport(draft.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n\n')).join('\n\n'), docs);
-    const uncovered = uncoveredRounds(draft, docs);
+    // 整篇写作不按要点编号分配，无从按轮次统计
+    const uncovered = state.whole ? [] : uncoveredRounds(draft, docs);
     const reused = draft.outline.flatMap((x, i) => (x.keep !== undefined && old?.sections[x.keep] ? [i + 1] : []));
     const unquoted = draft.sections.flatMap((s, i) => (s.unquoted ?? []).map((quote) => ({ chapter: i + 1, quote })));
     const written = pieceCounts(plan, draft.outline, draft.sections);
@@ -2547,7 +3403,7 @@ export async function writeChapters(p: {
       lost ? lost + ' 份业务系统数据成稿时已失效或读不到，没能按编号回查' : '',
       citing && uncited.length ? '第 ' + uncited.join('、') + ' 章没有标注来源' : '',
       uncovered.length ? '这些提问没有章节覆盖：' + uncovered.map((r) => '「' + r.question + '」').join('、') : '',
-      blocks.length > read.length ? '写作卡片取材覆盖 ' + read.length + '/' + blocks.length + ' 段' : '',
+      !state.whole && blocks.length > read.length ? '写作卡片取材覆盖 ' + read.length + '/' + blocks.length + ' 段' : '',
       state.failedBlocks ? state.failedBlocks + ' 段未能提取要点' : '',
       missingTopics(draft).length && draft.cards.length ? '提问点名的这些事没有单独成章：' + missingTopics(draft).join('、') : '',
     ].filter(Boolean);
@@ -2557,8 +3413,15 @@ export async function writeChapters(p: {
       ...checks,
     ];
     // 验收不合格的单独放在最前面，不混在核对清单里
+    // 整篇写作的漏项按最终正文查：补写之后还有去重和整理口吻
+    const absent = groups.flatMap((group) => {
+      const names = pieceLacks(group.map((i) => current.sections[i]), 0, mustOf(group))?.missing ?? [];
+      return names.length ? [plan.pieces!.name + (groups.indexOf(group) + 1) + '没有讲到：' + names.join('、')] : [];
+    });
     const unmet = [
-      ...state.unmet.map((x) => '第 ' + (x.chapter + 1) + ' 章' + x.text),
+      ...absent,
+      // 与下面的“没有图”是同一件事，只说一次
+      ...state.unmet.filter((x) => !(missing.includes(x.chapter + 1) && /^图重画后仍不合格/.test(x.text))).map((x) => '第 ' + (x.chapter + 1) + ' 章' + x.text),
       ...short.map((x) => x.label + '约 ' + x.words + ' 字，要求不少于 ' + pieceFloor(plan) + ' 字'),
       ...(missing.length ? ['第 ' + missing.join('、') + ' 章没有图'] : []),
     ];
@@ -2573,9 +3436,10 @@ export async function writeChapters(p: {
       type: 'text_delta',
       delta:
         (unmet.length ? '**未达标**：补写后仍有 ' + unmet.length + ' 处不合格，请处理后再使用。\n' + unmet.map((x) => '- ' + x).join('\n') + '\n\n' : '') +
-        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (made.length ? '同一份定稿另有 ' + made.join('、') + ' 版。' : '') + outputNotes.map((x) => x + '。').join('') + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' + (state.reviewed.some((x) => x.startsWith(ADDED_NOTE)) ? '这些章节一字未改，其中的概括和统计不含新增内容；需要一起更新的，请说明改哪一章。' : '') : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : strange.length ? '已按附件整理，但部分数字在附件里找不到出处，使用前请核对。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
+        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (state.reworked ? (state.reworked.length ? '这次按意见改了第 ' + state.reworked.join('、') + ' 章，其余章节没动。' : '这次的返修意见没有改动正文。') : '') + (state.redrawn ? '这次只重画了第 ' + state.redrawn.join('、') + ' 章的图，正文没有改动。' : '') + (made.length ? '同一份定稿另有 ' + made.join('、') + ' 版。' : '') + outputNotes.map((x) => x + '。').join('') + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' + (state.reviewed.some((x) => x.startsWith(ADDED_NOTE)) ? '这些章节一字未改，其中的概括和统计不含新增内容；需要一起更新的，请说明改哪一章。' : '') : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : strange.length ? '已按附件整理，但部分数字在附件里找不到出处，使用前请核对。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
         lengthNote(plan, draft, draft.sections.map((s) => stripCitations(s.paragraphs.join('\n\n')))) +
         (written.length ? written.map((x) => x.label + '约 ' + x.words + ' 字').join('、') + '。' : '') +
+        (limits ? spendNote(spent, spentBy, extraSpent, limits, stopped) : '') + (skipped.size ? '为控制用量没有做：' + [...skipped].join('、') + '。' : '') +
         (missing.length ? '第 ' + missing.join('、') + ' 章未能生成图示，仅有正文。' : '') +
         (simple.length ? '第 ' + simple.join('、') + ' 章未能画出关系图，改用简单步骤图。' : '') +
         (state.gaps.length ? '\n\n**资料不够，没有写或只写了一部分**\n' + state.gaps.map((x) => '- ' + x.topic.replace(/[？?。]$/, '') + '：' + x.missing.replace(/[。.]$/, '')).join('\n') + '\n补充这些资料后可以让我接着写。' : '') +

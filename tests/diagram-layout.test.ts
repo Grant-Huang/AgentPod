@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createArtifactFile } from '../server/artifacts.ts';
 import { checkMarkdownSvgs, parseInlineSvgsArg } from '../server/svgSanitize.ts';
+import { CANVAS_W } from '../src/shared/diagramLayout.ts';
 import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
@@ -87,11 +88,14 @@ const spec = {
 
 describe('排版不变量', () => {
   it('300 张随机图：框不重叠、线不穿框、标签不互相盖住，且都能通过净化、没有版面警告', () => {
+    const wide: number[] = [];
     for (let seed = 1; seed <= 300; seed++) {
       const svg = figureToSvg(randomSpec(seed));
       check(svg, `种子 ${seed}`);
       assert.deepEqual(sanitizeSvg(svg).warnings, [], `种子 ${seed}`);
+      if (Number(/viewBox="\S+ \S+ ([\d.]+)/.exec(svg)![1]) > CANVAS_W) wide.push(seed);
     }
+    assert.deepEqual(wide, [], '超过正文栏宽');
   });
 
   it('同样的输入得到同样的输出；并排的分区在同一高度，其余往下排', () => {
@@ -103,6 +107,108 @@ describe('排版不变量', () => {
     // 5 条关系，另有主路径与反馈两条图例
     assert.equal(lines.length, 7);
     assert.ok(svg.includes('写作 &amp; 调用') && svg.includes('>回流<'));
+  });
+});
+
+/** 数最终画出的连线在多少个点上交叉：一横一竖、交点在两条线段内部才算 */
+function crossings(svg: string): number {
+  const { lines } = geometry(svg);
+  const points = new Set<string>();
+  lines.forEach((a, i) => lines.forEach((b, j) => {
+    if (i === j) return;
+    for (let k = 1; k < a.length; k++) for (let l = 1; l < b.length; l++) {
+      const [p, q, r, s] = [a[k - 1], a[k], b[l - 1], b[l]];
+      if (Math.abs(p[1] - q[1]) > 0.3 || Math.abs(r[0] - s[0]) > 0.3) continue;
+      if (r[0] > Math.min(p[0], q[0]) + 1 && r[0] < Math.max(p[0], q[0]) - 1 && p[1] > Math.min(r[1], s[1]) + 1 && p[1] < Math.max(r[1], s[1]) - 1)
+        points.add(Math.round(r[0]) + ',' + Math.round(p[1]));
+    }
+  }));
+  return points.size;
+}
+
+describe('不必要的交叉', () => {
+  const list = (id: string, n: number, title = '项目') => Array.from({ length: n }, (_, i) => ({ id: id + i, title: title + '甲乙丙丁戊己庚辛'[i] }));
+  const pairs = (n: number, step = 1, label = '') => Array.from({ length: n }, (_, i) => ({ from: 'a' + i, to: 'b' + ((i * step) % n), label }));
+  /** 某段文字的纵坐标 */
+  const at = (svg: string, text: string, axis: 'x' | 'y') => Number(new RegExp(`${axis}="([-\\d.]+)"[^>]*>${text}<`).exec(svg)![1]);
+
+  it('8 组一一对应：每组一行直连，没有交叉，也不绕路；打乱、带文字也一样', () => {
+    for (const edges of [pairs(8), pairs(8, 3), pairs(8, 3, '对应关系')]) {
+      const svg = figureToSvg({ zones: [{ id: 'a', title: '认知缺陷', nodes: list('a', 8, '缺陷') }, { id: 'b', title: '研究方向', nodes: list('b', 8, '方向') }], edges });
+      check(svg, '一一对应');
+      assert.equal(crossings(svg), 0);
+      assert.ok(geometry(svg).lines.every((l) => l.length === 2), '都是直线');
+      assert.ok(at(svg, '缺陷甲', 'y') < at(svg, '缺陷乙', 'y'), '第一个分区保持原顺序');
+      assert.deepEqual(sanitizeSvg(svg).warnings, []);
+    }
+  });
+
+  it('一一对应之外还有整个分区之间的连线：对应关系仍是直线，分区连线从外侧走，不穿过分区', () => {
+    for (const n of [5, 8]) for (const back of [{ from: 'b', to: 'a', label: '反哺', kind: 'feedback' }, { from: 'a', to: 'b', label: '' }]) {
+      const svg = figureToSvg({ zones: [{ id: 'a', title: '认知缺陷', nodes: list('a', n, '缺陷') }, { id: 'b', title: '研究方向', nodes: list('b', n, '方向') }], edges: [...pairs(n), back] });
+      check(svg, '一一对应加分区连线');
+      assert.equal(crossings(svg), 0);
+      const { lines: all, zones } = geometry(svg);
+      // 图例里的线段在所有分区下面
+      const floor = Math.max(...zones.map((z) => z.y + z.h));
+      const lines = all.filter((l) => l.length > 2 || l[0][1] < floor);
+      const bent = lines.filter((l) => l.length > 2);
+      assert.ok(lines.length === n + 1 && bent.length <= 1, '最多只有分区那条拐弯：' + bent.length);
+      for (const l of bent) for (let i = 1; i < l.length; i++) for (const z of zones) assert.ok(!enters(l[i - 1], l[i], z), '分区连线不进入分区');
+    }
+  });
+
+  it('调整同一分区里的节点顺序能消除交叉时就调整', () => {
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '来源', nodes: list('a', 3, '来源') }, { id: 'b', title: '去向', nodes: list('b', 3, '去向') }],
+      edges: [{ from: 'a0', to: 'b2' }, { from: 'a1', to: 'b1' }, { from: 'a1', to: 'b2' }, { from: 'a2', to: 'b0' }] });
+    check(svg, '调整顺序');
+    assert.equal(crossings(svg), 0);
+  });
+
+  it('有先后含义的顺序不打乱：写了序号，或节点之间有先后连线', () => {
+    const edges = pairs(3).map((e, i) => ({ ...e, to: 'b' + (2 - i) }));
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '做法', nodes: ['1. 采集', '2. 分析', '3. 交付'].map((title, i) => ({ id: 'a' + i, title })) }, { id: 'b', title: '产物', nodes: list('b', 3, '产物') }], edges });
+    assert.equal(crossings(svg), 0);
+    assert.ok(at(svg, '1. 采集', 'x') < at(svg, '2. 分析', 'x') && at(svg, '2. 分析', 'x') < at(svg, '3. 交付', 'x'), '调整的是另一个分区');
+    const both = figureToSvg({ zones: [{ id: 'a', title: '甲', nodes: list('a', 3, '前') }, { id: 'b', title: '乙', nodes: list('b', 3, '后') }],
+      edges: [...edges, { from: 'a0', to: 'a1' }, { from: 'a1', to: 'a2' }, { from: 'b0', to: 'b1' }, { from: 'b1', to: 'b2' }] });
+    // 从上到下、从左到右读，先后不变
+    const read = (text: string) => at(both, text, 'y') * 1000 + at(both, text, 'x');
+    for (const t of ['前', '后']) assert.ok(read(t + '甲') < read(t + '乙') && read(t + '乙') < read(t + '丙'), '两边都有先后时宁可交叉');
+  });
+
+  it('旁支节点排在末尾造成交叉时，挪到它该在的先后位置；主线的先后不变', () => {
+    const svg = figureToSvg({ zones: [{ id: 'z', title: '传递', nodes: ['源头', '中层', '下层', '末端', '存档'].map((title, i) => ({ id: 'n' + i, title })) }],
+      edges: [...[0, 1, 2].map((i) => ({ from: 'n' + i, to: 'n' + (i + 1), label: '逐级往下传递内容' })), { from: 'n0', to: 'n4', label: '留底备查', kind: 'support' }, { from: 'n4', to: 'n3', label: '核对依据', kind: 'support' }] });
+    check(svg, '旁支');
+    assert.equal(crossings(svg), 0);
+  });
+
+  it('换行数、把并排的分区改成上下排，能消除交叉就用；主线仍然从上往下', () => {
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '用法', nodes: [{ id: 'a1', title: '想' }, { id: 'a2', title: '说' }] }, { id: 'b', title: '概念', beside: true, nodes: list('b', 3, '概念') }, { id: 'c', title: '结果', nodes: [{ id: 'c1', title: '延伸' }] }],
+      edges: [{ from: 'a2', to: 'c1', label: '表达' }, { from: 'a1', to: 'b0' }, { from: 'a1', to: 'b1' }, ...[0, 1, 2].map((i) => ({ from: 'b' + i, to: 'c1', kind: 'support', label: i === 2 ? '观点' : '' }))] });
+    check(svg, '改摆法');
+    assert.equal(crossings(svg), 0);
+    assert.ok(at(svg, '想', 'y') < at(svg, '延伸', 'y') && at(svg, '说', 'y') < at(svg, '延伸', 'y'));
+  });
+
+  it('绕行的长线从哪边来就接在哪边，不在终点前多交叉一次', () => {
+    const more = { detail: '一句补充说明' };
+    const svg = figureToSvg({ zones: [{ id: 'u', title: '上游', nodes: [{ id: 'u1', title: '原文', ...more }, { id: 'u2', title: '数据', ...more }] }, { id: 'm', title: '中游', nodes: list('m', 3, '环节') }, { id: 'd', title: '下游', nodes: [{ id: 'd1', title: '目标', ...more }] }],
+      edges: [...['u1', 'u2'].map((from) => ({ from, to: 'd1', label: '直达' })), ...[0, 1, 2].map((i) => ({ from: 'm' + i, to: 'd1', label: '经过' }))] });
+    check(svg, '绕行');
+    assert.equal(crossings(svg), 0);
+    assert.ok(at(svg, '上游', 'y') < at(svg, '中游', 'y') && at(svg, '中游', 'y') < at(svg, '下游', 'y'), '上下游的次序不动');
+  });
+
+  it('关系本身避不开的交叉照样画，一条不删；没有交叉的图不改顺序', () => {
+    // 三对三全连，平面上必有交叉；线型各不相同，避免合成一束
+    const edges = pairs(3).flatMap((e, i) => [0, 1, 2].map((j) => ({ from: e.from, to: 'b' + j, label: '关系' + i + j })));
+    const svg = figureToSvg({ zones: [{ id: 'a', title: '甲', nodes: list('a', 3, '前') }, { id: 'b', title: '乙', nodes: list('b', 3, '后') }], edges });
+    assert.equal(geometry(svg).lines.length, 9);
+    assert.ok(crossings(svg) > 0);
+    const plain = figureToSvg({ zones: [{ id: 'a', title: '甲', nodes: list('a', 3, '前') }, { id: 'b', title: '乙', nodes: list('b', 3, '后') }], edges: pairs(3) });
+    assert.ok(at(plain, '前甲', 'x') < at(plain, '前乙', 'x') && at(plain, '前甲', 'y') < at(plain, '后甲', 'y'));
   });
 });
 

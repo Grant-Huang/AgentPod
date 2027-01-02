@@ -3,12 +3,13 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { figureHtml, figureRequest, parseChapterFigure, parseChapterFigures, repeatedFigure, settleAfter } from '../server/exec/chapterFigure.ts';
+import { figureHtml, stepsHtml, figureRequest, parseChapterFigure, parseChapterFigures, repeatedFigure, settleAfter } from '../server/exec/chapterFigure.ts';
 import { DIAGRAM_SCHEMA } from '../server/gateway.ts';
 import { SVG_INLINE_BRIEF } from '../server/svgRules.ts';
 import { checkMarkdownSvgs } from '../server/svgSanitize.ts';
 import { createArtifactFile } from '../server/artifacts.ts';
-import { FIGURE_NAMES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
+import { BODY, CANVAS_W, SIZE, textWidth, wrap } from '../src/shared/diagramLayout.ts';
+import { COMMON_FIGURES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 const long = (n: number) => '把每次评审得到的结论沉淀为可以复用的规则并且持续校验它是否仍然有效直到下一次更新为止'.repeat(2).slice(0, n);
@@ -19,6 +20,10 @@ const makers: Record<string, { min: number; max: number; make: (n: number, full:
   compare: { min: 2, max: 7, make: (n, full) => ({ columns: full ? times(4, (i) => i + long(15)) : ['甲', '乙'], rows: times(n, () => ({ title: full ? long(12) : '维度', cells: times(full ? 4 : 2, () => (full ? long(60) : '值')) })), highlight: full ? '' : '乙' }) },
   checks: { min: 2, max: 8, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(60) : '', fail: long(full ? 60 : 4) })), result: long(full ? 60 : 4) }) },
   cycle: { min: 3, max: 6, make: (n, full) => ({ steps: times(n, () => ({ title: long(full ? 14 : 4), detail: full ? long(60) : '' })), center: full ? long(24) : '' }) },
+  parallel: { min: 2, max: 4, make: (n, full) => ({ lanes: times(n, (i) => ({ title: long(full ? 12 : 2), bars: full ? times(4, (k) => ({ from: k * 2 + 1, to: k * 2 + 1 + (i % 2), text: long(20) })) : [{ from: i + 1, to: i + 2, text: '做' }] })) }) },
+  layers: { min: 2, max: 6, make: (n, full) => ({ layers: times(n, () => ({ title: long(full ? 16 : 3), detail: full ? long(60) : '' })) }) },
+  bypass: { min: 3, max: 7, make: (n, full) => ({ route: times(n, () => ({ title: long(full ? 16 : 3), detail: full ? long(30) : '' })), detour: { from: 1, to: n, title: long(full ? 24 : 4), detail: full ? long(60) : '' } }) },
+  tree: { min: 2, max: 6, make: (n, full) => ({ root: long(full ? 16 : 3), branches: times(n, () => ({ title: long(full ? 16 : 3), items: full ? times(5, () => long(24)) : [] })) }) },
 };
 const errorsOf = (raw: unknown): string => {
   try { parseFigureSpec(raw); } catch (e) { assert.ok(e instanceof SvgRejectedError); return e.errors.join('\n'); }
@@ -57,8 +62,8 @@ describe('多图型排版', () => {
       const brief = type === 'timeline' ? { stages: times(3, () => ({ title: '阶段', points: ['要点'], gate: '通过' })) } : m.make(3, false);
       const short = canvasWidth(figureToSvg({ type, title: '图名', ...brief }));
       const full = canvasWidth(figureToSvg({ type, title: '图名', ...m.make(3, true) }));
-      assert.ok(short <= 560, `${type} 短文字时画布宽 ${short}`);
-      assert.ok(short < full && full <= 1016, `${type} ${short} ${full}`);
+      assert.ok(short <= 580, `${type} 短文字时画布宽 ${short}`);
+      assert.ok(short < full && full <= CANVAS_W, `${type} ${short} ${full}`);
     }
   });
 
@@ -94,23 +99,64 @@ describe('多图型排版', () => {
     assert.equal(figureType(parseFigureSpec(relation)), 'relation');
     assert.equal(figureToSvg({ type: 'relation', ...relation }), figureToSvg(relation));
     assert.match(errorsOf({ type: 'pie' }), /不支持的图型「pie」.*timeline/);
-    assert.match(errorsOf({ type: 'compare', columns: ['甲', '乙'], rows: [{ title: '一', cells: ['1'] }, { title: '', cells: ['1', '2'] }], highlight: '丙' }), /highlight「丙」[\s\S]*第 1 行有 1 个单元格[\s\S]*第 2 行的 title不能为空/);
+    assert.match(errorsOf({ type: 'compare', columns: ['甲', '乙'], rows: [{ title: '一', cells: ['1'] }, { title: '', cells: ['1', '2'] }] }), /第 1 行有 1 个单元格[\s\S]*第 2 行的 title不能为空/);
     assert.match(errorsOf({ type: 'cycle', steps: [{ title: '甲' }] }), /3–6 个，现在是 1 个/);
   });
 
-  it('内联到页面时：宽图最小 680px，窄图按原宽', () => {
-    const narrow = parseFigureSpec({ title: '', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }] }], edges: [] });
-    const [, max, min] = figureHtml(narrow, '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
-    assert.ok(Number(max) < 680 && min === max);
-    const wide = figureHtml(parseFigureSpec({ type: 'timeline', title: '', ...makers.timeline.make(6, true) }), '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
-    assert.ok(Number(wide[1]) > 900 && wide[2] === '680');
+  it('对照表：无效的突出列、误算进列名的“维度”、重复写进第一格的行名由代码改好；拿不准的仍退回', () => {
+    const base = { type: 'compare', title: '对照', columns: ['甲', '乙'], rows: [{ title: '成本', cells: ['高', '低'] }, { title: '周期', cells: ['长', '短'] }] };
+    const good = parseFigureSpec(base);
+    assert.deepEqual(parseFigureSpec({ ...base, highlight: '丙' }), good);
+    assert.deepEqual(parseFigureSpec({ ...base, columns: ['维度', '甲', '乙'] }), good);
+    assert.deepEqual(parseFigureSpec({ ...base, rows: base.rows.map((r) => ({ ...r, cells: [r.title, ...r.cells] })) }), good);
+    assert.match(errorsOf({ ...base, columns: ['丙', '甲', '乙'] }), /第 1 行有 2 个单元格/);
+  });
+
+  it('末行不留孤字：从上一行匀一个字，不丢字、不超宽；关系图的框有余量时先加宽', () => {
+    for (const s of ['元认知与表达控制', '按需管理上下文', '一二三四五六七八九十甲乙丙', '调用 API 前先核对，再写。'])
+      for (let w = 60; w <= 200; w += 7) {
+        const lines = wrap(s, SIZE.main, w);
+        assert.equal(lines.join('').replace(/\s/g, ''), s.replace(/\s/g, ''));
+        assert.ok(lines.length < 2 || lines.at(-1)!.replace(/[^\p{L}\p{N}]/gu, '').length > 1, `${s} ${w}：${lines.join('/')}`);
+        assert.ok(lines.every((l) => textWidth(l.replace(/[，。]$/, ''), SIZE.main) <= Math.max(w, textWidth('API', SIZE.main))));
+      }
+    // 十个字按平常的上限会剩下一个字，栏宽有余量：加宽后一行放下
+    const name = '元认知与表达控制能力';
+    const svg = figureToSvg({ zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: name }, { id: 'b', title: '乙' }] }], edges: [{ from: 'a', to: 'b' }] });
+    assert.ok(svg.includes(`>${name}<`));
+  });
+
+  it('内联到页面时字号按正文比例显示：疏密各图的同级文字一样大，都不超过正文栏宽', () => {
+    // 疏、密两端各取一张，加上两种步骤图；宽窄屏都不缩放，所以 SVG 里的字号就是读者看到的字号
+    const dense = { type: 'relation', title: '密', zones: times(3, (z) => ({ id: 'z' + z, title: long(10), nodes: times(5, (i) => ({ id: 'n' + z + i, title: long(12), detail: long(30) })) })), edges: times(5, (i) => ({ from: 'n0' + i, to: 'n1' + (4 - i), label: '传递' })) };
+    const sparse = { type: 'relation', title: '疏', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }, { id: 'b', title: '乙' }] }], edges: [{ from: 'a', to: 'b' }] };
+    const specs = [dense, sparse, ...Object.entries(makers).flatMap(([type, m]) => [{ type, title: '图名', ...m.make(m.min, false) }, { type, title: '图名', ...m.make(m.max, true) }])];
+    const pages = [...specs.map((x) => figureHtml(parseFigureSpec(x), '1')), stepsHtml(['提问', '作答'], '2'), stepsHtml([long(60), long(50)], '3', true)];
+    for (const [i, html] of pages.entries()) {
+      const [, max, min] = html.match(/max-width:([\d.]+)em;min-width:([\d.]+)em/)!;
+      assert.equal(max, min, '不缩放');
+      const width = Number(max) * BODY;
+      assert.ok(width <= CANVAS_W + 0.1, `第 ${i + 1} 张宽 ${width}`);
+      assert.ok(Math.abs(Number(html.match(/viewBox="\S+ \S+ ([\d.]+)/)![1]) - width) < 0.1, '图里的 1 单位等于正文的 1/18');
+      const sizes = [...html.matchAll(/<text [^>]*font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+      assert.ok(sizes.length && sizes.every((x) => Object.values(SIZE).includes(x)), `第 ${i + 1} 张字号 ${[...new Set(sizes)]}`);
+    }
+    // 主体文字比正文略小；说明再小一级但不低于 14；图标题不压过正文；最大最小同级差不超过 1.25 倍
+    assert.ok(SIZE.main >= BODY * 0.85 && SIZE.main <= BODY * 0.95, '主体 ' + SIZE.main);
+    assert.ok(SIZE.note < SIZE.main && SIZE.small >= 14 && SIZE.main / SIZE.small <= 1.25 && SIZE.title <= BODY * 1.1);
+    // 对照表的单元格、两种步骤图的文字都是主体文字
+    const cells = figureHtml(parseFigureSpec({ type: 'compare', title: '图名', columns: ['甲', '乙'], rows: [{ title: '成本', cells: ['单元格', '低'] }, { title: '周期', cells: ['长', '短'] }] }), '1');
+    for (const [html, word] of [[cells, '单元格'], [stepsHtml(['提问', '作答'], '2'), '提问'], [stepsHtml(['短语', '另一条'], '3', true), '短语']])
+      assert.match(html, new RegExp(`font-size="${SIZE.main}"[^>]*>${word}<`));
   });
 
   it('聊天与产物：参数覆盖每种图型的全部字段；提示里的 JSON 示例结构可用；代码块和 svg 产物都能画', async () => {
     const props = DIAGRAM_SCHEMA.properties as Record<string, any>;
-    assert.deepEqual(props.type.enum, Object.keys(FIGURE_NAMES));
+    assert.deepEqual(props.type.enum, COMMON_FIGURES);
     for (const [type, m] of Object.entries(makers)) {
       const spec = { type, title: '图名', ...m.make(3, true) };
+      // 只在整篇写作里用的图型不进对话和产物的参数
+      if (!COMMON_FIGURES.includes(type as any)) continue;
       for (const [key, value] of Object.entries(spec)) {
         assert.ok(props[key], `${type}.${key}`);
         const first = Array.isArray(value) ? value[0] : null;
@@ -168,8 +214,9 @@ describe('多图型排版', () => {
   });
 
   it('一章多图：位置不对、挨在一起、超过两张先退回；改过一次后保住能用的', () => {
-    const ps = ['甲段', '### 小节', '乙段', '丙段'];
-    const diagram = { type: 'cycle', title: '闭环', ...makers.cycle.make(3, false) };
+    const back = '做完之后回到开头，形成循环。';
+    const ps = [back, '### 小节', '乙段', '丙段'];
+    const diagram = { type: 'cycle', title: '闭环', back, ...makers.cycle.make(3, false) };
     const parse = (figures: unknown[], final = false) => parseChapterFigures({ figures }, ps, '', final).map((x) => x.after);
     assert.deepEqual(parse([{ after: 3, diagram }, { after: '0', diagram }]), [0, 3]);
     assert.deepEqual(parse([]), []);
@@ -214,3 +261,16 @@ it('逐项检查：把待办清单画成关卡、用“无”填空的退回，�
   assert.throws(() => parseFigureSpec(spec(['无', '不适用', '—'])), /至少要有一项/);
   assert.equal(figureToSvg(parseFigureSpec(spec(['退回', '无', '停线', '报警']))).match(/不通过/g)?.length, 3);
 });
+
+it('新图型的输入检查：横道自相重叠、旁路中间没有隔步的退回；横道图固定注明只是示意', () => {
+  assert.match(errorsOf({ type: 'parallel', lanes: [{ title: '甲', bars: [{ from: 1, to: 3 }, { from: 2, to: 4 }] }, { title: '乙', bars: [{ from: 1, to: 9 }] }] }), /互相重叠[^]*1–8 的整数/);
+  const route = [{ title: '班组' }, { title: '车间' }, { title: '厂部' }];
+  assert.match(errorsOf({ type: 'bypass', route, detour: { from: 1, to: 2, title: '直报' } }), /中间至少隔一步/);
+  assert.match(figureToSvg({ type: 'parallel', lanes: [{ title: '甲', bars: [{ from: 1, to: 2 }] }, { title: '乙', bars: [{ from: 2, to: 3 }] }] }), /不代表实际时长/);
+  // 旁路的线从起点框右边出去、到终点框右边进来，不碰中间的框
+  const svg = figureToSvg({ type: 'bypass', title: '图', route: [...route, { title: '总部' }], detour: { from: 1, to: 4, title: '直报' } });
+  const [, x1, y1, x2, y2] = /d="M([\d.]+) ([\d.]+)L([\d.]+) [\d.]+L[\d.]+ ([\d.]+)L[\d.]+ [\d.]+" fill="none" stroke="#2563eb"/.exec(svg)!.map(Number);
+  const boxes = contentBoxesOf(svg);
+  assert.ok(x2 > x1 && y1 < boxes[1][1] && y2 > boxes[2][1] + boxes[2][3]);
+});
+const contentBoxesOf = (svg: string): number[][] => [...svg.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="8"/g)].map((m) => m.slice(1).map(Number));

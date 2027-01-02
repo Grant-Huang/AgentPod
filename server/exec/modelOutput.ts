@@ -33,6 +33,41 @@ export function modelObject(raw: string) {
   throw Error('JSON 结构不完整');
 }
 
+/**
+ * 配图用：正常结束的输出只是漏了收尾或中间的括号时补上再解析，不改任何文字；
+ * 停在引号里的、补完仍不合语法的照样报错。内容对不对由后面的图示校验把关。
+ */
+export function figureObject(raw: string, finish?: string) {
+  try { return modelObject(raw); } catch (error) {
+    if (finish === 'length') throw error;
+    const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+    if (!text.startsWith('{')) throw error;
+    const open: string[] = [];
+    let out = '';
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        out += c;
+        if (c === '\\') out += text[++i] ?? '';
+        else if (c === '"') quoted = false;
+        continue;
+      }
+      if (c === '"') quoted = true;
+      else if (c === '{' || c === '[') open.push(c === '{' ? '}' : ']');
+      else if (c === '}' || c === ']') {
+        // 对不上时先补里层漏掉的；外层根本没有这种括号，说明不是漏写
+        if (!open.includes(c)) throw error;
+        while (open.at(-1) !== c) out += open.pop();
+        open.pop();
+      }
+      out += c;
+    }
+    if (quoted) throw error;
+    return modelObject(out + open.reverse().join(''));
+  }
+}
+
 // Structural fingerprint only. No document text, identifiers or credentials in task traces.
 export function diagnostic(raw: string, finish?: string) {
   return (

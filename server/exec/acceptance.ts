@@ -3,7 +3,6 @@
  * 这里放请求、解析和能由代码判定的部分；补写的内容由 chapterWriter 逐句核对过才放进正文。
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
-import type { FigureSpec } from '../../src/shared/figureLayout.ts';
 import { normalizeQuote, toNumber } from './sourceFidelity.ts';
 import { bodyText } from './polish.ts';
 
@@ -235,18 +234,4 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
   // 只列名称等于重抄小标题；缺一项、放不下的整组不用
   return candidates.filter((x) => x.length > 1 && x.length <= MAX_FIGURE_ITEMS && x.every((y) => described.has(y)))
     .reduce<string[]>((best, x) => (x.length > best.length ? x : best), []);
-}
-
-/** 图里的名称和归属是否与正文一致；画图的模型常把相邻两项的内容标混 */
-export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], paragraphs: string[], takeaway: string) =>
-  '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"item":"图里的一项","source":"正文里对应的原句","ok":true}],"problems":[{"type":"owner|opposite|count|minor","text":"图里写的是什么、正文是什么"}]}。逐项对照后写 problems：\n' +
-  'owner：把甲的名称、内容或归属标在乙名下，图名和副标题把说甲的话安到乙上也算。opposite：意思、方向或先后与正文相反，包括缩写之后变成相反的意思。count：图名或正文说有几项，图里数量不符或漏了项。' +
-  'minor：其余措辞上的出入，例如缩写、并列和“或”的写法、省略次要内容；这类图照样能用。拿不准是不是实质错误的算 minor。没有问题 problems 返回空数组。引用文字用「」，不要用英文双引号。\n图示\n' +
-  specs.map((x, i) => '图 ' + (i + 1) + ' ' + JSON.stringify(x)).join('\n') + '\n正文\n' + paragraphs.join('\n') + '\n结论：' + takeaway;
-/** wrong：标错对象、意思相反或数量不符，这张图不能用；没写类别的也算。minor：措辞出入，只记下来 */
-export function parseFigureCheck(data: any): { wrong: string; minor: string } {
-  if (!Array.isArray(data?.problems)) throw Error('缺少 problems');
-  const of = (fatal: boolean) => data.problems.slice(0, 8).filter((x: any) => (x?.type !== 'minor') === fatal)
-    .map((x: any) => str(typeof x === 'string' ? x : x?.text, 200)).filter(Boolean).join('；');
-  return { wrong: of(true), minor: of(false) };
 }

@@ -34,8 +34,12 @@ export type FactResult = { issues: FactIssue[]; cleared: number[]; unproven: Dou
 const TYPES: Record<FactIssue['type'], string> = {
   conflict: '与原文冲突', unsupported: '全文没有依据', speaker: '发言归属没有依据', inconsistent: '与别章不一致',
 };
-/** 改不好时要从成稿里删掉的两类；另外两类删了会误伤，只如实说明 */
+/** 改不好时要从成稿里删掉的；其余几类删了会误伤，只如实说明 */
 export const mustRemove = (x: FactIssue) => !x.listed && !x.coined && (x.type === 'conflict' || x.type === 'unsupported');
+/** 核对时说的话，不能写进给读者看的句子 */
+const REVIEW_TALK = /原文|稿件|(?:资料|材料|附件)[^，。；]{0,4}(?:没有|未|并未)|逐项对应|无法核实|有待核实/;
+/** 改正句里带进了原句没有的核对用语 */
+export const reviewTalk = (x: { text: string; next: string }) => REVIEW_TALK.test(x.next) && !REVIEW_TALK.test(x.text);
 
 export function factRequest(source: string, d: Parameters<typeof chainText>[0], sections: Section[], chapters: number[], doubts: Doubt[], hints: string[] = []) {
   return '以下是资料全文。\n' + source + '\n\n以下是待核对的成稿，不是依据。\n' +
@@ -47,7 +51,7 @@ export function factRequest(source: string, d: Parameters<typeof chainText>[0], 
     (doubts.length ? '另外逐条裁定下面的疑点：全文里有依据，或稿件里已经没有这个问题的，把编号写进 cleared；确有问题的写进 issues。\n' +
       doubts.map((x, k) => '[' + (k + 1) + '] 第' + (x.chapter + 1) + '章：' + x.text).join('\n') + '\n' : '') +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
-    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"一句话说明错在哪","new":"改正后的整句，直接替换原句，只用资料里的内容；只错几个字或一处说法的，只改错的地方，其余照抄；整句都站不住才留空"}],"cleared":[1]}，' +
+    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"一句话说明错在哪","new":"改正后的整句，直接替换原句，只用资料里的内容；只错几个字或一处说法的，只改错的地方，其余照抄；改之前先看前后各一句，改完不能与它们矛盾或重复，前后句要跟着改时把相邻的句子一起写进 text 和 new；new 是给读者看的，不写原文有没有、是否对应这类核对的话；整句都站不住才留空"}],"cleared":[1]}，' +
     '没有问题时 issues 为空数组。引用文字用「」，不要用英文双引号。';
 }
 
@@ -55,7 +59,7 @@ const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max) + '�
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 /** 证据里至少有一句能在资料或别章找到才算数，返回那一句；模型常把两句拼在一起 */
-function proven(evidence: string, all: string[]) {
+export function proven(evidence: string, all: string[]) {
   return evidence.split(/…+|\.{3,}|[。；;\n]/).map((x) => x.trim())
     .find((x) => normalizeQuote(x).length >= 8 && all.some((t) => t.includes(normalizeQuote(x))));
 }
@@ -147,9 +151,9 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
   };
   const issues: FactIssue[] = [];
   const unproven: Doubt[] = [];
-  for (const x of data.issues.slice(0, 12)) {
+  for (const x of data.issues.slice(0, 20)) {
     const chapter = Number(x?.chapter) - 1;
-    const issue: FactIssue = { chapter, type: x?.type, text: str(x?.text, 300), evidence: '', fix: str(x?.fix, 200), next: str(x?.new, 600) };
+    const issue: FactIssue = { chapter, type: x?.type, text: str(x?.text, 600), evidence: '', fix: str(x?.fix, 200), next: str(x?.new, 900) };
     if (!drafts[chapter] || !Object.hasOwn(TYPES, issue.type) || !has([drafts[chapter]], issue.text)) continue;
     const found = coinedList(issue.text, shown);
     const coined = found && { head: found.head, list: found.list };
@@ -178,7 +182,7 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
 
 /** 与原文冲突、却没给出可用改法的：删句前再要一次改法。只错几个字就删整句，会把同句里正确的内容一起删掉 */
 export const rewriteRequest = (issues: FactIssue[]) =>
-  '返回单个 JSON 对象 {"fixes":[{"n":1,"new":"改正后的整句"}]}。下面每句稿件里有一处与资料不符。只改错的那几个字，其余照抄，不加新内容；资料原句已经能说明该怎么改。整句都站不住的不写。引用文字用「」，不要用英文双引号。\n' +
+  '返回单个 JSON 对象 {"fixes":[{"n":1,"new":"改正后的整句"}]}。下面每句稿件里有一处与资料不符。只改错的那几个字，其余照抄，不加新内容，不写“原文没有”这类核对的话；资料原句已经能说明该怎么改。整句都站不住的不写。引用文字用「」，不要用英文双引号。\n' +
   issues.map((x, k) => '[' + (k + 1) + '] 稿件：' + x.text + '\n资料原句：' + x.evidence + (x.fix ? '\n问题：' + x.fix : '')).join('\n');
 export function parseRewrites(data: any, count: number): Map<number, string> {
   if (!Array.isArray(data?.fixes)) throw Error('缺少 fixes');

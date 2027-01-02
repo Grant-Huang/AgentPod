@@ -170,11 +170,19 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
 export type Dropped = { chapter: number; text: string; /** 被删句的前一句 */ after?: string };
 const all = (s: string, pattern: RegExp) => (s.match(pattern) ?? []).sort().join('|');
 
+/** 改写一句能不能采用：长短相近，不冒出新数字、新序号，引文和来源标注不变，限定词还在 */
+export function safeRewrite(old: string, next: string, allowed = numbers(old)): boolean {
+  if (next.includes('\n') || next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) return false;
+  if ((next.match(/第\s*[一二两三四五六七八九十\d]+/g) ?? []).some((x) => !old.includes(x)) || [...numbers(next)].some((x) => !allowed.has(x))) return false;
+  const quoted = /「[^」]*」|“[^”]*”|\[资料\d+\]/g;
+  return all(next, quoted) === all(old, quoted) && (!HEDGE.test(old) || HEDGE.test(next));
+}
+
 /**
- * 删句之后修补断开的上下文（例如后文还在说“第三种思路”，介绍它的那句已经删了），返回改了几处。
- * 只改删过句子的章节里的叙述句；冒出新数字、新序号、改动引文或来源标注、丢了限定、把删掉的话写回来的都不采用。
+ * 删句或改句之后修补断开的上下文（例如后文还在说“第三种思路”，介绍它的那句已经删了；或改过的句子与下一句矛盾、重复），返回改了几处。
+ * 只改动过的章节里的叙述句，只改过句子的章节限于改动处前后一段；冒出新数字、新序号、改动引文或来源标注、丢了限定、把删掉的话写回来的都不采用。
  */
-export function applyMends(data: any, sections: Section[], dropped: Dropped[]): number {
+export function applyMends(data: any, sections: Section[], dropped: Dropped[], revised: Dropped[] = []): number {
   let changed = 0;
   for (const edit of Array.isArray(data?.edits) ? data.edits.slice(0, 12) : []) {
     const i = Number(edit?.n) - 1;
@@ -182,24 +190,38 @@ export function applyMends(data: any, sections: Section[], dropped: Dropped[]): 
     const next = text(edit?.new, 1000);
     const gone = dropped.filter((x) => x.chapter === i).map((x) => normalizeQuote(x.text)).filter((x) => x.length >= 6);
     const section = sections[i];
-    if (!section || !gone.length || old.length < 6 || next === old || next.includes('\n')) continue;
+    const own = revised.filter((x) => x.chapter === i);
+    if (!section || !(gone.length || own.length) || old.length < 6 || next === old || next.includes('\n')) continue;
     if (!next) {
       // 只删确实以指代开头、不带数字的整句，避免借修补删掉正常内容
       if (/^(?:这|该|此|其|上述|前者|后者)/.test(old) && /[。！？]$/.test(old) && !numbers(old).size && dropClaims(section, [old]) === 1) changed++;
+      // 与刚改过的那句说的是同一件事
+      else if (own.some((x) => x.text !== old && alike(x.text, old)) && dropClaims(section, [old]) === 1) changed++;
       continue;
     }
-    if (next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) continue;
     const at = section.paragraphs.flatMap((p, k) => (plain(p) && p.includes(old) ? [k] : []));
     // 出现不止一次时分不清该改哪一处
     if (at.length !== 1 || section.paragraphs[at[0]].split(old).length !== 2) continue;
-    const ordinals = next.match(/第\s*[一二两三四五六七八九十\d]+/g) ?? [];
-    if (ordinals.some((x) => !old.includes(x)) || [...numbers(next)].some((x) => !numbers(old).has(x))) continue;
-    if (all(next, /「[^」]*」|“[^”]*”|\[资料\d+\]/g) !== all(old, /「[^」]*」|“[^”]*”|\[资料\d+\]/g)) continue;
-    if ((HEDGE.test(old) && !HEDGE.test(next)) || gone.some((x) => normalizeQuote(next).includes(x))) continue;
+    if (!gone.length && !nearRevised(section.paragraphs, own).has(at[0])) continue;
+    const allowed = new Set([old, ...own.map((x) => x.text)].flatMap((x) => [...numbers(x)]));
+    if (!safeRewrite(old, next, allowed)) continue;
+    if (gone.some((x) => normalizeQuote(next).includes(x))) continue;
     section.paragraphs[at[0]] = section.paragraphs[at[0]].replace(old, () => next);
     changed++;
   }
   return changed;
+}
+
+/** 改过的句子所在段及其前后各一段 */
+export function nearRevised(paragraphs: string[], revised: { text: string }[]): Set<number> {
+  const keys = revised.map((x) => normalizeQuote(x.text)).filter(Boolean);
+  return new Set(paragraphs.flatMap((p, k) => (keys.some((x) => normalizeQuote(p).includes(x)) ? [k - 1, k, k + 1] : [])).filter((k) => k >= 0 && k < paragraphs.length));
+}
+/** 两句用字是否大半相同（按相邻两字比较） */
+function alike(a: string, b: string): boolean {
+  const pairs = (s: string) => { const t = normalizeQuote(s); return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2))); };
+  const [x, y] = [pairs(a), pairs(b)];
+  return Math.min(x.size, y.size) >= 6 && [...y].filter((v) => x.has(v)).length >= Math.min(x.size, y.size) * 0.6;
 }
 
 /** 括号里交代资料情况的写作备注，例如“（原文未标注说话人，据上下文推断）”；不属于成稿 */
@@ -251,7 +273,7 @@ export function dropProcessTalk(section: Section, sources: string[]): string[] {
 
 /** 整理者的口吻：读者看的是内容本身，不关心“资料给出了一张表”。“资料没有写”这类交代缺口的话另行处理，不在这里改 */
 const CHAPTER_REF = /第\s*[\d一二三四五六七八九十]+\s*(?:章|讲|节)/g;
-const VOICE = /(?:(?:这份|本)?(?:资料|附件|原文|对话|材料)(?:中|里)?|讨论[中里])(?:也|还|则|又)?(?:一直|反复|多次|所)?(?:直接|明确|专门)?(?:倾向|给出|提到|提供了|指出|写道|写明|说到|列出|列了|记载|强调|认为)|资料对(?:这|此)|第\s*[\d一二三四五六七八九十]+\s*(?:章|讲|节)(?:里|中)?(?:已经|已|就|也)*(?:讲过|说过|提到过?|介绍过|讲清)|提问者|回答者|以(?:修正|更正|更新)后的(?:口径|说法|版本)为准/;
+const VOICE = /(?:(?:这份|本)?(?:资料|附件|原文|对话|材料)(?:中|里)?|讨论[中里])(?:也|还|则|又)?(?:一直|反复|多次|所)?(?:一?共|总共|只|仅)?(?:有一?[处段句]|有[几多两]处)?(?:直接|明确|专门)?(?:倾向|给出|提到|提供了|指出|写道|写明|说到|列出|列了|记载|强调|认为)|(?:这里|此处|文中)(?:可见|看得到|能看到|列出)的?(?:只有|仅有|只|仅)|资料对(?:这|此)|第\s*[\d一二三四五六七八九十]+\s*(?:章|讲|节)(?:里|中)?(?:已经|已|就|也)*(?:讲过|说过|提到过?|介绍过|讲清)|(?:值得|留待|需要|可以)?另[作做](?:专门)?(?:的)?(?:讨论|展开|介绍)|这里只(?:需要?|要)(?:知道|了解|记住)|(?:这里|此处)(?:不再?|暂不|先不)(?:展开|赘述|细说|详述)|提问者|回答者|以(?:修正|更正|更新)后的(?:口径|说法|版本)为准/;
 export const voiced = (s: string): string[] => (/^\s*(?:`{3,}|~{3,}|\|)/.test(s) ? [] : (s.match(SENTENCE) ?? []).filter((x) => VOICE.test(x)).map((x) => x.trim()));
 export const voiceRequest = (items: string[]) =>
   '返回单个 JSON 对象 {"edits":[{"n":1,"new":""}]}，每句一项。下面的句子带着整理资料的口吻（“资料给出”“提问者”“以修正后的口径为准”等），请改成直接面向读者讲内容的话：只去掉这层口吻，事实、数字、限定词和引号里的原话一字不改，不添加内容，不变长。' +
@@ -281,6 +303,18 @@ export function parseVoice(data: any, items: string[]): Map<number, string> {
   }
   return out;
 }
+
+/**
+ * 向读者交代章节安排的话：“此处暂不展开”“这是下一部分的内容”“后文会回答”。
+ * “上下文”“展开讨论”“分成三个部分”这类真内容不算
+ */
+export const ARRANGE = new RegExp([
+  '(?:暂|先|暂时)不(?:作|做|再)?(?:详细|具体|逐一|逐项)?(?:展开|赘述|细说|详述|讨论)', '不再(?:详细|具体|逐一|逐项)?(?:展开|赘述|细说|详述)', '不[作做](?:详细|进一步)?(?:展开|赘述)',
+  '不在(?:此|这里|此处|本[章节篇文讲])[^，。；！？\\n]{0,6}(?:展开|讨论|赘述|细说|详述)', '(?:这里|此处|本[章节篇文讲])不(?:展开|讨论|细说|详述|赘述)', '另行(?:展开|讨论|说明|介绍)', '另[作做](?:专门)?(?:讨论|展开|介绍)',
+  '(?:展开|讨论)(?:，)?属于另一个话题', '(?:上|下|前|后)一(?:个)?(?:章|讲|节|部分)', '(?:前|后|下|上)面?(?:几|[二两三四五])(?:章|讲|节|个部分)', '第[一二三四五六七八九十]+(?:章|讲|部分)(?:的)?(?:那个|讲过|讲的|说过|说的|提到|介绍)',
+  '本[章节篇文讲](?:的)?[上下前后]半(?:部分|段|篇)?', '给本[章节篇文讲][^，,。；;！？\n]{0,4}定位', '(?:贯穿|统领|串起)了?全[篇文]', '全[篇文]的(?:线索|主线)', '本[章节篇文讲](?:已经)?(?:走过|走完|依次讲)了?', '(?:回顾|总结|小结)(?:一下)?(?:前面|全[篇文]|本[章节篇文讲])(?:的(?:讨论|内容|分析))?',
+  '(?:后文|(?<!上)下文|前文|(?<!以)上文)(?:中|里)?(?:会|将|要|再|还|已|已经|所|曾)*(?:讲|说|提|展开|讨论|介绍|谈|述|给出|分析|回答|解释|列)', '用于(?:这[场个次])?(?:讲座|演讲稿?|本讲|课程)(?:的)?(?:说明|讲解|展示)', '(?:把|将)?全[文篇](?:就此|在此)?收束', '(?:在此|此处|这里)(?:先|就|也)?不再?(?:展开|细说|详述|赘述)', '埋下了?伏笔', '属于(?:另一个?|别的|其他)(?:话题|主题)', '(?:此处|这里|在此)(?:就|也)?不再?重复', '前面(?:已经|已|曾经?)(?:分析|讲|说|介绍|讨论|谈|解释)过', '(?:回答|回到|回应)?本[篇文讲](?:的)?(?:标题|主张|核心问题)(?:(?:中|里)?的(?:核心)?问题)?(?:中|里)?了?', '(?:本文|这里|此处)只(?:点出|提一?下|需要?(?:知道|确认|了解|记住))[^，,；;。！？\\n]*',
+].join('|'));
 
 /** 句首“上一章讲过，”这类承接语：章节改动后常指错地方，去掉后句子照样完整 */
 const BACKREF = /^(\s*(?:[-*+]\s+)?)(?:正如|如|在)?(?:(?:上一|前一|上|前)(?:几)?|第\s*[\d一二三四五六七八九十]+\s*)(?:章|讲|节)(?:的)?(?:末尾|结尾|最后|中|里)?[^，。！？\n]{0,10}(?:讲过|提到|说过|指出|所述|介绍过|讲到|说到)(?:的)?，/;

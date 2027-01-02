@@ -1,4 +1,5 @@
 import { withoutContinue } from './heldMaterials.ts';
+import { forecast, total } from './pieceBudget.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import type { DeliveryIntent } from '../../src/shared/types.ts';
 import { readBlocks, readingBlocks, SHORT_SOURCE_CHARS } from './sourceFidelity.ts';
@@ -381,14 +382,14 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
   const audit = plan.audit ? { tokens: Math.round(plan.audit * (rescan ? 5 : 3.5)) + (rescan ? 245_000 : 185_000) + 100_000 + plan.maxChapters * 73_000, ms: (rescan ? 1_800_000 : 1_500_000) + plan.maxChapters * 210_000 } : { tokens: 0, ms: 0 };
   // 读者验收另通读成稿至多两次
   // 交付前验收：通读成稿至多三次，补写并核对的章节算进每章的份额
-  // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
+  // 每章另配图（至多两张，一次请求）：带本章正文输入，含重试、核对和逐格修改；整篇写作改为每篇一次请求，按章留的上限仍够用
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
   const slides = plan.slides ? plan.maxChapters : 0;
   return {
     // 通读每段约 8000 字符输入加要点输出
-    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 12_000 + slides * 6_000,
-    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 60_000 + slides * 30_000,
+    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 20_000 + slides * 6_000,
+    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 75_000 + slides * 30_000,
   };
 }
 
@@ -398,7 +399,7 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
  * 每章至多 4500；分段通读过的资料每章至多 9000），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
  */
 export function estimateWriting(
-  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; slides?: boolean; sized?: boolean; gather?: readonly MaterialKind[] },
+  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; slides?: boolean; sized?: boolean; gather?: readonly MaterialKind[]; pieces?: { count: number; words: number } },
   uploadedChars: number,
 ) {
   const docChars = uploadedChars + materialChars(plan.gather);
@@ -408,7 +409,10 @@ export function estimateWriting(
   // 原文写作 DAG：全文通读、必讲清单、原文存疑检查、全文核对、关系、大纲审核与依据核对各带一次长输入，每章逐句核对一次
   const audit = plan.audit ? plan.audit * 2.8 + (plan.audit > SHORT_SOURCE_CHARS ? plan.audit * 1.4 + 22_000 : 0) + 16_000 + plan.words * 2.6 + chapters * perRequest(9000) : 0;
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 9_000 + chapters * 1200 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
-  const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
+  // 整篇写作（pieceWriter.ts）按分步记录估，见 pieceBudget.ts
+  const whole = plan.pieces && plan.audit && !plan.gather
+    ? total(forecast({ source: docChars * 0.7, words: plan.pieces.count * plan.pieces.words, pieces: plan.pieces.count, visual: Boolean(plan.visual) })) : 0;
+  const tokens = whole || perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
   const range = (a: string | number, b: string | number) => (a === b ? String(a) : a + '～' + b);

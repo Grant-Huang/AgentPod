@@ -26,8 +26,10 @@ const MAX_SUSPECTS = 2;
 const FRAMES = /[二两三四五六七八九十\d]\s*个?(?:象限|(?:维度?|层|阶段|步|要素|因素)(?=[^，。；\n]{0,4}(?:模型|框架|示意图|图示)))[^，。；、\n「」“”（）()]{0,6}/g;
 export const frameNames = (source: string) => [...new Set((source.match(FRAMES) ?? []).map((x) => (/^.*?象限/.exec(x)?.[0] ?? x).trim()))].slice(0, 10);
 
-export const sourceDoubtRequest = (source: string) =>
-  '以下是资料全文。\n' + source + (frameNames(source).length ? '\n\n这些提法必须逐个写进 counts（资料可能只剩图注，图没有导出来）：' + frameNames(source).join('、') : '') + '\n\n检查资料本身有没有问题，不评价文风，只报会影响结论的，最多 8 条，没有就返回空数组。' +
+export const sourceDoubtRequest = (source: string) => '以下是资料全文。\n' + source + '\n\n' + sourceDoubtTask(source);
+/** 不带资料全文的部分，供和别的步骤合成一次请求 */
+export const sourceDoubtTask = (source: string) =>
+  (frameNames(source).length ? '这些提法必须逐个写进 counts（资料可能只剩图注，图没有导出来）：' + frameNames(source).join('、') + '\n\n' : '') + '检查资料本身有没有问题，不评价文风，只报会影响结论的，最多 8 条，没有就返回空数组。' +
   '返回单个 JSON 对象。先在 totals 里列出资料中每一处同时写了总数和分项的数（最多 12 处），在 counts 里从头到尾列出资料中每一处“N 种、N 类、N 个层次、N 项、N 象限、N 维框架”这样的总说（含小标题、图名和图注，图本身可能没导出来，最多 24 处），逐处看后文有没有把 N 项名称都写出来；再写 doubts。结构 {"totals":[{"quote":"资料原句，逐字复制","total":100,"parts":[60,30]}],"counts":[{"quote":"说总数的原句，逐字复制","name":"带数量的提法，逐字，如四象限","n":5,"items":["后文写出的名称，逐字"],"listed":true}],"doubts":[{"type":"conflict|sum|suspect","quotes":["资料原句，逐字复制"],"issue":"问题是什么，不超过60字","total":100,"parts":[60,30]}]}。\n' +
   'conflict：同一件事两处说法对不上，quotes 给出两句；后文已经说明是修正或更新的不报，说的不是同一件事也不报；两份不同的清单项数不同，不算矛盾。\n' +
   'totals 只列分项齐全的（写了“其他”或明显列全），相加对不对由系统重算；分项只是举例的不列。sum：分项和合计不在同一句时用它，quotes 给出含这些数的原句，total 填写明的合计，parts 填全部分项。\n' +
@@ -143,6 +145,33 @@ export const usesLost = (s: string, doubts: SourceDoubt[]): string | undefined =
   const key = normalizeQuote(s);
   return doubts.find((x) => x.name && key.includes(normalizeQuote(x.name)))?.name;
 };
+
+const MEASURE = '(?:大|个|种|类|项|层|条)';
+const NUMERAL = '(?:[两二三四五六七八九十]|\\d{1,2})';
+const numeralOf = (s: string) => { const k = '零一二三四五六七八九十'.indexOf(s); return k >= 0 ? k : s === '两' ? 2 : Number(s); };
+/** 原句里“五个层次”这样带数目、后面不再接字的提法 */
+const PROMISE = new RegExp(NUMERAL + MEASURE + '\\p{Script=Han}{2}(?!\\p{Script=Han})', 'gu');
+/**
+ * text 里和 name 是同一个提法的说法：数目相同，中心词相同，修饰词可以省（“五个发展层次”写成“五个层次”）。
+ * 修饰词不同的是另一件事（“五个能力层次”）；不带数目的名称按原样找
+ */
+function phrasesOf(text: string, name: string): string[] {
+  const parts = new RegExp('^(' + NUMERAL + ')' + MEASURE + '?(\\p{Script=Han}{2,})$', 'u').exec(name.trim());
+  if (!parts) return text.includes(name) ? [name] : [];
+  const [, count, rest] = parts;
+  const found = text.matchAll(new RegExp('(' + NUMERAL + ')\\s*' + MEASURE + '?(\\p{Script=Han}{0,4}?' + rest.slice(-2) + ')', 'gu'));
+  return [...found].filter((m) => text[m.index - 1] !== '第' && numeralOf(m[1]) === numeralOf(count) && (rest.endsWith(m[2]) || m[2].endsWith(rest))).map((m) => m[0]);
+}
+/** 标题里资料给不出内容的提法。known 是清单里列得全的组名，里面有同一说法的不算 */
+export function lostPhrases(heading: string, doubts: SourceDoubt[], known: string[]): string[] {
+  const names = doubts.filter((x) => x.type === 'count').flatMap((x) => (x.name ? [x.name] : x.quotes.flatMap((q) => q.match(PROMISE) ?? [])));
+  return [...new Set(names.flatMap((x) => phrasesOf(heading, x)))].filter((x) => !known.some((k) => k.includes(x)));
+}
+/** 章名里资料给不出内容的提法，正文没法兑现，去掉 */
+export function honestHeading(heading: string, doubts: SourceDoubt[], known: string[]): string {
+  const names = lostPhrases(heading, doubts, known);
+  return names.length ? names.reduce((s, x) => s.split(x).join(''), heading).replace(/(^|[：:，,、\s])(?:与|和|及|以及|、|的)+|(?:与|和|及|以及|、|的)+(?=\s*(?:$|[：:，,？?]))/g, '$1').replace(/^[：:，,、\s]+|[：:，,、\s]+$/g, '') : heading;
+}
 
 const LABEL: Record<SourceDoubt['type'], string> = {
   conflict: '两处说法不同', sum: '合计不符', count: '名单缺失', suspect: '建议核对，仅为模型判断，未查证',

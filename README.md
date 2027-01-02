@@ -32,7 +32,7 @@ Native 根据网站文档和附件作答、写作时，会在交付前检索本�
 
 Direct 支持缺项澄清、固定任务、工作流与自主探索分流。direct_plus 对部分复合请求额外判断。详见[路由决策与 A/B 回放](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
-A/B 评测可分别比较新增输入、缓存命中、缓存写入和模型输出。长附件生成讲稿时，Native 先分段通读提取要点、再列大纲分章写作，交付前复查引文与数量（通读会增加模型调用次数和耗时），Pi 会缩短历史工具参数。Agent 设置中可填写 Pi 四类单价与单次费用上限。
+A/B 评测可分别比较新增输入、缓存命中、缓存写入和模型输出。按篇要求字数（如“4 个讲座，每个 5000 字”）且强推理模型读得下全文时，由它看着全文一次写完一篇；其他长附件生成讲稿时，Native 先分段通读提取要点、再列大纲分章写作，交付前复查引文与数量（通读会增加模型调用次数和耗时），Pi 会缩短历史工具参数。Agent 设置中可填写 Pi 四类单价与单次费用上限。
 
 模型设置中的「高级调度与熔断参数」可配置任务和网关超时，按秒保存到当前浏览器。已有环境变量优先。详见[执行架构与长文档断点](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
@@ -100,8 +100,8 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **Markdown (`.md`)**：自动排版元信息、对比表格、内容适合时配 Mermaid 流程/架构图（提示词内置语法规则）与检查清单。
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，生成后在会话右侧栏自动打开预览（宽屏），可在新窗口打开；页内目录链接与外部链接均可点击。
   - **HTML 里的静态图**：`create_artifact` 的 html 格式可带 `svgs` 参数，页面里用占位符 `<!--svg:图的id-->` 指定位置；服务端逐张校验后**内联**（同一页多张图的 id 自动加前缀，互不串用），整体输出完整页面。只处理占位符，页面里手写、需要脚本操作的 `<svg>` 原样保留。讲稿、文章、说明页会先挑 2–5 个核心关系，再按关系选图型（四象限、三方关系、时序、分层架构、反馈闭环等，规则见 `server/svgRules.ts`）。
-  - **关系图自动排版**：框和连线组成的图（架构、流程、分层、闭环），模型只给分区、节点和关系（`diagram`），坐标、走线、标签位置和图例由 `src/shared/diagramLayout.ts` 计算，保证框不重叠、线不穿框。svg 格式、html 的 `svgs`、正文 ` ```diagram ` 代码块三处都能用。
-  - **按内容选图型**：聊天、图片产物、分章长文与 Pi 讲稿的配图可用时间线、对照表、逐项检查、循环图和关系图，由 `src/shared/figureLayout.ts` 统一排版，框宽和画布随文字收缩、同类框等宽；分章写作会参考前面各章用过的图型，避免每章一个样。每章 0–2 张，插在所解释的段落后面，不固定在章末。
+  - **关系图自动排版**：框和连线组成的图（架构、流程、分层、闭环），模型只给分区、节点和关系（`diagram`），坐标、走线、标签位置和图例由 `src/shared/diagramLayout.ts` 计算，保证框不重叠、线不穿框，并尽量减少连线交叉。svg 格式、html 的 `svgs`、正文 ` ```diagram ` 代码块三处都能用。
+  - **按内容选图型**：聊天、图片产物、分章长文与 Pi 讲稿的配图可用时间线、对照表、逐项检查、循环图和关系图，由 `src/shared/figureLayout.ts` 统一排版，框宽和画布随文字收缩、同类框等宽；分章写作会参考前面各章用过的图型，避免每章一个样。分章写作每章 0–2 张；按篇要求字数、整篇写作的，每篇挑 1～2 处画，另可用并行时间图、分层图、旁路图和树状分类图，由代码按大纲标的关系先筛出 5～6 种再细选。图插在所解释的段落后面，不固定在章末。
   - **正文里的 ` ```svg ` 代码块**：聊天回答和 Markdown 预览会把它画成图（先按同一份白名单重建，再用 `<img>` 显示，可切换查看源码）；不合格时显示原因和源码。Markdown 产物里画不出来的块会作为警告退给模型；其他 Markdown 阅读器可能只显示源码。
   - **矢量图 (`.svg`)**：信息图、流程图、架构图等。模型给出 SVG 源码，服务端（`src/shared/svgSanitize.ts`）解析后只保留白名单元素与属性并**重新生成**，脚本、事件属性、外部引用、内嵌网页一律拒绝，不合格时把具体原因退回让模型重试；预览用 `<img>` 显示（不执行脚本、不加载外部资源），可切换查看源码、下载 `.svg` 或在浏览器里导出 PNG。内置技能 `artifact-svg-design` 写明画布、分行、配色和流程图画法。含数据的图表仍走 `emit_report_ui`，不手画。
   - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，缺省版式的项目自动排成卡片，超容量的普通对比和数据栏可换网格或续页，仍校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
@@ -309,7 +309,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSION_SECRET` | 可选，会话签名密钥（至少 32 字符）；不设则自动生成并保存 | 环境变量 |
 | `AGENTPOD_TRUST_PROXY` / `AGENTPOD_COOKIE_SECURE` | 位于反向代理或隧道之后时设置：受信任的代理范围 / 设为 `1` 强制 Cookie 加 `Secure`。两者都要求先配登录 | 环境变量 |
 | `AGENTPOD_TIMEZONE` | 注入提示词的当前日期所用时区（IANA 名称，默认服务器本地时区） | 环境变量 |
-| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒，可能查外部系统的任务 420 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
+| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒，可能查外部系统的任务 420 秒；分章长文按章数自动放宽；按篇要求字数的整篇写作另按篇数、篇幅和资料量算软预算与硬上限，如四讲、约 2 万 Token 附件约 40 万与 80 万；显式设置后以设置值为准） | 环境变量 |
 | `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
 | `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |
 | `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；只有心跳、没有内容时最多等到上限的 3 倍；设为 `0` 不限 | 环境变量 |
@@ -604,7 +604,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值；整页 HTML 被模型多转义一层时还原一次。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`PUT /api/world/:worldId/single-line`（`{line}` 确认 / `{line:null}` 撤销，受部署锁约束）、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/status`（传 `docIds`、`workbookId`，返回服务端已失效的 `missing`；`/api/chat/stream` 遇到失效附件返回 409）、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
-- **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）、`GET /api/routing/report`、`GET /api/routing/export`、`POST /api/routing/feedback`
+- **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`（整篇写作的稿件，`retry` 可带 `rework` 意见只改几章，或带 `redraw` 只重画指定的图，见 [Direct-first 架构](docs/DIRECT_FIRST_ARCHITECTURE.md)）、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）、`GET /api/routing/report`、`GET /api/routing/export`、`POST /api/routing/feedback`
 - **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是未应用任务条件前的全局 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST /api/cognition/memories`、`PATCH/DELETE /api/cognition/memories/:id`、`POST /api/cognition/memories/:id/resolve`、`POST /api/cognition/memories/detect|preview|commit`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST /api/cognition/taste`、`PATCH/DELETE /api/cognition/taste/:id`、`POST /api/cognition/taste/from-compare`、`POST /api/cognition/taste/candidates/:id/decide`、`GET /api/cognition/writing-style`、`POST /api/cognition/writing-style`、`POST /api/meeting/preprocess`、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`、`PATCH/DELETE /api/meeting/glossary/entries/:id`、`POST /api/meeting/glossary/entries/:id/confirm|move`、`POST /api/meeting/glossary/customers`、`PATCH/DELETE /api/meeting/glossary/customers/:id`
 - **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET /api/skills`、`PUT/PATCH/DELETE /api/skills/:id`、`POST /api/skills/install|import-sh|create-and-test|dedupe`、`GET /api/tools`、`PUT/PATCH/DELETE /api/tools/:id`
 
